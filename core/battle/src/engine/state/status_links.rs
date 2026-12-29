@@ -119,15 +119,14 @@ impl<'a> ActiveLink<'a> {
         if self.definition.tracks_hp() {
             if displaced.is_some() {
                 // 回能按换源后的上限判定，主人与继承其生命的忆灵都已写入新状态。
-                state.refresh_expired_hp(self.sprite)?;
-                state.refresh_modified_hp(self.owner)?;
+                state.sync_modified_limits(vec![self.owner, self.sprite])?;
             } else if let Some(hp) = deferred_hp {
                 if !hp.as_slice().contains(&target) {
                     hp.push(target);
                 }
             } else if applied.is_some() {
                 // 入场时由 bind_status_links 在接收完全部状态后统一更新。
-                state.refresh_expired_hp(target)?;
+                state.refresh_modified_hp(target)?;
             }
         }
         state.finish_replacement(target, displaced)?;
@@ -317,10 +316,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let mut hp = Entries::Empty;
         self.update_shared_links(holder, id, gains, &mut hp);
-        for &target in &hp {
-            self.refresh_expired_hp(target)?;
-        }
-        Ok(())
+        self.sync_modified_limits(hp.as_slice().to_vec())
     }
 
     /// 同组替换或转移时先更新镜像，等新链接生效后再统一截断生命。

@@ -1,5 +1,6 @@
 //! 属性查询使用实例已保存的贡献，实时绑定沿同一条依赖链追溯施加者或持有者。
 use super::operations::ValueContext;
+use super::resolution_batch::BatchEntries;
 use super::*;
 use crate::expression::{
     Expression, FieldValue, TargetContextField, TargetHealthField, VariableRef,
@@ -49,8 +50,12 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 保留已走距离。跨单位实时转化可能依赖另一名角色的状态。
     pub(super) fn sync_speeds(&mut self) -> Result<(), String> {
+        self.sync_modified_limits(Vec::new())
+    }
+
+    /// 保留已走距离。先写完所有轴，速度门槛的影响随整批生命上限一起结算。
+    pub(super) fn update_speeds(&mut self, hp: &mut Vec<UnitId>) -> Result<(), String> {
         for summon in &mut self.summons {
             if summon.speed_links.is_empty() {
                 continue;
@@ -111,7 +116,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             self.axes[axis].speed = speed;
             if self.units[actor].modifiers.update_speed_steps(speed) {
-                self.refresh_modified_hp(actor)?;
+                hp.record_once(actor);
             }
         }
         Ok(())

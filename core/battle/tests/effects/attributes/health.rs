@@ -126,6 +126,186 @@ fn stacked_limits_refresh_on_removal_and_expiry_without_fabricating_loss() {
     close(b.accumulated_hp_loss, 170.0);
 }
 
+fn speed_threshold(s: &mut Scenario, target: Target) -> Effect {
+    apply_to(
+        s,
+        "fast",
+        Property::MaxHpRatioAboveSpeed { threshold: 150 },
+        num(0.5),
+        target,
+    )
+}
+
+fn bonus_with_refund(s: &mut Scenario, target: Target) -> Effect {
+    let bonus = apply_to(s, "hp", Property::MaxHpFlat, num(500.), target);
+    s.mechanics
+        .modifier_definitions
+        .get_mut("hp")
+        .unwrap()
+        .properties
+        .push(PropertyChange {
+            property: Property::LimitedHealingOnHit {
+                hits: 1,
+                full_hp_energy: 5,
+            },
+            value: num(1.),
+        });
+    bonus
+}
+
+#[test]
+fn simultaneous_expiry_uses_the_final_speed_for_health_and_refunds() {
+    let hero = UnitId(0);
+    for extra in [false, true] {
+        for reverse in [false, true] {
+            let mut s = setup();
+            s.allies[0].stats.speed = 200.;
+            if extra {
+                s.mechanics.turn_ticks_on_actor.insert(hero);
+            }
+            let slow = apply(&mut s, "slow", Property::Bonus(Speed), num(-100.));
+            let hp = bonus_with_refund(&mut s, Target::SelfUnit);
+            for id in ["slow", "hp"] {
+                let event = if extra && id == "hp" {
+                    BattleEvent::TurnEnd
+                } else {
+                    BattleEvent::ActionEnd
+                };
+                s.mechanics
+                    .modifier_definitions
+                    .get_mut(id)
+                    .unwrap()
+                    .lifetime = Some(Lifetime {
+                    event,
+                    unit: TickUnit::Owner,
+                    ticks: 1,
+                });
+            }
+            let mut effects = vec![slow, hp];
+            if reverse {
+                effects.reverse();
+            }
+            effects.extend([
+                speed_threshold(&mut s, Target::SelfUnit),
+                fill(),
+                save("before", E::MaxHp),
+            ]);
+            s.allies[0].actions = vec![action("expire", effects)];
+            let r = simulate(&s, 1).unwrap();
+            let u = state(&r, hero);
+            // 失去固定 500 点的同时重新达到速度门槛。两项上限互相抵消。
+            close(u.dynamic_values[&"before".into()], 1500.);
+            assert_eq!(u.modifiers.len(), 1);
+            assert_eq!(
+                (u.speed, u.max_hp, u.hp, u.energy),
+                (200., 1500., 1500., 5.)
+            );
+        }
+    }
+}
+
+#[test]
+fn team_health_conversion_uses_the_unconverted_sum_once_before_the_multiplier() {
+    let hero = UnitId(0);
+    let mut s = setup();
+    let boost = apply(&mut s, "boost", Property::MaxHpMultiplier, num(0.5));
+    let team = apply(&mut s, "team", Property::TeamMaxHpConversion, num(0.2));
+    let wound = apply(&mut s, "wound", Property::RecoverableHpReduction, num(0.1));
+    s.allies[0].actions = vec![action(
+        "convert",
+        vec![
+            boost,
+            team,
+            fill(),
+            save("start", E::MaxHp),
+            wound,
+            save("end", E::MaxHp),
+        ],
+    )];
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, hero);
+    // 未转化上限 1500，转化 300，最终上限 (1000 + 300) × 1.5。
+    close(u.dynamic_values[&"start".into()], 1950.);
+    close(u.dynamic_values[&"end".into()], 1950.);
+    assert_eq!((u.max_hp, u.hp), (1950., 1850.));
+}
+
+#[test]
+fn source_and_recipient_expire_before_a_live_speed_conversion_caps_health() {
+    for reverse in [false, true] {
+        let mut s = setup();
+        s.allies[0].stats.speed = 200.;
+        s.waves[0][0].stats.speed = 100.;
+        let penalty = apply(&mut s, "penalty", Property::MaxHpFlat, num(-500.));
+        let target = Target::AllEnemies;
+        let buff = bonus_with_refund(&mut s, target);
+        let speed = apply_to(
+            &mut s,
+            "speed",
+            Property::conversion(Speed),
+            times(E::MaxHp, 0.1),
+            target,
+        );
+        let fast = speed_threshold(&mut s, target);
+        for id in ["penalty", "hp"] {
+            s.mechanics
+                .modifier_definitions
+                .get_mut(id)
+                .unwrap()
+                .lifetime = Some(Lifetime {
+                event: BattleEvent::ActionEnd,
+                unit: TickUnit::Source,
+                ticks: 1,
+            });
+        }
+        let mut effects = vec![penalty, buff];
+        if reverse {
+            effects.reverse();
+        }
+        effects.extend([
+            speed,
+            fast,
+            Effect::SetHpFraction {
+                target: Target::AllEnemies,
+                fraction: 1.,
+            },
+        ]);
+        s.allies[0].actions = vec![action("expire", effects)];
+        let r = simulate(&s, 1).unwrap();
+        let u = state(&r, UnitId(1));
+        // 来源上限从 500 回到 1000，持有者速度从 150 升到 200。
+        close(state(&r, UnitId(0)).max_hp, 1000.);
+        assert_eq!(
+            (u.speed, u.max_hp, u.hp, u.energy),
+            (200., 1500., 1500., 5.)
+        );
+    }
+}
+
+#[test]
+fn cyclic_speed_and_health_thresholds_report_the_dependency() {
+    let mut s = setup();
+    let speed = apply(
+        &mut s,
+        "speed",
+        Property::conversion(Speed),
+        times(E::MaxHp, 0.1),
+    );
+    let cap = apply(
+        &mut s,
+        "cap",
+        Property::MaxHpRatioAboveSpeed { threshold: 175 },
+        num(-0.5),
+    );
+    // 满上限时速度 200，降至一半后速度 150，门槛条件反复切换。
+    s.allies[0].actions = vec![action("cycle", vec![speed, cap])];
+    let error = simulate(&s, 1).unwrap_err();
+    assert!(
+        error.contains("cyclic conversion between speed and max HP"),
+        "{error}"
+    );
+}
+
 fn capped_health() -> Scenario {
     let mut s = setup();
     s.allies[0].initial_hp = 1000.0;

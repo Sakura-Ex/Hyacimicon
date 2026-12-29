@@ -4,6 +4,7 @@ pub(super) use dynamic::ValueSlot;
 mod field;
 mod identity;
 pub(super) mod instance;
+mod limits;
 use crate::model::performers::ResourceId;
 pub(super) use instance::{BreakRef, DotRef, LifeRef, LifeVersion, ModifierRef};
 
@@ -667,55 +668,6 @@ impl<'a> CombatUnit<'a> {
 
     fn retained_occupation(&self, rule: &HpOccupation) -> f64 {
         (self.occupied_hp * rule.phase_retention).clamp(rule.minimum, rule.phase_limit)
-    }
-
-    /// 占据与其他回复限制分别计算，取较低的可回复上限。
-    pub(super) fn apply_occupation_cap(&mut self) {
-        let cap = self.health.max_hp * (1. - self.occupied_hp);
-        self.health.recoverable_hp_cap = self.health.recoverable_hp_cap.min(cap);
-        self.hp = ValueChange::assign(
-            self.hp,
-            self.hp,
-            Some(self.health.recoverable_hp_cap),
-            ChangeReason::Capacity,
-        )
-        .after;
-    }
-
-    /// 上限变化只截断超出部分，不产生耗血、治疗或死亡事件。
-    pub(super) fn refresh_hp_limits(&mut self) -> Result<(), String> {
-        self.refresh_toughness_limit()?;
-        let base = self.hp_basis;
-        let initial = self.health.initial_max_hp;
-        let ratio = self.modifiers.delta(Property::MaxHpRatio)?;
-        let flat = self.modifiers.delta(Property::MaxHpFlat)? + self.converted_hp;
-        let reduction = self.modifiers.delta(Property::RecoverableHpReduction)?;
-        // 自身百分比和可回复上限扣减始终以入场上限为基数。
-        let mut maximum = if base == initial {
-            initial * (1.0 + ratio) + flat
-        } else {
-            base + initial * ratio + flat
-        };
-        let base_ratio = self.modifiers.delta(Property::BaseHpRatio)?;
-        if base_ratio != 0. {
-            let white = self
-                .base_hp
-                .ok_or_else(|| format!("missing base_hp for {:?}", self.spec.rule_id))?;
-            maximum += white * base_ratio;
-        }
-        maximum *= 1. + self.modifiers.delta(Property::MaxHpMultiplier)?;
-        let maximum = finite(maximum, "modified max HP")?;
-        if maximum <= 0.0 {
-            return Err(format!(
-                "nonpositive modified max HP for {:?}",
-                self.spec.rule_id
-            ));
-        }
-        self.health.max_hp = maximum;
-        self.health.recoverable_hp_cap =
-            finite(maximum - initial * reduction, "recoverable HP cap")?.max(1.0);
-        self.apply_occupation_cap();
-        Ok(())
     }
 
     /// 首次入场时同时登记两个方向的对应关系。

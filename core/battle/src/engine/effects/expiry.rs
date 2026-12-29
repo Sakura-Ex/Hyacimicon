@@ -108,16 +108,14 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             };
             // 一个实例只声明一个寿命事件。实际时点和补扣合并匹配，按状态簿原顺序记录。
-            let (count, _) = unit.modifiers.tick(event, actor, own, extra_ticks, record);
+            let (count, tracks_hp) = unit.modifiers.tick(event, actor, own, extra_ticks, record);
             if count > 0 {
                 any_expired = true;
                 if !group.is_empty() {
                     batch.removals.push(group);
                 }
-                if linked {
+                if tracks_hp {
                     deferred_hp.push(owner);
-                } else {
-                    self.refresh_expired_hp(owner)?;
                 }
             }
         }
@@ -125,15 +123,11 @@ impl<F: DamageFormula> State<'_, F> {
             for tick in std::iter::once(event).chain(extra_ticks.iter().copied()) {
                 self.sync_status_clocks(tick, &mut deferred_hp);
             }
-            for owner in deferred_hp {
-                self.refresh_expired_hp(owner)?;
-            }
         }
         if any_expired {
             self.sync_banger_caps();
-            self.sync_inherited_hp()?;
         }
-        self.sync_speeds()?;
+        self.sync_modified_limits(deferred_hp)?;
         self.sync_attribute_peaks()?;
         // 传统召唤轴持有独立状态，使用真实轴主体，不借用主人的补扣或单位移除通知。
         for summon in &mut self.summons {

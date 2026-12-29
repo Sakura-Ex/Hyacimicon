@@ -1,5 +1,6 @@
 //! 入场模板只在组装和召唤时查找，行动与选人走普通单位路径。
 use super::*;
+
 use crate::mechanics::binding::CapturePoint;
 use crate::modifiers::InheritanceSource;
 
@@ -54,7 +55,7 @@ impl InheritedStat {
 }
 
 impl HpInheritance {
-    fn refresh(&self, units: &mut [CombatUnit<'_>]) -> Result<(), String> {
+    pub(super) fn refresh(&self, units: &mut [CombatUnit<'_>]) -> Result<(), String> {
         let base =
             units[self.sprite].spec.stats.max_hp + units[self.owner].health.max_hp * self.ratio;
         units[self.sprite].hp_basis = base;
@@ -87,71 +88,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 link.sync_ratio(&mut self.units);
             }
         }
-    }
-
-    pub(in crate::engine) fn refresh_modified_hp(&mut self, actor: UnitId) -> Result<(), String> {
-        if self.awaiting_mirror(actor) {
-            return Ok(());
-        }
-        if let Some(link) = self.hp_inheritance.iter().find(|link| link.sprite == actor) {
-            return link.refresh(&mut self.units);
-        }
-        self.refresh_shared_limits(actor)?;
-        if self.modifier_index.has_team_hp_conversion {
-            return self.sync_inherited_hp();
-        }
-        for link in &self.hp_inheritance {
-            if link.owner == actor && !self.awaiting_mirror(link.sprite) {
-                link.refresh(&mut self.units)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn sync_team_hp(&mut self) -> Result<(), String> {
-        let total: f64 = self
-            .input
-            .participants()
-            .map(|(i, _)| self.units[i].health.max_hp - self.units[i].converted_hp)
-            .sum();
-        for (i, _) in self.input.participants() {
-            let unit = &mut self.units[i];
-            let converted = total * unit.modifiers.delta(Property::TeamMaxHpConversion)?;
-            if unit.converted_hp != converted {
-                unit.converted_hp = converted;
-                unit.refresh_hp_limits()?;
-            }
-        }
-        Ok(())
-    }
-
-    /// 同次事件里主人和忆灵的状态可能一起到期。双方移除完成后再截断忆灵血量。
-    pub(in crate::engine) fn refresh_expired_hp(&mut self, actor: UnitId) -> Result<(), String> {
-        if self.awaiting_mirror(actor)
-            || self.hp_inheritance.iter().any(|link| link.sprite == actor)
-        {
-            return Ok(());
-        }
-        self.refresh_shared_limits(actor)
-    }
-
-    // 主体和部位的状态都可改变韧性上限，生命读数统一取主体。
-    fn refresh_shared_limits(&mut self, actor: UnitId) -> Result<(), String> {
-        self.units[actor].refresh_hp_limits()?;
-        self.sync_shared_hp(self.hp_recipient(actor));
-        Ok(())
-    }
-
-    pub(in crate::engine) fn sync_inherited_hp(&mut self) -> Result<(), String> {
-        if self.modifier_index.has_team_hp_conversion {
-            self.sync_team_hp()?;
-        }
-        for link in &self.hp_inheritance {
-            if !self.awaiting_mirror(link.sprite) {
-                link.refresh(&mut self.units)?;
-            }
-        }
-        self.refresh_ordered()
     }
 
     /// 元素面板在战斗期间固定。仅配置了元素继承的场景需要复制并合成面板。

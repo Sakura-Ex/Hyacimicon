@@ -1,0 +1,145 @@
+//! 状态簿和共享镜像完成写入后，统一结算速度、生命上限与继承。
+use super::*;
+use crate::engine::resolution_batch::BatchEntries;
+
+impl CombatUnit<'_> {
+    /// 占据与其他回复限制分别计算，取较低的可回复上限。
+    pub(in crate::engine) fn apply_occupation_cap(&mut self) {
+        let cap = self.health.max_hp * (1. - self.occupied_hp);
+        self.health.recoverable_hp_cap = self.health.recoverable_hp_cap.min(cap);
+        self.hp = ValueChange::assign(
+            self.hp,
+            self.hp,
+            Some(self.health.recoverable_hp_cap),
+            ChangeReason::Capacity,
+        )
+        .after;
+    }
+
+    /// 总倍率作用于包含队伍转化的固定值区。计算转化来源总和时显式传入零。
+    fn modified_max_hp(&self, converted: f64) -> Result<f64, String> {
+        let base = self.hp_basis;
+        let initial = self.health.initial_max_hp;
+        let ratio = self.modifiers.delta(Property::MaxHpRatio)?;
+        let flat = self.modifiers.delta(Property::MaxHpFlat)? + converted;
+        // 自身百分比和可回复上限扣减始终以入场上限为基数。
+        let mut maximum = if base == initial {
+            initial * (1.0 + ratio) + flat
+        } else {
+            base + initial * ratio + flat
+        };
+        let base_ratio = self.modifiers.delta(Property::BaseHpRatio)?;
+        if base_ratio != 0. {
+            let white = self
+                .base_hp
+                .ok_or_else(|| format!("missing base_hp for {:?}", self.spec.rule_id))?;
+            maximum += white * base_ratio;
+        }
+        maximum *= 1. + self.modifiers.delta(Property::MaxHpMultiplier)?;
+        finite(maximum, "modified max HP")
+    }
+
+    /// 上限变化只截断超出部分，不产生耗血、治疗或死亡事件。
+    pub(in crate::engine) fn refresh_hp_limits(&mut self) -> Result<(), String> {
+        self.refresh_toughness_limit()?;
+        let maximum = self.modified_max_hp(self.converted_hp)?;
+        let initial = self.health.initial_max_hp;
+        let reduction = self.modifiers.delta(Property::RecoverableHpReduction)?;
+        if maximum <= 0.0 {
+            return Err(format!(
+                "nonpositive modified max HP for {:?}",
+                self.spec.rule_id
+            ));
+        }
+        self.health.max_hp = maximum;
+        self.health.recoverable_hp_cap =
+            finite(maximum - initial * reduction, "recoverable HP cap")?.max(1.0);
+        self.apply_occupation_cap();
+        Ok(())
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 同批所有状态簿写好后先更新行动轴。速度跨过生命门槛时把持有者加入本批。
+    pub(in crate::engine) fn sync_modified_limits(
+        &mut self,
+        mut hp: Vec<UnitId>,
+    ) -> Result<(), String> {
+        self.update_speeds(&mut hp)?;
+        if hp.is_empty() {
+            return Ok(());
+        }
+        // 实时速度可读取别人的生命。只在这条依赖链上保留批前读数，
+        // 让每次重新计算的上限都作用于同一次写入前的生命。
+        let live = self
+            .speed_targets
+            .iter()
+            .any(|&i| self.units[i].modifiers.needs_speed_update());
+        let initial = live.then(|| self.units.iter().map(|unit| unit.hp).collect::<Vec<_>>());
+        let mut seen = Vec::new();
+        loop {
+            if self.modifier_index.has_team_hp_conversion {
+                self.update_team_hp(&mut hp)?;
+            }
+            for actor in hp.drain(..) {
+                if self.awaiting_mirror(actor)
+                    || self.hp_inheritance.iter().any(|link| link.sprite == actor)
+                {
+                    continue;
+                }
+                if let Some(values) = &initial {
+                    self.units[actor].hp = values[actor.index()];
+                }
+                self.units[actor].refresh_hp_limits()?;
+                self.sync_shared_hp(self.hp_recipient(actor));
+            }
+            for link in &self.hp_inheritance {
+                if !self.awaiting_mirror(link.sprite) {
+                    if let Some(values) = &initial {
+                        self.units[link.sprite].hp = values[link.sprite.index()];
+                    }
+                    link.refresh(&mut self.units)?;
+                }
+            }
+            if !live {
+                break;
+            }
+            self.update_speeds(&mut hp)?;
+            if hp.is_empty() {
+                break;
+            }
+            // 只有跨越速度门槛才会再改变生命上限。相同的门槛组合再次出现意味着循环依赖。
+            let ratios = self
+                .speed_targets
+                .iter()
+                .map(|&i| self.units[i].modifiers.delta(Property::MaxHpRatio))
+                .collect::<Result<Vec<_>, _>>()?;
+            if seen.contains(&ratios) {
+                return Err("cyclic conversion between speed and max HP".into());
+            }
+            seen.push(ratios);
+        }
+        self.refresh_ordered()
+    }
+
+    /// 先对全队未计入转化的生命上限求和，再将各自的转化量计入固定值区。
+    fn update_team_hp(&mut self, hp: &mut Vec<UnitId>) -> Result<(), String> {
+        let mut total = 0.;
+        for (i, _) in self.input.participants() {
+            total += self.units[i].modified_max_hp(0.)?;
+        }
+        for (i, _) in self.input.participants() {
+            let unit = &mut self.units[i];
+            let converted = total * unit.modifiers.delta(Property::TeamMaxHpConversion)?;
+            if unit.converted_hp != converted {
+                unit.converted_hp = converted;
+                hp.record_once(UnitId(i));
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn refresh_modified_hp(&mut self, actor: UnitId) -> Result<(), String> {
+        self.sync_modified_limits(vec![actor])
+    }
+}

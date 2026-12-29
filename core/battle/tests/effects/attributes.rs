@@ -20,6 +20,9 @@ fn times(left: E, ratio: f64) -> E {
     }
 }
 fn apply(s: &mut Scenario, id: &str, property: Property, value: E) -> Effect {
+    apply_to(s, id, property, value, Target::SelfUnit)
+}
+fn apply_to(s: &mut Scenario, id: &str, property: Property, value: E, target: Target) -> Effect {
     s.mechanics.modifier_definitions.insert(
         id.into(),
         ModifierDefinition {
@@ -31,7 +34,7 @@ fn apply(s: &mut Scenario, id: &str, property: Property, value: E) -> Effect {
     );
     Effect::AddModifier {
         id: id.into(),
-        target: Target::SelfUnit,
+        target,
         stacks: num(1.0),
     }
 }

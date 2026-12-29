@@ -897,14 +897,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.modifier_index.promotion.is_some() {
             self.sync_banger_caps();
         }
-        if !hp.is_empty() {
-            self.sync_speeds()?;
-            for &holder in hp {
-                self.refresh_expired_hp(holder)?;
-            }
-            self.sync_inherited_hp()?;
-        }
-        Ok(())
+        self.sync_modified_limits(hp.to_vec())
     }
 
     #[cfg(feature = "diagnostics")]
