@@ -389,6 +389,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 状态用 `Property::Restrict(Permission::ReceiveCritical)` 使持有者免受暴击。每次命中按受击前响应后的状态判断。依赖攻击者身份的规则可在 `BeforeBeingAttacked` 施加，在 `AfterBeingAttacked` 移除。同次群攻的其他目标正常判定。免暴将该次暴击率固定为零，保留货币战争的幸运一击判定。
 
+将 `Effect::FormulaDamage` 的 `nonlethal` 设为 `true` 时，本次命中及其分摊伤害先扣盾，再为各自的生命池至少保留 1 点生命。原有生命不足 1 点时保持原值。伤害事件保留结算量，生命损失按实际扣除量计算。回调触发的另一击与同一招的下一段各自判断能否致死。见[非致命命中测试](../../../core/battle/tests/effects/nonlethal.rs)。
+
 `Effect::FormulaDamage` 复用元素攻击的来源属性、倍率和固定值表达式。`FinalFormulaType` 选择基础量求值后的计算方式，`AttackType` 保留事件分类。默认公式沿用普通元素伤害。ByBaseDamage 跳过伤害乘区。ByPureDamage 保留目标防御、抗性、易伤、减伤和韧性，跳过常规输出加成和暴击。两者沿用直接命中的阻挡、分摊、护盾与事件流程。已有 TraitDamage 按 ByBaseDamage 结算羁绊基础量，保留 Pursued 分类。击破及超击破的专属计算路径保持原样。
 
 当记录值和实际伤害来源属于不同单位时，使用 `Effect::DerivedDamage`。监听者计算基础量，指定来源提供战斗属性、普通公式面板和伤害归属。它与直接攻击共用三种公式，保留原攻击的目标名单和段号，派发带附伤标记的伤害结算。合成回归覆盖监听者与来源分离、目标抗性、输出加成和事件次数。

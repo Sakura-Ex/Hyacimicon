@@ -478,6 +478,7 @@ fn hit_attack_bonus_follows_each_target_and_preserves_the_other_snapshot_terms()
 fn hit_attack_bonus_removes_the_old_layers_before_evaluating_the_hit() {
     use battle_core::elements::{DamageElement, Element, ElementProfile};
     let hit = |final_formula| Effect::FormulaDamage {
+        nonlethal: false,
         scale: Scale::Attack,
         ratio: num(1.5),
         flat: num(2.),

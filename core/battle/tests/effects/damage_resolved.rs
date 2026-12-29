@@ -650,6 +650,7 @@ fn matching_element_reveals_hidden_weakness_across_damage_formulas_and_dots() {
     let target = Target::AllEnemies;
     let element = Element::Fire;
     let formula = |final_formula| Effect::FormulaDamage {
+        nonlethal: false,
         scale: Scale::Attack,
         ratio: Expression::Constant { value: 0. },
         flat: Expression::Constant { value: 10. },
@@ -861,6 +862,7 @@ fn cone_before_damage_runs_once_for_each_direct_formula() {
         FinalFormulaType::ByBaseDamage,
     ] {
         let mut s = scene(vec![Effect::FormulaDamage {
+            nonlethal: false,
             scale: Scale::Attack,
             ratio: Expression::Constant { value: 0. },
             flat: Expression::Constant { value: 10. },

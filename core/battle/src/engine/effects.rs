@@ -1123,7 +1123,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         action,
                         base,
                         DamageRoll::formula(formula, can_crit),
-                        DamageSequence::Attack(target, 1),
+                        match effect {
+                            FormulaDamage {
+                                nonlethal: true, ..
+                            } => DamageSequence::Nonlethal(target),
+                            _ => DamageSequence::Attack(target, 1),
+                        },
                     )
                 })?;
             }

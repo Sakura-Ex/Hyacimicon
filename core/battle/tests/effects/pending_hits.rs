@@ -228,6 +228,7 @@ fn fixed_damage_skips_the_life_revived_during_guard() {
 
 fn formula_hit(final_formula: FinalFormulaType, attack_type: AttackType, target: Target) -> Effect {
     Effect::FormulaDamage {
+        nonlethal: false,
         scale: Scale::Attack,
         ratio: Expression::Constant { value: 0. },
         flat: Expression::Constant { value: 10. },

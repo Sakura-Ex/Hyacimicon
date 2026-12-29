@@ -34,7 +34,12 @@ impl From<super::UnitId> for DamageSource {
 /// 动态段与收尾附伤已经选好单个目标，交给外层批次统一结算。
 pub(super) enum DamageSequence<'b> {
     Attack(Target, u8),
-    Additional { target: Target, counts_as_hit: bool },
+    /// 仅本段命中不致死，后续与嵌套命中独立处理。
+    Nonlethal(Target),
+    Additional {
+        target: Target,
+        counts_as_hit: bool,
+    },
     Dynamic(&'b mut DamageBatch),
     LinkedAdditional(&'b mut DamageBatch),
 }
