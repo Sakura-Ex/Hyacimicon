@@ -274,7 +274,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let scope = self.target_context;
         let damage = self.damage_context;
-        let result = self.apply_planned_hits(action, batch.hits);
+        let result = self.with_hit_boundary(|s| s.apply_planned_hits(action, batch.hits));
         self.target_context = scope;
         self.damage_context = damage;
         result

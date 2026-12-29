@@ -1017,6 +1017,8 @@ pub(super) struct State<'a, F> {
     pub(super) joint_damage: Option<(u32, Vec<(UnitId, f64)>)>,
     /// 由动作中的明确边界控制，普通攻击沿用逐段死亡判定。
     pub(super) deferred_deaths: Option<effects::DeferredDeaths>,
+    /// 每层正在结算的命中一条队列。最外层命中位于下标零。
+    pub(super) hit_tasks: Vec<VecDeque<effects::HitTask>>,
     /// 本次死亡的直接回调共用，嵌套死亡时由外层调用保存原记录。
     pub(super) death_record: Option<effects::DeathRecord>,
     /// 只在订阅动作目标结算时收集。攻击帧独立进出，整次施放的预告名单保留到收尾。
@@ -1504,6 +1506,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action_targets: Vec::new(),
             joint_damage: None,
             deferred_deaths: None,
+            hit_tasks: Vec::new(),
             death_record: None,
             attack: AttackFrame {
                 segment_targets: opening.track_segments.then(Vec::new),

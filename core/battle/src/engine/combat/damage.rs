@@ -951,7 +951,9 @@ impl<F: DamageFormula> State<'_, F> {
         let actor = actor.into();
         let (report, broken) = self.apply_hit(actor, victim, action, hit.into(), origin)?;
         let context = EventContext::for_unit(actor, victim, EventResult::Damage(report));
-        let settle = |state: &mut Self| state.settle_hp_loss(victim, context, action, &broken);
+        let settle = |state: &mut Self| {
+            state.with_hit_boundary(|s| s.settle_hp_loss(victim, context, action, &broken))
+        };
         if report.break_damage {
             settle(self)?;
         } else {

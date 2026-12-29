@@ -1,6 +1,8 @@
 //! 按输入顺序执行效果树并限制递归和工作量。
 mod ability;
 mod advance;
+mod after_hit;
+pub(super) use after_hit::HitTask;
 mod attack;
 mod breaks;
 pub(super) use breaks::status_id as break_status_id;
@@ -1418,6 +1420,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             JointAttack { ref effects } => self.joint_attack(actor, action, effects)?,
+            AtHitEnd { root, ref effects } => self.at_hit_end(actor, action, root, effects)?,
             DeferDeathSettlement { ref effects } => {
                 self.with_deferred_deaths(actor, action, effects)?
             }

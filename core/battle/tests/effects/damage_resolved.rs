@@ -1,4 +1,5 @@
 //! 每次实际伤害结算共享同一份事件读数。
+mod after_hit;
 mod shared;
 mod sources;
 mod tags;

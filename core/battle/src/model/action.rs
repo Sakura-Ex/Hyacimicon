@@ -972,6 +972,12 @@ pub enum Effect {
     /// 击败归属取实际把生命扣至零的那一击。独立监听和自身耗血保持各自的结算时机。
     /// 需要跨攻击者累计伤害时，用 [`Self::JointAttack`] 明确声明攻击组。
     DeferDeathSettlement { effects: Vec<Effect> },
+    /// 在命中结算和本次死亡判定之后，按登记顺序执行子效果。
+    ///
+    /// `root` 为真时等待最外层命中。分摊共用同一批次，整次受击已结束时立即执行。
+    /// 事件数值和临时变量沿用登记时的读数，常驻变量和面板取执行时的值。
+    /// 来源或事件目标已换阶段、复活或更换生命池时丢弃任务。其他时点缺少命中边界会报错。
+    AtHitEnd { root: bool, effects: Vec<Effect> },
     /// 主人或忆灵在自己的动作内让另一方立即发动一次独立攻击。
     LinkedAttackInstance {
         memosprite: UnitId,
@@ -2500,6 +2506,7 @@ impl Effect {
             | AttackSegment { effects }
             | JointAttack { effects }
             | DeferDeathSettlement { effects }
+            | AtHitEnd { effects, .. }
             | AttackInstance { effects }
             | LinkedAttackInstance { effects, .. }
             | WithDamageTag { effects, .. }

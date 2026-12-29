@@ -289,6 +289,30 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 `RequestExtraTurnOrSave` 按指定优先级排队。出队时本人存活但无法行动或没有可选敌人，改为叠加一层指定状态。变身期间，暂离者可通过自身效果更新状态和能量。归队并回写资源后，以原持有者为主体派发 `FormExit`。见[额外回合与归队测试](../../../core/battle/tests/session/extra_turn.rs)。以上行为由合成场景验证，具体游戏版本的触发条件由装配方提供。
 
+### 监听动作、效果和状态的执行结果
+
+从 `battle_core::model` 导入 `Lifecycle`，把 `action.on_start()`、`effect.on_end()` 或 `EffectKind::Damage.on_end()` 传给 `Trigger::new`。动作按标识匹配，效果按变体匹配。同一变体的不同参数共享时点。用 `subject` 进一步指定执行者。开始通知在执行前发出，结束通知在同步子效果正常返回后发出。空目标和判定失败也可能正常返回。执行报错时没有结束通知。回调执行期间，当前规则暂停响应自己引起的同类通知。见[执行边界测试](../../../core/battle/tests/effects/task_hooks.rs)。
+
+监听单位身上的状态时，用 `let mark = ModifierKey::new("cw/status/mark");` 选中具体定义。下表列出可以传给 `Trigger::new` 的时点。
+
+| 时点 | 触发条件 |
+| --- | --- |
+| `mark.on_add()`、`mark.on_refresh()` | 新增实例，或刷新已有实例。满层刷新也能响应 |
+| `mark.on_stack()` | 已有实例实际增加层数。用 `EventValue::ModifierStacksBefore` 和 `ModifierStacksAfter` 读本次写入的前后值 |
+| `mark.on_success()` | 施加成功，含刷新 |
+| `mark.on_immune()`、`mark.on_resisted()` | 分别报告免疫和抵抗，之后再通知 `mark.on_failure()` |
+| `mark.on_dispel()`、`mark.on_remove()` | 驱散移除时依次通知。到期或普通移除走移除通知 |
+
+基础概率判定失败和免控保护按抵抗处理，固定概率未命中直接通知失败。施加任务配置的 `on_resisted` 在 `on_failure` 前执行。见[状态事件测试](../../../core/battle/tests/effects/task_hooks/modifier.rs)。
+
+### 在命中结束时执行子效果
+
+在命中回调内登记 `Effect::AtHitEnd { root, effects }`。设 `root: false` 等当前命中结算，设 `root: true` 等最外层命中结算。一次分摊共用一个边界，同一边界按登记顺序执行。整次受击通知已经离开命中时，直接执行子效果。没有受击通知或命中上下文时会报错。
+
+事件读数、临时变量和目标上下文随任务保留。常驻变量和单位面板取执行时的值。来源或事件目标复活、换阶段或更换生命池后丢弃旧任务。见[嵌套命中测试](../../../core/battle/tests/effects/damage_resolved/after_hit.rs)。
+
+以上接口以 4.8.0（dde48a738）配置中的任务和回调为依据。通知先后、抵抗归类和换阶段处理采用合成用例验证的模拟约定，仍待游戏内核对。
+
 ### 按本次状态施加结果执行效果
 
 用 `ModifierOptions` 在施加时覆盖层数上限（`max_stacks`）、重施增量（`stack_increment`）和持续计数（`duration_ticks`）。它们和初始层数一起在选人前求值一次。每名接收者的命中判定独立，失败时保留原实例。加层模式下，增量可为零，负值要求有既存实例且扣减后仍有层数。后续加层和重排沿用实例上限。计数为正整数，计时事件沿用定义。同源续期仍按原规则加一。见[参数与判定组合测试](../../../core/battle/tests/effects/status_events/parameters.rs)。
