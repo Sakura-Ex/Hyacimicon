@@ -626,6 +626,15 @@ impl Property {
 }
 
 impl ModifierDefinition {
+    /// 持续伤害和治疗要求正数寿命，计时点为持有者自然回合的开场结算结束时。
+    pub(crate) fn has_periodic_lifetime(&self) -> bool {
+        self.lifetime.as_ref().is_some_and(|life| {
+            life.event == BattleEvent::NormalTurnStartEnd
+                && life.unit == TickUnit::Owner
+                && life.ticks > 0
+        })
+    }
+
     pub(crate) fn dot_spec(&self, id: &str) -> Result<Option<(Element, &PropertyChange)>, String> {
         let mut dot = None;
         for change in &self.properties {
@@ -640,11 +649,7 @@ impl ModifierDefinition {
             }
         }
         if dot.is_some() {
-            if !self.lifetime.as_ref().is_some_and(|life| {
-                life.event == BattleEvent::NormalTurnStartEnd
-                    && life.unit == crate::modifiers::TickUnit::Owner
-                    && life.ticks > 0
-            }) {
+            if !self.has_periodic_lifetime() {
                 return Err("DOT requires a positive owner normal_turn_start_end lifetime".into());
             }
             if self.max_stacks == 0 {
@@ -786,7 +791,11 @@ impl<'a> ModifierInstance<'a> {
         }
     }
 
-    fn matches_unshared(&self, id: ModifierId, source: Option<UnitId>) -> bool {
+    pub(crate) fn is_from(&self, id: ModifierId, source: UnitId) -> bool {
+        self.state.id == id && self.state.source == source
+    }
+
+    pub(crate) fn matches_unshared(&self, id: ModifierId, source: Option<UnitId>) -> bool {
         self.state.id == id && !self.shared() && source.is_none_or(|s| self.state.source == s)
     }
 
@@ -796,7 +805,7 @@ impl<'a> ModifierInstance<'a> {
 
     fn invalidate_stats(&self, speed_dirty: &mut bool, revision: &mut u64) {
         *speed_dirty |= self.definition.tracks_speed();
-        *revision += u64::from(self.has_currency_wars());
+        *revision += u64::from(self.tracks(PropertyGroup::CurrencyWars));
     }
 
     pub(crate) fn touches(&self, stat: Attribute) -> bool {
@@ -868,10 +877,20 @@ impl<'a> ModifierInstance<'a> {
             .is_some_and(|rule| rule.mode == StatusLinkMode::Shared)
     }
 
-    fn has_currency_wars(&self) -> bool {
-        self.values
-            .iter()
-            .any(|(property, _)| matches!(property, Property::CurrencyWars(_)))
+    fn tracks(&self, group: PropertyGroup) -> bool {
+        self.groups & group.bit() != 0
+    }
+
+    pub(crate) fn healing_trigger(&self) -> Option<HealingTrigger> {
+        self.healing.as_ref().map(|heal| heal.trigger)
+    }
+
+    /// 返回移除时按持有者满血条件发放的能量值。
+    pub(crate) fn full_hp_energy(&self) -> u8 {
+        match self.healing_trigger() {
+            Some(HealingTrigger::LimitedHit { full_hp_energy, .. }) => full_hp_energy,
+            _ => 0,
+        }
     }
 }
 
@@ -887,7 +906,7 @@ pub(crate) struct BreakTick {
 }
 
 /// 治疗状态共用来源快照，按自然回合或整次受击分别结算。
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) struct ActiveHealing {
     pub snapshot: HealingSnapshot,
     pub trigger: HealingTrigger,
@@ -896,23 +915,9 @@ pub(crate) struct ActiveHealing {
 /// 受击次数独立于剩余回合。自然回合开始后新挂的持续治疗从下回合才开始扣减寿命。
 #[derive(Clone, Copy)]
 pub(crate) enum HealingTrigger {
-    Turn {
-        ticked: bool,
-    },
-    Hit {
-        remaining: Option<u8>,
-        full_hp_energy: u8,
-    },
-}
-
-impl ModifierInstance<'_> {
-    /// 返回移除时按持有者满血条件发放的能量值。
-    pub(crate) fn full_hp_energy(&self) -> u8 {
-        match self.healing.as_ref().map(|heal| heal.trigger) {
-            Some(HealingTrigger::Hit { full_hp_energy, .. }) => full_hp_energy,
-            _ => 0,
-        }
-    }
+    Turn { ticked: bool },
+    Hit,
+    LimitedHit { remaining: u8, full_hp_energy: u8 },
 }
 
 /// 同一次治疗使用的来源面板。低血加成在每次结算时按目标生命判断。
@@ -1006,6 +1011,7 @@ enum PropertyGroup {
     HpFloor,
     Health,
     Healing,
+    CurrencyWars,
     Other,
 }
 
@@ -1073,6 +1079,7 @@ impl PropertyGroup {
             | HealingBonusBelowHalf
             | HealingBonusBelowThirtyPercent
             | HealingBonusPerMissingHpRatio => Self::Healing,
+            CurrencyWars(_) => Self::CurrencyWars,
             _ => Self::Other,
         }
     }
@@ -1189,6 +1196,21 @@ impl<'a> ModifierBook<'a> {
         self.next_serial
     }
 
+    /// 原件和链接副本各自刷新，独立叠层直接追加。
+    fn refresh_position(
+        &self,
+        mode: StackMode,
+        source: UnitId,
+        matches: impl Fn(&ModifierInstance<'a>) -> bool,
+    ) -> Option<usize> {
+        if mode == StackMode::Independent {
+            return None;
+        }
+        self.instances
+            .iter()
+            .position(|m| matches(m) && (mode.global() || m.state.source == source))
+    }
+
     /// 返回写入的实例和被跨来源全局替换的旧状态。调用方在绑定快照、同步面板后通知监听器。
     pub fn apply(
         &mut self,
@@ -1200,12 +1222,8 @@ impl<'a> ModifierBook<'a> {
         dot: Option<DotSnapshot>,
     ) -> (&mut ModifierInstance<'a>, Option<RemovedModifier>) {
         let mode = definition.stack_mode;
-        let position = self.instances.iter().position(|m| {
-            mode != StackMode::Independent
-                && m.state.id == id
-                && m.link.is_none()
-                && (mode.global() || m.state.source == source)
-        });
+        let position =
+            self.refresh_position(mode, source, |m| m.state.id == id && m.link.is_none());
         let prior = position.map(|i| &self.instances[i]);
         let state = ActiveModifier {
             id,
@@ -1282,7 +1300,7 @@ impl<'a> ModifierBook<'a> {
         }
         self.touched |= instance.attributes;
         self.groups |= instance.groups;
-        self.currency_wars_revision += u64::from(instance.has_currency_wars());
+        self.currency_wars_revision += u64::from(instance.tracks(PropertyGroup::CurrencyWars));
         let serial = instance.serial;
         if let Some(i) = position {
             self.instances[i] = instance;
@@ -1298,12 +1316,10 @@ impl<'a> ModifierBook<'a> {
         rule: &'a MemospriteStatusLink,
         source: &ModifierInstance<'a>,
     ) -> Option<RemovedModifier> {
-        let mode = source.definition.stack_mode;
-        let position = self.instances.iter().position(|m| {
-            mode != StackMode::Independent
-                && m.linked_by(rule)
-                && (mode.global() || m.state.source == source.state.source)
-        });
+        let position =
+            self.refresh_position(source.definition.stack_mode, source.state.source, |m| {
+                m.linked_by(rule)
+            });
         let mut copy =
             ModifierInstance::new(source.state, source.definition, source.values.clone());
         copy.linked_serial = source.serial;
@@ -1351,9 +1367,9 @@ impl<'a> ModifierBook<'a> {
                 return true;
             }
             let original = source.and_then(|book| {
-                book.instances_from(Some(m.state.source)).find(|other| {
+                book.instances.iter().find(|other| {
                     other.link.is_none()
-                        && other.state.id == m.state.id
+                        && other.is_from(m.state.id, m.state.source)
                         && (m.definition.stack_mode != StackMode::Independent
                             || other.serial == m.linked_serial)
                 })
@@ -1486,7 +1502,7 @@ impl<'a> ModifierBook<'a> {
                     .as_mut()
                     .is_some_and(|heal| match &mut heal.trigger {
                         HealingTrigger::Turn { ticked } => !std::mem::take(ticked),
-                        HealingTrigger::Hit { .. } => false,
+                        HealingTrigger::Hit | HealingTrigger::LimitedHit { .. } => false,
                     })
             {
                 return true;
@@ -1534,7 +1550,7 @@ impl<'a> ModifierBook<'a> {
         };
         instances
             .iter()
-            .filter(move |m| m.groups & group.bit() != 0)
+            .filter(move |m| m.tracks(group))
             .flat_map(|m| m.values.iter().map(move |&(p, v)| (m, p, v)))
     }
 
@@ -1608,7 +1624,7 @@ impl<'a> ModifierBook<'a> {
             return 0.;
         }
         self.instances_from(Some(source))
-            .filter(|m| m.groups & group.bit() != 0)
+            .filter(|m| m.tracks(group))
             .map(|m| {
                 m.values
                     .iter()

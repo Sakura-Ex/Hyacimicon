@@ -1,7 +1,7 @@
 //! 主动耗血绕过护盾。普通治疗与表达式治疗共用加成和溢出计算。
 use super::*;
 use crate::entries::Entries;
-use crate::modifiers::{HealingSnapshot, HealingTrigger, ModifierInstance};
+use crate::modifiers::{HealingSnapshot, HealingTrigger};
 
 fn nonnegative(value: f64, name: &str) -> Result<f64, String> {
     if finite(value, name)? < 0.0 {
@@ -486,14 +486,14 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn resolve_active_healing(&mut self, recipient: UnitId, on_hit: bool) -> Result<(), String> {
-        use HealingTrigger::{Hit, Turn};
+        use HealingTrigger::{Hit, LimitedHit, Turn};
 
         let mut marks: Entries<_> = Entries::Empty;
         for m in &mut self.units[recipient].modifiers.instances {
             let Some(heal) = &mut m.healing else { continue };
             match &mut heal.trigger {
                 Turn { ticked } if !on_hit => *ticked = true,
-                Hit { .. } if on_hit => {}
+                Hit | LimitedHit { .. } if on_hit => {}
                 _ => continue,
             }
             marks.push((m.state.source, m.state.id));
@@ -504,49 +504,31 @@ impl<F: DamageFormula> State<'_, F> {
                 break;
             }
             // 前一跳的治疗事件可能已经移除或刷新同一目标的下一项持续治疗。
-            let same = |m: &ModifierInstance<'_>| m.state.source == actor && m.state.id == id;
-            let mut current = unit.modifiers.instances.iter_mut().filter(|m| same(m));
             // 受击治疗取同源首项，回合治疗还要跳过本轮未标记的新实例。
-            let snapshot = if on_hit {
-                current.next().and_then(|m| {
-                    let heal = m.healing.as_mut()?;
-                    if let Hit {
-                        remaining: Some(left),
-                        ..
-                    } = &mut heal.trigger
-                    {
-                        *left = left.checked_sub(1)?;
-                    }
-                    Some(heal.snapshot)
-                })
-            } else {
-                current.find_map(|m| {
-                    let tick = m.healing.as_ref()?;
-                    let Turn { ticked: true } = tick.trigger else {
-                        return None;
-                    };
-                    let mut snapshot = tick.snapshot;
-                    snapshot.base *= f64::from(m.state.stacks);
-                    Some(snapshot)
-                })
-            };
-            let Some(snapshot) = snapshot else { continue };
+            let current = unit.modifiers.instances.iter_mut().find(|m| {
+                m.is_from(id, actor)
+                    && (on_hit || matches!(m.healing_trigger(), Some(Turn { ticked: true })))
+            });
+            let Some(m) = current else { continue };
+            let Some(heal) = &mut m.healing else { continue };
+            let mut snapshot = heal.snapshot;
+            if !on_hit {
+                snapshot.base *= f64::from(m.state.stacks);
+            } else if let LimitedHit { remaining, .. } = &mut heal.trigger {
+                let Some(left) = remaining.checked_sub(1) else {
+                    continue;
+                };
+                *remaining = left;
+            }
             let action = self.modifier_index[id].name.into();
             self.apply_healing(actor, action, recipient, snapshot)?;
-            if !on_hit {
-                continue;
-            }
             // 回调可能刷新或重施同源状态，移除前按当前剩余次数判断。
-            let instances = &self.units[recipient].modifiers.instances;
-            let exhausted = instances
-                .iter()
-                .filter(|m| same(m))
-                .filter_map(|m| match m.healing.as_ref()?.trigger {
-                    Hit { remaining, .. } => remaining,
-                    Turn { .. } => None,
+            if on_hit
+                && self.units[recipient].modifiers.instances.iter().any(|m| {
+                    m.is_from(id, actor)
+                        && matches!(m.healing_trigger(), Some(LimitedHit { remaining: 0, .. }))
                 })
-                .any(|left| left == 0);
-            if exhausted {
+            {
                 let targets = Targets::One(Some(recipient));
                 self.remove_modifier_from_targets(actor, id, Some(actor), None, targets)?;
             }
