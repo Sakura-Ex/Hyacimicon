@@ -180,7 +180,7 @@ impl<F: DamageFormula> State<'_, F> {
         // 受击前回调也可能刚刚安装分摊。
         batch.shared |= matches!(plan.origin, DamageOrigin::Shared { .. });
         if !batch.shared {
-            self.resolve_damage(plan.actor.into(), victim, action, plan.hit, plan.origin)?;
+            self.resolve_hit(plan.actor, victim, action, plan.origin, plan.hit)?;
             // 后续回调才开始分摊时，此前立即结算的命中也属于已完成的前缀。
             if batch.prefix.is_some() {
                 batch.prefix = self.hit_prefix();
@@ -346,17 +346,15 @@ impl<F: DamageFormula> State<'_, F> {
             }
             self.target_context = plan.scope;
             self.damage_context = plan.damage;
-            let (mut context, broken) =
-                self.apply_hit(plan.actor.into(), victim, action, plan.hit, plan.origin)?;
+            let actor = plan.actor.into();
+            let (mut report, broken) =
+                self.apply_hit(actor, victim, action, plan.hit, plan.origin)?;
             // 总伤害取实际扣血时的累计值，命中序号取选中该目标时的值。
-            if let (Some(snapshot), EventResult::Damage(report)) =
-                (plan.attack, &mut context.change)
-            {
-                if let Some(current) = &mut report.attack {
-                    current.hit_index = snapshot.hit_index;
-                    current.target_count = snapshot.target_count;
-                }
+            if let (Some(snapshot), Some(current)) = (plan.attack, &mut report.attack) {
+                current.hit_index = snapshot.hit_index;
+                current.target_count = snapshot.target_count;
             }
+            let context = EventContext::for_unit(actor, victim, EventResult::Damage(report));
             let pool = self.hp_recipient(victim);
             let zero = self.prepare_loss(pool, context)?;
             applied.push(AppliedHit {

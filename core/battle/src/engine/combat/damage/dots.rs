@@ -209,7 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
         let alias = self.regarded_hit_attack_type(source, AttackType::Dot);
         let calculate = |state: &mut Self, target| {
             let Some(attacker) = &dot.attacker else {
-                return Ok(DamageResult::plain(base));
+                return Ok(base.into());
             };
             let (input, retention) = state.with_hit_weakness(victim, Some(dot.element), |s| {
                 s.dot_input(target, dot, alias, attacker, base)

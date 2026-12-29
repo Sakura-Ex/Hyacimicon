@@ -163,8 +163,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let (input, retention) =
                 self.hit_input(None, victim, config.fire_base_damage, &attacker, fire)?;
             let amount = math::damage_with_retention(&input, false, retention)?;
-            *original =
-                self.resolve_hit(source, victim, ACTION.into(), DamageResult::plain(amount))?;
+            *original = self.resolve_hit(
+                source,
+                victim,
+                ACTION.into(),
+                combat::DamageOrigin::Direct,
+                amount,
+            )?;
         }
         targets.retain(|&(i, _)| self.units[i].alive());
         if split > 0.0 && !targets.is_empty() {

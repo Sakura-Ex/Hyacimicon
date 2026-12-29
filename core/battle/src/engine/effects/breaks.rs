@@ -411,13 +411,7 @@ impl<F: DamageFormula> State<'_, F> {
                 notify_break(self, BattleEvent::Break)?;
                 // 击破监听可能击杀或复活目标，后续伤害不能跨越本次生命。
                 if let Some((amount, snapshot)) = damage.filter(|_| life.is_current(self)) {
-                    self.settle_break_damage(
-                        actor,
-                        recipient,
-                        action,
-                        DamageOrigin::Break,
-                        amount,
-                    )?;
+                    self.resolve_hit(actor, recipient, action, DamageOrigin::Break, amount)?;
                     if !multi
                         && matches!(mode, Reduction::Elemental { .. })
                         && life.is_current(self)
@@ -490,24 +484,8 @@ impl<F: DamageFormula> State<'_, F> {
             },
             BreakPhase::Additional,
         )?;
-        self.settle_break_damage(actor, victim, action, DamageOrigin::Break, amount)
-    }
-    fn settle_break_damage(
-        &mut self,
-        actor: UnitId,
-        victim: UnitId,
-        action: EffectOrigin<'_>,
-        origin: DamageOrigin,
-        amount: f64,
-    ) -> Result<(), String> {
-        let (context, broken) = self.apply_hit(
-            actor.into(),
-            victim,
-            action,
-            DamageResult::plain(amount),
-            origin,
-        )?;
-        self.settle_hp_loss(victim, context, action, &broken)
+        self.resolve_hit(actor, victim, action, DamageOrigin::Break, amount)
+            .map(drop)
     }
 
     /// 未破韧时按实时弱点和无视比例折算，已破韧时按技能全额削韧计算转化。
@@ -815,7 +793,7 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 DamageOrigin::Break
             };
-            self.settle_break_damage(actor, victim, id.into(), origin, amount)?;
+            self.resolve_hit(actor, victim, id.into(), origin, amount)?;
             if element == Element::Ice && life.is_current(self) {
                 frozen = true;
                 self.shift_axis(actor, id.into(), self.primary(victim), 0.5, true, None)?;

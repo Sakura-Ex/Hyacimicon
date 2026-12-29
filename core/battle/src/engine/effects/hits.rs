@@ -91,7 +91,7 @@ impl<F: DamageFormula> State<'_, F> {
                 state
                     .record_attack_recipient(actor, victim, target)
                     .confirm(state, victim, amount);
-                state.resolve_hit(source, victim, action, DamageResult::plain(amount))?;
+                state.resolve_hit(source, victim, action, combat::DamageOrigin::Direct, amount)?;
             }
             Ok(())
         })?;

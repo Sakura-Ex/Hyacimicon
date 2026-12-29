@@ -24,6 +24,7 @@ pub(in crate::engine) struct HitContext<'a> {
     pub crit_rate: Option<f64>,
 }
 
+#[derive(Default)]
 pub(in crate::engine) struct DamageResult {
     pub amount: f64,
     pub nonlethal: bool,
@@ -35,15 +36,11 @@ pub(in crate::engine) struct DamageResult {
     pub attack_type: Option<effects::HitType>,
 }
 
-impl DamageResult {
-    pub(in crate::engine) fn plain(amount: f64) -> Self {
+impl From<f64> for DamageResult {
+    fn from(amount: f64) -> Self {
         Self {
             amount,
-            nonlethal: false,
-            critical: false,
-            lucky_multiplier: None,
-            burn: false,
-            attack_type: None,
+            ..Default::default()
         }
     }
 }
@@ -124,7 +121,7 @@ impl DamageFormula for StandardDamage {
         )?;
         Ok(DamageResult {
             critical,
-            ..DamageResult::plain(amount)
+            ..DamageResult::from(amount)
         })
     }
 }

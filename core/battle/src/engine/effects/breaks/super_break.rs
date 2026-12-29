@@ -211,6 +211,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.break_amount(actor, victim, action, *part, BreakPhase::Super(factor))?;
             amount = finite(amount + damage, "total super break damage")?;
         }
-        self.settle_break_damage(actor, victim, action, DamageOrigin::SuperBreak, amount)
+        self.resolve_hit(actor, victim, action, DamageOrigin::SuperBreak, amount)
+            .map(drop)
     }
 }

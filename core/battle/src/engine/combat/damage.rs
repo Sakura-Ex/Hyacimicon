@@ -453,7 +453,7 @@ impl<F: DamageFormula> State<'_, F> {
                     };
                     let hit = DamageResult {
                         nonlethal,
-                        ..DamageResult::plain(compute(self, victim)?)
+                        ..DamageResult::from(compute(self, victim)?)
                     };
                     let plan = self.plan_hit(actor, victim, hit, origin);
                     self.split_hit(batch, action, plan, |state, target, _| {
@@ -921,18 +921,6 @@ impl<F: DamageFormula> State<'_, F> {
         Ok((input, retention))
     }
 
-    /// Apply damage and route hit and death callbacks using the current hit classification.
-    /// 返回屏障判定后、护盾吸收前的伤害，供独立攻击逐目标报告。
-    pub(in crate::engine) fn resolve_hit(
-        &mut self,
-        actor: Source,
-        victim: UnitId,
-        action: EffectOrigin<'_>,
-        hit: DamageResult,
-    ) -> Result<f64, String> {
-        self.resolve_damage(actor, victim, action, hit, DamageOrigin::Direct)
-    }
-
     /// 真实伤害使用已确定的数值，嵌套命中不继承外层元素。
     pub(in crate::engine) fn resolve_true_damage(
         &mut self,
@@ -945,28 +933,32 @@ impl<F: DamageFormula> State<'_, F> {
             state::DamageContext::new(None, AttackType::TrueDamage),
             |state| {
                 state
-                    .resolve_hit(actor, victim, action, DamageResult::plain(amount))
-                    .map(|_| ())
+                    .resolve_hit(actor, victim, action, DamageOrigin::Direct, amount)
+                    .map(drop)
             },
         )
     }
 
-    fn resolve_damage(
+    /// 立即结算时返回屏障判定后、护盾吸收前的伤害。击破回调沿用当前元素，
+    /// 其余损血回调从独立的伤害上下文开始。
+    pub(in crate::engine) fn resolve_hit(
         &mut self,
-        actor: Source,
+        actor: impl Into<Source>,
         victim: UnitId,
         action: EffectOrigin<'_>,
-        hit: DamageResult,
         origin: DamageOrigin,
+        hit: impl Into<DamageResult>,
     ) -> Result<f64, String> {
-        let (context, broken) = self.apply_hit(actor, victim, action, hit, origin)?;
-        self.with_damage_context(Default::default(), |state| {
-            state.settle_hp_loss(victim, context, action, &broken)
-        })?;
-        Ok(context
-            .damage()
-            .ok_or("missing resolved damage report")?
-            .amount)
+        let actor = actor.into();
+        let (report, broken) = self.apply_hit(actor, victim, action, hit.into(), origin)?;
+        let context = EventContext::for_unit(actor, victim, EventResult::Damage(report));
+        let settle = |state: &mut Self| state.settle_hp_loss(victim, context, action, &broken);
+        if report.break_damage {
+            settle(self)?;
+        } else {
+            self.with_damage_context(Default::default(), settle)?;
+        }
+        Ok(report.amount)
     }
 
     /// 在原始持续伤害扣血前通知监听者，分摊份额不重复派发。
@@ -1100,14 +1092,14 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 使用已计算的伤害扣盾和生命，返回同一次结算的数值与判定。
-    pub(in crate::engine) fn apply_hit(
+    fn apply_hit(
         &mut self,
         actor: Source,
         victim: UnitId,
         action: EffectOrigin<'_>,
         mut hit: DamageResult,
         origin: DamageOrigin,
-    ) -> Result<(EventContext, Vec<shield::Layer>), String> {
+    ) -> Result<(DamageReport, Vec<shield::Layer>), String> {
         use DamageOrigin::*;
         let kind = match origin {
             Break => HitKind::Break,
@@ -1277,10 +1269,7 @@ impl<F: DamageFormula> State<'_, F> {
             lucky: hit.lucky_multiplier.is_some(),
             attack_type: hit.attack_type,
         };
-        Ok((
-            EventContext::for_unit(actor, victim, EventResult::Damage(report)),
-            broken,
-        ))
+        Ok((report, broken))
     }
 
     fn record_damage_totals(
