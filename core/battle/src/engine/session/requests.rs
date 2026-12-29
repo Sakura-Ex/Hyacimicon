@@ -1,5 +1,6 @@
 //! 处理已经出队的插入请求、额外回合收尾和亡语。请求的优先级由 State::ready_request 决定。
 use super::*;
+use operations::CastStart;
 use state::TargetPolicy;
 
 impl<F: DamageFormula> SessionCore<'_, F> {
@@ -330,25 +331,32 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
             self.record_insert_start(actor, kind, true);
         }
-        if kind == RequestKind::ExtraTurn {
+        let start = if kind == RequestKind::ExtraTurn {
             self.assist_turn = false;
-            self.state.act_turn(actor, action, mode, primary)?;
-            return self.finish_turn_action(DecisionPoint::ExtraTurn, actor);
-        }
-        let segmented = inserted
+            self.state.cast_turn(actor, action, mode, primary)?
+        } else if inserted
             && self
                 .state
-                .try_start_segments(actor, action, mode, primary)?;
-        if !segmented {
+                .try_start_segments(actor, action, mode, primary)?
+        {
+            return self.finish_turn_action(DecisionPoint::Insert, actor);
+        } else {
             if let Some(index) = watched {
                 self.state.listeners.persistent[index].running = true;
             }
-            self.state.act(actor, action, mode, primary)?;
+            let start = self.state.cast_slot(actor, action, mode, primary)?;
             if let Some(index) = watched {
                 self.state.listeners.persistent[index].running = false;
             }
+            start
+        };
+        if let CastStart::Invalidated(target) = start {
+            // 优先沿用请求选定的主目标，未指定时使用复制窗口打开前绑定的目标。
+            self.abort_insert_action(actor, Some(skill), primary.or(target))?;
         }
-        if inserted {
+        if kind == RequestKind::ExtraTurn {
+            return self.finish_turn_action(DecisionPoint::ExtraTurn, actor);
+        } else if inserted {
             return self.finish_turn_action(DecisionPoint::Insert, actor);
         }
         Ok(())

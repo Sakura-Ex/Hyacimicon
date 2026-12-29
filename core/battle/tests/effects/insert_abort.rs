@@ -128,6 +128,72 @@ fn extra_turn_checks_control_at_dequeue_and_again_after_turn_start() {
     }
 }
 
+fn preselected_hit(mut s: Scenario, window: Vec<Effect>) -> BattleResult {
+    s.mechanics.triggers.extend([
+        Trigger::new(
+            OWNER,
+            BattleEvent::BattleStart,
+            vec![request(RequestKind::ExtraTurn, Some("hit"))],
+        ),
+        Trigger::new(OWNER, BattleEvent::BeforeActionCopy, window),
+        cleanup(None, grant(2., Target::EventSource)),
+        cleanup(Some("hit"), grant(8., Target::EventTarget)),
+        Trigger::new(
+            OWNER,
+            BattleEvent::ExtraTurnEnd,
+            vec![grant(4., Target::SelfUnit)],
+        ),
+    ]);
+    simulate(&s, 9).unwrap()
+}
+
+#[test]
+fn preselected_turn_aborts_on_lost_permission_in_the_copy_window() {
+    for request_copy in [false, true] {
+        let mut s = scene();
+        s.allies[0].actions = vec![action("hit", vec![damage(11., Target::AbilityTarget)])];
+        let lock = restrict_turn(&mut s, "stop", Permission::Action, Target::SelfUnit, None);
+        let mut window = vec![grant(1., Target::SelfUnit)];
+        if request_copy {
+            window.push(Effect::CopyAction);
+        }
+        window.push(lock);
+        let r = preselected_hit(s, window);
+        assert_eq!(r.actions, 0);
+        close(state(&r, ENEMY).hp, 1000.);
+        close(state(&r, OWNER).energy, 7.);
+        close(state(&r, ENEMY).energy, 8.);
+    }
+}
+
+#[test]
+fn a_cast_copy_or_an_expired_window_closes_the_turn_without_aborting() {
+    for expired in [false, true] {
+        let mut s = scene();
+        let lock = restrict_turn(&mut s, "stop", Permission::Action, Target::SelfUnit, None);
+        s.allies[0].actions = vec![action(
+            "hit",
+            vec![damage(11., Target::AbilityTarget), lock],
+        )];
+        let window = if expired {
+            s.waves[0][0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 1.,
+                av_penalty: s.max_av,
+            });
+            s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+            vec![damage(1000., Target::AllEnemies)]
+        } else {
+            vec![Effect::CopyAction]
+        };
+        let r = preselected_hit(s, window);
+        assert_eq!(r.actions, u32::from(!expired));
+        close(state(&r, ENEMY).hp, if expired { 1000. } else { 989. });
+        close(state(&r, ENEMY).energy, 0.);
+        close(state(&r, OWNER).energy, 4.);
+    }
+}
+
 #[test]
 fn blocked_extra_skill_preserves_the_primary_for_abort_listeners() {
     let mut s = scene();

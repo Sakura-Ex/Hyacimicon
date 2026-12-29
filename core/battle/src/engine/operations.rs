@@ -57,6 +57,14 @@ enum CopyState {
     Copied,
 }
 
+/// 复制窗口结束后的施放结果。仅在首次施放失效时保留窗口绑定的主目标。
+pub(super) enum CastStart {
+    Started,
+    CopyOnly,
+    OutOfBudget,
+    Invalidated(Option<UnitId>),
+}
+
 /// 动作来自单位技能表、传统召唤轴或控制效果。控制效果提供的专用动作没有技能槽。
 #[derive(Clone, Copy)]
 enum CastSource {
@@ -1258,6 +1266,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<(), String> {
+        self.cast_slot(actor, index, mode, primary_target)
+            .map(|_| ())
+    }
+
+    /// 执行技能槽中的完整动作，向预选请求返回首次施放的结果。
+    pub(super) fn cast_slot(
+        &mut self,
+        actor: UnitId,
+        index: ActionId,
+        mode: CastMode,
+        primary_target: Option<UnitId>,
+    ) -> Result<CastStart, String> {
         if mode.is_extra_skill() {
             if let Some(rule) = self.assist_rule(actor, index) {
                 self.mark_assist(actor, actor, rule)?;
@@ -1266,7 +1286,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let skill = self.action_table(actor).get(index);
         self.begin_elation_borrow(actor, mode, skill.kind)?;
         let result =
-            self.execute_action(actor, skill, CastSource::Slot(index), mode, primary_target);
+            self.try_execute_action(actor, skill, CastSource::Slot(index), mode, primary_target);
         self.end_elation_borrow(actor);
         result
     }
@@ -1289,6 +1309,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.execute_action(owner, action, CastSource::Summon(i), CastMode::Normal, None)
     }
+
+    /// 召唤物和强制动作没有待清理的预选请求。
     fn execute_action(
         &mut self,
         actor: UnitId,
@@ -1297,15 +1319,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<(), String> {
-        if !self.begin_action(actor, action, source, mode, primary_target)? {
-            return Ok(());
+        self.try_execute_action(actor, action, source, mode, primary_target)
+            .map(|_| ())
+    }
+
+    fn try_execute_action(
+        &mut self,
+        actor: UnitId,
+        action: &'a Action,
+        source: CastSource,
+        mode: CastMode,
+        primary_target: Option<UnitId>,
+    ) -> Result<CastStart, String> {
+        let start = self.try_begin_action(actor, action, source, mode, primary_target)?;
+        if !matches!(start, CastStart::Started) {
+            return Ok(start);
         }
         match mode {
             CastMode::Controlled(_) if primary_target == Some(actor) => {}
             CastMode::Controlled(owner) => self.apply_controlled_attack(actor, owner, action)?,
             _ => self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?,
         }
-        self.finish_action(actor, action, source.summon())
+        self.finish_action(actor, action, source.summon())?;
+        Ok(start)
     }
 
     /// 回合选招先处理准备输入，完整施放沿用分段和连续选招入口。
@@ -1317,7 +1353,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary: Option<UnitId>,
     ) -> Result<(), String> {
         let Some(preparation) = self.selection(actor, id).preparation else {
-            return self.cast_turn(actor, id, mode, primary);
+            return self.cast_turn(actor, id, mode, primary).map(|_| ());
         };
         if !matches!(mode, CastMode::Normal | CastMode::ExtraTurn(None))
             || !self.affordable(actor, id, mode)
@@ -1383,26 +1419,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 现场选招和预选回合共用第一段绑定与后续选敌。预选已付款的动作沿用原支付记录。
-    fn cast_turn(
+    pub(super) fn cast_turn(
         &mut self,
         actor: UnitId,
         action: ActionId,
         mode: CastMode,
         primary: Option<UnitId>,
-    ) -> Result<(), String> {
+    ) -> Result<CastStart, String> {
         let table = self.action_table(actor);
         let skill = table.get(action);
         let breath = table.breath_sequence(action);
         if breath.is_none() && next_turn_selection(&skill.effects).is_none() {
-            return self.act(actor, action, mode, primary);
+            return self.cast_slot(actor, action, mode, primary);
         }
         let point = if matches!(mode, CastMode::ExtraTurn(_)) {
             DecisionPoint::ExtraTurn
         } else {
             DecisionPoint::NormalTurn
         };
-        if !self.begin_action(actor, skill, CastSource::Slot(action), mode, primary)? {
-            return Ok(());
+        let start = self.try_begin_action(actor, skill, CastSource::Slot(action), mode, primary)?;
+        if !matches!(start, CastStart::Started) {
+            return Ok(start);
         }
         let segment = Segment {
             actor,
@@ -1412,10 +1449,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             turn: Some(point),
         };
         if let Some(rule) = breath {
-            self.advance_breath(segment, rule, Some(action))
+            self.advance_breath(segment, rule, Some(action))?;
         } else {
-            self.advance_segments(segment, 0)
+            self.advance_segments(segment, 0)?;
         }
+        Ok(start)
     }
 
     pub(super) fn choosing_party_member(&self) -> bool {
@@ -1566,8 +1604,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let action = active.definition;
         self.bound_target = None;
         self.current_action = None;
-        if !self.can_start_action()
-            || !self.can_act(actor)
+        if !self.can_act(actor)
             || !self.action_table(actor).still_binds(id, action)
             || self.action_targets(actor, id).opponents().next().is_none()
             || !self.affordable(actor, id, active.payment_mode())
@@ -1596,6 +1633,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(self.bound_target.is_some())
     }
 
+    /// 分段终结技只在原动作开始后进入选段流程。
     fn begin_action(
         &mut self,
         actor: UnitId,
@@ -1604,6 +1642,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary_target: Option<UnitId>,
     ) -> Result<bool, String> {
+        Ok(matches!(
+            self.try_begin_action(actor, action, source, mode, primary_target)?,
+            CastStart::Started
+        ))
+    }
+
+    fn try_begin_action(
+        &mut self,
+        actor: UnitId,
+        action: &'a Action,
+        source: CastSource,
+        mode: CastMode,
+        primary_target: Option<UnitId>,
+    ) -> Result<CastStart, String> {
         let table = self.action_table(actor);
         let choices = &table.choices;
         let slot = source.slot();
@@ -1697,31 +1749,40 @@ impl<'a, F: DamageFormula> State<'a, F> {
             );
             let window = self.current_action.take();
             result?;
-            if window.is_some_and(|a| a.copy == CopyState::Requested) {
-                let copy = ActiveAction {
+            if !self.can_start_action() {
+                self.bound_target = None;
+                return Ok(CastStart::OutOfBudget);
+            }
+            // 首次施放前复查资格。副本已出手时，原动作失效只跳过原动作。
+            let first = if window.is_some_and(|a| a.copy == CopyState::Requested) {
+                ActiveAction {
                     copy: CopyState::Copied,
                     ..active
-                };
-                if !self.revalidate_enemy_cast(&copy, id, locked)? {
-                    return Ok(false);
                 }
+            } else {
+                active
+            };
+            if !self.revalidate_enemy_cast(&first, id, locked)? {
+                return Ok(CastStart::Invalidated(locked));
+            }
+            if first.is_copy() {
                 locked = self.bound_target;
-                self.start_cast(copy, locked)?;
+                self.start_cast(first, locked)?;
                 self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
                 self.finish_action(actor, action, None)?;
                 // 原动作施放时由 start_cast 重置续选。若原动作失效，保留副本给本回合的续选。
                 self.continue_turn &= matches!(mode, CastMode::Normal | CastMode::ExtraTurn(_));
+                if !self.can_start_action() || !self.revalidate_enemy_cast(&active, id, locked)? {
+                    return Ok(CastStart::CopyOnly);
+                }
                 trace_target = locked;
-            }
-            if !self.revalidate_enemy_cast(&active, id, locked)? {
-                return Ok(false);
             }
             if self.bound_target != locked {
                 trace_target = self.bound_target;
             }
         }
         self.start_cast(active, trace_target)?;
-        Ok(true)
+        Ok(CastStart::Started)
     }
 
     fn notify_payment(
