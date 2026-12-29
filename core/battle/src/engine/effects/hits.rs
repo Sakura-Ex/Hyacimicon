@@ -1,6 +1,6 @@
 //! 动态段沿用固定效果的伤害和削韧流程。每段重新选人，每个目标只求值一次。
 use super::*;
-use crate::expression::Expression;
+use crate::{entries::Entries, expression::Expression};
 
 pub(super) enum ElationHit {
     Attack(f64),
@@ -319,8 +319,12 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("bounce requires positive hits and repeat_factor in [0, 1]".into());
         }
         // 计数跟随实例，退场后补位的敌人从零开始。
-        let mut counts = std::collections::BTreeMap::<UnitId, u8>::new();
-        let mut cycle = Vec::new();
+        let mut counts = Entries::<(UnitId, u8), 6>::Empty;
+        let mut cycle = Entries::<UnitId, 6>::Empty;
+        let bound = matches!(
+            selection,
+            BounceSelection::BoundFirst | BounceSelection::PreferUnhit
+        );
         // 绑定起手时冻结原主目标与格号，换人后仍供直接表达式计算距离。
         let mut frame = self.target_scope(self.bound_target, 1);
         let linked = self.is_linked_actor(actor);
@@ -329,48 +333,48 @@ impl<F: DamageFormula> State<'_, F> {
                 break;
             }
             let selected = match selection {
-                BounceSelection::Random => {
+                _ if bound && index == 1 => self
+                    .bound_target
+                    .filter(|&i| self.is_primary_enemy(actor, i)),
+                BounceSelection::Random | BounceSelection::BoundFirst => {
                     self.random_enemy(actor, action, Target::EnemyRandomUniform)?
                 }
                 BounceSelection::RandomCycle => {
                     let Some((target, reset)) =
-                        self.prefer_unhit_target(actor, action, |i| cycle.contains(&i))?
+                        self.prefer_unhit_target(actor, action, |i| cycle.as_slice().contains(&i))?
                     else {
                         break;
                     };
                     if reset {
-                        cycle.clear();
+                        cycle = Entries::Empty;
                     }
                     cycle.push(target);
                     Some(target)
                 }
-                _ if index == 1 => self
-                    .bound_target
-                    .filter(|&i| self.is_primary_enemy(actor, i)),
                 BounceSelection::PreferUnhit => self
-                    .prefer_unhit_target(actor, action, |i| counts.contains_key(&i))?
+                    .prefer_unhit_target(actor, action, |i| {
+                        counts.iter().any(|&(target, _)| target == i)
+                    })?
                     .map(|(target, _)| target),
-                BounceSelection::BoundFirst => {
-                    self.random_enemy(actor, action, Target::EnemyRandomUniform)?
-                }
             };
             let Some(victim) = selected else { break };
             let anchor = self.units[victim].position;
-            frame.from_primary = index == 1
-                && matches!(
-                    selection,
-                    BounceSelection::BoundFirst | BounceSelection::PreferUnhit
-                );
-            if matches!(
-                selection,
-                BounceSelection::Random | BounceSelection::RandomCycle
-            ) {
+            frame.from_primary = bound && index == 1;
+            if !bound {
                 frame.primary = Some(victim);
                 frame.anchor = anchor;
             }
-            let count = counts.entry(victim).or_default();
-            let previous_hits = *count;
-            *count += 1;
+            let previous_hits = if let Some((_, count)) = counts
+                .as_mut_slice()
+                .iter_mut()
+                .find(|(id, _)| *id == victim)
+            {
+                *count += 1;
+                *count - 1
+            } else {
+                counts.push((victim, 1));
+                0
+            };
             frame.bounce = Some(state::BounceFrame {
                 landing: victim,
                 anchor,

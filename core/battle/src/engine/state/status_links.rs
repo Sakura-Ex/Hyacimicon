@@ -49,7 +49,7 @@ impl<'a> ActiveLink<'a> {
         let mut changed = false;
         let mut displaced = None;
         // 免控消耗保护时，回调可能撤销、重施或刷新后续原件。固定序号，轮到时再读快照。
-        let pending = match serial {
+        let pending: Entries<_> = match serial {
             Some(id) => Entries::One(id),
             None => state.units[from]
                 .modifiers

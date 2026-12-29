@@ -1,6 +1,6 @@
 //! 选择时冻结名单，效果执行前再次检查存活。
 use super::*;
-
+use crate::entries::Entries;
 const INLINE_CANDIDATES: usize = 8;
 
 /// 扩散评分与实际命中共用格距判定。空格或不可选单位不使两端靠拢。
@@ -32,16 +32,6 @@ struct Candidate {
 }
 
 impl Candidate {
-    /// 只有已写入的前缀参与排序，空闲槽沿用施放者的有效编号。
-    fn buffer(actor: UnitId) -> [Self; INLINE_CANDIDATES] {
-        [Self {
-            key: 0.,
-            secondary: false,
-            formation: (0, 0, 0),
-            id: actor,
-        }; INLINE_CANDIDATES]
-    }
-
     fn compare(&self, other: &Self) -> std::cmp::Ordering {
         self.key
             .total_cmp(&other.key)
@@ -643,10 +633,9 @@ impl<F: DamageFormula> State<'_, F> {
         // 随机抽取要保留完整候选顺序。按属性取少数目标时只排序入选的前缀。
         let limit = q.count.map_or(usize::MAX, usize::from);
         // 选人时的排序键用局部数组，返回后只保留入选的单位下标。
-        let mut small = Candidate::buffer(actor);
-        let mut used = 0;
-        let mut large = Vec::new();
-        let bounded = limit == 1 || (indices.len() > small.len() && limit <= small.len());
+        let mut pool = Entries::<Candidate, INLINE_CANDIDATES>::Empty;
+        let bounded =
+            limit == 1 || (indices.len() > INLINE_CANDIDATES && limit <= INLINE_CANDIDATES);
         // 遍历顺序和可选条件共用，按所需名额选择收集方式。
         for &i in indices {
             let u = &self.units[i];
@@ -676,39 +665,29 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             };
             if bounded {
-                // 候选数量可能溢出局部数组时，按名额保留排序最靠前的候选。
-                let at = small[..used].partition_point(|old| old.compare(&candidate).is_le());
+                // 保留前 limit 个候选，同分时已有候选优先。
+                let entries = pool.as_slice();
+                let at = entries.partition_point(|old| old.compare(&candidate).is_le());
                 if at < limit {
-                    used = (used + 1).min(limit);
-                    small.copy_within(at..used - 1, at + 1);
-                    small[at] = candidate;
+                    if entries.len() < limit {
+                        pool.push(candidate);
+                    }
+                    let entries = pool.as_mut_slice();
+                    let last = entries.len() - 1;
+                    entries.copy_within(at..last, at + 1);
+                    entries[at] = candidate;
                 }
-            } else if used < small.len() {
-                small[used] = candidate;
-                used += 1;
             } else {
-                if large.is_empty() {
-                    large.reserve(if q.area == A::All {
-                        indices.len()
-                    } else {
-                        small.len() * 2
-                    });
-                    large.extend(small);
-                }
-                large.push(candidate);
+                pool.push(candidate);
             }
             if direct {
                 break;
             }
         }
-        if used <= 1 {
-            return Ok(Targets::One((used == 1).then_some(small[0].id)));
+        let pool = pool.as_mut_slice();
+        if pool.len() <= 1 {
+            return Ok(Targets::One(pool.first().map(|c| c.id)));
         }
-        let pool = if large.is_empty() {
-            &mut small[..used]
-        } else {
-            large.as_mut_slice()
-        };
         let n = limit.min(pool.len());
         if !bounded {
             if n >= pool.len() / 2 {

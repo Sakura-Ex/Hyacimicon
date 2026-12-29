@@ -1,5 +1,5 @@
 //! 按声明的选择器查找当前存活目标。
-use crate::engine::*;
+use crate::{engine::*, entries::Entries};
 
 /// 合法操作无需在当前窗口指定主目标。显式指定时保留具体拒绝原因。
 pub(in crate::engine) enum NoPrimary {
@@ -17,42 +17,20 @@ impl From<NoPrimary> for String {
     }
 }
 
-// 前后台各四人时直接存下标，更多目标沿用完整名单。
-const INLINE: usize = 8;
-
-/// 效果执行前固定目标与次序，回调期间无需持有对战场的借用。
+/// 效果执行前固定名单和顺序。单目标直接取出，前后台各四人时在栈上迭代。
 pub(in crate::engine) enum Targets {
     One(Option<UnitId>),
-    Small {
-        indices: [UnitId; INLINE],
-        remaining: std::ops::Range<usize>,
+    Group {
+        ids: Entries<UnitId, 8>,
+        next: usize,
     },
-    Many(std::vec::IntoIter<UnitId>),
 }
 
 impl FromIterator<UnitId> for Targets {
     fn from_iter<I: IntoIterator<Item = UnitId>>(values: I) -> Self {
-        let mut values = values.into_iter();
-        let Some(first) = values.next() else {
-            return Self::One(None);
-        };
-        let mut indices = [first; INLINE];
-        let mut len = 1;
-        while let Some(i) = values.next() {
-            if len == INLINE {
-                let mut all =
-                    Vec::with_capacity((INLINE * 2).max(INLINE + 1 + values.size_hint().0));
-                all.extend(indices);
-                all.push(i);
-                all.extend(values);
-                return Self::Many(all.into_iter());
-            }
-            indices[len] = i;
-            len += 1;
-        }
-        Self::Small {
-            indices,
-            remaining: 0..len,
+        Self::Group {
+            ids: values.into_iter().collect(),
+            next: 0,
         }
     }
 }
@@ -61,8 +39,7 @@ impl Targets {
     pub(in crate::engine) fn as_mut_slice(&mut self) -> &mut [UnitId] {
         match self {
             Self::One(index) => index.as_mut_slice(),
-            Self::Small { indices, remaining } => &mut indices[remaining.clone()],
-            Self::Many(indices) => indices.as_mut_slice(),
+            Self::Group { ids, next } => &mut ids.as_mut_slice()[*next..],
         }
     }
 }
@@ -71,11 +48,14 @@ impl Iterator for Targets {
     type Item = UnitId;
 
     #[inline]
-    fn next(&mut self) -> Option<UnitId> {
+    fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::One(index) => index.take(),
-            Self::Small { indices, remaining } => remaining.next().map(|i| indices[i]),
-            Self::Many(indices) => indices.next(),
+            Self::Group { ids, next } => {
+                let id = *ids.as_slice().get(*next)?;
+                *next += 1;
+                Some(id)
+            }
         }
     }
 }

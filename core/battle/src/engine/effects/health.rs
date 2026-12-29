@@ -488,7 +488,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn resolve_active_healing(&mut self, recipient: UnitId, on_hit: bool) -> Result<(), String> {
         use HealingTrigger::{Hit, Turn};
 
-        let mut marks = Entries::Empty;
+        let mut marks: Entries<_> = Entries::Empty;
         for m in &mut self.units[recipient].modifiers.instances {
             let Some(heal) = &mut m.healing else { continue };
             match &mut heal.trigger {

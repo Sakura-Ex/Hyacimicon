@@ -240,7 +240,7 @@ impl<F: DamageFormula> State<'_, F> {
         kind: StatusKind,
         order: DispelOrder,
     ) -> Result<(), String> {
-        let mut selected = Entries::Empty;
+        let mut selected: Entries<_> = Entries::Empty;
         let summon = self.modifier_summon(target);
         let book = match summon {
             Some(i) => &self.summons[i.0].modifiers,

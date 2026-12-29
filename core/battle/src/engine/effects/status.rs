@@ -873,7 +873,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             #[cfg(feature = "diagnostics")]
             let weakness_before = (self.trace && !self.rules().modifier_weaknesses.is_empty())
                 .then(|| self.attached_mask(recipient));
-            let mut changes = Entries::Empty;
+            let mut changes: Entries<_> = Entries::Empty;
             let record = |m: &ModifierInstance<'_>| {
                 let old = RemovedModifier::of(m);
                 if record_ids || (!deferred && old.energy > 0) {
