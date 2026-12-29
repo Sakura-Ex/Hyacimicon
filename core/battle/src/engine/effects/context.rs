@@ -70,6 +70,10 @@ pub(in crate::engine) struct DamageReport {
 pub(in crate::engine) enum EventResult {
     #[default]
     None,
+    /// 召唤物技能以主人派发单位通知，另保留这次施放的具名轴供身份查询。
+    SummonSkill {
+        axis: usize,
+    },
     Attack(state::AttackSnapshot),
     Received(Option<state::AttackSnapshot>, f64),
     PendingDamage {
@@ -123,6 +127,14 @@ pub(in crate::engine) struct EventContext {
 }
 
 impl EventContext {
+    /// 仅当前召唤技能通知附带施放轴。嵌套的资源、伤害通知沿用自己的来源。
+    pub(super) fn summon_skill_axis(&self) -> Option<usize> {
+        match self.change {
+            EventResult::SummonSkill { axis } => Some(axis),
+            _ => None,
+        }
+    }
+
     pub(in crate::engine) fn for_unit(
         source: impl Into<Source>,
         target: UnitId,

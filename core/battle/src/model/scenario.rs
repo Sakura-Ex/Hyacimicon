@@ -520,6 +520,10 @@ define_mechanics! {
         pub action_replacements: BTreeMap<String, Vec<String>>,
         /// 初始待命的独立行动事件。
         pub scheduled_events: Vec<ScheduledEvent>,
+        /// 按 [`EventId::Axis`] 的实例名登记战斗事件配置编号。多个实例可共享编号。
+        /// 建场校验名称唯一且已声明。未登记的实例沿用原有监听规则，编号查询返回空。
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        pub battle_event_ids: BTreeMap<String, u32>,
         /// 无法使用魅惑攻击或强制可行动的敌人，只允许自妨。
         #[serde(skip_serializing_if = "BTreeSet::is_empty")]
         pub mind_control_resistant: BTreeSet<UnitId>,

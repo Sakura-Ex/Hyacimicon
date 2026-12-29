@@ -154,6 +154,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             | BattleEvent::ActionEnd => self.bound_target,
             _ => None,
         };
+        let change = match event {
+            BattleEvent::ActionStart | BattleEvent::BeforeSkillUse | BattleEvent::ActionEnd => self
+                .casting_summon_axis()
+                .filter(|&axis| self.rules().battle_event_id(&self.axes[axis].id).is_some())
+                .map_or(EventResult::None, |axis| EventResult::SummonSkill { axis }),
+            _ => EventResult::None,
+        };
         self.dispatch_event(
             event,
             source,
@@ -162,7 +169,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             EventContext {
                 source,
                 target,
-                change: EventResult::None,
+                change,
             },
         )
     }
@@ -591,6 +598,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(Source::Axis(i)) => Some(i),
             _ => None,
         };
+        // 主人的单位计时仍按原主体推进，具名监听另可精确限定这次施放的召唤轴。
+        let listener_axis = subject_axis.or(self.event.summon_skill_axis());
         let source_name = action.and_then(|source| match source {
             // 同一动作的多段事件复用已绑定的监听名。嵌套效果可提供独立来源。
             EffectOrigin::Action(name) => match self.current_action {
@@ -798,7 +807,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 || t.spec.subject.as_ref().is_some_and(|id| match id {
                     EventId::Unit(first) => !subject.is_some_and(|i| self.rule_id(i) == *first),
                     EventId::Axis(name) => {
-                        let from_axis = subject_axis.is_some_and(|i| &self.axes[i].id == id);
+                        let from_axis = listener_axis.is_some_and(|i| &self.axes[i].id == id);
                         let from_opening = self
                             .public_ids
                             .opening
