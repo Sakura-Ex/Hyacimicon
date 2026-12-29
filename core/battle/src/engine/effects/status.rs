@@ -173,12 +173,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
         stacks: &Expression,
         target: Target,
     ) -> Result<(), String> {
+        self.add_modifier_with_outcome(actor, action, (key, stacks, target), &[], &[])
+    }
+
+    /// 共用一次选人和来源快照，在每名接收者的普通结算完成后执行相应分支。
+    pub(super) fn add_modifier_with_outcome(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        (key, stacks, target): (ModifierId, &Expression, Target),
+        on_success: &[Effect],
+        on_failure: &[Effect],
+    ) -> Result<(), String> {
         let entry = self.modifier_index[key];
         let id = entry.name;
         let definition = entry
             .definition
             .ok_or_else(|| format!("unknown modifier definition {id}"))?;
-        if self.spent_death_guards.contains(&(actor, key)) {
+        let spent = |state: &Self| {
+            entry.death_guard.is_some() && state.spent_death_guards.contains(&(actor, key))
+        };
+        if spent(self) {
             return Ok(());
         }
         let count = self.effect_value(actor, action, stacks)?;
@@ -266,7 +281,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let recipients = recipients.as_mut_slice();
         let linked = self.is_linked_actor(actor);
         for (index, &recipient) in recipients.iter().enumerate() {
-            if linked && !self.can_act(actor) {
+            // 前一人的回调可能已经消耗同源的整组免死保护。
+            if (linked && !self.can_act(actor)) || (index > 0 && spent(self)) {
                 break;
             }
             // 前一名接收者的回调可能收回后续忆灵。名单光环仍覆盖倒下的参战角色。
@@ -274,6 +290,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if index > 0 && !roster_member && !self.units[recipient].alive() {
                 continue;
             }
+            let run = |state: &mut Self, effects: &[Effect]| {
+                if effects.is_empty() {
+                    return Ok(());
+                }
+                state.finish_effect(true)?;
+                let frame = state.selected_frame(target, state.bound_target, index + 1);
+                state.with_target_scope(recipient, frame, |s| {
+                    s.apply_effects(actor, action, effects)
+                })
+            };
             if definition.stack_mode == StackMode::ExtendBySource {
                 let book = self.effect_modifiers(recipient, summon);
                 if let Some(existing) = book
@@ -293,10 +319,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         }
                         self.dispatch_status(actor, action, recipient, Applied::Buff(key))?;
                     }
+                    run(self, on_success)?;
                     continue;
                 }
             }
             if !self.can_apply_modifier(actor, action, &entry, recipient, summon)? {
+                run(self, on_failure)?;
                 continue;
             }
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
@@ -435,6 +463,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.control_applied(actor, recipient, action)?;
                 }
             }
+            run(self, on_success)?;
         }
         Ok(())
     }

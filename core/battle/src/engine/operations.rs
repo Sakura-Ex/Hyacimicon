@@ -625,11 +625,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || !(self.selection(actor, index).targets.area
                 || skill.effects.iter().any(|effect| {
                     matches!(
-                        effect,
-                        Effect::AddModifier {
-                            target: Target::AllAllies | Target::TeamAuraRecipients,
-                            ..
-                        }
+                        effect.added_modifier_target(),
+                        Some(Target::AllAllies | Target::TeamAuraRecipients)
                     )
                 }))
         {

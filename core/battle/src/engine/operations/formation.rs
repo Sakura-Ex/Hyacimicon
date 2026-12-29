@@ -79,15 +79,12 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(false);
         }
         // 全队光环按施加状态时的名单判定，包含暂时不可选的队员。
-        if active.definition.effects.iter().any(|effect| {
-            matches!(
-                effect,
-                Effect::AddModifier {
-                    target: Target::TeamAuraRecipients,
-                    ..
-                }
-            )
-        }) && self.team_aura_recipients().any(|i| i == recipient)
+        if active
+            .definition
+            .effects
+            .iter()
+            .any(|effect| effect.added_modifier_target() == Some(Target::TeamAuraRecipients))
+            && self.team_aura_recipients().any(|i| i == recipient)
         {
             return Ok(true);
         }

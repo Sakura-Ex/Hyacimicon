@@ -245,6 +245,12 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 `RequestExtraTurnOrSave` 按指定优先级排队。出队时本人存活但无法行动或没有可选敌人，改为叠加一层指定状态。变身期间，暂离者可通过自身效果更新状态和能量。归队并回写资源后，以原持有者为主体派发 `FormExit`。见[额外回合与归队测试](../../../core/battle/tests/session/extra_turn.rs)。以上行为由合成场景验证，具体游戏版本的触发条件由装配方提供。
 
+### 按本次状态施加结果执行效果
+
+[`Effect::AddModifierWithOutcome`](../../../core/battle/src/model/action.rs) 沿用 `AddModifier` 的选人、快照和判定顺序。每名接收者至多判定一次概率。写入、刷新或同源续期成功后，先结清状态事件，再执行 `on_success`。免疫、免控保护或概率判定失败时执行 `on_failure`，即使目标仍持有旧状态。子效果用 `ContextTarget` 读取接收者，执行完再处理下一人。已失效的目标和已消耗的免死保护跳过两条分支。
+
+以上是依据 4.8.0（dde48a738）状态施加回调配置制定的接口约定，见[状态回归](../../../core/battle/tests/effects/status_events/outcome.rs)和[随机回放](../../../core/battle/tests/diagnostics/recorded_random.rs)。抵抗回调和失败回调同时出现时的执行顺序仍待实测。
+
 ### 状态监听单位事件
 
 `BuffApplied` 和 `DebuffApplied` 以接收者为事件主体和目标，以本次施加者为来源。`AppliedModifier` 和 `AppliedModifierGroup` 可以匹配本次写入的状态。按 Buff 登记的状态每次成功施加或刷新派发一次 `BuffApplied`，包括 `ExtendBySource` 续期。回调按更新后的速度选人。逐个施加全队增益时跳过先前回调已收回的忆灵。`AddModifierStacks` 直接加层时，每个确实增加层数的目标派发一次。满层、状态缺失和同步副本跳过。参见[状态事件测试](../../../core/battle/tests/effects/status_events.rs)。

@@ -9,7 +9,6 @@ pub(super) fn support_target(effect: &Effect) -> Option<Target> {
         | Effect::HealBy { target, .. }
         | Effect::Shield { target, .. }
         | Effect::LayeredShield { target, .. }
-        | Effect::AddModifier { target, .. }
         | Effect::Dispel { target, .. }
         | Effect::DispelLatest { target, .. }
         | Effect::Energy { target, .. }
@@ -25,7 +24,7 @@ pub(super) fn support_target(effect: &Effect) -> Option<Target> {
         | Effect::AdvanceWithSummons { target, .. }
         | Effect::AdvanceByTurn { target, .. }
         | Effect::AdvanceNext { target, .. } => Some(*target),
-        _ => None,
+        _ => effect.added_modifier_target(),
     }
 }
 
