@@ -40,6 +40,8 @@ pub(crate) struct ActionTargets {
     center: Declared<TargetSide>,
     attack: Declared<TargetPattern>,
     support: Declared<TargetPattern>,
+    /// 主目标的支援效果随所在选人窗口确定阵营，声明可以出现在选区之前。
+    primary_range: Declared<TargetPattern>,
 }
 
 impl Action {
@@ -91,9 +93,13 @@ impl Action {
     /// assert_eq!(action.target_pattern(), None);
     /// ```
     pub fn target_pattern(&self) -> Option<TargetPattern> {
-        let summary = ActionTargets::analyze(&self.effects);
-        if summary.center == Declared::Mixed {
-            return None;
+        let mut summary = ActionTargets::analyze(&self.effects);
+        match summary.center {
+            Declared::Mixed => return None,
+            Declared::Known(TargetSide::Friendly) => summary.support.merge(summary.primary_range),
+            Declared::Empty | Declared::Known(TargetSide::Opposing) => {
+                summary.attack.merge(summary.primary_range)
+            }
         }
         let range = match summary.attack {
             Declared::Empty => summary.support,
@@ -225,7 +231,8 @@ impl ActionTargets {
     fn effect_range(&mut self, binding: Binding) {
         match binding.aim {
             Aim::Other => self.support.merge(binding.range),
-            Aim::Primary | Aim::Opposing | Aim::AllEnemies => self.attack.merge(binding.range),
+            Aim::Primary => self.primary_range.merge(binding.range),
+            Aim::Opposing | Aim::AllEnemies => self.attack.merge(binding.range),
         }
     }
 
@@ -241,6 +248,7 @@ impl ActionTargets {
             self.center.merge(branch.center);
             self.attack.merge(branch.attack);
             self.support.merge(branch.support);
+            self.primary_range.merge(branch.primary_range);
         }
     }
 
@@ -367,7 +375,7 @@ impl ActionTargets {
                 Node::TurnSelection(None) => {
                     // 后续窗口独立选敌，不改变首段的友方主目标。
                     if opening.is_none() {
-                        opening = Some(self.center);
+                        opening = Some((self.center, std::mem::take(&mut self.primary_range)));
                         self.center = Declared::Known(TargetSide::Opposing);
                     }
                 }
@@ -383,7 +391,9 @@ impl ActionTargets {
                 | Node::ZeroRepeat(_) => {}
             }
         }
-        if let Some(initial) = opening {
+        if let Some((initial, primary_range)) = opening {
+            self.attack.merge(self.primary_range);
+            self.primary_range = primary_range;
             if self.center != Declared::Mixed {
                 self.center = initial;
             }

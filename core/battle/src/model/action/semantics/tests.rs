@@ -381,6 +381,29 @@ fn fixed_ally_and_team_support_do_not_override_an_enemy_center() {
 }
 
 #[test]
+fn ability_support_follows_the_friendly_center_until_the_next_enemy_segment() {
+    let friends = TargetPattern::Blast
+        .with_effects(TargetSide::Friendly, vec![energy(Target::ContextTarget)]);
+    let primary = energy(Target::AbilityTarget);
+    // 同一个友方选人窗口包含扩散和单体，只有对敌效果才享有优先级。
+    for mut effects in [
+        vec![friends.clone(), primary.clone()],
+        vec![primary.clone(), friends.clone()],
+    ] {
+        assert_eq!(pattern(effects.clone()), None);
+        effects.push(hit(Target::AllEnemies));
+        assert_eq!(pattern(effects), Some(TargetPattern::All));
+    }
+    let split = Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    };
+    assert_eq!(
+        pattern(vec![friends, split, primary]),
+        Some(TargetPattern::Single)
+    );
+}
+
+#[test]
 fn opposing_modifiers_keep_their_range_beside_support_but_mix_with_other_enemy_ranges() {
     let mark = |target| Effect::AddModifier {
         id: "mark".into(),
