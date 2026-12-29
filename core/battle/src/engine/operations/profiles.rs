@@ -20,6 +20,7 @@ pub(super) fn support_target(effect: &Effect) -> Option<Target> {
         | Effect::FillUltimate { target }
         | Effect::Speed { target, .. }
         | Effect::MakeTargetReady { target }
+        | Effect::SetActionDistance { target, .. }
         | Effect::Advance { target, .. }
         | Effect::AdvanceAxes { target, .. }
         | Effect::AdvanceWithSummons { target, .. }

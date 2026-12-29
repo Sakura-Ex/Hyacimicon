@@ -32,6 +32,7 @@ pub(super) fn selected_advance(effects: &[Effect]) -> Option<&Effect> {
     let [effect] = effects else { return None };
     let target = match effect {
         Effect::MakeTargetReady { target }
+        | Effect::SetActionDistance { target, .. }
         | Effect::Advance { target, .. }
         | Effect::AdvanceByTurn { target, .. }
         | Effect::AdvanceAxes { target, .. }
@@ -136,6 +137,41 @@ impl<F: DamageFormula> State<'_, F> {
             Effect::MakeTargetReady { .. } => {
                 if self.allows_advance(actor, Some(recipient)) {
                     batch.record(self.make_unit_ready(recipient)?);
+                }
+            }
+            Effect::SetActionDistance { ref fraction, .. } => {
+                let distance = nonnegative(
+                    self.effect_value(actor, action, fraction)? * DISTANCE,
+                    "action distance",
+                )?;
+                if let Some(axis) = self.units[recipient].axis {
+                    let bar = &self.axes[axis];
+                    if self.is_turn_axis(axis) || (bar.dormant && bar.speed == 0.) {
+                        return Ok(());
+                    }
+                    if distance == 0. || distance < bar.remaining {
+                        if !self.allows_advance(actor, Some(recipient)) {
+                            return Ok(());
+                        }
+                    } else if distance > bar.remaining
+                        && self.units[recipient]
+                            .modifiers
+                            .restricted(Permission::ReceiveDelay)
+                    {
+                        return Ok(());
+                    }
+                    if distance == 0. {
+                        batch.record(self.ready_position(axis));
+                    }
+                    self.set_remaining_distance(actor, axis, distance)?;
+                    trace!(
+                        self,
+                        "set_action_distance",
+                        actor,
+                        recipient,
+                        Some(action.label()),
+                        distance
+                    );
                 }
             }
             Effect::Advance { fraction, target }
@@ -257,6 +293,42 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(includes_owner)
     }
 
+    /// 直接设置和相对移动都按本次写入前后的真实距离判定延后。
+    fn set_remaining_distance(
+        &mut self,
+        actor: UnitId,
+        axis: usize,
+        distance: f64,
+    ) -> Result<(), String> {
+        let bar = &self.axes[axis];
+        self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
+        let delayed = distance > bar.remaining;
+        self.axes[axis].remaining = distance;
+        // 被延后的单位离开就绪组，下次拉条时按新的排期排序。
+        if delayed {
+            self.ready_group.retain(|&i| i != axis);
+            if let AxisKind::Normal(unit) = self.axes[axis].kind {
+                let remove: Vec<_> = self.units[unit]
+                    .modifiers
+                    .instances
+                    .iter()
+                    .filter(|m| m.positive(Property::RemoveOnDelay))
+                    .map(|m| (m.state.id, m.state.source))
+                    .collect();
+                for (key, source) in remove {
+                    self.remove_modifier_from_targets(
+                        actor,
+                        key,
+                        Some(source),
+                        None,
+                        Targets::one(unit),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// 每次命中都调整距离。正向提前返回本次调整前的排期，整批结束后再检查哪些轴到零。
     pub(super) fn shift_axis(
         &mut self,
@@ -283,35 +355,11 @@ impl<F: DamageFormula> State<'_, F> {
             self.axes[axis].next_shift += DISTANCE * fraction;
         } else if !self.is_turn_axis(axis) {
             let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
-            let delayed = distance > bar.remaining;
-            self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
             // 放回抽样可能多次提前才归零，第一次命中就要记下原排期。
             if fraction > 0. {
                 position = self.ready_position(axis);
             }
-            self.axes[axis].remaining = distance;
-            // 被延后的单位离开就绪组，下次拉条时按新的排期排序。
-            if delayed {
-                self.ready_group.retain(|&i| i != axis);
-                if let AxisKind::Normal(unit) = self.axes[axis].kind {
-                    let remove: Vec<_> = self.units[unit]
-                        .modifiers
-                        .instances
-                        .iter()
-                        .filter(|m| m.positive(Property::RemoveOnDelay))
-                        .map(|m| (m.state.id, m.state.source))
-                        .collect();
-                    for (key, source) in remove {
-                        self.remove_modifier_from_targets(
-                            _actor,
-                            key,
-                            Some(source),
-                            None,
-                            Targets::one(unit),
-                        )?;
-                    }
-                }
-            }
+            self.set_remaining_distance(_actor, axis, distance)?;
         }
         #[cfg(feature = "diagnostics")]
         self.emit(

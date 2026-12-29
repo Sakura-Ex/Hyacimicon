@@ -237,6 +237,9 @@ impl<'a, 'i> References<'a, 'i> {
                     ..
                 }
                 | SetTimerSpeed { speed: value, .. }
+                | SetActionDistance {
+                    fraction: value, ..
+                }
                 | SetLocalVariable { value, .. }
                 | SetDynamicValue { value, .. }
                 | SetModifierDynamicValue { value, .. }
