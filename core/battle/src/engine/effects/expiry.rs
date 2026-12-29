@@ -100,19 +100,15 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let mut group = Removals::new(owner);
-            let mut record = |m: &ModifierInstance<'_>| {
+            let record = |m: &ModifierInstance<'_>| {
                 group.record(m, report);
                 #[cfg(feature = "diagnostics")]
                 if self.trace {
                     batch.expired.push((Source::Unit(owner), m.state.id));
                 }
             };
-            let (mut count, _) = unit.modifiers.tick(event, actor, own, &mut record);
-            if own {
-                for &tick in extra_ticks {
-                    count += unit.modifiers.tick(tick, None, true, &mut record).0;
-                }
-            }
+            // 一个实例只声明一个寿命事件。实际时点和补扣合并匹配，按状态簿原顺序记录。
+            let (count, _) = unit.modifiers.tick(event, actor, own, extra_ticks, record);
             if count > 0 {
                 any_expired = true;
                 if !group.is_empty() {
@@ -143,14 +139,18 @@ impl<F: DamageFormula> State<'_, F> {
         for summon in &mut self.summons {
             let axis = summon.axis;
             if self.axes[axis].active(&self.units) {
-                summon
-                    .modifiers
-                    .tick(event, actor, subject == Some(Source::Axis(axis)), |_m| {
+                summon.modifiers.tick(
+                    event,
+                    actor,
+                    subject == Some(Source::Axis(axis)),
+                    &[],
+                    |_m| {
                         #[cfg(feature = "diagnostics")]
                         if self.trace {
                             batch.expired.push((TraceAxis(axis), _m.state.id));
                         }
-                    });
+                    },
+                );
             }
         }
         Ok(())

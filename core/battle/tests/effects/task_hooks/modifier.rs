@@ -51,6 +51,89 @@ fn read_layers(field: EventValue) -> Effect {
 }
 
 #[test]
+fn action_end_and_extra_owner_clocks_refund_then_notify_in_instance_order() {
+    let mut s = fight(vec![]);
+    s.mechanics.turn_ticks_on_actor.extend([HERO]);
+    let mut effects = vec![];
+    // 安装顺序与事件枚举、实际时点和补扣时点的顺序都不同。
+    for (name, event, digit) in [
+        ("first", BattleEvent::TurnEnd, 1.),
+        ("second", BattleEvent::TurnStart, 2.),
+        ("third", BattleEvent::ActionEnd, 3.),
+    ] {
+        let buff = timed_status(
+            &mut s,
+            name,
+            StatusKind::Buff,
+            1,
+            &[Property::LimitedHealingOnHit {
+                hits: 1,
+                full_hp_energy: 1,
+            }],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        let id = format!("cw/status/{name}");
+        let rule = s.mechanics.modifier_definitions.get_mut(&id).unwrap();
+        rule.lifetime.as_mut().unwrap().event = event;
+        for (point, value) in [
+            (BattleEvent::EnergyGained, digit),
+            (BattleEvent::ModifierRemoved, digit + 3.),
+        ] {
+            s.mechanics.register_trigger(Trigger {
+                action: Some(id.clone()),
+                ..Trigger::new(HERO, point, vec![append(value)])
+            });
+        }
+        if event == BattleEvent::ActionEnd {
+            // 首笔回能重施的动作结束状态从下次动作计时。
+            s.mechanics.register_trigger(Trigger {
+                uses: 1,
+                ..Trigger::new(HERO, BattleEvent::EnergyGained, vec![buff.clone()])
+            });
+        }
+        effects.push(buff);
+    }
+    s.allies[0].actions[0].effects = effects;
+    let result = simulate(&s, 1).unwrap();
+    let holder = state(&result, HERO);
+    close(holder.energy, 3.);
+    close(holder.dynamic_values[&"order".into()], 123456.);
+    assert_eq!(holder.modifiers.len(), 1);
+    assert_eq!(holder.modifiers[0].id, "cw/status/third");
+    assert_eq!(holder.modifiers[0].remaining_ticks, Some(1));
+}
+
+#[test]
+fn extra_owner_clocks_leave_source_and_listener_lifetimes_alone() {
+    use battle_core::modifiers::TickUnit;
+    let mut s = fight(vec![]);
+    s.mechanics.turn_ticks_on_actor.extend([HERO]);
+    let mark = install(&mut s, StackMode::ReplaceBySource, Target::SelfUnit);
+    let rule = s
+        .mechanics
+        .modifier_definitions
+        .get_mut(MARK.as_ref())
+        .unwrap();
+    let clock = rule.lifetime.as_mut().unwrap();
+    clock.event = BattleEvent::TurnStart;
+    clock.unit = TickUnit::Source;
+    clock.ticks = 1;
+    s.allies[0].actions[0].effects = vec![mark];
+    // 监听在本回合开始时已扣一次，补扣时仍应保留最后一次寿命。
+    s.mechanics.register_trigger(Trigger {
+        expires_on: Some(BattleEvent::TurnStart),
+        duration: 2,
+        ..Trigger::new(HERO, BattleEvent::ActionEnd, vec![energy(1.)])
+    });
+    let r = simulate(&s, 1).unwrap();
+    let holder = state(&r, HERO);
+    close(holder.energy, 1.);
+    assert_eq!(holder.modifiers[0].remaining_ticks, Some(1));
+}
+
+#[test]
 fn refresh_at_cap_and_both_dispel_orders_emit_the_actual_changes() {
     let target = Target::EnemyLowestHp;
     for dispel in [

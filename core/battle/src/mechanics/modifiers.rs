@@ -1744,16 +1744,22 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 只消费本次已实际结算的周期。到期与显式移除共用实例摘除和面板失效规则。
+    /// 额外的持有者时钟与实际事件共用一次遍历，按施加者计时的状态只消费实际事件。
     pub(crate) fn tick(
         &mut self,
         event: BattleEvent,
         subject: Option<UnitId>,
         owner_is_subject: bool,
+        extra_owner_ticks: &[BattleEvent],
         on_expire: impl FnMut(&ModifierInstance<'a>),
     ) -> (usize, bool) {
         self.remove_matching(
             |m| {
-                m.ticks_on(event, subject, owner_is_subject)
+                (m.ticks_on(event, subject, owner_is_subject)
+                    || owner_is_subject
+                        && extra_owner_ticks
+                            .iter()
+                            .any(|&extra| m.ticks_on(extra, None, true)))
                     && m.dot
                         .as_mut()
                         .is_none_or(|dot| std::mem::take(&mut dot.ticked))
