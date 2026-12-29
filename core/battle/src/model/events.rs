@@ -376,18 +376,7 @@ impl BattleEvent {
     }
 
     pub(crate) fn guards_callback(self) -> bool {
-        self.is_effect()
-            || matches!(
-                self,
-                Self::ModifierAdded
-                    | Self::ModifierRefreshed
-                    | Self::ModifierStacked
-                    | Self::ModifierSucceeded
-                    | Self::ModifierImmune
-                    | Self::ModifierResisted
-                    | Self::ModifierFailed
-                    | Self::ModifierDispelled
-            )
+        self.is_effect() || ModifierMoment::guards(self)
     }
 
     pub(crate) fn is_recipient_reaction(self) -> bool {
@@ -570,35 +559,59 @@ impl From<BattleEvent> for TriggerPoint {
     }
 }
 
-macro_rules! modifier_point {
-    ($name:ident, $event:ident) => {
-        #[doc = concat!("订阅当前状态的 [BattleEvent::", stringify!($event), "]。")]
-        pub fn $name(self) -> TriggerPoint {
-            TriggerPoint::named(BattleEvent::$event, self.name())
+// 声明、实际派发和回调重入保护共用一张表。公开的事件名及其序列化格式保持不变。
+macro_rules! modifier_points {
+    ($( $method:ident => $moment:ident, $event:ident, $guard:literal; )+) => {
+        #[derive(Clone, Copy)]
+        pub(crate) enum ModifierMoment { $( $moment, )+ }
+
+        impl ModifierMoment {
+            pub(crate) fn event(self) -> BattleEvent {
+                match self {
+                    $( Self::$moment => BattleEvent::$event, )+
+                }
+            }
+
+            fn guards(event: BattleEvent) -> bool {
+                match event {
+                    $( BattleEvent::$event => $guard, )+
+                    _ => false,
+                }
+            }
+        }
+
+        /// 按状态标识订阅实例变化。主体和 [Target::EventTarget] 是接收者，
+        /// [Target::EventSource] 是状态施加者。触发次数作用于匹配标识的通知。
+        ///
+        /// ```
+        /// use battle_core::model::*;
+        /// let mark = ModifierKey::new("mark");
+        /// let added = Trigger::new(UnitId(0), mark.on_add(), vec![]);
+        /// assert_eq!(added.event, BattleEvent::ModifierAdded);
+        /// assert_eq!(added.action.as_deref(), Some("mark"));
+        /// ```
+        impl ModifierKey {
+            $(
+                #[doc = concat!("订阅当前状态的 [BattleEvent::", stringify!($event), "]。")]
+                pub fn $method(self) -> TriggerPoint {
+                    TriggerPoint::named(ModifierMoment::$moment.event(), self.name())
+                }
+            )+
         }
     };
 }
 
-/// 按状态标识订阅实例变化。主体和 [Target::EventTarget] 是接收者，
-/// [Target::EventSource] 是状态施加者。触发次数作用于匹配标识的通知。
-///
-/// ```
-/// use battle_core::model::*;
-/// let mark = ModifierKey::new("mark");
-/// let added = Trigger::new(UnitId(0), mark.on_add(), vec![]);
-/// assert_eq!(added.event, BattleEvent::ModifierAdded);
-/// assert_eq!(added.action.as_deref(), Some("mark"));
-/// ```
-impl ModifierKey {
-    modifier_point!(on_add, ModifierAdded);
-    modifier_point!(on_refresh, ModifierRefreshed);
-    modifier_point!(on_stack, ModifierStacked);
-    modifier_point!(on_success, ModifierSucceeded);
-    modifier_point!(on_immune, ModifierImmune);
-    modifier_point!(on_resisted, ModifierResisted);
-    modifier_point!(on_failure, ModifierFailed);
-    modifier_point!(on_dispel, ModifierDispelled);
-    modifier_point!(on_remove, ModifierRemoved);
+modifier_points! {
+    on_add => Added, ModifierAdded, true;
+    on_refresh => Refreshed, ModifierRefreshed, true;
+    on_stack => Stacked, ModifierStacked, true;
+    on_success => Succeeded, ModifierSucceeded, true;
+    on_immune => Immune, ModifierImmune, true;
+    on_resisted => Resisted, ModifierResisted, true;
+    on_failure => Failed, ModifierFailed, true;
+    on_dispel => Dispelled, ModifierDispelled, true;
+    // 移除回调可重施并再次移除同名状态，每次都要通知。
+    on_remove => Removed, ModifierRemoved, false;
 }
 
 /// 订阅动作或效果的开始和正常结束。用 [Trigger::subject] 进一步限制执行者。

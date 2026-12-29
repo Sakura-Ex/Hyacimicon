@@ -1,5 +1,6 @@
 //! 状态施加与显式移除。单次效果共用来源数值，逐个目标判定免疫、命中和快照。
 use super::control::StatusCheck;
+use super::notifications::{StatusWrite, WriteKind};
 use super::*;
 use crate::variables::ValueKey;
 use crate::{
@@ -86,12 +87,6 @@ pub(super) enum Removal {
     Local(state::ModifierRef),
 }
 
-pub(super) enum Applied {
-    Buff(ModifierId),
-    Debuff(ModifierId, bool),
-    Weakness,
-}
-
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 敌方光环只给存活实例。撤销光环、转移唯一标记和清理变量时，还要处理
     /// 等待转阶段的零血实例，因为下一阶段可以保留原实例的状态。
@@ -114,75 +109,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 i.index() >= self.input.allies.len() && self.declared_ally_owner(i).is_some()
             }))
             .collect()
-    }
-
-    /// 使用写入时的单位、来源和层数。嵌套监听可以改变现有状态，但不会改写本次结果。
-    pub(super) fn modifier_event(
-        &mut self,
-        event: BattleEvent,
-        action: Option<EffectOrigin<'_>>,
-        context: EventContext,
-    ) -> Result<(), String> {
-        if self.listeners.observes(event) {
-            self.sync_speeds()?;
-            self.dispatch_event(
-                event,
-                context.target.map(Source::Unit),
-                action,
-                None,
-                context,
-            )?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn notify_install(
-        &mut self,
-        action: EffectOrigin<'_>,
-        context: EventContext,
-    ) -> Result<(), String> {
-        match context.change {
-            EventResult::ModifierWrite {
-                before: Some(old),
-                after,
-                ..
-            } => {
-                self.modifier_event(BattleEvent::ModifierRefreshed, Some(action), context)?;
-                if after > old {
-                    self.modifier_event(BattleEvent::ModifierStacked, Some(action), context)?;
-                }
-            }
-            _ => self.modifier_event(BattleEvent::ModifierAdded, Some(action), context)?,
-        }
-        Ok(())
-    }
-
-    pub(super) fn dispatch_status(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        recipient: UnitId,
-        applied: Applied,
-    ) -> Result<(), String> {
-        let (event, change) = match applied {
-            Applied::Buff(key) => (
-                BattleEvent::BuffApplied,
-                EventResult::AppliedModifier {
-                    key,
-                    defense_down: false,
-                },
-            ),
-            Applied::Debuff(key, defense_down) => (
-                BattleEvent::DebuffApplied,
-                EventResult::AppliedModifier { key, defense_down },
-            ),
-            Applied::Weakness => (BattleEvent::WeaknessApplied, EventResult::None),
-        };
-        // 监听器可以立即按行动轴选人，外层效果结束时才同步会读到旧速度。
-        if self.listeners.observes(event) {
-            self.sync_speeds()?;
-        }
-        self.dispatch_unit_change(event, actor, recipient, Some(action), change)
     }
 
     // 轴位监听器拥有自己的标记。固定动作产生的战斗效果归主人。
@@ -316,7 +242,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 施加通知和周期效果都可能撤销原件。每次重新借用状态时复查同一引用。
-    fn step_applied_lifetime(
+    pub(super) fn step_applied_lifetime(
         &mut self,
         applied: state::ModifierRef,
         step: LifetimeStep,
@@ -467,10 +393,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Err("summon axis cannot resolve periodic damage".into());
         }
-        let applied_kind = match summon {
-            Some(_) => None,
-            None => kind.or(dot.as_ref().map(|_| StatusKind::Debuff)),
-        };
+        let applied_kind = kind.or(dot.as_ref().map(|_| StatusKind::Debuff));
         #[cfg(feature = "diagnostics")]
         let track_weakness = self.trace && !entry.weaknesses.is_empty();
         let (mut recipients, includes_roster) = match target {
@@ -505,13 +428,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     s.apply_effects(caster, action, effects)
                 })
             };
-            let succeed = |state: &mut Self, instance, context| {
-                if let Some(step) = options.lifetime_step {
-                    state.step_applied_lifetime(instance, step)?;
-                }
-                if summon.is_none() {
-                    state.modifier_event(BattleEvent::ModifierSucceeded, Some(action), context)?;
-                }
+            let succeed = |state: &mut Self, write, operation| {
+                state.publish_write(action, write, operation, options.lifetime_step)?;
                 run(state, &options.on_success)
             };
             let extend = if definition.stack_mode == StackMode::ExtendBySource {
@@ -539,24 +457,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     check(self)?
                 };
                 if result.blocked() {
-                    let notify = |state: &mut Self, event| {
-                        if summon.is_some() {
-                            return Ok(());
-                        }
-                        let context = EventContext::for_unit(
-                            actor,
-                            recipient,
-                            EventResult::RejectedModifier(key),
-                        );
-                        state.modifier_event(event, Some(action), context)
-                    };
-                    if result == StatusCheck::Resisted {
-                        notify(self, BattleEvent::ModifierResisted)?;
-                        run(self, &options.on_resisted)?;
-                    } else if result == StatusCheck::Immune {
-                        notify(self, BattleEvent::ModifierImmune)?;
-                    }
-                    notify(self, BattleEvent::ModifierFailed)?;
+                    let context = summon.is_none().then(|| {
+                        EventContext::for_unit(actor, recipient, EventResult::RejectedModifier(key))
+                    });
+                    self.publish_rejection(action, context, result, |s| {
+                        run(s, &options.on_resisted)
+                    })?;
                     run(self, &options.on_failure)?;
                     continue;
                 }
@@ -586,22 +492,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .ok_or_else(|| format!("cannot extend permanent modifier {id}"))?;
                 *ticks = ticks.saturating_add(1);
                 existing.dynamic_values.extend(initial);
-                let reference = state::ModifierRef::capture(recipient, summon, existing);
-                let context = EventContext::modifier_write(
+                let write = StatusWrite::capture(
                     recipient,
-                    existing.state,
+                    summon,
+                    existing,
                     Some(existing.state.stacks),
+                    applied_kind,
                 );
-                if applied_kind == Some(StatusKind::Buff) && self.has_status_links() {
+                // 续期只更新已接收的共享镜像。独立副本保留自己的寿命和变量。
+                if summon.is_none() && self.has_status_links() {
                     self.sync_shared_links(recipient, key, &[])?;
                 }
-                if summon.is_none() {
-                    self.notify_install(action, context)?;
-                }
-                if applied_kind == Some(StatusKind::Buff) {
-                    self.dispatch_status(actor, action, recipient, Applied::Buff(key))?;
-                }
-                succeed(self, reference, context)?;
+                succeed(self, write, WriteKind::Extend)?;
                 continue;
             }
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
@@ -650,36 +552,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.replace_group_member(actor, key, definition.stack_mode, recipient, summon)?;
             #[cfg(feature = "diagnostics")]
             let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
-            let inspect = self.listeners.observes_any([
-                BattleEvent::ModifierAdded,
-                BattleEvent::ModifierRefreshed,
-                BattleEvent::ModifierStacked,
-                BattleEvent::ModifierSucceeded,
-            ]);
-            let book = self.effect_modifiers(recipient, summon);
-            let previous = if inspect {
-                book.prior_stacks(definition.stack_mode, actor, key)
-            } else {
-                None
-            };
-            let (instance, global) =
-                book.apply(key, actor, amounts, definition, contributions, snapshot);
-            // 后续回调可能替换或移除状态，先保留本次实际写入的属性。
-            let applied = applied_kind.map(|kind| match kind {
-                StatusKind::Buff => Applied::Buff(key),
-                StatusKind::Debuff | StatusKind::Control => {
-                    Applied::Debuff(key, instance.defense_down())
-                }
-            });
+            let (instance, installed) = self.effect_modifiers(recipient, summon).apply(
+                key,
+                actor,
+                amounts,
+                definition,
+                contributions,
+                snapshot,
+            );
             instance.dynamic_values.extend(initial);
             instance.damage_snapshot = damage_snapshot;
             instance.healing = healing.map(Box::new);
-            let reference = state::ModifierRef::capture(recipient, summon, instance);
             let _count = instance.state.stacks;
-            let context = EventContext::modifier_write(recipient, instance.state, previous);
+            let write =
+                StatusWrite::capture(recipient, summon, instance, installed.before, applied_kind);
             // 延后可能移除其他状态并触发回调，先让同组替换的原件和镜像一起生效。
             if let Some(old) = displaced.filter(|_| summon.is_none()) {
-                self.sync_replacement(reference, key, Some(old), None)?;
+                self.sync_replacement(write.reference, key, Some(old), None)?;
             }
             if let Some(fraction) = delay {
                 if let Some(axis) = self.effect_axis(recipient, target) {
@@ -695,7 +584,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if displaced.is_none() {
                 if self.has_status_links() && summon.is_none() {
-                    self.transfer_status_links(reference, key, None)?;
+                    self.transfer_status_links(write.reference, key, None)?;
                 }
                 if tracks_hp {
                     self.refresh_modified_hp(recipient)?;
@@ -703,7 +592,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             #[cfg(feature = "diagnostics")]
             {
-                if global.is_some() {
+                if installed.displaced.is_some() {
                     self.trace_modifier_change(actor, recipient, summon, key, None);
                 }
                 self.trace_modifier_change(actor, recipient, summon, key, Some(_count));
@@ -711,23 +600,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.record_weakness_change(recipient, before, Some(id.into()));
                 }
             }
-            self.finish_replacement(recipient, summon, displaced.or(global))?;
-            if inspect && summon.is_none() {
-                self.notify_install(action, context)?;
-            }
-            if summon.is_none()
-                && !entry.weaknesses.is_empty()
-                && self.listeners.observes(BattleEvent::WeaknessApplied)
-            {
-                self.dispatch_status(actor, action, recipient, Applied::Weakness)?;
-            }
-            if let Some(applied) = applied {
-                self.dispatch_status(actor, action, recipient, applied)?;
-                if kind == Some(StatusKind::Control) {
-                    self.control_applied(actor, recipient, action)?;
-                }
-            }
-            succeed(self, reference, context)?;
+            self.finish_replacement(recipient, summon, displaced.or(installed.displaced))?;
+            succeed(self, write, WriteKind::Apply)?;
         }
         Ok(())
     }
@@ -877,19 +751,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let displaced = self.replace_group_member(actor, key, definition.stack_mode, to, None)?;
         #[cfg(feature = "diagnostics")]
         let stacks = instance.state.stacks;
-        let context = EventContext::modifier_write(to, instance.state, None);
         let (installed, _) = self.units[to].modifiers.install(None, instance);
-        let reference = state::ModifierRef::capture(to, None, installed);
-        self.sync_replacement(reference, key, displaced, Some(from))?;
+        let write = StatusWrite::capture(to, None, installed, None, kind);
+        self.sync_replacement(write.reference, key, displaced, Some(from))?;
         #[cfg(feature = "diagnostics")]
         self.trace_modifier_change(actor, to, None, key, Some(stacks));
         self.finish_replacement(to, None, displaced)?;
         self.notify_modifier_removed(from, key, actor)?;
-        self.notify_install(action, context)?;
-        if kind == Some(StatusKind::Control) {
-            self.control_applied(actor, to, action)?;
-        }
-        Ok(())
+        self.publish_write(action, write, WriteKind::Transfer, None)
     }
 
     /// 直接从状态持有者撤销，沿用普通移除的联动、生命上限刷新与事件记录。

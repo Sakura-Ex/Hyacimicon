@@ -24,6 +24,7 @@ pub(super) use context::{
 };
 mod events;
 mod expiry;
+mod notifications;
 mod removal;
 mod unit_actions;
 pub(super) use unit_actions::SkillAttack;
@@ -1625,34 +1626,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         let gains = state
                             .effect_modifiers(recipient, summon)
                             .add_existing_stacks(key, (!from_any_source).then_some(actor), amount);
-                        if !gains.as_slice().is_empty() && summon.is_none() {
-                            state.sync_shared_links(recipient, key, gains.as_slice())?;
-                            state.refresh_modified_hp(recipient)?;
-                            if state.listeners.observes(BattleEvent::ModifierStacked) {
-                                for gain in &gains {
-                                    let context = EventContext::modifier_write(
-                                        recipient,
-                                        gain.state,
-                                        Some(gain.state.stacks - gain.amount),
-                                    );
-                                    state.modifier_event(
-                                        BattleEvent::ModifierStacked,
-                                        Some(action),
-                                        context,
-                                    )?;
-                                }
-                            }
-                            if state.modifier_index[key]
-                                .status
-                                .is_some_and(|r| r.kind == StatusKind::Buff)
-                            {
-                                state.dispatch_status(
-                                    actor,
-                                    action,
-                                    recipient,
-                                    status::Applied::Buff(key),
-                                )?;
-                            }
+                        if summon.is_none() {
+                            state.publish_stack_gains(
+                                action,
+                                actor,
+                                recipient,
+                                key,
+                                gains.as_slice(),
+                            )?;
                         }
                         Ok(())
                     };

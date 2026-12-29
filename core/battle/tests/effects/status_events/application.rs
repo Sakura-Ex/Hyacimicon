@@ -232,3 +232,109 @@ fn same_source_extension_adds_one_tick_and_one_buff_event() {
     }
     close(state(&result, OWNER).energy, 2.);
 }
+
+#[test]
+fn same_source_debuff_extension_notifies_with_the_original_snapshot() {
+    for kind in [StatusKind::Debuff, StatusKind::Control] {
+        let mut s = sprite_scene();
+        s.max_av = 1.;
+        let mark = timed_status(
+            &mut s,
+            "armor",
+            kind,
+            2,
+            &[Property::DefenseReductionTaken],
+            None,
+            Target::OwnedMemosprite,
+        )
+        .unwrap();
+        let id = "cw/status/armor";
+        s.mechanics
+            .modifier_definitions
+            .get_mut(id)
+            .unwrap()
+            .stack_mode = StackMode::ExtendBySource;
+        s.mechanics
+            .memosprite_status_links
+            .push(MemospriteStatusLink {
+                memosprite: SPRITE,
+                modifier: id.into(),
+                direction: StatusLinkDirection::SpriteToOwner,
+                mode: StatusLinkMode::Shared,
+            });
+        s.mechanics
+            .register_trigger(Trigger::new(OWNER, BattleStart, vec![mark.clone(), mark]));
+        let key = ModifierKey::new(id);
+        for (point, reward) in [(key.on_refresh(), 10.), (key.on_success(), 20.)] {
+            s.mechanics
+                .register_trigger(Trigger::new(OWNER, point, vec![count(reward)]));
+        }
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(SPRITE.into()),
+            ..Trigger::new(
+                OWNER,
+                BattleEvent::DebuffApplied,
+                vec![Effect::Conditional {
+                    condition: Condition::All {
+                        conditions: vec![
+                            Condition::AppliedModifier { id: id.into() },
+                            Condition::EventFlag {
+                                flag: EventFlag::DefenseDownApplied,
+                            },
+                        ],
+                    },
+                    then_effects: vec![Effect::Energy {
+                        amount: 1.,
+                        target: Target::EventSource,
+                    }],
+                    else_effects: vec![],
+                }],
+            )
+        });
+        let result = simulate(&s, 1).unwrap();
+        // 两次成功，一次刷新，两次负面通知。镜像跟随原件计时。
+        close(state(&result, OWNER).energy, 52.);
+        for holder in [SPRITE, OWNER] {
+            let statuses = &state(&result, holder).modifiers;
+            assert_eq!(statuses.len(), 1);
+            assert_eq!(statuses[0].remaining_ticks, Some(3));
+        }
+    }
+}
+
+#[test]
+fn unclassified_extension_updates_only_accepted_shared_mirrors() {
+    for (mode, ticks) in [(StatusLinkMode::Shared, 3), (StatusLinkMode::Copy, 2)] {
+        let mut s = sprite_scene();
+        s.max_av = 1.;
+        let mark =
+            timed_status(&mut s, "boost", Buff, 2, &[], None, Target::OwnedMemosprite).unwrap();
+        s.mechanics.status_rules.remove(BOOST);
+        s.mechanics
+            .modifier_definitions
+            .get_mut(BOOST)
+            .unwrap()
+            .stack_mode = StackMode::ExtendBySource;
+        s.mechanics
+            .memosprite_status_links
+            .push(MemospriteStatusLink {
+                memosprite: SPRITE,
+                modifier: BOOST.into(),
+                direction: StatusLinkDirection::SpriteToOwner,
+                mode,
+            });
+        s.mechanics
+            .register_trigger(Trigger::new(OWNER, BattleStart, vec![mark.clone(), mark]));
+        for event in [BuffApplied, BattleEvent::DebuffApplied] {
+            s.mechanics
+                .register_trigger(Trigger::new(OWNER, event, vec![count(1.)]));
+        }
+        let result = simulate(&s, 1).unwrap();
+        close(state(&result, OWNER).energy, 0.);
+        for (holder, expected) in [(SPRITE, 3), (OWNER, ticks)] {
+            let statuses = &state(&result, holder).modifiers;
+            assert_eq!(statuses.len(), 1);
+            assert_eq!(statuses[0].remaining_ticks, Some(expected));
+        }
+    }
+}

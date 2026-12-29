@@ -66,7 +66,7 @@ impl<F: DamageFormula> State<'_, F> {
         extra: bool,
         batch: &mut Expirations,
     ) -> Result<(), String> {
-        let report = self.listeners.observes(BattleEvent::ModifierRemoved);
+        let report = self.listeners.observes(ModifierMoment::Removed.event());
         let actor = subject.and_then(Source::unit);
         let mut deferred_hp = Vec::new();
         let mut any_expired = false;

@@ -724,6 +724,12 @@ pub(crate) struct ActiveModifier {
     pub(crate) remaining_ticks: Option<u32>,
 }
 
+/// 按状态簿实际匹配到的原件报告旧层数。换源替换会撤销原件，接收者按新增处理。
+pub(crate) struct InstallOutcome {
+    pub(crate) before: Option<u32>,
+    pub(crate) displaced: Option<RemovedModifier>,
+}
+
 /// 在借用状态表期间记录来源。一次清理结束后才能派发会改写同一张表的回调。
 #[derive(Clone, Copy)]
 pub(crate) struct RemovedModifier {
@@ -1300,17 +1306,6 @@ impl<'a> ModifierBook<'a> {
         self.refresh_position(mode, source, |m| m.state.id == id && m.link.is_none())
     }
 
-    /// 按本次写入的匹配规则记录旧层数。跨来源全局替换会先撤掉旧状态。
-    pub(crate) fn prior_stacks(
-        &self,
-        mode: StackMode,
-        source: UnitId,
-        id: ModifierId,
-    ) -> Option<u32> {
-        let old = self.instances.get(self.local_position(mode, source, id)?)?;
-        (mode != StackMode::ReplaceGlobal || old.state.source == source).then_some(old.state.stacks)
-    }
-
     /// 负增量必须对应已有实例，并为该实例保留至少一层。清除由显式移除效果处理。
     pub(crate) fn check_stack_decrease(
         &self,
@@ -1328,8 +1323,8 @@ impl<'a> ModifierBook<'a> {
         Ok(())
     }
 
-    /// 返回写入的实例和被跨来源全局替换的旧状态。调用方在绑定快照、同步面板后通知监听器。
-    pub fn apply(
+    /// 一次定位决定叠层、替换和通知依据。调用方在绑定快照、同步面板后通知监听器。
+    pub(crate) fn apply(
         &mut self,
         id: ModifierId,
         source: UnitId,
@@ -1337,10 +1332,11 @@ impl<'a> ModifierBook<'a> {
         definition: &'a ModifierDefinition,
         values: ModifierValues,
         dot: Option<DotSnapshot>,
-    ) -> (&mut ModifierInstance<'a>, Option<RemovedModifier>) {
+    ) -> (&mut ModifierInstance<'a>, InstallOutcome) {
         let mode = definition.stack_mode;
         let position = self.local_position(mode, source, id);
         let prior = position.map(|i| &self.instances[i]);
+        let before = prior.map(|m| m.state.stacks);
         let amounts = amounts.into();
         let max_stacks = amounts.max_stacks.unwrap_or(definition.max_stacks);
         let state = ActiveModifier {
@@ -1372,7 +1368,12 @@ impl<'a> ModifierBook<'a> {
                 snapshot,
             }));
         }
-        self.install(position, instance)
+        let (installed, displaced) = self.install(position, instance);
+        let change = InstallOutcome {
+            before: before.filter(|_| displaced.is_none()),
+            displaced,
+        };
+        (installed, change)
     }
 
     /// 原位安装保留槽号，返回实际写入的实例及需要按旧来源结算的独立实例。
@@ -1893,7 +1894,7 @@ mod tests {
         );
         first.state.remaining_ticks = Some(1);
         let first_serial = first.serial;
-        let (second, displaced) = book.apply(
+        let (second, change) = book.apply(
             id,
             UnitId(1),
             2,
@@ -1901,7 +1902,8 @@ mod tests {
             ModifierValues::One((property, 0.5)),
             None,
         );
-        assert!(displaced.is_none());
+        assert!(change.displaced.is_none());
+        assert_eq!(change.before, Some(2));
         assert_eq!(second.state.source, UnitId(1));
         assert_eq!(second.state.stacks, 4);
         assert_eq!(second.state.remaining_ticks, Some(3));

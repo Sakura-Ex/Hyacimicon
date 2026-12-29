@@ -293,7 +293,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 从 `battle_core::model` 导入 `Lifecycle`，把 `action.on_start()`、`effect.on_end()` 或 `EffectKind::Damage.on_end()` 传给 `Trigger::new`。动作按标识匹配，效果按变体匹配。同一变体的不同参数共享时点。用 `subject` 进一步指定执行者。开始通知在执行前发出，结束通知在同步子效果正常返回后发出。空目标和判定失败也可能正常返回。执行报错时没有结束通知。回调执行期间，当前规则暂停响应自己引起的同类通知。见[执行边界测试](../../../core/battle/tests/effects/task_hooks.rs)。
 
-监听单位身上的状态时，用 `let mark = ModifierKey::new("cw/status/mark");` 选中具体定义。下表列出可以传给 `Trigger::new` 的时点。
+[写入后的通知顺序](timing.md#写入后怎么通知)按施加、续期、转移和直接加层区分。监听单位身上的状态时，用 `let mark = ModifierKey::new("cw/status/mark");` 选中具体定义。下表列出可以传给 `Trigger::new` 的时点。
 
 | 时点 | 触发条件 |
 | --- | --- |
@@ -329,7 +329,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 状态监听单位事件
 
-`BuffApplied` 和 `DebuffApplied` 以接收者为事件主体和目标，以本次施加者为来源。`AppliedModifier` 和 `AppliedModifierGroup` 可以匹配本次写入的状态。按 Buff 登记的状态每次成功施加或刷新派发一次 `BuffApplied`，包括 `ExtendBySource` 续期。回调按更新后的速度选人。逐个施加全队增益时跳过先前回调已收回的忆灵。`AddModifierStacks` 直接加层时，每个确实增加层数的目标派发一次。满层、状态缺失和同步副本跳过。参见[状态事件测试](../../../core/battle/tests/effects/status_events.rs)。
+`BuffApplied` 和 `DebuffApplied` 以接收者为事件主体和目标，以本次施加者为来源。`AppliedModifier` 和 `AppliedModifierGroup` 可以匹配本次写入的状态。每次成功施加、刷新或 `ExtendBySource` 同源续期，增益派发一次 `BuffApplied`，负面或控制派发一次 `DebuffApplied`。带弱点的状态先派发一次 `WeaknessApplied`。回调按更新后的速度选人。逐个施加全队增益时跳过先前回调已收回的忆灵。`AddModifierStacks` 直接加层时，每个确实增加层数的目标派发一次。满层、状态缺失和同步副本跳过。参见[状态事件测试](../../../core/battle/tests/effects/status_events.rs)。
 
 在 `Mechanics.modifier_triggers` 中按状态 ID 注册 `ModifierTrigger`。事件主体存活时，引擎先处理到期状态，再依次执行主体直接持有的状态响应，最后执行单位监听。每个实例按规则响应一次，层数和忆灵共享副本不增加次数。同源叠层和满层刷新保留本次事件尚未执行的响应。移除再重加或替换后的新实例从下次事件开始响应。
 

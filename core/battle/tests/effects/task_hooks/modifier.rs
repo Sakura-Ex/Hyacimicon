@@ -224,3 +224,58 @@ fn direct_stack_gains_retain_per_instance_snapshots_across_removal() {
     close(state(&r, FOE).energy, 4.);
     assert!(state(&r, FOE).modifiers.is_empty());
 }
+
+#[test]
+fn extension_keeps_the_written_result_when_refresh_removes_the_mark() {
+    use battle_core::elements::Element;
+
+    let mut s = fight(vec![]);
+    s.waves[0][0].initial_hp = 500.;
+    let target = Target::EnemyLowestHp;
+    let mark = install(&mut s, StackMode::ExtendBySource, target);
+    s.mechanics
+        .modifier_weaknesses
+        .insert(MARK.into(), vec![Element::Ice, Element::Wind]);
+    let extend = Effect::ApplyModifier {
+        id: MARK.into(),
+        target,
+        stacks: Constant { value: 2. },
+        options: Box::new(ModifierOptions {
+            chance: Some(Chance::Fixed(Constant { value: 0. })),
+            lifetime_step: Some(LifetimeStep::ClockOnly),
+            on_success: vec![append(7.)],
+            on_failure: vec![append(9.)],
+            ..Default::default()
+        }),
+    };
+    s.allies[0].actions[0].effects = vec![mark, extend];
+    observe(
+        &mut s,
+        [
+            (MARK.on_add(), 1.),
+            (BattleEvent::WeaknessApplied.into(), 2.),
+            (BattleEvent::DebuffApplied.into(), 3.),
+            (MARK.on_success(), 4.),
+            (MARK.on_remove(), 6.),
+            (MARK.on_stack(), 9.),
+        ],
+    );
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        MARK.on_refresh(),
+        vec![
+            append(5.),
+            read_layers(EventValue::ModifierStacksBefore),
+            read_layers(EventValue::ModifierStacksAfter),
+            Effect::RemoveModifier {
+                id: MARK.into(),
+                target: Target::EventTarget,
+                from_any_source: true,
+            },
+        ],
+    ));
+    // 首次新增、弱点、负面、成功。续期刷新先嵌套移除，再继续原写入的两项分类和成功分支。
+    let r = expect_order(&mut s, 1_234_562_347.);
+    assert!(state(&r, FOE).modifiers.is_empty());
+    close(state(&r, FOE).energy, 2.);
+}

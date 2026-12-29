@@ -1,4 +1,5 @@
 //! 按目标实时弱点削韧。击破伤害和附带状态共享施加时的击破特攻。
+use super::notifications::{StatusWrite, WriteKind};
 use super::*;
 use crate::engine::combat::{BreakPhase, DamageOrigin, DamagePreview};
 mod super_break;
@@ -677,24 +678,22 @@ impl<F: DamageFormula> State<'_, F> {
         if block.blocked() {
             trace!(self, "effect_immune", actor, victim, id);
         }
-        if block.blocked()
-            || !self.check_chance(
-                actor,
-                action,
-                victim,
-                Chance::Base(1.5),
-                kind == StatusKind::Control,
-            )?
-        {
-            let rejected =
-                EventContext::for_unit(actor, victim, EventResult::RejectedModifier(key));
-            let reason = if block == control::StatusCheck::Immune {
-                BattleEvent::ModifierImmune
-            } else {
-                BattleEvent::ModifierResisted
-            };
-            self.modifier_event(reason, Some(action), rejected)?;
-            return self.modifier_event(BattleEvent::ModifierFailed, Some(action), rejected);
+        let result = if block.blocked() {
+            block
+        } else if self.check_chance(
+            actor,
+            action,
+            victim,
+            Chance::Base(1.5),
+            kind == StatusKind::Control,
+        )? {
+            control::StatusCheck::Passed
+        } else {
+            control::StatusCheck::Resisted
+        };
+        if result.blocked() {
+            let context = EventContext::for_unit(actor, victim, EventResult::RejectedModifier(key));
+            return self.publish_rejection(action, Some(context), result, |_| Ok(()));
         }
         if let Some(i) = axis.filter(|_| s.extra_delay > 0.) {
             self.shift_axis(actor, action, i, -s.extra_delay, false, None)?;
@@ -710,11 +709,10 @@ impl<F: DamageFormula> State<'_, F> {
         let book = &mut self.units[victim].modifiers;
         // 风化叠层可沿用状态实例。每次重新施加都给跳伤单独编号，旧回调只认原编号。
         let serial = book.next_serial();
-        let previous = book.prior_stacks(definition(element).stack_mode, actor, key);
-        let (instance, displaced) =
+        let (instance, installed) =
             book.apply(key, actor, s.stacks, definition(element), values, None);
         let _stacks = instance.state.stacks;
-        let context = EventContext::modifier_write(victim, instance.state, previous);
+        let write = StatusWrite::capture(victim, None, instance, installed.before, Some(kind));
         instance.break_tick = Some(Box::new(BreakTick {
             element,
             per_stack: s.per_stack,
@@ -731,17 +729,12 @@ impl<F: DamageFormula> State<'_, F> {
             self.sync_speeds()?;
         }
         #[cfg(feature = "diagnostics")]
-        if displaced.is_some() {
+        if installed.displaced.is_some() {
             trace!(self, "modifier_removed", actor, victim, id);
         }
         trace!(self, "break_status", actor, victim, id, f64::from(_stacks));
-        self.finish_replacement(victim, None, displaced)?;
-        self.notify_install(action, context)?;
-        self.dispatch_status(actor, action, victim, status::Applied::Debuff(key, false))?;
-        if kind == StatusKind::Control {
-            self.control_applied(actor, victim, action)?;
-        }
-        self.modifier_event(BattleEvent::ModifierSucceeded, Some(action), context)
+        self.finish_replacement(victim, None, installed.displaced)?;
+        self.publish_write(action, write, WriteKind::Break, None)
     }
 
     /// 先结算回合开始伤害，再由 NormalTurnStartEnd 统一扣除寿命。

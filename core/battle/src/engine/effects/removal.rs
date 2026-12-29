@@ -94,7 +94,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     group.recipient,
                     EventResult::RemovedModifier(old.key),
                 );
-                self.modifier_event(BattleEvent::ModifierDispelled, None, context)?;
+                self.modifier_event(ModifierMoment::Dispelled, None, context)?;
             }
             self.notify_modifier_removed(group.recipient, old.key, old.source)?;
         }
@@ -108,7 +108,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         source: UnitId,
     ) -> Result<(), String> {
         let context = EventContext::for_unit(source, recipient, EventResult::RemovedModifier(key));
-        self.modifier_event(BattleEvent::ModifierRemoved, None, context)
+        self.modifier_event(ModifierMoment::Removed, None, context)
     }
 
     #[cfg(feature = "diagnostics")]
@@ -167,9 +167,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let update_unit = !deferred && summon.is_none();
         let dispelled = update_unit
             && matches!(removal, Removal::Dispelled(_) | Removal::DispelledGroup(_))
-            && self.listeners.observes(BattleEvent::ModifierDispelled);
+            && self.listeners.observes(ModifierMoment::Dispelled.event());
         let report =
-            dispelled || (update_unit && self.listeners.observes(BattleEvent::ModifierRemoved));
+            dispelled || (update_unit && self.listeners.observes(ModifierMoment::Removed.event()));
         let links = update_unit && self.has_status_links();
         let record_ids = report || links;
         #[cfg(feature = "diagnostics")]

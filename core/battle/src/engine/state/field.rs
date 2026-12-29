@@ -564,7 +564,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .map_or(0., |rule| unit.retained_occupation(rule));
 
                 if next.clear_modifiers {
-                    if self.listeners.observes(BattleEvent::ModifierRemoved) {
+                    if self.listeners.observes(ModifierMoment::Removed.event()) {
                         removals.extend(
                             unit.modifiers
                                 .instances
