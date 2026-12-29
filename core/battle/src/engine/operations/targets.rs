@@ -599,7 +599,11 @@ impl EnemyTargets {
                     visit(self, empty_effects, context);
                     continue;
                 }
-                Effect::Repeat {
+                Effect::RepeatWhile {
+                    max_count: Some(crate::expression::Expression::Constant { value: 0. }),
+                    ..
+                }
+                | Effect::Repeat {
                     count: crate::expression::Expression::Constant { value: 0. },
                     ..
                 } => continue,

@@ -313,6 +313,17 @@ impl<'a, 'i> References<'a, 'i> {
                 _ => {}
             }
             match e {
+                RepeatWhile {
+                    condition,
+                    max_count,
+                    effects,
+                } => {
+                    self.condition(condition);
+                    if let Some(value) = max_count {
+                        self.expression(value);
+                    }
+                    self.effects(effects);
+                }
                 LinkedAttackInstance { effects, .. } => {
                     let before = self.local.len();
                     self.effects(effects);

@@ -323,6 +323,16 @@ pub enum EnemyPlacement {
 /// 执行到非法参数、缺少必要绑定或引用未知动作的效果时，错误沿调用链返回。
 /// 此前已经结算的效果可能已改变运行状态。修正输入后从原场景重新模拟。
 pub enum Effect {
+    /// 保留脚本中尚未绑定的操作。实际执行到这里时返回原始位置和操作名。
+    /// 未选中的条件分支和没有触发的回调不会报错。
+    PendingTask {
+        /// 脚本源文件的逻辑路径。
+        source: String,
+        /// 相对源文件根节点的 JSON 指针。
+        pointer: String,
+        /// 原始任务类型或尚未解析的引用名。
+        kind: String,
+    },
     /// 在 BeforeFrontCharacterDamage 中抵挡本次攻击对事件目标的伤害。
     GuardAttackTarget,
     /// 按本次伤害的来源与目标结算派生真实伤害。
@@ -766,6 +776,15 @@ pub enum Effect {
         then_effects: Vec<Effect>,
         /// 条件不成立时依次执行的效果。
         else_effects: Vec<Effect>,
+    },
+    /// 每轮执行前重新判断条件。达到显式上限后不再求值。
+    RepeatWhile {
+        /// 首次和每次循环体执行完毕后，读取当时的战斗状态。
+        condition: Condition,
+        /// 入口只求值一次，取 0 至 10 000 的整数。省略时若一万轮后仍未退出则报错。
+        max_count: Option<Expression>,
+        /// 每轮依次执行的效果。
+        effects: Vec<Effect>,
     },
     /// 在入口求值一次，次数须为 0 至 10 000 的整数。零次跳过循环体，越界或含小数时返回错误。
     Repeat {
@@ -1850,6 +1869,7 @@ impl Effect {
             | WithScoredEnemy { effects, .. }
             | WithEnemyTargets { effects, .. }
             | DynamicBounce { effects, .. }
+            | RepeatWhile { effects, .. }
             | Repeat { effects, .. }
             | RequestCounterOnAllyAttacked {
                 on_queued: effects, ..

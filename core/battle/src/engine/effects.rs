@@ -25,6 +25,7 @@ use super::operations::Targets;
 use super::*;
 use hits::ElationHit;
 
+const MAX_REPEATS: u32 = 10_000;
 const ONE_STACK: &crate::expression::Expression =
     &crate::expression::Expression::Constant { value: 1. };
 
@@ -484,6 +485,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         (selected == recipient && self.units[recipient].pending_zero).then_some(recipient)
     }
 
+    /// 固定循环和条件循环都在入口读取一次上限。
+    fn repeat_count(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        count: &crate::expression::Expression,
+    ) -> Result<u32, String> {
+        let count = self.effect_value(actor, action, count)?;
+        if !(0.0..=f64::from(MAX_REPEATS)).contains(&count) || count.fract() != 0.0 {
+            return Err("repeat count must be an integer in 0..10000".into());
+        }
+        Ok(count as u32)
+    }
+
     /// 按效果分支修改资源、属性、变量或排队请求。
     pub(super) fn apply_effect_inner(
         &mut self,
@@ -497,6 +512,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         use crate::model::Effect::*;
         use resources::ResourceOrigin::{FixedEffect, RegularEffect};
         match *effect {
+            PendingTask {
+                ref source,
+                ref pointer,
+                ref kind,
+            } => {
+                return Err(format!("pending script task {source}#{pointer} ({kind})"));
+            }
             GuardAttackTarget => {
                 if !matches!(self.reaction, Some(Reaction::Guard)) {
                     return Err("guard requires before_front_character_damage".into());
@@ -1417,14 +1439,34 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref count,
                 ref effects,
             } => {
-                // Evaluate once at loop entry; the body may mutate the source value.
-                let count = self.effect_value(actor, action, count)?;
-                if count < 0.0 || count > 10_000.0 || count.fract() != 0.0 {
-                    return Err("repeat count must be an integer in 0..10000".into());
-                }
-                self.for_each_active(actor, 0..count as u32, |state, _| {
+                let count = self.repeat_count(actor, action, count)?;
+                self.for_each_active(actor, 0..count, |state, _| {
                     state.apply_effects(actor, action, effects)
                 })?;
+            }
+            RepeatWhile {
+                ref condition,
+                ref max_count,
+                ref effects,
+            } => {
+                let limit = max_count
+                    .as_ref()
+                    .map(|expr| self.repeat_count(actor, action, expr))
+                    .transpose()?;
+                let linked = self.is_linked_actor(actor);
+                let mut completed = 0;
+                while limit != Some(completed)
+                    && (!linked || self.can_act(actor))
+                    && self
+                        .effect_values(actor, action)
+                        .condition(actor, condition)?
+                {
+                    if completed == MAX_REPEATS {
+                        return Err("conditional repeat budget exceeded (10000 iterations)".into());
+                    }
+                    self.apply_effects(actor, action, effects)?;
+                    completed += 1;
+                }
             }
             ScheduleEvent { ref id, delay } => self.schedule_event(actor, id, delay)?,
             SetTimer {

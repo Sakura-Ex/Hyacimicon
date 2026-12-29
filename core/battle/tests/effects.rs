@@ -32,6 +32,7 @@ mod primary_target;
 mod property_modifiers;
 #[cfg(feature = "diagnostics")]
 mod pursued_hits;
+mod script;
 mod shared_phase;
 mod status_events;
 mod target_parameters;
