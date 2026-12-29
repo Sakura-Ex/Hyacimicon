@@ -789,6 +789,31 @@ pub enum Effect {
         /// 通过 [`Target::ContextTarget`] 读取本次遍历的目标。
         effects: Vec<Effect>,
     },
+    /// 将一个已绑定的在场单位记录到本场战斗的非空键。再次绑定同名键时替换旧值。
+    /// 使用运行时单位编号，后续同一预留位的重召需要重新绑定。
+    ///
+    /// ```
+    /// use battle_core::model::{Effect,Target};
+    /// let name = "guard";
+    /// let bind = Effect::BindNamedTarget { key: name.into(), target: Target::ContextTarget };
+    /// let later = Effect::WithNamedTarget {
+    ///     key: name.into(),
+    ///     effects: vec![Effect::Energy { amount: 5., target: Target::ContextTarget }],
+    ///     empty_effects: vec![],
+    /// };
+    /// assert!(matches!(bind, Effect::BindNamedTarget { .. }));
+    /// assert!(matches!(later, Effect::WithNamedTarget { .. }));
+    /// ```
+    BindNamedTarget { key: ValueKey, target: Target },
+    /// 解除指定名字与单位的绑定。重复解除同一个名字可安全跳过。
+    ReleaseNamedTarget { key: ValueKey },
+    /// 取出指定名字绑定的在场实例，含明确延后死亡范围里尚可继续命中的目标，临时设为 [`Target::ContextTarget`]，序号为 1。
+    /// 找不到绑定或单位已经退场时，在原目标上下文执行一次 `empty_effects`。
+    WithNamedTarget {
+        key: ValueKey,
+        effects: Vec<Effect>,
+        empty_effects: Vec<Effect>,
+    },
     /// 固定候选列表，按顺序绑定 ContextTarget 并逐个执行。
     WithTargets {
         selection: TargetSelection,
@@ -2101,6 +2126,11 @@ impl Effect {
                 opening, effects, ..
             } => (opening, effects),
             WithFilteredTargets {
+                effects,
+                empty_effects,
+                ..
+            }
+            | WithNamedTarget {
                 effects,
                 empty_effects,
                 ..

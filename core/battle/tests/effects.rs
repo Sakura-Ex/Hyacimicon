@@ -26,6 +26,7 @@ mod healer;
 mod lifecycle;
 mod modifier_triggers;
 mod modifier_variables;
+mod named_targets;
 mod nonlethal;
 mod pending_hits;
 mod primary_target;

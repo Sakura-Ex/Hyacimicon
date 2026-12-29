@@ -153,6 +153,12 @@ let effect = fields.stacks.set(fields.limit.read());
 
 `ValueKey` 从完整声明名生成。开启 `diagnostics` 后保留原名，供追踪和回放使用。持有者内部追加的运行时槽按各自的写入顺序分配，清除只移除数值，分支各自追加字段。外部禁止猜测运行时槽号。
 
+### 跨回调引用同一个单位
+
+4.8.0 快照 `dde48a738` 中存在召唤部件后按名称施加、移除状态和切换阶段的配置。将 `BindNamedTarget` 放入 `SummonEnemyWith::on_created`，以 `ContextTarget` 记录实际入场的单位。后续动作或监听用 `WithNamedTarget` 取回同一实例。子效果中的目标序号从 1 开始，结束后恢复原目标和序号。原始实例已经离场或没有绑定时，`empty_effects` 在外层上下文执行一次。明确延后死亡的伤害范围中，原命中目标仍可承受后续分段。
+
+名字使用单独的全场键表。不同来源需要同名私有绑定时，装配方应分配不同键。再次显式绑定会更新该键，`ReleaseNamedTarget` 负责解除。同一预留位的下一名单位有新编号，需重新绑定。重名和未命中时的处理是模拟接口约定，具体配置仍待实测。见[按名绑定的合成用例](../../../core/battle/tests/effects/named_targets.rs)。
+
 ### 状态实例变量
 
 用 `ModifierVariable { source, holder, id, key }` 指定施加者、持有者、状态名和 `ValueKey`。来源和持有者分别绑定到单个单位，可以是同一人。读写要求变量键非空，且持有者身上恰有一个匹配的非共享实例。缺少实例或匹配多个实例时返回错误。独立召唤轴和共享镜像不参与查找。

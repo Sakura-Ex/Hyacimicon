@@ -1265,6 +1265,41 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let (targets, frame) = self.select_group(actor, action, selection)?;
                 self.apply_selected_targets(actor, action, targets, frame, effects)?;
             }
+            BindNamedTarget { ref key, .. }
+            | WithNamedTarget { ref key, .. }
+            | ReleaseNamedTarget { ref key }
+                if key.is_empty() =>
+            {
+                return Err("empty named target key".into());
+            }
+            BindNamedTarget { ref key, target } => {
+                let id = self
+                    .effect_values(actor, action)
+                    .expression_target(actor, target)?;
+                if !self.units[id].alive() {
+                    return Err(format!("cannot bind inactive target {id} to {key}"));
+                }
+                self.named_targets.insert(key.clone(), id);
+            }
+            ReleaseNamedTarget { ref key } => {
+                self.named_targets.remove(key);
+            }
+            WithNamedTarget {
+                ref key,
+                ref effects,
+                ref empty_effects,
+            } => {
+                if let Some(id) = self
+                    .named_targets
+                    .get(key)
+                    .copied()
+                    .filter(|&id| self.can_hit(id))
+                {
+                    self.apply_to_context_target(actor, action, id, 1, effects)?;
+                } else {
+                    self.apply_effects(actor, action, empty_effects)?;
+                }
+            }
             WithFilteredTargets {
                 selection,
                 ref condition,

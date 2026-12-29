@@ -1001,6 +1001,8 @@ pub(super) struct State<'a, F> {
     pub(super) bound_target: Option<UnitId>,
     /// 受控普攻尚未使用主目标，也未到达选人点。
     pub(super) controlled_opening_pending: bool,
+    /// 名字指向入场实例编号。预留单位重召时会取得新的编号。
+    pub(super) named_targets: BTreeMap<crate::variables::ValueKey, UnitId>,
     pub(super) target_context: TargetContext,
     pub(super) attack_serial: u64,
     pub(super) attack: AttackFrame,
@@ -1477,6 +1479,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             segment: None,
             bound_target: None,
             controlled_opening_pending: false,
+            named_targets: BTreeMap::new(),
             target_context: Default::default(),
             attack_serial: 0,
             action_targets: Vec::new(),

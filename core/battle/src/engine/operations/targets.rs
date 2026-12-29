@@ -539,17 +539,27 @@ impl EnemyTargets {
                     then_effects,
                     else_effects,
                     ..
-                } if !preparing => Some((then_effects, else_effects)),
-                Effect::ApplyModifier { options, .. } if !preparing => {
-                    Some((&options.on_success, &options.on_failure))
+                } => Some((then_effects, context, else_effects)),
+                Effect::ApplyModifier { options, .. } => {
+                    Some((&options.on_success, context, &options.on_failure))
                 }
+                Effect::WithNamedTarget {
+                    effects,
+                    empty_effects,
+                    ..
+                } => Some((effects, Aim::Other, empty_effects)),
                 _ => None,
             };
-            if let Some((then_effects, else_effects)) = branches {
-                // 普通动作只绑定两条分支都能使用的主目标。准备输入先选目标，再执行本次分支。
+            if let Some((then_effects, then_context, else_effects)) = branches {
+                // 准备输入先选目标。普通动作只预先绑定两条分支共同需要的主目标。
+                if preparing {
+                    visit(self, then_effects, then_context);
+                    visit(self, else_effects, context);
+                    continue;
+                }
                 let mut yes = Self::default();
                 let mut no = Self::default();
-                visit(&mut yes, then_effects, context);
+                visit(&mut yes, then_effects, then_context);
                 visit(&mut no, else_effects, context);
                 self.primary |= yes.primary && no.primary;
                 self.taunt |= yes.taunt && no.taunt;
@@ -589,7 +599,8 @@ impl EnemyTargets {
                     self.taunt |= segment;
                     Aim::Opposing
                 }
-                Effect::RemoveDots { target }
+                Effect::BindNamedTarget { target, .. }
+                | Effect::RemoveDots { target }
                 | Effect::SetHiddenWeakness { target, .. }
                 | Effect::ExitBreakState { target }
                 | Effect::ResetToughness { target, .. }
