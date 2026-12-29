@@ -681,17 +681,19 @@ impl<F: DamageFormula> State<'_, F> {
             self.prepare_speed(victim, false)?;
         }
         let book = &mut self.units[victim].modifiers;
+        // 风化叠层可沿用状态实例。每次重新施加都给跳伤单独编号，旧回调只认原编号。
+        let serial = book.next_serial();
         let (instance, displaced) =
             book.apply(key, actor, s.stacks, definition(element), values, None);
         let _stacks = instance.state.stacks;
-        book.attach_break_tick(
-            key,
-            actor,
+        instance.break_tick = Some(Box::new(BreakTick {
             element,
-            s.per_stack,
-            s.base_break_effect,
-            self.actions,
-        )?;
+            per_stack: s.per_stack,
+            base_break_effect: s.base_break_effect,
+            action: self.actions,
+            ticked: false,
+            serial,
+        }));
         self.has_normal_turn_start_end = true;
         self.listeners
             .register(listeners::Subscription::ModifierClock(

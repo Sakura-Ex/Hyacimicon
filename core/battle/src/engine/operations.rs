@@ -1736,16 +1736,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let origin = (&action.id).into();
         let points = BattleEvent::SkillPointsSpent;
-        let amount = f64::from(spent);
         if paid == spent {
-            self.resource_event(points, actor, actor, origin, amount)?;
-        } else {
-            self.notify_resource(points, actor, actor, origin, amount, self.side(actor))?;
+            self.record_spent(actor, u32::from(spent));
         }
+        self.notify_points(points, actor, origin, f64::from(spent), self.side(actor))?;
         if spent > 0 && acting_unit && self.units[actor].ally {
             self.unit_event(Some(origin), super::performers::Spent(spent), Some(actor))?;
         }
-        self.resource_event(
+        self.notify_energy(
             BattleEvent::EnergySpent,
             actor,
             actor,

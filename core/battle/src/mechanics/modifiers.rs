@@ -1184,7 +1184,7 @@ impl<'a> ModifierBook<'a> {
         }
     }
 
-    fn next_serial(&mut self) -> u64 {
+    pub(crate) fn next_serial(&mut self) -> u64 {
         self.next_serial += 1;
         self.next_serial
     }
@@ -1370,32 +1370,6 @@ impl<'a> ModifierBook<'a> {
             original.is_some()
         });
         changed
-    }
-
-    pub(crate) fn attach_break_tick(
-        &mut self,
-        id: ModifierId,
-        source: UnitId,
-        element: Element,
-        per_stack: f64,
-        base_break_effect: f64,
-        action: u32,
-    ) -> Result<(), String> {
-        let position = self
-            .instances
-            .iter()
-            .position(|m| m.state.id == id && m.state.source == source)
-            .ok_or("missing break status")?;
-        let serial = self.next_serial();
-        self.instances[position].break_tick = Some(Box::new(BreakTick {
-            element,
-            per_stack,
-            action,
-            base_break_effect,
-            ticked: false,
-            serial,
-        }));
-        Ok(())
     }
 
     /// 按状态编号和施加者实例查找持续伤害快照。

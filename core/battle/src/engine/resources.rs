@@ -31,50 +31,50 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(true)
     }
 
-    /// 动作费用传入代付后的实付量，效果扣点传入余额实际减少的点数。
-    /// 每次扣点先计入最内层回合，再通知监听器。仅监听回合结束时也能读到累计值。
-    pub(super) fn resource_event(
-        &mut self,
-        event: BattleEvent,
-        actor: UnitId,
-        recipient: UnitId,
-        action: EffectOrigin<'_>,
-        amount: f64,
-    ) -> Result<(), String> {
-        let side = self.side(recipient);
-        if amount == 0.0 {
-            return Ok(());
+    /// 代付和预备输入免耗时，回合累计只记录实付点数。
+    pub(super) fn record_spent(&mut self, actor: UnitId, spent: u32) {
+        if spent == 0 || !self.is_participating_character(actor) {
+            return;
         }
-        if event == BattleEvent::SkillPointsSpent
-            && side == self.side(actor)
-            && self.is_participating_character(actor)
-        {
-            // 两种扣点入口均从 u8 余额取得实付整数。
-            let spent = amount as u32;
-            if let Some(turn) = self.extra_turns.last_mut() {
-                turn.roster_spent += spent;
-            } else if self.turn.is_some() {
-                self.natural_roster_spent += spent;
-            }
+        if let Some(turn) = self.extra_turns.last_mut() {
+            turn.roster_spent += spent;
+        } else if self.turn.is_some() {
+            self.natural_roster_spent += spent;
         }
-        self.notify_resource(event, actor, recipient, action, amount, side)
     }
 
-    /// 预备输入免耗时可以单独通知名义费用，回合累计只记录实际扣款。
-    pub(super) fn notify_resource(
+    /// 战技点的事件主体是操作方，余额所属队伍可以是对方。
+    pub(super) fn notify_points(
         &mut self,
         event: BattleEvent,
         actor: UnitId,
-        recipient: UnitId,
         action: EffectOrigin<'_>,
         amount: f64,
         side: usize,
     ) -> Result<(), String> {
-        if !self.listeners.observes(event) {
-            return Ok(());
+        if amount != 0. && self.listeners.observes(event) {
+            let change = EventResult::Resource { amount, side };
+            self.dispatch_unit_change(event, actor, actor, Some(action), change)?;
         }
-        let change = EventResult::Resource { amount, side };
-        self.dispatch_unit_change(event, actor, recipient, Some(action), change)
+        Ok(())
+    }
+
+    pub(super) fn notify_energy(
+        &mut self,
+        event: BattleEvent,
+        actor: UnitId,
+        recipient: UnitId,
+        action: EffectOrigin<'_>,
+        amount: f64,
+    ) -> Result<(), String> {
+        if amount != 0. && self.listeners.observes(event) {
+            let change = EventResult::Resource {
+                amount,
+                side: self.side(recipient),
+            };
+            self.dispatch_unit_change(event, actor, recipient, Some(action), change)?;
+        }
+        Ok(())
     }
 
     pub(super) fn energy_targets(
@@ -132,7 +132,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             (event, actual.abs()),
             (BattleEvent::EnergyOverflow, overflow),
         ] {
-            self.resource_event(event, actor, recipient, action, value)?;
+            self.notify_energy(event, actor, recipient, action, value)?;
         }
         if amount > 0. {
             self.unit_event(
@@ -327,15 +327,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             BattleEvent::SkillPointsSpent
         };
-        if matches!(team, TargetSide::Friendly) {
-            self.resource_event(event, actor, actor, action, actual.abs())?;
-        } else if actual != 0. {
-            self.notify_resource(event, actor, actor, action, actual.abs(), side)?;
+        if actual < 0. && matches!(team, TargetSide::Friendly) {
+            self.record_spent(actor, (-actual) as u32);
         }
+        self.notify_points(event, actor, action, actual.abs(), side)?;
         if points > 0. {
-            self.notify_resource(
+            self.notify_points(
                 BattleEvent::SkillPointsRestored,
-                actor,
                 actor,
                 action,
                 points,

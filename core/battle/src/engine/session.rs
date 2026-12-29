@@ -1138,11 +1138,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.state.turn = Some(NaturalTurn::Resolving(axis));
         }
         if let Some(rule) = self.state.assist_rule(op.actor, op.action) {
-            let repeat = point == DecisionPoint::ExtraTurn && self.assist_turn;
-            let cast = self
-                .state
-                .cast_assist(user, &op, rule, primary_target, point, repeat)?;
-            self.pending_assist = Some(cast);
+            self.pending_assist =
+                Some(
+                    self.state
+                        .cast_assist(user, &op, rule, primary_target, point)?,
+                );
         } else {
             let mode = if point == DecisionPoint::ExtraTurn {
                 CastMode::ExtraTurn(None)
@@ -1204,7 +1204,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
         let user = if let Some(cast) = self.pending_assist.take() {
-            self.state.finish_assist(cast)?;
+            let repeat = point == DecisionPoint::ExtraTurn && self.assist_turn;
+            self.state.finish_assist(cast, repeat)?;
             cast.user
         } else {
             actor

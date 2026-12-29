@@ -8,7 +8,6 @@ pub(super) struct AssistCast<'a> {
     owner: UnitId,
     rule: &'a AssistSkill,
     partner: bool,
-    repeat: bool,
 }
 
 impl AssistSkill {
@@ -94,10 +93,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         rule: &'a AssistSkill,
         primary: Option<UnitId>,
         point: DecisionPoint,
-        repeat: bool,
     ) -> Result<AssistCast<'a>, String> {
         let owner = op.actor;
-        let action = self.units[owner].spec.actions.get(op.action);
+        let action = self.action_table(owner).get(op.action);
         // 指定和自动选择的队友都在交权时确定。付款监听可以使其退场，不能改选另一名队友。
         let primary = if self.targets_allies(owner, op.action) {
             self.bind_primary(owner, op.action, primary)?
@@ -135,17 +133,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             owner,
             rule,
             partner,
-            repeat,
         })
     }
 
-    pub(super) fn finish_assist(&mut self, cast: AssistCast<'a>) -> Result<(), String> {
+    pub(super) fn finish_assist(
+        &mut self,
+        cast: AssistCast<'a>,
+        repeat: bool,
+    ) -> Result<(), String> {
         let AssistCast {
             user,
             owner,
             rule,
             partner,
-            repeat,
         } = cast;
         if self.units[owner].alive() {
             let effects = if user == owner {
