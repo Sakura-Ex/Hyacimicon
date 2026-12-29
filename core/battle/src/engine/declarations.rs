@@ -236,6 +236,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | PreselectedVolley { count: value, .. }
                 | DynamicBounce { hits: value, .. }
                 | AddModifier { stacks: value, .. }
+                | AddModifierWithOutcome { stacks: value, .. }
                 | Repeat { count: value, .. }
                 | SetTimer {
                     remaining_av: value,
@@ -303,6 +304,7 @@ impl<'a, 'i> References<'a, 'i> {
                         .push((modifiers, *missing_weight, *attached_weight));
                 }
                 AddModifier { id, .. }
+                | AddModifierWithOutcome { id, .. }
                 | RequestExtraTurnOrSave { modifier: id, .. }
                 | RedistributeModifier { id, .. }
                 | AdvanceWithSummons {

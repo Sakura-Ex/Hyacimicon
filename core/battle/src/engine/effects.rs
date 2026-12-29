@@ -352,6 +352,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let affects_speed = matches!(
             effect,
             Effect::AddModifier { .. }
+                | Effect::AddModifierWithOutcome { .. }
                 | Effect::ImplantRandomWeakness { .. }
                 | Effect::TransferModifier { .. }
                 | Effect::RedistributeModifier { .. }
@@ -431,6 +432,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let result = apply(self);
         self.effect_depth -= 1;
         result?;
+        self.finish_effect(affects_speed)
+    }
+
+    /// 子效果开始前，监听资格和行动轴都应反映已写入的状态。
+    fn finish_effect(&mut self, affects_speed: bool) -> Result<(), String> {
         self.refresh_ordered()?;
         if affects_speed
             && (!self.speed_targets.is_empty()
@@ -1363,6 +1369,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 let key = self.modifier_index.required(id)?;
                 self.add_modifier(actor, action, key, stacks, target)?;
+            }
+            AddModifierWithOutcome {
+                ref id,
+                ref stacks,
+                target,
+                ref on_success,
+                ref on_failure,
+            } => {
+                let key = self.modifier_index.required(id)?;
+                self.add_modifier_with_outcome(
+                    actor,
+                    action,
+                    (key, stacks, target),
+                    on_success,
+                    on_failure,
+                )?;
             }
             AddModifierStacks {
                 ref id,

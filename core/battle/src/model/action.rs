@@ -855,6 +855,67 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 按 [`Self::AddModifier`] 的规则施加状态，逐个接收者执行本次结果对应的子效果。
+    ///
+    /// 每人至多判定一次概率。成功写入、刷新或同源续期后，先结清状态监听，再执行
+    /// `on_success`。免疫、免控保护或概率判定失败时执行 `on_failure`。
+    /// 旧状态仍在或监听已移除新状态都不改变本次结果。
+    /// 跳过的目标和已消耗的免死保护没有判定。配置和执行错误直接返回。
+    ///
+    /// 子效果通过 [`Target::ContextTarget`] 读取接收者，执行完再处理下一人。
+    /// 沿用外层 [`Target::ContextTarget`] 时保留选人序号。空列表表示省略对应回调。
+    ///
+    /// # 示例
+    ///
+    /// 标记成功时给接收者增加能量，失败时给施加者增加能量。
+    ///
+    /// ```
+    /// use battle_core::{engine::simulate, expression::Expression, model::*};
+    /// use battle_core::modifiers::{ModifierDefinition, StackMode};
+    /// # let unit = |id: UnitId, speed: f64| Unit {
+    /// #     id, initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+    /// #     stats: Stats {
+    /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
+    /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+    /// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0.,
+    /// #         vulnerability: 0., damage_reduction: 0., independent_multiplier: 1.,
+    /// #         toughness_broken: true, healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+    /// #     },
+    /// #     actions: vec![Action {
+    /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+    /// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+    /// #     }],
+    /// # };
+    /// # let mut scene = Scenario {
+    /// #     mechanics: Mechanics::default(), max_av: 125., max_actions: 1,
+    /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     allies: vec![unit(UnitId(0), 100.)], waves: vec![vec![unit(UnitId(1), 50.)]],
+    /// # };
+    /// scene.mechanics.modifier_definitions.insert("mark".into(), ModifierDefinition {
+    ///     stack_mode: StackMode::ReplaceBySource, max_stacks: 1, lifetime: None, properties: vec![],
+    /// });
+    /// scene.allies[0].actions[0].effects = vec![Effect::AddModifierWithOutcome {
+    ///     id: "mark".into(), stacks: Expression::Constant { value: 1. }, target: Target::AllEnemies,
+    ///     on_success: vec![Effect::Energy { amount: 5., target: Target::ContextTarget }],
+    ///     on_failure: vec![Effect::Energy { amount: 1., target: Target::SelfUnit }],
+    /// }];
+    /// let result = simulate(&scene, 7).unwrap();
+    /// let energy = |id| result.units.iter().find(|u| u.id == UnitId(id)).unwrap().energy;
+    /// assert_eq!((energy(0), energy(1)), (0., 5.));
+    /// ```
+    AddModifierWithOutcome {
+        /// 场景中已登记的状态标识。
+        id: String,
+        /// 选人前求值一次的施加层数。
+        stacks: Expression,
+        /// 沿用普通状态施加的选人规则。
+        target: Target,
+        /// 本次成功后依次执行的效果。
+        on_success: Vec<Effect>,
+        /// 本次失败后依次执行的效果。
+        on_failure: Vec<Effect>,
+    },
     /// 给已有的本地状态逐实例加层，保留原来源、快照和寿命。找不到时跳过。
     AddModifierStacks {
         id: String,
@@ -1971,6 +2032,16 @@ impl Action {
 }
 
 impl Effect {
+    /// 施加状态的接收者也用于判定技能指向和选敌范围。
+    pub(crate) fn added_modifier_target(&self) -> Option<Target> {
+        match self {
+            Self::AddModifier { target, .. } | Self::AddModifierWithOutcome { target, .. } => {
+                Some(*target)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn nested_effects(&self) -> impl Iterator<Item = &[Self]> {
         use Effect::*;
         let (first, second): (&[Self], &[Self]) = match self {
@@ -2010,6 +2081,11 @@ impl Effect {
                 effects,
                 empty_effects,
             } => (effects, empty_effects),
+            AddModifierWithOutcome {
+                on_success,
+                on_failure,
+                ..
+            } => (on_success, on_failure),
             Conditional {
                 then_effects,
                 else_effects,

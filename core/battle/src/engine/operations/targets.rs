@@ -472,8 +472,7 @@ fn offensive_target(effect: &Effect) -> Option<Target> {
             Some(Target::AllEnemies)
         }
         Effect::CriticalAdditionalDamage { .. } => Some(Target::ContextTarget),
-        Effect::AddModifier { target, .. }
-        | Effect::AdditionalDamage { target, .. }
+        Effect::AdditionalDamage { target, .. }
         | Effect::DerivedDamage { target, .. }
         | Effect::TrueDamage { target, .. }
         | Effect::ElationAdditionalDamage { target, .. }
@@ -495,7 +494,7 @@ fn offensive_target(effect: &Effect) -> Option<Target> {
         | Effect::ExtendDot { target, .. }
         | Effect::Detonate { target, .. }
         | Effect::DetonateRandom { target, .. } => Some(*target),
-        _ => None,
+        _ => effect.added_modifier_target(),
     }
 }
 
@@ -513,7 +512,7 @@ impl EnemyTargets {
         }
         for effect in effects {
             let direct = direct_attack_target(effect);
-            if let Some(target) = direct.or_else(|| offensive_target(effect)) {
+            let context = if let Some(target) = direct.or_else(|| offensive_target(effect)) {
                 let aim = context.resolve(target);
                 self.cast |= aim != Aim::Other;
                 self.primary |= aim == Aim::Primary;
@@ -524,8 +523,14 @@ impl EnemyTargets {
                             effect,
                             Effect::AdditionalDamage { .. } | Effect::DerivedDamage { .. }
                         ));
-                continue;
-            }
+                // 施加本身先确定选敌范围。两条结果分支都以接收者为 ContextTarget。
+                if !matches!(effect, Effect::AddModifierWithOutcome { .. }) {
+                    continue;
+                }
+                aim
+            } else {
+                context
+            };
             let visit = |targets: &mut Self, child: &[Effect], aim| {
                 targets.visit(child, aim, depth + 1, preparing);
             };
@@ -533,6 +538,11 @@ impl EnemyTargets {
                 Effect::Conditional {
                     then_effects,
                     else_effects,
+                    ..
+                }
+                | Effect::AddModifierWithOutcome {
+                    on_success: then_effects,
+                    on_failure: else_effects,
                     ..
                 } if !preparing => {
                     // 普通动作只绑定两条分支都能使用的主目标。准备输入先选目标，再执行本次分支。

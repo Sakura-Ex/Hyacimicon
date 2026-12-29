@@ -516,6 +516,71 @@ fn controlled_taunt_keeps_the_first_draw_for_a_segment_after_dispel() {
 }
 
 #[test]
+fn modifier_outcome_skips_immune_roll_and_reports_failed_refresh_on_selected_enemy() {
+    let mut s = input(vec![]);
+    let immune = common::timed_status(
+        &mut s,
+        "immune",
+        StatusKind::Buff,
+        2,
+        &[battle_core::modifiers::Property::Immunity(
+            StatusKind::Debuff,
+        )],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![immune],
+    ));
+    common::timed_status(
+        &mut s,
+        "mark",
+        StatusKind::Debuff,
+        2,
+        &[],
+        Some(Chance::Fixed(0.5)),
+        Target::AllEnemies,
+    )
+    .unwrap();
+    let target = Target::ContextTarget;
+    let mark = |recipient| Effect::AddModifierWithOutcome {
+        id: "cw/status/mark".into(),
+        stacks: Expression::Constant { value: 1. },
+        target: recipient,
+        on_success: vec![damage(10., target)],
+        on_failure: vec![Effect::Conditional {
+            condition: Condition::HasModifier {
+                id: "cw/status/mark".into(),
+                target,
+            },
+            then_effects: vec![damage(20., target)],
+            else_effects: vec![damage(1., target)],
+        }],
+    };
+    s.allies[0].actions[0].effects = vec![mark(Target::AllEnemies), mark(Target::AbilityTarget)];
+    let roll = |success: bool| {
+        draw(
+            Some(1),
+            "strike",
+            json!({"kind":"effect_chance","target":2,"success":success}),
+        )
+    };
+    let script = normal_script(Some(UnitId(2)), vec![roll(true), roll(false)]);
+    let report = run(&s, script, 42).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [
+            (UnitId(1), 1., false),
+            (UnitId(2), 10., false),
+            (UnitId(2), 20., false)
+        ]
+    );
+}
+
+#[test]
 fn control_chance_replay_checks_target_and_skips_certain_rolls() {
     let gate = |rate| Effect::Chance {
         chance: Chance::Fixed(rate),
