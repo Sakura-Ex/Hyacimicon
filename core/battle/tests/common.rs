@@ -207,6 +207,31 @@ pub fn restrict_turn(
 }
 
 #[cfg(test)]
+/// 用回能标记选区内每个实际接收者。
+pub fn area_energy(pattern: TargetPattern, side: TargetSide, amount: f64) -> Effect {
+    pattern.with_effects(
+        side,
+        vec![Effect::Energy {
+            target: Target::ContextTarget,
+            amount,
+        }],
+    )
+}
+
+#[cfg(test)]
+#[track_caller]
+/// 动作声明冲突应在准备阶段报告，并指出具体动作。
+pub fn assert_conflicting_centers(s: &Scenario, action: &str) {
+    let error = battle_core::engine::PreparedBattle::new(s)
+        .err()
+        .expect("expected conflicting primary target sides");
+    assert!(
+        error.contains("conflicting primary target sides") && error.contains(action),
+        "{error}"
+    );
+}
+
+#[cfg(test)]
 /// 给选择器的实际落点加一层可观测标记。
 pub fn damage_mark(s: &mut Scenario, id: &str, bonus: f64) -> Effect {
     use battle_core::{

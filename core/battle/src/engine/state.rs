@@ -1418,7 +1418,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             rules,
             &listeners.names,
             action_ids,
-        ));
+        )?);
         use BattleEvent::*;
         Ok(Opening {
             action_profiles,

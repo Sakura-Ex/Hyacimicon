@@ -160,6 +160,34 @@ fn no_eligible_ally_still_consumes_the_turn_without_self_damage() {
 }
 
 #[test]
+fn fixed_control_rejects_conflicting_centers_even_without_a_victim() {
+    for mut s in [scene(), lone_controlled_ally()] {
+        s.mechanics
+            .control_actions
+            .get_mut("confused")
+            .unwrap()
+            .effects = vec![
+            area_energy(TargetPattern::Single, TargetSide::Friendly, 4.),
+            area_energy(TargetPattern::Single, TargetSide::Opposing, 4.),
+        ];
+        assert_conflicting_centers(&s, "turn");
+    }
+}
+
+#[test]
+fn mind_control_rejects_conflicting_centers_across_branches_before_targeting() {
+    let mut s = mind_control_scene(vec![Effect::Conditional {
+        condition: Condition::HasLivingEnemy,
+        then_effects: vec![area_energy(TargetPattern::Blast, TargetSide::Friendly, 4.)],
+        else_effects: vec![area_energy(TargetPattern::Single, TargetSide::Opposing, 4.)],
+    }]);
+    s.mechanics
+        .mind_control_excluded
+        .extend([UnitId(1), UnitId(2)]);
+    assert_conflicting_centers(&s, "charm");
+}
+
+#[test]
 fn invalid_control_actions_are_rejected_at_setup() {
     let mut s = scene();
     s.mechanics

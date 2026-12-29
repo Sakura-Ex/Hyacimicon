@@ -63,20 +63,25 @@ enum Audience {
 
 impl ActionProfile {
     /// 受控动作可由多名单位共用。每招只分析一次，单位资料仍可覆盖默认分类。
-    fn unbound(action: &Action) -> impl Fn(Option<&BattleProfile>, u32) -> Self + '_ {
-        let friendly = action.targets_friendly_primary();
+    fn unbound(
+        action: &Action,
+    ) -> Result<impl Fn(Option<&BattleProfile>, u32) -> Self + '_, String> {
+        let center = ActionTargets::analyze(&action.effects)
+            .primary_side()
+            .map_err(|reason| format!("{reason} {}", action.id))?;
+        let friendly = center == Some(TargetSide::Friendly);
         let inferred = if friendly {
             Audience::Fixed(SkillAudience::SingleAlly)
         } else {
             Audience::infer(&action.effects)
         };
-        move |profile, identity| {
+        Ok(move |profile: Option<&BattleProfile>, identity| {
             let audience = profile
                 .and_then(|p| p.audiences.get(&action.id))
                 .copied()
                 .map_or(inferred, Audience::Fixed);
             Self::new(action, profile, audience, friendly, identity)
-        }
+        })
     }
 
     pub(in crate::engine) fn bind(
@@ -166,14 +171,14 @@ impl ActionProfiles {
         rules: &Mechanics,
         events: &EventNames<'_>,
         mut ids: std::ops::RangeFrom<u32>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let mut result = Self::default();
         for action in rules
             .control_actions
             .values()
             .chain(rules.mind_control.iter().map(|c| &c.action))
         {
-            let bind = ActionProfile::unbound(action);
+            let bind = ActionProfile::unbound(action)?;
             let profiles = units
                 .iter()
                 .map(|unit| {
@@ -190,7 +195,7 @@ impl ActionProfiles {
             let owner = summon.owner;
             let action = &summon.action;
             let identity = ids.next().unwrap();
-            let bind = ActionProfile::unbound(action);
+            let bind = ActionProfile::unbound(action)?;
             let original = bind(rules.battle_profiles.get(&owner), identity);
             let transformed = rules
                 .transformations
@@ -204,7 +209,7 @@ impl ActionProfiles {
                 event_name: events.lookup(&action.id),
             });
         }
-        result
+        Ok(result)
     }
 }
 impl<F: DamageFormula> State<'_, F> {
@@ -260,8 +265,9 @@ mod tests {
                     else_effects: vec![],
                 }],
             );
+            let bind = ActionProfile::unbound(&action).unwrap();
             assert!(matches!(
-                ActionProfile::unbound(&action)(None, 1).audience,
+                bind(None, 1).audience,
                 Audience::Fixed(SkillAudience::SingleAlly)
             ));
         }

@@ -42,6 +42,26 @@ fn start_effect(owner: UnitId, effect: Effect) -> Trigger {
 }
 
 #[test]
+fn opening_actions_reject_the_same_conflicting_centers_as_unit_actions() {
+    let mut s = with_train(vec![unit(UnitId(0), 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    let effects = vec![
+        common::area_energy(TargetPattern::Single, TargetSide::Friendly, 4.),
+        common::area_energy(TargetPattern::Blast, TargetSide::Opposing, 4.),
+    ];
+    s.allies[0].actions = vec![action("mixed", effects.clone())];
+    common::assert_conflicting_centers(&s, "mixed");
+
+    s.allies[0].actions = vec![common::idle()];
+    s.mechanics
+        .opening_battle_event
+        .as_mut()
+        .unwrap()
+        .action
+        .effects = effects;
+    common::assert_conflicting_centers(&s, "train");
+}
+
+#[test]
 fn opening_event_is_one_action_outside_the_axis_and_direct_ally_factor() {
     let mut ally = unit(UnitId(0), 200.0);
     ally.actions = vec![action("basic", vec![damage(40.0, Target::EnemyLowestHp)])];

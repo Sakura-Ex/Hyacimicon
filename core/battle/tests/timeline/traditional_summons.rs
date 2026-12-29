@@ -35,6 +35,41 @@ fn opening_summon() -> Scenario {
 }
 
 #[test]
+fn summons_reject_conflicting_centers_even_before_activation() {
+    let mut s = opening_summon();
+    s.mechanics.traditional_summons[0].action.effects = vec![
+        area_energy(TargetPattern::Single, TargetSide::Friendly, 4.),
+        area_energy(TargetPattern::Single, TargetSide::Opposing, 4.),
+    ];
+    assert_conflicting_centers(&s, "summon_strike");
+
+    s.mechanics
+        .controlled_summons
+        .insert("summon".into(), false);
+    assert_conflicting_centers(&s, "summon_strike");
+}
+
+#[test]
+fn a_summon_can_use_both_sides_with_a_team_area_or_a_new_window() {
+    let team = area_energy(TargetPattern::All, TargetSide::Friendly, 4.);
+    let ally = area_energy(TargetPattern::Blast, TargetSide::Friendly, 4.);
+    let enemy = area_energy(TargetPattern::Single, TargetSide::Opposing, 4.);
+    let next = Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    };
+    for effects in [vec![team, enemy.clone()], vec![ally, next, enemy]] {
+        let mut s = opening_summon();
+        s.max_actions = 1;
+        let summon = &mut s.mechanics.traditional_summons[0];
+        summon.speed = 200.;
+        summon.action.effects = effects;
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, UnitId(0)).energy, 4.);
+        close(state(&r, UnitId(1)).energy, 4.);
+    }
+}
+
+#[test]
 fn summons_without_designation_center_friendly_skills_on_the_lowest_hp_ally() {
     let owner = UnitId(0);
     let mut ally = unit(UnitId(1), 1.);
@@ -55,13 +90,7 @@ fn summons_without_designation_center_friendly_skills_on_the_lowest_hp_ally() {
                     }],
                     else_effects: vec![],
                 },
-                pattern.with_effects(
-                    TargetSide::Friendly,
-                    vec![Effect::Energy {
-                        target: Target::ContextTarget,
-                        amount: 4.,
-                    }],
-                ),
+                area_energy(pattern, TargetSide::Friendly, 4.),
             ],
         );
         cast.kind = ActionKind::FollowUp;

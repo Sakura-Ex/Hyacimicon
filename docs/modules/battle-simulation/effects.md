@@ -27,6 +27,8 @@
 
 建场时沿效果声明检查主目标阵营。友方单体和友方扩散都可直接使用[自动选友配置](automatic.md#选友与同分顺序)。也可以用 `Mechanics::ally_target_actions` 显式绑定友方，此时对方的 `TargetArea::Primary` 选不到该队友。选友动作与 `self_target_actions`、`required_enemy_marks` 互斥。同一选人窗口声明两侧中心时建场失败。先选友、后选敌的回合动作可用顶层 `SelectNextEnemy` 开启下一段。
 
+`PreparedBattle::new` 在启动战斗前检查每个动作的声明，包括[开场事件](../../../core/battle/tests/timeline/opening_battle_event.rs)、[固定控制和心控](../../../core/battle/tests/session/control_actions.rs)、[传统召唤物](../../../core/battle/tests/timeline/traditional_summons.rs)。即使开场没有可选目标或召唤物仍在待命，同一窗口的阵营冲突也会报错。群体选区无需中心，可以和另一侧的单体或扩散共用窗口。
+
 `Conditional` 的两个分支都要求敌方主目标时，普通动作才会为这项条件预选敌人。准备战技以 `PrepareSkill` 开头，只要任一分支需要敌方主目标，就在准备时考虑该要求。静态分类保留分支可能的范围，实际执行只进入满足条件的分支。受控普攻的首次绑定见[控制状态指定动作](README.md#控制状态指定动作)。
 
 ### 提交主目标
