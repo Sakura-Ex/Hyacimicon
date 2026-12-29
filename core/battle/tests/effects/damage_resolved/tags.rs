@@ -64,3 +64,41 @@ fn child_hits_override_the_tag_and_reactive_hits_start_untagged() {
     close(state(&r, UnitId(1)).hp, 917.);
     close(state(&r, UnitId(0)).energy, 12.);
 }
+
+/// 首次致死后在同一范围内恢复到 20 点，救援与死亡都应使用第二击。
+#[test]
+fn recovery_cancels_the_first_deferred_lethal_hit() {
+    let mut s = scene(vec![Effect::DeferDeathSettlement {
+        effects: vec![
+            tagged(1, vec![damage(10., Target::AbilityTarget)]),
+            Effect::SetHpFraction {
+                fraction: 0.02,
+                target: Target::AbilityTarget,
+            },
+            tagged(2, vec![damage(30., Target::AbilityTarget)]),
+        ],
+    }]);
+    s.waves[0][0].initial_hp = 5.;
+    s.mechanics.triggers = vec![
+        Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeIncapacitation,
+            vec![
+                reward(1.),
+                when_tag(2, vec![record("rescue", EventValue::HpLoss)]),
+            ],
+        ),
+        Trigger::new(
+            UnitId(0),
+            BattleEvent::Death,
+            vec![record("lethal", EventValue::HpLoss)],
+        ),
+    ];
+
+    let r = simulate(&s, 42).unwrap();
+    let hero = state(&r, UnitId(0));
+    close(hero.energy, 1.);
+    close(hero.dynamic_values[&"rescue".into()], 20.);
+    close(hero.dynamic_values[&"lethal".into()], 20.);
+    close(state(&r, UnitId(1)).accumulated_hp_loss, 25.);
+}

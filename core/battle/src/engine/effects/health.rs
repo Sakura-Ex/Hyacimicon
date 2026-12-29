@@ -44,9 +44,10 @@ impl<F: DamageFormula> State<'_, F> {
         self.dispatch_event(event, Some(recipient.into()), Some(action), None, context)
     }
 
-    /// 恢复生命可能重新激活队伍加速，也会改变按当前生命实时转化的速度。
-    /// 与扣血时一样，更新行动速度并保留已经前进的距离。
+    /// 先撤销濒死判定，再同步生命和速度。恢复生命可能重新激活队伍加速，
+    /// 也会改变按当前生命转化的速度。更新时保留已经前进的距离。
     pub(super) fn sync_restored_hp(&mut self, recipient: UnitId) -> Result<(), String> {
+        self.clear_pending_death(recipient);
         // 部位独自复活也从仍绑定的主体读取生命，回调与行动轴都使用同步后的值。
         self.sync_shared_hp(self.hp_recipient(recipient));
         self.sync_sprite_hp(recipient);
@@ -277,7 +278,6 @@ impl<F: DamageFormula> State<'_, F> {
         let was_zero = unit.hp == 0.;
         let restored = hp - unit.hp;
         unit.hp = hp;
-        unit.pending_zero = false;
         self.sync_restored_hp(recipient)?;
         trace!(
             self,
@@ -629,7 +629,6 @@ impl<F: DamageFormula> State<'_, F> {
         let was_zero = unit.hp == 0.;
         unit.hp += actual;
         if actual > 0. {
-            unit.pending_zero = false;
             self.sync_restored_hp(recipient)?;
         }
         trace!(self, "heal", actor, recipient, action.label(), actual);

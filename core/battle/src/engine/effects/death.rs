@@ -1,4 +1,4 @@
-//! 显式延后退场时，伤害照常结算。记录首次致死命中的来源和选人上下文。
+//! 显式延后退场时，伤害照常结算。归零时记录致死命中的来源和选人上下文，恢复生命时撤销记录。
 use super::*;
 
 type LethalHit = (UnitId, EventContext, state::TargetContext);
@@ -8,6 +8,7 @@ pub(in crate::engine) struct DeferredDeaths {
     depth: u32,
     target_side: bool,
     hits: Vec<LethalHit>,
+    parent: Option<Box<Self>>,
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -25,17 +26,21 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return self.apply_effects(actor, action, effects);
         }
-        let parent = self.deferred_deaths.replace(DeferredDeaths {
+        let parent = self.deferred_deaths.take().map(Box::new);
+        self.deferred_deaths = Some(DeferredDeaths {
             depth: self.event_depth,
             target_side: !self.units[actor].ally,
             hits: Vec::new(),
+            parent,
         });
         let result = self.apply_effects(actor, action, effects);
-        let current = std::mem::replace(&mut self.deferred_deaths, parent);
+        let window = self
+            .deferred_deaths
+            .take()
+            .expect("death scope installed before running effects");
+        self.deferred_deaths = window.parent.map(|parent| *parent);
         result?;
-        let hits = current
-            .expect("death scope installed before running effects")
-            .hits;
+        let hits = window.hits;
         if hits.is_empty() {
             return Ok(());
         }
@@ -65,6 +70,18 @@ impl<F: DamageFormula> State<'_, F> {
         context.target = Some(target);
         window.hits.push((target, context, self.target_context));
         true
+    }
+
+    /// 恢复时撤销该实例的归零记录，包括监听器暂停的外层范围。再次致死时按新顺序登记。
+    pub(super) fn clear_pending_death(&mut self, target: UnitId) {
+        if !std::mem::take(&mut self.units[target].pending_zero) {
+            return;
+        }
+        let mut current = self.deferred_deaths.as_mut();
+        while let Some(window) = current {
+            window.hits.retain(|&(id, ..)| id != target);
+            current = window.parent.as_deref_mut();
+        }
     }
 
     /// 仅原伤害范围能继续命中归零者。共生部位以生命池主体的登记为准。
