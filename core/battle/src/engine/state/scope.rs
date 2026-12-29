@@ -58,7 +58,9 @@ impl<F: DamageFormula> State<'_, F> {
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
         let previous = std::mem::replace(&mut self.bound_target, target);
-        let result = self.with_callback_targets(run);
+        let opening = std::mem::replace(&mut self.controlled_opening, ControlledOpening::Closed);
+        let result = self.with_target_context(self.target_context, run);
+        self.controlled_opening = opening;
         self.bound_target = previous;
         result
     }
@@ -68,9 +70,9 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
-        let opening = std::mem::replace(&mut self.controlled_opening, ControlledOpening::Closed);
-        let result = self.with_target_context(self.target_context, run);
-        self.controlled_opening = opening;
+        let previous = std::mem::replace(&mut self.in_target_response, true);
+        let result = self.with_bound_target(self.bound_target, run);
+        self.in_target_response = previous;
         result
     }
 

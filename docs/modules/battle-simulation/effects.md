@@ -48,7 +48,9 @@
 
 敌方普攻、战技和终结技主动选人时，`Permission::PrimaryTarget` 会排除受限的敌人。手动指定、自动评分、嘲讽、排队复查和分段选人共用这一限制。扩散仍按完整阵列计算邻位，群攻与随机命中也能波及受限目标。需要禁止这些命中时使用 `Permission::Target`。见[主目标选取测试](../../../core/battle/tests/effects/primary_target.rs)。
 
-每条监听器和能力挂载、解除任务都可以用 `AbilityTarget` 读取入口的主目标。任务内用 `SelectNextEnemy` 重选后，新的目标供本次响应使用。响应返回时恢复原主目标、当前接收者和选人序号。逐人执行子效果时，每次入选也独立保存这些绑定。受控普攻在子效果中首次读取的主目标由整段共用。见[严格回放用例](../../../core/battle/tests/diagnostics/recorded_random/callback_targets.rs)。
+准备战技在条件分支中重选敌人时，沿用战技阵列和主动选敌权限。准备输入可以携带合法的起手目标，分支内按效果声明自动选人。见[准备输入回归](../../../core/battle/tests/session/preparation.rs)。
+
+每条监听器和能力挂载、解除任务都可以用 `AbilityTarget` 读取入口的主目标。响应中的 `SelectNextEnemy` 和 `WithScoredEnemy` 独立选敌，不受外层动作的主目标禁选和强制嘲讽限制。直接调用 `WithAttachedAbility` 的子效果沿用调用方的选敌规则。响应返回时恢复原主目标、当前接收者和选人序号。逐人执行时，每次入选都独立保存这些绑定。空名单分支沿用外层目标和序号，分支内重选的目标在返回时释放。受控普攻在子效果中首次读取的主目标由整段共用。见[严格回放用例](../../../core/battle/tests/diagnostics/recorded_random/callback_targets.rs)。
 
 一次选人使用同一阵列。回调、命中或退场改变战场后，下一次选人重新读取当前状态。参见[单体、扩散与群体回归](../../../core/battle/tests/session/manual_primary_target/pattern.rs)。
 

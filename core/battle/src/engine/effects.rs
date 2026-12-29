@@ -410,6 +410,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         result
     }
 
+    /// 空名单分支能读取外层目标和序号，分支内重选与逐人子效果一样只在本次执行中生效。
+    fn apply_empty_selection(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        self.with_target_context(self.target_context, |state| {
+            state.apply_effects(actor, action, effects)
+        })
+    }
+
     /// 为新选中的目标建立独立序号。
     pub(in crate::engine) fn apply_to_context_target(
         &mut self,
@@ -1546,7 +1558,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 {
                     self.apply_to_context_target(actor, action, id, 1, effects)?;
                 } else {
-                    self.apply_effects(actor, action, empty_effects)?;
+                    self.apply_empty_selection(actor, action, empty_effects)?;
                 }
             }
             WithFilteredTargets {
@@ -1558,7 +1570,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let (targets, frame) =
                     self.select_group_for(actor, action, selection, None, Some(condition))?;
                 if targets.as_slice().is_empty() {
-                    self.apply_effects(actor, action, empty_effects)?;
+                    self.apply_empty_selection(actor, action, empty_effects)?;
                 } else {
                     self.apply_selected_targets(actor, action, targets, frame, effects)?;
                 }
@@ -1654,7 +1666,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if let Some(selected) = plan.first(self, actor, action)? {
                     self.apply_to_context_target(actor, action, selected, 1, effects)?;
                 } else {
-                    self.apply_effects(actor, action, empty_effects)?;
+                    self.apply_empty_selection(actor, action, empty_effects)?;
                 }
             }
             ImplantRandomWeakness {

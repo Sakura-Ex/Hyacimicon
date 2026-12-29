@@ -47,19 +47,23 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         self.candidates(side)
     }
 
+    /// 准备输入尚未开始施放，也按主动战技选人。召唤轴和控制者提供的固定动作没有本人动作槽。
+    fn selecting_for_action(&self) -> bool {
+        let state = self.state;
+        state.event_depth == 0
+            && !state.in_target_response
+            && (state.preparing == Some(self.actor)
+                || state.caster_action(self.actor).is_some_and(|active| {
+                    active.source.slot().is_some() && active.kind.is_active()
+                }))
+    }
+
     /// 分段选敌沿用当前动作的主目标权限。独立评分和普通命中仍可波及受限者。
     pub(super) fn enemy_candidates(self, segment: bool) -> impl Iterator<Item = UnitId> + 's {
         let state = self.state;
-        let actor = self.actor;
-        let slot = if segment && state.event_depth == 0 {
-            state
-                .caster_action(actor)
-                .and_then(|active| active.source.slot())
-        } else {
-            None
-        };
+        let primary = segment && self.selecting_for_action();
         self.opponents()
-            .filter(move |&i| slot.is_none_or(|id| state.can_choose_primary(actor, id, i)))
+            .filter(move |&i| !primary || state.allows_enemy_primary(i))
     }
 
     /// 扩散评分只读取有阵位的敌人，按与全体效果相同的顺序裁决同分。
@@ -72,13 +76,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
     }
 
     pub(super) fn active_taunt_source(&self) -> Option<UnitId> {
-        let active = self.state.current_action?;
-        if self.state.event_depth != 0
-            || self.state.current_summon.is_some()
-            || active.actor != self.actor
-            || matches!(active.mode, CastMode::Controlled(_))
-            || !active.kind.is_active()
-        {
+        if !self.selecting_for_action() || self.state.current_summon.is_some() {
             return None;
         }
         self.taunt_sources().next()
@@ -92,9 +90,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
             (m.positive(Property::ForcedTaunt)
                 && self.state.units[source].ally != actor.ally
                 && self.selectable(source)
-                && !self.state.units[source]
-                    .modifiers
-                    .restricted(Permission::PrimaryTarget))
+                && self.state.allows_enemy_primary(source))
             .then_some(source)
         })
     }
@@ -266,9 +262,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> bool {
         self.units[actor].ally == self.units[target].ally
             || !self.action_table(actor).get(id).kind.is_active()
-            || !self.units[target]
-                .modifiers
-                .restricted(Permission::PrimaryTarget)
+            || self.allows_enemy_primary(target)
+    }
+
+    fn allows_enemy_primary(&self, target: UnitId) -> bool {
+        !self.units[target]
+            .modifiers
+            .restricted(Permission::PrimaryTarget)
     }
 
     /// 返回当前动作可选的首个已标记敌人，手动和自动选人共用资格判断。

@@ -984,6 +984,8 @@ pub(super) struct State<'a, F> {
     pub(super) bound_target: Option<UnitId>,
     /// 受控普攻的首段选人状态，离开首段后关闭。
     pub(super) controlled_opening: ControlledOpening,
+    /// 能力初始化、撤销和资源响应也可在事件栈外独立选人。
+    pub(super) in_target_response: bool,
     /// 名字指向入场实例编号。预留单位重召时会取得新的编号。
     pub(super) named_targets: BTreeMap<crate::variables::ValueKey, UnitId>,
     /// 按运行实例和场景声明名保存挂载时的参数。重召使用新实例号。
@@ -1479,6 +1481,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             segment: None,
             bound_target: None,
             controlled_opening: ControlledOpening::Closed,
+            in_target_response: false,
             named_targets: BTreeMap::new(),
             attached_abilities: BTreeMap::new(),
             ability_depth: 0,

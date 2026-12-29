@@ -257,6 +257,75 @@ fn input_binds_the_selected_enemy_through_a_repeated_or_conditional_effect() {
 }
 
 #[test]
+fn preparation_keeps_the_submitted_target_and_filters_its_nested_reselection() {
+    let second = UnitId(2);
+    let mut s = setup();
+    s.waves[0][0].initial_hp = 500.;
+    s.waves[0].push(unit(second, 1.));
+    let hide = restrict_turn(
+        &mut s,
+        "hide",
+        Permission::PrimaryTarget,
+        Target::SelfUnit,
+        None,
+    );
+    s.mechanics
+        .register_trigger(Trigger::new(TARGET, BattleEvent::BattleStart, vec![hide]));
+    let pick = Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    };
+    let energy = |target, amount| Effect::Energy { target, amount };
+    s.mechanics.register_trigger(Trigger::new(
+        USER,
+        pick.on_end(),
+        vec![pick.clone(), energy(Target::AbilityTarget, 4.)],
+    ));
+    s.allies[0].actions[0].effects.extend([
+        energy(Target::AbilityTarget, 1.),
+        Effect::Conditional {
+            condition: Condition::HasLivingEnemy,
+            then_effects: vec![
+                Effect::WithScoredEnemy {
+                    key: "score".into(),
+                    manual: true,
+                    effects: vec![energy(Target::ContextTarget, 2.)],
+                },
+                pick,
+                damage(7., Target::AbilityTarget),
+            ],
+            else_effects: vec![],
+        },
+    ]);
+    let mut b = BattleSession::new(&s, 42).unwrap();
+    let mut slots = [0, 1].into_iter();
+    while let BattleStep::Decision(d) = b.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert {
+            b.submit(id, None).unwrap();
+            continue;
+        }
+        assert_eq!(d.point, DecisionPoint::NormalTurn);
+        let slot = slots.next().unwrap();
+        let op = d.legal.iter().find(|op| op.action == slot).unwrap().clone();
+        if slot == 0 {
+            assert_eq!(b.legal_primary_targets(id, &op).unwrap(), [second]);
+            b.submit_targeted(id, op, second).unwrap();
+        } else {
+            b.submit(id, Some(op)).unwrap();
+        }
+    }
+    for result in [
+        b.into_result().unwrap(),
+        stepped(&s, &[0, 1], DecisionPoint::NormalTurn),
+    ] {
+        // 准备输入和条件分支仍是主动操作，只有选人的结束响应能选到隐身者。
+        close(state(&result, TARGET).energy, 4.);
+        close(state(&result, second).energy, 3.);
+        close(state(&result, second).hp, 993.);
+    }
+}
+
+#[test]
 fn a_stored_turn_updates_speed_as_soon_as_the_modifier_lands() {
     use battle_core::modifiers::{ModifierDefinition, Property, PropertyChange, StackMode};
     for save in [false, true] {

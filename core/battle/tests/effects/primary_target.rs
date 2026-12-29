@@ -129,6 +129,93 @@ fn segment_listeners_select_independently_and_next_hits_keep_the_active_target()
 }
 
 #[test]
+fn lifecycle_responses_do_not_inherit_the_active_choosers_restrictions() {
+    use battle_core::modifiers::Property;
+    let [first, second] = [UnitId(1), UnitId(2)];
+    let mut s = scene(2);
+    s.waves[0][0].initial_hp = 500.;
+    let local = vec![
+        Effect::WithScoredEnemy {
+            key: "score".into(),
+            manual: true,
+            effects: vec![Effect::Energy {
+                target: Target::ContextTarget,
+                amount: 1.,
+            }],
+        },
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        Effect::Energy {
+            target: Target::AbilityTarget,
+            amount: 2.,
+        },
+    ];
+    s.mechanics.ability_lifecycles.insert(
+        "relay".into(),
+        AbilityLifecycle {
+            on_add: local.clone(),
+            on_remove: local.clone(),
+        },
+    );
+    s.allies[0].actions = vec![action(
+        "use",
+        vec![
+            Effect::AddAbility {
+                id: "relay".into(),
+                target: Target::SelfUnit,
+                variables: vec![],
+            },
+            Effect::WithAttachedAbility {
+                id: "relay".into(),
+                effects: local,
+            },
+            Effect::RemoveAbility {
+                id: "relay".into(),
+                target: Target::SelfUnit,
+            },
+            damage(25., Target::AbilityTarget),
+        ],
+    )];
+    for rule in [
+        Property::Restrict(Permission::PrimaryTarget),
+        Property::ForcedTaunt,
+        Property::Restrict(Permission::Target),
+    ] {
+        let mut s = s.clone();
+        let taunt = rule == Property::ForcedTaunt;
+        let (owner, target) = if taunt {
+            (second, Target::EnemyAuraRecipients)
+        } else {
+            (first, Target::SelfUnit)
+        };
+        let status = crate::common::timed_status(
+            &mut s,
+            "rule",
+            StatusKind::Debuff,
+            2,
+            &[rule],
+            None,
+            target,
+        )
+        .unwrap();
+        s.mechanics
+            .register_trigger(Trigger::new(owner, BattleEvent::BattleStart, vec![status]));
+
+        let r = simulate(&s, 42).unwrap();
+        // 主动调用遵守禁选和嘲讽。初始化与撤销独立选敌，仍受通用禁选约束。
+        let passive = if rule == Property::Restrict(Permission::Target) {
+            0.
+        } else {
+            6.
+        };
+        close(state(&r, first).energy, passive);
+        close(state(&r, second).energy, 9. - passive);
+        close(state(&r, second).hp, 975.);
+    }
+}
+
+#[test]
 fn segment_defaults_use_the_same_eligible_enemies_as_manual_selection() {
     for selector in [
         Some(Target::EnemyLowestHp),

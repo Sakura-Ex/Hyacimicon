@@ -67,6 +67,55 @@ fn opposing_listener_leaves_the_first_controlled_read_to_the_caster() {
 }
 
 #[test]
+fn empty_selections_borrow_the_parent_context_and_return_its_primary() {
+    let local = vec![
+        Effect::Energy {
+            target: Target::ContextTarget,
+            amount: 1.,
+        },
+        select(),
+        Effect::Energy {
+            target: Target::AbilityTarget,
+            amount: 2.,
+        },
+    ];
+    let filtered = |condition| Effect::WithFilteredTargets {
+        selection: TargetPattern::Single.selection(TargetSide::Opposing),
+        condition,
+        effects: local.clone(),
+        empty_effects: local.clone(),
+    };
+    for nested in [
+        filtered(Condition::HasLivingEnemy),
+        filtered(Condition::SameUnit {
+            left: Target::SelfUnit,
+            right: Target::ContextTarget,
+        }),
+        Effect::WithNamedTarget {
+            key: "missing".into(),
+            effects: vec![],
+            empty_effects: local.clone(),
+        },
+        Effect::RetargetAttackRandom {
+            effects: vec![],
+            empty_effects: local.clone(),
+        },
+    ] {
+        let group = TargetPattern::Single.with_effects(
+            TargetSide::Opposing,
+            vec![nested, damage(25., Target::AbilityTarget)],
+        );
+        let s = input(vec![Effect::AttackInstance {
+            effects: vec![group],
+        }]);
+        let report = run(&s, normal_script(Some(UnitId(2)), vec![]), 42).unwrap();
+        assert_eq!(report["units"][2]["energy"], 1.);
+        assert_eq!(report["units"][1]["energy"], 2.);
+        assert_eq!(damage_events(&report), [(UnitId(2), 25., false)]);
+    }
+}
+
+#[test]
 fn a_nested_selection_restores_the_controlled_center_after_its_first_read() {
     let group = Effect::WithTargets {
         selection: TargetSelection::new(TargetSide::Opposing),

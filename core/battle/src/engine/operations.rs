@@ -1384,7 +1384,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let action = self.action_table(actor).get(id);
         let selection = self.selection(actor, id);
-        let target = if preparation.needs_enemy || selection.profile.friendly_primary {
+        let target = if selection.targets.accepts_primary() || selection.profile.friendly_primary {
             let selected = self.action_targets(actor, id).forced_primary().or(primary);
             self.bind_primary(actor, id, selected)?
         } else {
