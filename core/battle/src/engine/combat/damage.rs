@@ -342,31 +342,25 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let source = source.into();
         let base = base.into();
-        let standard = matches!(roll, DamageRoll::Normal { .. } | DamageRoll::Critical(_));
+        let (standard, can_crit) = match roll {
+            DamageRoll::Normal { can_crit } => (true, can_crit),
+            DamageRoll::Critical(_) => (true, true),
+            DamageRoll::Base | DamageRoll::Pure => (false, false),
+        };
         if !standard && (!base.amount.is_finite() || base.amount < 0.) {
             return Err("invalid formula damage".into());
         }
-        let can_crit = matches!(
-            roll,
-            DamageRoll::Normal { can_crit: true } | DamageRoll::Critical(_)
-        );
-        let additional = matches!(
-            sequence,
-            DamageSequence::Additional { .. } | DamageSequence::LinkedAdditional(_)
-        );
-        let counts_as_hit = matches!(
-            sequence,
-            DamageSequence::Additional {
-                counts_as_hit: true,
-                ..
-            }
-        );
         let nonlethal = matches!(sequence, DamageSequence::Nonlethal(_));
-        let (target, hits) = match sequence {
-            DamageSequence::Attack(target, hits) => (target, hits),
-            DamageSequence::Nonlethal(target) => (target, 1),
-            DamageSequence::Additional { target, .. } => (target, 1),
-            _ => (Target::ContextTarget, 1),
+        let counts_as_hit = match sequence {
+            DamageSequence::Additional { counts_as_hit, .. } => counts_as_hit,
+            _ => false,
+        };
+        let (target, hits, additional) = match sequence {
+            DamageSequence::Nonlethal(target) => (target, 1, false),
+            DamageSequence::Attack(target, hits) => (target, hits, false),
+            DamageSequence::Additional { target, .. } => (target, 1, true),
+            DamageSequence::Dynamic(_) => (Target::ContextTarget, 1, false),
+            DamageSequence::LinkedAdditional(_) => (Target::ContextTarget, 1, true),
         };
 
         let DamageSource { actor, panel } = source;
@@ -480,106 +474,29 @@ impl<F: DamageFormula> State<'_, F> {
                         .modifiers
                         .delta(Property::DamageBonusAgainstElite)?;
                 }
+                // 联合攻击会切换攻击帧的来源，动作类别仍归原施放者。
                 let direct = !additional && self.event_depth == 0;
-                let record = action.action().filter(|_| direct).and_then(|id| {
-                    self.companions.before_hit(
+                if let (DamageOrigin::Attack(credit), Some(id)) =
+                    (&mut origin, action.action().filter(|_| direct))
+                {
+                    credit.companion = self.companions.before_hit(
                         actor,
                         id,
                         || self.axes[self.primary(actor)].speed,
                         &mut attacker.damage_bonus,
-                    )
-                });
-                if can_crit {
-                    attacker.crit_rate = self.total(panel, Attribute::CritRate)?;
+                    );
                 }
-                attacker.crit_damage = self.total(panel, Attribute::CritDamage)?;
-                let regarded = self.regarded_hit_attack_type(actor, attack_type);
-                let modifiers = &self.units[panel].modifiers;
-                // 联合攻击会切换攻击帧的来源，动作类别仍归原施放者。
-                let direct_action = if direct
-                    && self.attack.owner == Some(actor)
-                    && self.action_caster() == Some(actor)
-                {
-                    self.current_action.map(|a| a.kind)
-                } else {
-                    None
+                let rule = hit::HitRuleInput {
+                    kind: HitKind::Attack(attack_type),
+                    action: self
+                        .caster_action(actor)
+                        .filter(|_| direct && self.attack.owner == Some(actor))
+                        .map(|a| a.kind),
+                    alias: self.regarded_hit_attack_type(actor, attack_type),
+                    element,
+                    base_break_effect: 0.,
                 };
-                if self.modifier_index.has_slow_crit
-                    && can_crit
-                    && matches!(
-                        direct_action,
-                        Some(ActionKind::Skill | ActionKind::Ultimate)
-                    )
-                    && self.units[victim].modifiers.slowed()
-                {
-                    attacker.crit_rate +=
-                        modifiers.delta(Property::SkillOrUltimateCritRateAgainstSlowed)?;
-                    attacker.crit_damage +=
-                        modifiers.delta(Property::SkillOrUltimateCritDamageAgainstSlowed)?;
-                }
-                if direct_action == Some(ActionKind::Skill) {
-                    attacker.crit_damage += modifiers.delta(Property::SkillCritDamage)?;
-                }
-                let ultimate = attack_type.matches_attack_type(regarded, AttackType::Ultimate);
-                let insert = attack_type.matches_attack_type(regarded, AttackType::Insert);
-                let bonus = self.with_hit_weakness(victim, element, |state| {
-                    let modifiers = &state.units[panel].modifiers;
-                    attacker.damage_bonus +=
-                        modifiers.conditional_damage_bonus(|property| match property {
-                            Property::DamageBonusAgainstDot(element) => {
-                                state.units[victim].modifiers.has_dot(element)
-                            }
-                            Property::DamageBonusAtWeaknessCount { minimum } => {
-                                state.weakness_count(victim) >= u32::from(minimum)
-                            }
-                            Property::DamageBonusAgainstWeakness(element) => {
-                                let natural = state.natural_weaknesses(victim).unwrap_or_default();
-                                state.weakness_override(victim).is_some()
-                                    || state.matches_weakness(victim, element, natural)
-                            }
-                            _ => false,
-                        })?;
-                    let ignore = modifiers.delta(Property::DefenseIgnorePerWeakness)?;
-                    if ignore != 0. {
-                        attacker.defense_ignore += ignore * f64::from(state.weakness_count(victim));
-                    }
-                    state.hit_bonuses(
-                        source,
-                        victim,
-                        hit::HitRuleInput {
-                            kind: HitKind::Attack(attack_type),
-                            action: direct_action,
-                            alias: regarded,
-                            element,
-                            base_break_effect: 0.,
-                        },
-                    )
-                })?;
-                let modifiers = &self.units[panel].modifiers;
-                if can_crit {
-                    let bonus = modifiers.delta(Property::CritRateAgainstDebuffed)?;
-                    if bonus != 0. && self.debuff_count(victim) > 0 {
-                        attacker.crit_rate += bonus;
-                    }
-                }
-                if ultimate {
-                    attacker.resistance_penetration +=
-                        modifiers.delta(Property::UltimateResistancePenetration)?;
-                    attacker.damage_bonus += modifiers.delta(Property::UltimateDamageBonus)?;
-                }
-                if insert {
-                    attacker.damage_bonus += modifiers.delta(Property::InsertDamageBonus)?;
-                    attacker.crit_damage += modifiers.delta(Property::InsertCritDamage)?;
-                }
-                attacker.defense_ignore += bonus.defense_ignore;
-                attacker.damage_bonus += bonus.damage;
-                if can_crit {
-                    attacker.crit_rate += bonus.crit_rate;
-                    attacker.crit_damage += bonus.crit_damage;
-                }
-                if attack_type == AttackType::Elation {
-                    self.elation_hit_stats(&mut attacker);
-                }
+                self.apply_attack_bonuses(source, victim, rule, can_crit, &mut attacker)?;
                 if let DamageRoll::Critical(damage) = roll {
                     attacker.crit_rate = 1.;
                     attacker.crit_damage = damage;
@@ -594,7 +511,8 @@ impl<F: DamageFormula> State<'_, F> {
                         .modifiers
                         .source_delta(Property::HitBaseFromSource, actor)
                 };
-                let received_follow_up = insert || self.implicit_follow_up(actor);
+                let received_follow_up =
+                    rule.is(AttackType::Insert) || self.implicit_follow_up(actor);
                 let recipient_context = |state: &Self,
                                          target: UnitId,
                                          crit_rate|
@@ -609,15 +527,15 @@ impl<F: DamageFormula> State<'_, F> {
                         input.vulnerability += recipient.delta(Property::InsertVulnerability)?;
                         input.crit_damage += recipient.delta(Property::InsertCritDamageTaken)?;
                     }
-                    if ultimate {
+                    if rule.is(AttackType::Ultimate) {
                         input.vulnerability += recipient.delta(Property::UltimateVulnerability)?;
                     }
                     Ok(HitContext {
                         source,
                         victim: target,
                         action,
-                        kind: HitKind::Attack(attack_type),
-                        direct_action,
+                        kind: rule.kind,
+                        direct_action: rule.action,
                         input,
                         retention,
                         factor,
@@ -630,9 +548,6 @@ impl<F: DamageFormula> State<'_, F> {
                     nonlethal,
                     ..self.calculate_damage(primary)?
                 };
-                if let DamageOrigin::Attack(credit) = &mut origin {
-                    credit.companion = record;
-                }
                 let plan = self.plan_hit(actor, victim, result, origin);
                 self.split_hit(batch, action, plan, |state, target, hit| {
                     let mut shared = recipient_context(state, target, None)?;
@@ -807,11 +722,12 @@ impl<F: DamageFormula> State<'_, F> {
             && !self.is_opening_event(actor)
             && !self.units[victim].ally
         {
+            // 视作追击的普攻、战技或终结技同时登记两种标记。
+            let marks = &self.modifier_index.group_marks;
             for m in &self.units[victim].modifiers.instances {
                 let id = m.state.id;
-                if self.modifier_index.group_marks.contains(&id) {
+                if marks.contains(&id) {
                     let kind = self.classify_hit(actor.into(), self.hit_attack_type(actor));
-                    let follow_up = kind.is_follow_up();
                     let regular = kind.matches(AttackType::Ultimate)
                         || (self.acting_unit() == Some(actor)
                             && self.current_action.is_some_and(|a| {
@@ -820,10 +736,11 @@ impl<F: DamageFormula> State<'_, F> {
                                     ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
                                 )
                             }));
-                    for (matches, is_follow_up) in [(regular, false), (follow_up, true)] {
-                        if matches {
-                            credit.group_marks.push((m.state.source, id, is_follow_up));
-                        }
+                    if regular {
+                        credit.group_marks.push((m.state.source, id, false));
+                    }
+                    if kind.is_follow_up() {
+                        credit.group_marks.push((m.state.source, id, true));
                     }
                 }
                 if self.modifier_index[id].definition.is_some()
@@ -1205,18 +1122,13 @@ impl<F: DamageFormula> State<'_, F> {
             }
         };
         let shared = matches!(origin, Shared { .. });
-        let additional = matches!(
-            origin,
-            Additional { .. }
-                | Shared {
-                    from_additional: true,
-                    ..
-                }
-        );
-        let counts_as_hit = match origin {
-            Additional { counts_as_hit } => counts_as_hit,
-            Attack(_) | Direct => !matches!(kind, HitKind::Attack(AttackType::Dot)),
-            _ => false,
+        let (additional, counts_as_hit) = match origin {
+            Additional { counts_as_hit } => (true, counts_as_hit),
+            Shared {
+                from_additional, ..
+            } => (from_additional, false),
+            Attack(_) | Direct => (false, !matches!(kind, HitKind::Attack(AttackType::Dot))),
+            _ => (false, false),
         };
         // 分摊段的回调可能取消原命中，等到原命中实际结算再登记和公开弱点。
         if let Some(ty) = hit.attack_type.filter(|_| !shared) {
