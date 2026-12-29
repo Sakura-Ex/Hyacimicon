@@ -410,6 +410,46 @@ pub struct ModifierOptions {
     pub on_failure: Vec<Effect>,
 }
 
+// 同一份变体声明生成可订阅的类型。新增效果时不用同步维护名字表或处理分派分支。
+macro_rules! define_effects {
+    (
+        $(#[$attr:meta])*
+        pub enum Effect {
+            $($(#[$doc:meta])* $kind:ident $({$($fields:tt)*})?),+ $(,)?
+        }
+    ) => {
+        $(#[$attr])*
+        pub enum Effect {
+            $($(#[$doc])* $kind $({$($fields)*})?,)+
+        }
+
+        /// 供 [Lifecycle] 选择的效果类型。每个 [Effect] 变体对应一个同名类型。
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum EffectKind {
+            $(#[doc = concat!("对应 [Effect::", stringify!($kind), "]。")] $kind,)+
+        }
+
+        impl Effect {
+            /// 读取此任务的类型。参数、目标数量和实际命中次数均不影响类型。
+            pub const fn kind(&self) -> EffectKind {
+                match self { $(Self::$kind { .. } => EffectKind::$kind,)+ }
+            }
+        }
+
+        impl EffectKind {
+            /// 返回 [Trigger::action] 在效果时点上匹配的稳定名称。
+            pub const fn name(self) -> &'static str {
+                match self { $(Self::$kind => stringify!($kind),)+ }
+            }
+
+            pub(crate) fn recognizes(name: &str) -> bool {
+                matches!(name, $(stringify!($kind))|+)
+            }
+        }
+    };
+}
+
+define_effects! {
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(
@@ -1756,6 +1796,7 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

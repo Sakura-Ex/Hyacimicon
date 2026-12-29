@@ -41,6 +41,7 @@ mod shared_phase;
 mod status_events;
 mod target_parameters;
 mod targeted_status;
+mod task_hooks;
 mod untargeted_death_rattle;
 
 mod enemy_entry;

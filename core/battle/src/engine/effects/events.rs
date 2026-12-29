@@ -550,12 +550,46 @@ impl<'a, F: DamageFormula> State<'a, F> {
         pending
     }
 
+    fn responding_to_effect(&self, event: BattleEvent, owner: UnitId, effects: &[Effect]) -> bool {
+        event.is_effect()
+            && self
+                .listeners
+                .active_effect_hooks
+                .iter()
+                .any(|&(id, list)| id == owner && std::ptr::eq(list, effects))
+    }
+
+    /// 只屏蔽当前正在执行的这条规则。其他订阅者仍能看到回调新发起的效果。
+    fn run_callback(
+        &mut self,
+        event: BattleEvent,
+        owner: UnitId,
+        action: Option<EffectOrigin<'_>>,
+        effects: &'a [Effect],
+    ) -> Result<(), String> {
+        if event.is_effect() {
+            self.listeners.active_effect_hooks.push((owner, effects));
+        }
+        let result = self.apply_effects(
+            owner,
+            action.unwrap_or(EffectOrigin::Action("event")),
+            effects,
+        );
+        if event.is_effect() {
+            self.listeners.active_effect_hooks.pop();
+        }
+        result
+    }
+
     fn run_modifier_response(
         &mut self,
         response: ModifierResponse<'a>,
         event: BattleEvent,
         action: Option<EffectOrigin<'_>>,
     ) -> Result<(), String> {
+        if self.responding_to_effect(event, response.source, response.effects) {
+            return Ok(());
+        }
         let holder = &self.units[response.holder];
         if !(holder.alive()
             || event == BattleEvent::BeforeIncapacitation && holder.pending_zero_on_field())
@@ -569,11 +603,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let summon = self.current_summon.take();
         let old = std::mem::replace(&mut self.modifier_snapshot, response.snapshot);
-        let result = self.apply_effects(
-            response.source,
-            action.unwrap_or(EffectOrigin::Action("event")),
-            response.effects,
-        );
+        let result = self.run_callback(event, response.source, action, response.effects);
         self.modifier_snapshot = old;
         self.current_summon = summon;
         result
@@ -591,14 +621,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(Source::Axis(i)) => Some(i),
             _ => None,
         };
-        let source_name = action.and_then(|source| match source {
-            // 同一动作的多段事件复用已绑定的监听名。嵌套效果可提供独立来源。
-            EffectOrigin::Action(name) => match self.current_action {
-                Some(a) if std::ptr::eq(name, a.definition.id.as_str()) => a.event_name,
-                _ => self.listeners.names.lookup(name),
-            },
-            EffectOrigin::Variable(key) => self.listeners.value_sources.get(key).copied(),
-        });
+        let source_name = if let EventResult::Effect(kind) = self.event.change {
+            // 类型仅用于匹配本次订阅。回调沿用原始动作或变量键。
+            self.listeners.names.lookup(kind.name())
+        } else {
+            action.and_then(|source| match source {
+                // 同一动作的多段事件复用已绑定的监听名。嵌套效果可提供独立来源。
+                EffectOrigin::Action(name) => match self.current_action {
+                    Some(a) if std::ptr::eq(name, a.definition.id.as_str()) => a.event_name,
+                    _ => self.listeners.names.lookup(name),
+                },
+                EffectOrigin::Variable(key) => self.listeners.value_sources.get(key).copied(),
+            })
+        };
         let entry = self.listeners.by_event[event as usize];
         let recipient_event = event.is_recipient_reaction();
         let sprite_event = matches!(
@@ -859,6 +894,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     continue;
                 }
             }
+            if self.responding_to_effect(event, owner, &t.spec.effects) {
+                continue;
+            }
             let t = &mut self.listeners.hooks[index];
             let clock = t.clock_for(owner);
             if clock.remaining == Some(0) {
@@ -877,11 +915,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 TraceData::Value(None),
             );
             let previous = std::mem::replace(&mut self.current_summon, summon);
-            let result = self.apply_effects(
-                owner,
-                action.unwrap_or(EffectOrigin::Action("event")),
-                effects,
-            );
+            let result = self.run_callback(event, owner, action, effects);
             self.current_summon = previous;
             result?;
         }

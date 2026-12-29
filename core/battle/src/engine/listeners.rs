@@ -164,6 +164,8 @@ pub(super) struct Registry<'a, F> {
     /// 由持续请求的有序监听下标访问，每条规则维护自己的候选。
     ordered: Vec<OrderedWatch<'a>>,
     pub(super) hooks: Vec<Hook<'a>>,
+    /// 同一持有者的同一条时点响应在自己的子任务中暂时停用。
+    pub(super) active_effect_hooks: Vec<(UnitId, &'a [Effect])>,
     pub(super) names: EventNames<'a>,
     /// 建场后各分支共享同一份计时条来源索引。
     pub(super) value_sources: Arc<ValueSources>,
@@ -220,6 +222,7 @@ impl<'a, F> Registry<'a, F> {
             persistent: vec![],
             ordered: vec![],
             hooks: Vec::with_capacity(end),
+            active_effect_hooks: Vec::new(),
             names: EventNames::default(),
             value_sources: Default::default(),
             by_event: Arc::new(by_event),
@@ -369,6 +372,13 @@ impl<'a, F> Registry<'a, F> {
                     _ => return Err(format!("unknown trigger participant {reference:?}")),
                 }
             }
+            if t.event.is_effect() {
+                if let Some(name) = t.action.as_deref() {
+                    if !EffectKind::recognizes(name) {
+                        return Err(format!("unknown effect kind {name}"));
+                    }
+                }
+            }
             let source_name = t.action.as_deref().map(|name| {
                 let id = registry.names.bind(name);
                 sources.insert(ValueKey::from(name), id);
@@ -476,6 +486,31 @@ impl<'a, F> Registry<'a, F> {
     /// 判断是否需要分派，包括仅用于推进寿命的事件。
     pub(super) fn observes(&self, event: BattleEvent) -> bool {
         self.by_event[event as usize].active()
+    }
+
+    /// 已订阅其他类型的同一时点也跳过分派，避免提前刷新无关的选人名单。
+    pub(super) fn observes_effect(&self, event: BattleEvent, kind: EffectKind) -> bool {
+        let hooks = self.by_event[event as usize];
+        if hooks.expiry != usize::MAX
+            || hooks.ticks_modifiers
+            || hooks.reacts_phases
+            || hooks.reacts_modifiers
+        {
+            return true;
+        }
+        let mut next = hooks.first;
+        while let Some(hook) = self.hooks.get(next) {
+            if hook
+                .spec
+                .action
+                .as_deref()
+                .is_none_or(|key| key == kind.name())
+            {
+                return true;
+            }
+            next = hook.next;
+        }
+        false
     }
 
     pub(super) fn observes_any<const N: usize>(&self, events: [BattleEvent; N]) -> bool {

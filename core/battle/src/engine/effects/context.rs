@@ -70,6 +70,7 @@ pub(in crate::engine) struct DamageReport {
 pub(in crate::engine) enum EventResult {
     #[default]
     None,
+    Effect(EffectKind),
     Attack(state::AttackSnapshot),
     Received(Option<state::AttackSnapshot>, f64),
     PendingDamage {

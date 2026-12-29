@@ -173,6 +173,14 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
+    /// 监听和计时按可控召唤轴匹配一次。阵营判断和 EventSource 选人使用出手单位。
+    pub(super) fn effect_subject(&self, source: Source) -> Source {
+        self.current_summon
+            .map(|id| &self.summons[id.0])
+            .filter(|summon| summon.controlled)
+            .map_or(source, |summon| Source::Axis(summon.axis))
+    }
+
     fn attack_event(
         &mut self,
         event: BattleEvent,
@@ -184,12 +192,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let source = self.attack_source(actor);
-        // 监听和计时按召唤轴匹配一次。阵营判断和 EventSource 选人使用出手单位。
-        let subject = self
-            .current_summon
-            .map(|id| &self.summons[id.0])
-            .filter(|summon| summon.controlled)
-            .map_or(source, |summon| Source::Axis(summon.axis));
+        let subject = self.effect_subject(source);
         let front_hit = event == BattleEvent::AttackCompleted
             && !self.units[actor].ally
             && self.attack.targets.iter().any(|&i| {

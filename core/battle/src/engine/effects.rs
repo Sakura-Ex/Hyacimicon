@@ -316,7 +316,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 frame.target_index = index + 1;
                 state.with_target_scope(target, frame, |state| {
                     if let Some(batch) = &mut advance {
-                        state.effect_step(false, |s| {
+                        state.script_step(actor, action, &effects[0], false, |s| {
                             s.advance_recipient(actor, action, target, frame.target_index, batch)
                         })
                     } else {
@@ -387,10 +387,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::SetScopedDynamicValue { .. }
                 | Effect::WithDynamicScope { .. }
         );
-        self.effect_step(affects_speed, |state| {
-            if state.controlled_opening_pending && state.event_depth == 0 {
-                state.bind_controlled_opening(actor, action, effect)?;
-            }
+        if self.controlled_opening_pending && self.event_depth == 0 {
+            self.bind_controlled_opening(actor, action, effect)?;
+        }
+        self.script_step(actor, action, effect, affects_speed, |state| {
             // 即时持续伤害和引爆沿用父攻击的累计值，命中别名从本次监听器开始。
             if state.attack.depth != state.event_depth
                 && matches!(
@@ -432,9 +432,57 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
+    /// 一个脚本节点包住自己的同步子任务。内部切换攻击帧沿用本次执行。
+    fn script_step(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effect: &Effect,
+        affects_speed: bool,
+        apply: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if !self.listeners.observes_any([Effect::START, Effect::END]) {
+            return self.effect_step(affects_speed, apply);
+        }
+        let kind = effect.kind();
+        let source = self.attack_source(actor);
+        let subject = self.effect_subject(source);
+        let context = EventContext {
+            source: Some(source),
+            target: self
+                .target_context
+                .target
+                .or(self.event.target)
+                .or(self.bound_target),
+            change: EventResult::Effect(kind),
+        };
+        let notify = |state: &mut Self, event| {
+            if state.listeners.observes_effect(event, kind) {
+                state.dispatch_event(event, Some(subject), Some(action), None, context)?;
+            }
+            Ok::<(), String>(())
+        };
+        self.counted_effect(|state| {
+            notify(state, Effect::START)?;
+            if !state.is_linked_actor(actor) || state.can_act(actor) {
+                apply(state)?;
+                state.finish_effect(affects_speed)?;
+            }
+            notify(state, Effect::END)
+        })
+    }
+
     pub(super) fn effect_step(
         &mut self,
         affects_speed: bool,
+        apply: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.counted_effect(apply)?;
+        self.finish_effect(affects_speed)
+    }
+
+    fn counted_effect(
+        &mut self,
         apply: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.effect_depth == 0 {
@@ -447,8 +495,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.effect_steps += 1;
         let result = apply(self);
         self.effect_depth -= 1;
-        result?;
-        self.finish_effect(affects_speed)
+        result
     }
 
     /// 子效果开始前，监听资格和行动轴都应反映已写入的状态。

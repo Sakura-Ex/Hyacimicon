@@ -217,6 +217,12 @@ pub enum BattleEvent {
     /// 单位的状态实例被移除或到期。主体和目标是原持有者，来源是原施加者。
     /// 同一实例刷新或增加层数不触发。同组替换和转移完成后再通知。
     ModifierRemoved,
+    /// 一个脚本效果已进入，尚未执行。按 [Lifecycle::on_start] 筛选类型。
+    /// 事件目标取进入时已有的上下文目标或技能主目标，选人和掷骰仍由效果自身完成。
+    EffectStart,
+    /// 本次效果及子任务已正常返回。抵抗、无目标和空分支也能正常结束。
+    /// 执行错误会中止分派。用 [Lifecycle::on_end] 筛选类型。
+    EffectEnd,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }
@@ -345,6 +351,10 @@ impl BattleEvent {
     /// 事件按声明顺序连续编号，新增事件放在 CycleEnd 之前。
     pub(crate) const COUNT: usize = Self::CycleEnd as usize + 1;
 
+    pub(crate) fn is_effect(self) -> bool {
+        matches!(self, Self::EffectStart | Self::EffectEnd)
+    }
+
     pub(crate) fn is_recipient_reaction(self) -> bool {
         matches!(
             self,
@@ -461,6 +471,7 @@ pub struct Trigger {
     /// 事件主体的 ID。省略时不限制主体，全局事件应省略。
     pub subject: Option<EventId>,
     /// 来源筛选条件。普通动作填动作 ID，计时条到期和变量变化填装配时的键名，省略则不限。
+    /// 效果开始和结束时按 [EffectKind::name] 匹配，建议通过 [Lifecycle] 生成。
     pub action: Option<String>,
     /// 剩余可触发次数。零表示不限次数。
     pub uses: u32,
@@ -473,14 +484,98 @@ pub struct Trigger {
     pub duration: u32,
 }
 
+/// [Trigger::new] 接受的事件与可选名称。直接传入 [BattleEvent] 时匹配该事件的所有来源。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TriggerPoint {
+    event: BattleEvent,
+    name: Option<String>,
+}
+
+impl From<BattleEvent> for TriggerPoint {
+    fn from(event: BattleEvent) -> Self {
+        Self { event, name: None }
+    }
+}
+
+/// 订阅动作或效果的开始和正常结束。用 [Trigger::subject] 进一步限制执行者。
+///
+/// [Action] 按动作标识匹配。[EffectKind] 和 [Effect] 都按变体匹配，
+/// 例如一条三段 [Effect::Damage] 执行一次，三段各自通知 [BattleEvent::Hit]。
+/// 已进入的条件、循环等外层任务要等子任务执行完再结束。没有进入的分支没有时点。
+///
+/// ```
+/// use battle_core::model::*;
+/// let owner = UnitId(0);
+/// let heal = Effect::Heal {
+///     target: Target::SelfUnit, scale: Scale::MaxHp, ratio: 0.2, flat: 0.,
+/// };
+/// let before = Trigger::new(owner, heal.on_start(), vec![]);
+/// let after = Trigger::new(owner, EffectKind::Heal.on_end(), vec![]);
+/// assert_eq!(before.event, BattleEvent::EffectStart);
+/// assert_eq!(after.event, BattleEvent::EffectEnd);
+/// assert_eq!(before.action, after.action);
+/// ```
+pub trait Lifecycle {
+    /// 进入本次执行时分派的事件。
+    const START: BattleEvent;
+    /// 本次执行正常返回时分派的事件。
+    const END: BattleEvent;
+    /// 动作标识或效果类型名称。
+    fn lifecycle_name(&self) -> &str;
+
+    /// 在执行本次动作或效果前响应。
+    fn on_start(&self) -> TriggerPoint {
+        TriggerPoint {
+            event: Self::START,
+            name: Some(self.lifecycle_name().into()),
+        }
+    }
+
+    /// 在本次动作或效果的同步子任务全部完成后响应。
+    fn on_end(&self) -> TriggerPoint {
+        TriggerPoint {
+            event: Self::END,
+            name: Some(self.lifecycle_name().into()),
+        }
+    }
+}
+
+impl Lifecycle for Action {
+    const START: BattleEvent = BattleEvent::ActionStart;
+    const END: BattleEvent = BattleEvent::ActionEnd;
+
+    fn lifecycle_name(&self) -> &str {
+        &self.id
+    }
+}
+
+impl Lifecycle for EffectKind {
+    const START: BattleEvent = BattleEvent::EffectStart;
+    const END: BattleEvent = BattleEvent::EffectEnd;
+
+    fn lifecycle_name(&self) -> &str {
+        self.name()
+    }
+}
+
+impl Lifecycle for Effect {
+    const START: BattleEvent = EffectKind::START;
+    const END: BattleEvent = EffectKind::END;
+
+    fn lifecycle_name(&self) -> &str {
+        self.kind().name()
+    }
+}
+
 impl Trigger {
     /// 创建无次数和期限限制的监听。可通过结构体更新语法指定筛选条件与寿命。
-    pub fn new(owner: UnitId, event: BattleEvent, effects: Vec<Effect>) -> Self {
+    pub fn new(owner: UnitId, point: impl Into<TriggerPoint>, effects: Vec<Effect>) -> Self {
+        let TriggerPoint { event, name } = point.into();
         Self {
             owner: owner.into(),
             event,
             subject: None,
-            action: None,
+            action: name,
             uses: 0,
             expires_on: None,
             duration: 0,
