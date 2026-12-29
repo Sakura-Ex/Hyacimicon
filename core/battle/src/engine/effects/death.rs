@@ -91,9 +91,7 @@ impl<F: DamageFormula> State<'_, F> {
             || self.deferred_deaths.as_ref().is_some_and(|window| {
                 let pool = self.hp_recipient(id);
                 window.depth == self.event_depth
-                    && u.entry.is_some()
-                    && !u.absent
-                    && self.units[pool].pending_zero_on_field()
+                    && self.pending_target_on_field(id)
                     && window.hits.iter().any(|&(target, ..)| target == pool)
             })
     }

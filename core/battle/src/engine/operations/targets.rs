@@ -133,6 +133,12 @@ impl<F: DamageFormula> State<'_, F> {
         self.units[index].ally != self.units[actor].ally && self.selectable(actor, index)
     }
 
+    /// 弹射首段和齐射落点已确定，沿用直接命中的存活、阵位和禁选检查。
+    pub(in crate::engine) fn can_hit_bound_enemy(&self, actor: UnitId, target: UnitId) -> bool {
+        self.units[target].ally != self.units[actor].ally
+            && self.active_targets(actor).attack_target(target)
+    }
+
     pub(in crate::engine) fn targets_allies(&self, actor: UnitId, id: ActionId) -> bool {
         self.units[actor].ally && self.selection(actor, id).friendly
     }

@@ -102,3 +102,28 @@ fn recovery_cancels_the_first_deferred_lethal_hit() {
     close(hero.dynamic_values[&"lethal".into()], 20.);
     close(state(&r, UnitId(1)).accumulated_hp_loss, 25.);
 }
+
+#[test]
+fn deferred_death_distinguishes_the_lethal_hit_from_the_running_attack_total() {
+    let mut s = scene(vec![Effect::DeferDeathSettlement {
+        effects: vec![
+            damage(10., Target::AbilityTarget),
+            damage(20., Target::AbilityTarget),
+        ],
+    }]);
+    s.waves[0][0].initial_hp = 5.;
+    s.mechanics.triggers.push(Trigger::new(
+        UnitId(0),
+        BattleEvent::Death,
+        vec![
+            record("total", EventValue::AttackDamage),
+            record("victim", EventValue::TargetAttackDamage),
+            record("actual", EventValue::HpLoss),
+        ],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    let v = &state(&r, UnitId(0)).dynamic_values;
+    close(v[&"total".into()], 30.);
+    close(v[&"victim".into()], 10.);
+    close(v[&"actual".into()], 5.);
+}

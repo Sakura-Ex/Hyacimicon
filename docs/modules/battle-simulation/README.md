@@ -329,7 +329,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 同一效果列表中相邻的 AttackInstance 与 LinkedAttackInstance 自动组成联合攻击。其他带联合标签的攻击可用 `Effect::JointAttack` 包住各次出手。伤害事件的 `EventFlag::JointAttack` 在范围内成立，逐目标累计跨出手者保留，嵌套监听独立。攻击编号、来源、每次攻击的收尾和整场实际伤害保持各自原有语义。参见[联合攻击用例](../../../core/battle/tests/timeline/memosprites/joint_attack.rs)和[亡语用例](../../../core/battle/tests/effects/death_rattle.rs)。
 
-4.8 的部分攻击在双方出手结束后才结算死亡。用 `Effect::DeferDeathSettlement` 包住这段效果。每次命中立即计算伤害、扣血并通知损血与命中。对方生命归零后，原主目标、扩散阵位和直接群攻仍可命中它，后续溢出伤害不会重复扣血。默认选区按血量、评分或随机选敌时仍从存活者中选择。普通状态施加和群体驱散按存活名单选人，并在每人结算前复查。跳过的目标不触发成功或失败分支，也不计入移除数量。普通联合攻击沿用逐段死亡判定。
+4.8 的部分攻击在双方出手结束后才结算死亡。用 `Effect::DeferDeathSettlement` 包住这段效果。每次命中立即计算伤害、扣血并通知损血与命中。对方生命归零后，原主目标、扩散阵位和直接群攻仍可命中它，后续溢出伤害不会重复扣血。固定弹射首段和已预选的齐射落点沿用直接命中的规则。默认选区按血量、评分或随机选敌时仍从存活者中选择。普通状态施加和群体驱散按存活名单选人，并在每人结算前复查。跳过的目标不触发成功或失败分支，也不计入移除数量。普通联合攻击沿用逐段死亡判定。
 
 在 `TargetSelection` 中选用 `TargetArea::AllIncludingPendingDeath`，可让仍在场且等待死亡判定的单位参与条件筛选、排序和抽取。`include_unselectable` 单独控制是否包含暂时不可选者。本人或队友的直接 `AfterAttack` 回调用 `TargetArea::AttackTargetsIncludingPendingDeath`，范围限于攻击结束时固定的命中名单。两种选区都可通过 `ContextTarget` 读取待结算者的生命、状态类别及对应来源的标记。常规选区、攻击者与借用面板仍要求存活。独立监听中的伤害仍需满足原有命中条件。以上是模拟约定，游戏内不同回调的可见时点待实测。
 
