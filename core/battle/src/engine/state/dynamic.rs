@@ -83,7 +83,7 @@ impl DynamicValues {
         Ok(ValueSlot(id.index()))
     }
 
-    #[cfg(feature = "diagnostics")]
+    /// 变量事件和诊断回放按需从持有者的槽位取回装配键。
     pub(in crate::engine) fn slot_key(&self, slot: ValueSlot) -> &ValueKey {
         self.layout
             .as_ref()

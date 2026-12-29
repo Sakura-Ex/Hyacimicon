@@ -516,6 +516,143 @@ fn resource_maps_preserve_thresholds_and_reject_duplicate_owners() {
 }
 
 #[test]
+fn dynamic_value_change_filters_holder_and_key_after_first_assignment() {
+    let write = |key: &str, value| Effect::SetDynamicValue {
+        key: key.into(),
+        value: num(value),
+        target: Target::AllAllies,
+    };
+    let mut s = scene(vec![
+        write("meter", 3.),
+        write("other", 1.),
+        write("meter", 3.),
+        write("other", 2.),
+        write("meter", 7.),
+    ]);
+    let holder = UnitId(1);
+    let effects = vec![
+        Effect::Energy {
+            target: Target::EventSource,
+            amount: 1.,
+        },
+        Effect::DynamicEnergy {
+            target: Target::EventTarget,
+            amount: E::Variable {
+                key: "meter".into(),
+            },
+        },
+        record("delta", EventValue::DynamicValueDelta),
+    ];
+    s.mechanics
+        .register_trigger(Trigger::on_dynamic_value_change(holder, "meter", effects));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(0)).energy, 1.);
+    close(state(&r, holder).energy, 7.);
+    close(state(&r, holder).dynamic_values[&"delta".into()], 4.);
+}
+
+#[test]
+fn dynamic_value_change_keeps_clamped_snapshots_across_nested_writes() {
+    use EventValue::{DynamicValueAfter, DynamicValueBefore, DynamicValueDelta};
+    let owner = UnitId(0);
+    let key = VariableKey::new(0, "charge");
+    let mut s = with_ultimate(0., vec![key.set(num(20.))]);
+    s.mechanics.register_variable_key(owner, key).unwrap();
+    s.mechanics
+        .dynamic_values
+        .insert(owner, [(key.into(), 4.)].into());
+    let balance = s.mechanics.resources.get_mut(&owner).unwrap();
+    balance.cost = None;
+    balance.dynamic_key = Some(key.into());
+    let listen = |effects| Trigger::on_dynamic_value_change(owner, key, effects);
+    s.mechanics.register_trigger(listen(vec![
+        reward(1.),
+        record("last_delta", DynamicValueDelta),
+    ]));
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..listen(vec![
+            charge(num(1.)), // 已到上限。
+            charge(num(-20.)),
+            record("before", DynamicValueBefore),
+            record("after", DynamicValueAfter),
+            record("delta", DynamicValueDelta),
+        ])
+    });
+    let r = simulate(&s, 42).unwrap();
+    let hero = state(&r, owner);
+    close(hero.energy, 2.);
+    assert_eq!(hero.ultimate_resource, Some(0.));
+    let values = &hero.dynamic_values;
+    close(values[&"last_delta".into()], -12.);
+    close(values[&"before".into()], 4.);
+    close(values[&"after".into()], 12.);
+    close(values[&"delta".into()], 8.);
+}
+
+#[test]
+fn dynamic_value_change_detects_entry_and_exit_with_explicit_endpoints() {
+    use EventValue::{DynamicValueAfter, DynamicValueBefore};
+    let bound = |field, comparison, value| Condition::Compare {
+        left: E::Event { field },
+        comparison,
+        right: num(value),
+    };
+    let inside = |field| Condition::All {
+        conditions: vec![
+            bound(field, Comparison::GreaterEqual, 2.),
+            bound(field, Comparison::Less, 4.),
+        ],
+    };
+    let crossing = |outside, within, amount| Effect::Conditional {
+        condition: Condition::All {
+            conditions: vec![
+                Condition::Not {
+                    condition: inside(outside).into(),
+                },
+                inside(within),
+            ],
+        },
+        then_effects: vec![reward(amount)],
+        else_effects: vec![],
+    };
+    let owner = UnitId(0);
+    for (old, new, expected) in [(0., 2., 1.), (2., 3., 0.), (3., 4., 10.), (4., 1., 0.)] {
+        let mut s = scene(vec![Effect::SetDynamicValue {
+            key: "level".into(),
+            target: Target::SelfUnit,
+            value: num(new),
+        }]);
+        s.mechanics
+            .dynamic_values
+            .insert(owner, [("level".into(), old)].into());
+        let effects = vec![
+            crossing(DynamicValueBefore, DynamicValueAfter, 1.),
+            crossing(DynamicValueAfter, DynamicValueBefore, 10.),
+        ];
+        s.mechanics
+            .register_trigger(Trigger::on_dynamic_value_change(owner, "level", effects));
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, owner).energy, expected);
+    }
+}
+
+#[test]
+fn dynamic_value_change_fields_require_a_matching_event() {
+    for field in [
+        EventValue::DynamicValueBefore,
+        EventValue::DynamicValueAfter,
+        EventValue::DynamicValueDelta,
+    ] {
+        let s = scene(vec![record("snapshot", field)]);
+        assert_eq!(
+            simulate(&s, 42).unwrap_err(),
+            "event value requires dynamic value change"
+        );
+    }
+}
+
+#[test]
 fn both_sides_observe_shared_punchlines_even_without_a_moment_axis() {
     let mut s = scene(vec![
         Effect::GainPunchlines { amount: 7. },

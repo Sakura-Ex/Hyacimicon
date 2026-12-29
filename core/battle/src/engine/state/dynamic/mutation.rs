@@ -18,14 +18,42 @@ impl<F: DamageFormula> State<'_, F> {
         self.write_slot(actor, recipient, slot, amount)
     }
 
-    /// 通过任一入口写入同一槽都要执行相同的计时条保护和终结技余额限幅。
+    /// 先提交实际值，再按持有者和键通知。空槽首次赋值只建立比较基线。
     pub(in crate::engine) fn write_slot(
         &mut self,
-        _actor: UnitId,
+        actor: UnitId,
         recipient: UnitId,
         slot: state::ValueSlot,
         amount: f64,
     ) -> Result<(), String> {
+        let event = BattleEvent::DynamicValueChanged;
+        let before = if self.listeners.observes(event) {
+            self.units[recipient].dynamic_values.read(slot)
+        } else {
+            None
+        };
+        let after = self.store_checked_slot(actor, recipient, slot, amount)?;
+        if let Some(before) = before.filter(|&old| old != after) {
+            let key = self.units[recipient].dynamic_values.slot_key(slot).clone();
+            self.dispatch_unit_change(
+                event,
+                actor,
+                recipient,
+                Some(EffectOrigin::Variable(&key)),
+                EventResult::DynamicValue { before, after },
+            )?;
+        }
+        Ok(())
+    }
+
+    /// 普通写入和变身归还共用计时条保护和终结技余额限幅，返回实际保存的值。
+    fn store_checked_slot(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        slot: state::ValueSlot,
+        amount: f64,
+    ) -> Result<f64, String> {
         if self.timer_owns_slot(recipient, slot) {
             return Err(format!("use SetTimer to change active timer {slot:?}"));
         }
@@ -33,8 +61,8 @@ impl<F: DamageFormula> State<'_, F> {
         let amount = unit.slot_balance(slot).map_or(amount, |balance| {
             balance.clamp(unit, amount, || self.elation_promoted(recipient))
         });
-        self.store_slot(_actor, recipient, slot, amount);
-        Ok(())
+        self.store_slot(actor, recipient, slot, amount);
+        Ok(amount)
     }
 
     /// 普通写入经校验后到达此处。计时条自身可直接更新已绑定的剩余行动值。
@@ -123,7 +151,8 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         let slot = self.units[recipient].dynamic_values.reserve(key);
-        self.write_slot(actor, recipient, slot, amount)
+        self.store_checked_slot(actor, recipient, slot, amount)?;
+        Ok(())
     }
 
     fn store_resource(
@@ -238,6 +267,50 @@ mod value_tests {
             assert!(state.clear(UnitId(0), &key).is_err());
             assert_eq!(state.value(UnitId(0), &key), Some(amount));
         }
+    }
+
+    #[test]
+    fn dynamic_value_change_skips_bound_resources_timers_and_restored_values() {
+        fn energy(amount: f64) -> Effect {
+            Effect::Energy {
+                target: Target::SelfUnit,
+                amount,
+            }
+        }
+        static RULES: &[DynamicValueRule] = &[DynamicValueRule {
+            id: ResourceId::new(0),
+            ultimate_balance: false,
+            damage_bonus: false,
+            extend_buffs: None,
+            on_gain: Some(|_, _, _| vec![energy(1.)]),
+        }];
+        let owner = UnitId(0);
+        let mut scene = duel();
+        let marker = ValueKey::from("marker");
+        let counter = ValueKey::from("counter");
+        scene
+            .mechanics
+            .dynamic_values
+            .insert(owner, [(marker.clone(), 1.), (counter.clone(), 2.)].into());
+        scene.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::DynamicValueChanged,
+            vec![energy(10.)],
+        ));
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        state.units[owner]
+            .dynamic_values
+            .bind(owner, Counters::new(&["counter"]))
+            .unwrap();
+        state.units[owner].value_rules = RULES;
+        state
+            .write_dynamic_value(owner, owner, &counter, 3.)
+            .unwrap();
+        state
+            .restore_dynamic_value(owner, owner, &marker, 4.)
+            .unwrap();
+        state.set_timer(owner, &marker, 100., 5., None).unwrap();
+        assert_eq!(state.units[owner].energy, 1.);
     }
 
     #[test]

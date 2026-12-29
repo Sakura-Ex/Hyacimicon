@@ -90,6 +90,10 @@ pub(in crate::engine) enum EventResult {
         amount: f64,
         total: f64,
     },
+    DynamicValue {
+        before: f64,
+        after: f64,
+    },
     Elapsed(f64),
     Shield {
         amount: f64,
@@ -181,6 +185,12 @@ impl EventContext {
             (PunchlineTotal, EventResult::Punchlines { total, .. }) => Ok(total),
             (PunchlineTotal, _) => Err("event value requires punchline gain".into()),
             (ResourceAmount, _) => Err("event value requires resource change".into()),
+            (DynamicValueBefore, EventResult::DynamicValue { before, .. }) => Ok(before),
+            (DynamicValueAfter, EventResult::DynamicValue { after, .. }) => Ok(after),
+            (DynamicValueDelta, EventResult::DynamicValue { before, after }) => Ok(after - before),
+            (DynamicValueBefore | DynamicValueAfter | DynamicValueDelta, _) => {
+                Err("event value requires dynamic value change".into())
+            }
             (ElapsedAv, EventResult::Elapsed(delta)) => Ok(delta),
             (ElapsedAv, _) => Err("event value requires time advance".into()),
             (ShieldAmount, EventResult::Shield { amount, .. }) => Ok(amount),
