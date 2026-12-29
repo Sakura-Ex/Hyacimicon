@@ -14,19 +14,25 @@ pub(super) use control::DeathProtection;
 pub(super) use death::{DeathRecord, DeferredDeaths};
 mod health;
 mod hits;
+#[cfg(all(test, feature = "diagnostics"))]
+mod identity_tests;
+mod participants;
 mod status;
-pub(super) use context::{DamageReport, EventContext, EventLimits, EventResult, HitType};
+use context::AttackIdentity;
+pub(super) use context::{
+    DamageReport, EventContext, EventLimits, EventResult, HitType, Source, SourceScope,
+};
 mod events;
 mod unit_actions;
 pub(super) use unit_actions::SkillAttack;
 mod values;
 mod weakness;
-pub(super) use events::Source;
 
 use super::combat::{DamageRoll, DamageSequence, DotTrigger};
 use super::operations::{BounceTargets, TargetPlan, TargetValidity, Targets};
 use super::*;
 use hits::ElationHit;
+pub(super) use participants::Participants;
 
 const MAX_REPEATS: u32 = 10_000;
 const ONE_STACK: &crate::expression::Expression =
@@ -44,7 +50,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let axis = summon.axis;
             if self.axes[axis].unit() != owner
                 || Some(summon.action.id.as_str()) != action.action()
-                || !matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
+                || !summon.action.is_single_use_summon()
             {
                 continue;
             }
@@ -95,11 +101,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return true;
             }
         }
-        let owner = self.memosprite_owner(actor).unwrap_or(actor);
+        let owner = self.memosprite_owner_or_self(actor);
         !self.units[owner]
             .modifiers
             .restricted(Permission::AdvanceOthers)
-            || target.is_some_and(|i| owner == self.memosprite_owner(i).unwrap_or(i))
+            || target.is_some_and(|i| owner == self.memosprite_owner_or_self(i))
     }
 
     fn set_summon_active(&mut self, index: usize, owner: UnitId, active: bool) {
@@ -455,8 +461,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return self.effect_step(affects_speed, apply);
         }
         let kind = effect.kind();
-        let source = self.attack_source(actor);
-        let subject = self.effect_subject(source);
+        let AttackIdentity { source, subject } = self.attack_identity(actor);
         let context = EventContext {
             source: Some(source),
             target: self
@@ -627,7 +632,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let amount = nonnegative(self.effect_value(actor, action, amount)?, "true damage")?;
                 if amount > 0. {
                     let (source, target) = if let TrueDamage { target, .. } = effect {
-                        (self.attack_source(actor), *target)
+                        (self.attack_identity(actor).source, *target)
                     } else {
                         (
                             self.event.source.ok_or("missing damage source")?,
@@ -653,7 +658,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     let axis = &self.axes[summon.axis];
                     axis.unit() == actor
                         && axis.active(&self.units)
-                        && !matches!(summon.action.effects.last(), Some(DismissSummon))
+                        && !summon.action.is_single_use_summon()
                 });
                 if let Some((index, _)) = active.next() {
                     if active.next().is_some() {
@@ -808,33 +813,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             ElationDamageBy {
-                source,
                 element,
                 ratio,
                 target,
                 additional,
+                ..
             } => {
                 check_nonnegative(ratio, "invalid elation ratio")?;
-                if let Some(source) =
-                    self.elation_source(actor, action, Some(source), additional)?
-                {
+                if let Some(source) = self.damage_source(actor, action, effect)? {
                     self.bind_effect_primary(actor, action, target)?;
                     let hit = ElationHit::by_source(ratio, additional);
                     self.elation_hit(source, action, element, hit, target)?;
                 }
             }
             DynamicElationDamage {
-                source,
                 element,
                 ref ratio,
                 target,
                 additional,
+                ..
             } => {
-                if let Some(source) = self.elation_source(actor, action, source, additional)? {
+                if let Some(source) = self.damage_source(actor, action, effect)? {
                     let ratio =
                         nonnegative(self.effect_value(actor, action, ratio)?, "elation ratio")?;
                     self.bind_effect_primary(actor, action, target)?;
-                    let element = self.resolve_hit_element(actor, source.actor, action, element)?;
+                    let element = self.resolve_hit_element(source, action, element)?;
                     let hit = ElationHit::by_source(ratio, additional);
                     self.elation_hit(source, action, element, hit, target)?;
                 }
@@ -1129,33 +1132,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })?;
             }
             DerivedDamage {
-                source,
                 ref amount,
                 final_formula,
                 target,
+                ..
             } => {
-                let Some(source) = self.effect_values(actor, action).condition_unit(
-                    actor,
-                    &source,
-                    "derived damage source",
-                )?
-                else {
+                let Some(source) = self.damage_source(actor, action, effect)? else {
                     return Ok(());
                 };
-                let base =
-                    nonnegative(self.effect_value(actor, action, amount)?, "derived damage")?;
+                let base = nonnegative(
+                    self.effect_value(source.variables(), action, amount)?,
+                    "derived damage",
+                )?;
                 if base == 0. {
                     return Ok(());
                 }
-                self.bind_effect_primary(actor, action, target)?;
-                self.with_damage_source(true, |state| {
-                    let element = state.profile_element(source)?;
+                self.bind_effect_primary(source.caster, action, target)?;
+                self.with_source_scope(source.additional_scope(self.current_summon), |state| {
+                    let element = state.profile_element(source.actor)?;
                     let sequence = DamageSequence::Additional {
                         target,
                         counts_as_hit: false,
                     };
                     state.with_damage_element(
-                        source,
+                        source.actor,
                         action,
                         element,
                         AttackType::Pursued,
@@ -1188,39 +1188,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 counts_as_hit,
                 ..
             } => {
-                let caster = actor;
-                let (source, variables, external) = match *effect {
-                    AdditionalDamageBy {
-                        attacker, panel, ..
-                    } => {
-                        let Some(source) = self
-                            .effect_values(caster, action)
-                            .damage_source(caster, attacker, panel)?
-                        else {
-                            return Ok(());
-                        };
-                        (source, caster, true)
-                    }
-                    AdditionalDamage {
-                        from_context: true, ..
-                    } => {
-                        let unit = self
-                            .target_context
-                            .target
-                            .ok_or("additional damage requires context target")?;
-                        (unit.into(), unit, true)
-                    }
-                    _ => (caster.into(), caster, false),
+                let Some(source) = self.damage_source(actor, action, effect)? else {
+                    return Ok(());
                 };
-                let actor = source.actor;
                 hits::validate_elemental_attack(attack_type)?;
                 let (ratio, flat) = self
-                    .effect_values(caster, action)
-                    .damage_coefficients(variables, ratio, flat)?;
-                self.bind_effect_primary(caster, action, target)?;
-                self.with_damage_source(external, |state| {
-                    let element = state.resolve_hit_element(caster, actor, action, element)?;
-                    state.with_damage_element(actor, action, element, attack_type, |state| {
+                    .effect_values(source.caster, action)
+                    .damage_coefficients(source.variables(), ratio, flat)?;
+                self.bind_effect_primary(source.caster, action, target)?;
+                let scope = source.additional_scope(self.current_summon);
+                let external = matches!(scope, SourceScope::Unit(_));
+                self.with_source_scope(scope, |state| {
+                    let element = state.resolve_hit_element(source, action, element)?;
+                    state.with_damage_element(source.actor, action, element, attack_type, |state| {
                         let base = {
                             let value = match state.modifier_snapshot.as_deref() {
                                 Some((e, stats))
@@ -1273,7 +1253,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let (ratio, flat) = self
                     .effect_values(actor, action)
                     .damage_coefficients(actor, ratio, flat)?;
-                let element = self.resolve_hit_element(actor, actor, action, element)?;
+                let element = self.resolve_hit_element(actor, action, element)?;
                 let dot = self.formula_dot(actor, element, scale, ratio, flat)?;
                 self.instant_dot_targets(actor, action, dot, nonlethal, target)?;
             }
@@ -1316,38 +1296,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     _ => (FinalFormulaType::Default, false),
                 };
                 hits::validate_elemental_attack(attack_type)?;
-                let source = if let ElementalDamageBy { panel, .. } = *effect {
-                    let Some(unit) = self.effect_values(actor, action).condition_unit(
-                        actor,
-                        &panel,
-                        "damage panel",
-                    )?
-                    else {
-                        return Ok(());
-                    };
-                    combat::DamageSource {
-                        actor,
-                        panel: unit,
-                        binding: combat::LiveBinding::Panel,
-                    }
-                } else {
-                    actor.into()
-                };
-                if !self.ensure_attack(actor, action)? || !source.available(self) {
+                let Some(source) = self.damage_source(actor, action, effect)? else {
                     return Ok(());
-                }
+                };
                 let (ratio, flat) = self
-                    .effect_values(actor, action)
-                    .damage_coefficients(actor, ratio, flat)?;
+                    .effect_values(source.caster, action)
+                    .damage_coefficients(source.variables(), ratio, flat)?;
                 let base = self.scaled_damage_base(source.panel, scale, ratio, flat)?;
-                let element = self.resolve_hit_element(actor, actor, action, element)?;
+                let element = self.resolve_hit_element(source, action, element)?;
                 let roll = DamageRoll::formula(formula, can_crit);
                 let sequence = if nonlethal {
                     DamageSequence::Nonlethal(target)
                 } else {
                     DamageSequence::Attack(target, 1)
                 };
-                self.with_damage_element(actor, action, element, attack_type, |state| {
+                self.with_damage_element(source.actor, action, element, attack_type, |state| {
                     state.damage_hits(source, action, base, roll, sequence)
                 })?;
             }
@@ -1400,7 +1363,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         })
                     };
                     if let Some((element, kind)) = elemental {
-                        let element = state.resolve_hit_element(actor, actor, action, element)?;
+                        let element = state.resolve_hit_element(actor, action, element)?;
                         state.with_damage_element(actor, action, element, kind, run)?;
                     } else {
                         run(state)?;
@@ -1726,9 +1689,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 max_uses,
                 ref effects,
             } => {
-                let owner = self.current_summon.map_or(Source::Unit(actor), |s| {
-                    Source::Axis(self.summons[s.0].axis)
-                });
+                let owner = self.execution_source(actor, self.current_summon);
                 if self.limits.consume(scope, owner, key, max_uses)? {
                     self.apply_effects(actor, action, effects)?;
                 }
@@ -1905,7 +1866,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 let base = finite(self.scale(actor, scale)? * ratio + flat, "base healing")?;
-                self.heal_targets(actor, actor, action, target, base)?;
+                self.heal_targets(actor.into(), action, target, base)?;
             }
             SetMemospriteHp { ref amount, target } => {
                 let points = self.effect_value(actor, action, amount)?;
@@ -1915,20 +1876,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let points = self.effect_value(actor, action, amount)?;
                 self.supply_memosprite_hp(actor, action, target, points)?;
             }
-            DynamicHeal { ref amount, target } => {
-                let base = self.effect_value(actor, action, amount)?;
-                self.heal_targets(actor, actor, action, target, base)?;
-            }
-            HealBy {
-                healer,
-                ref amount,
-                target,
+            DynamicHeal { ref amount, target }
+            | HealBy {
+                ref amount, target, ..
             } => {
-                let healer = self
-                    .effect_values(actor, action)
-                    .expression_target(actor, healer)?;
-                let base = self.effect_value(actor, action, amount)?;
-                self.heal_targets(actor, healer, action, target, base)?;
+                let Some(source) = self.bind_participants(actor, action, effect)? else {
+                    return Ok(());
+                };
+                let base = self.effect_value(source.variables(), action, amount)?;
+                self.heal_targets(source, action, target, base)?;
             }
             ForceDefeatSelf => self.force_defeat_self(actor, action)?,
             SetHpFraction { fraction, target } => {
@@ -2074,7 +2030,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     #[cfg(feature = "diagnostics")]
                     self.emit(
                         "speed",
-                        self.trace_actor(actor, self.self_summon(target)),
+                        self.execution_source(actor, self.self_summon(target)),
                         Some(TraceAxis(axis)),
                         Some(action.label()),
                         TraceData::Value(Some(value)),
@@ -2240,19 +2196,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
                 ..
             } => {
-                let source = if let AdditionalBreakDamageBy {
-                    attacker, panel, ..
-                } = *effect
-                {
-                    let Some(source) = self
-                        .effect_values(actor, action)
-                        .damage_source(actor, attacker, panel)?
-                    else {
-                        return Ok(());
-                    };
-                    source
-                } else {
-                    actor.into()
+                let Some(source) = self.damage_source(actor, action, effect)? else {
+                    return Ok(());
                 };
                 self.hit_targets::<false>(actor, action, target, 1, |state, _| {
                     let ratio = state.effect_value(actor, action, ratio)?;
@@ -2273,7 +2218,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         efficiency,
                         ..
                     } => {
-                        let element = self.resolve_hit_element(actor, actor, action, element)?;
+                        let element = self.resolve_hit_element(actor, action, element)?;
                         let mode =
                             Reduction::elemental(element, ignore_weakness, efficiency, None, None)?;
                         (actor, mode)

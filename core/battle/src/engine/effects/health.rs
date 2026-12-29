@@ -374,16 +374,15 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn heal_targets(
         &mut self,
-        actor: UnitId,
-        healer: UnitId,
+        source: Participants,
         action: EffectOrigin<'_>,
         target: Target,
         base: f64,
     ) -> Result<(), String> {
         // 选人前校验一次基础量，逐人读取前一轮回调结束后的治疗属性。
         let healing = ValueBinding::Live(nonnegative(base, "base healing")?);
-        self.for_each_effect_target(actor, action, target, |state, recipient| {
-            state.apply_healing(healer, action, recipient, &healing)
+        self.for_each_effect_target(source.caster, action, target, |state, recipient| {
+            state.apply_healing(source, action, recipient, &healing)
         })
     }
 
@@ -474,7 +473,12 @@ impl<F: DamageFormula> State<'_, F> {
         dispel_after: bool,
     ) -> Result<(), String> {
         let snapshot = self.capture_healing(healer, base)?;
-        self.apply_healing(healer, action, recipient, &ValueBinding::Fixed(snapshot))?;
+        self.apply_healing(
+            healer.into(),
+            action,
+            recipient,
+            &ValueBinding::Fixed(snapshot),
+        )?;
         if dispel_after {
             self.dispel_on_revival(recipient)?;
         }
@@ -564,7 +568,12 @@ impl<F: DamageFormula> State<'_, F> {
             let actor = m.state.source;
             let key = m.state.id;
             let action = self.modifier_index[key].name.into();
-            self.apply_healing(actor, action, recipient, &ValueBinding::Fixed(snapshot))?;
+            self.apply_healing(
+                actor.into(),
+                action,
+                recipient,
+                &ValueBinding::Fixed(snapshot),
+            )?;
             // 回调可以在原序号上补回次数。只移除本次耗尽且回调后仍耗尽的实例。
             if last_hit
                 && reference.get(self).is_some_and(|m| {
@@ -612,35 +621,27 @@ impl<F: DamageFormula> State<'_, F> {
     /// 先求来源值，再检查接收限制；受疗属性和缺血比例始终按本次接收者计算。
     pub(super) fn apply_healing(
         &mut self,
-        actor: UnitId,
+        source: Participants,
         action: EffectOrigin<'_>,
         recipient: UnitId,
         healing: &ValueBinding<f64, HealingSnapshot>,
     ) -> Result<(), String> {
-        let snapshot = healing.read(|base| self.healing_snapshot(actor, base))?;
+        let actor = source.actor;
+        let snapshot = healing.read(|base| self.healing_snapshot(source.panel, base))?;
         if self.supply_only(recipient) {
             return Ok(());
         }
-        let hp_owner = self.hp_recipient(recipient);
-        let blocked = |i: UnitId| {
-            self.units[i]
-                .modifiers
-                .restricted(Permission::ReceiveHealing)
-        };
-        if blocked(recipient) || (hp_owner != recipient && blocked(hp_owner)) {
+        let target = self.health_target(recipient);
+        if !target.accepts_healing(self) {
             return Ok(());
         }
-        let mut incoming = self.total(recipient, Attribute::IncomingHealingBonus)?;
-        // 按本次直接受疗者判断。实际治疗来源继续用于快照与事件，共享生命只改写血条归属。
-        if actor != recipient
-            && self.units[actor].form_owner != Some(recipient)
-            && self.declared_memosprite_owner(actor) != Some(recipient)
-        {
-            incoming += self.units[recipient]
+        let mut incoming = self.total(target.direct, Attribute::IncomingHealingBonus)?;
+        if target.healed_by_other(self, actor) {
+            incoming += self.units[target.direct]
                 .modifiers
                 .delta(Property::IncomingHealingFromOthers)?;
         }
-        let recipient = hp_owner;
+        let recipient = target.pool;
         let unit = &self.units[recipient];
         let missing = 1. - unit.hp / unit.health.max_hp;
         let mut outgoing = snapshot.outgoing + missing * snapshot.per_missing;

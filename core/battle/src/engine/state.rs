@@ -2,6 +2,7 @@
 mod dynamic;
 pub(super) use dynamic::ValueSlot;
 mod field;
+mod identity;
 pub(super) mod instance;
 use crate::model::performers::ResourceId;
 pub(super) use instance::{BreakRef, DotRef, LifeRef, LifeVersion, ModifierRef};
@@ -1650,8 +1651,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 },
             );
             let control = rules.controlled_summons.get(id);
-            slot.dormant = matches!(action.effects.last(), Some(Effect::DismissSummon))
-                || control == Some(&false);
+            slot.dormant = action.is_single_use_summon() || control == Some(&false);
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
                 declaration,
@@ -1745,12 +1745,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.can_act(actor)
         }
-    }
-
-    /// 临时形态沿用原主的身份与队伍配置。
-    pub(super) fn owner_id(&self, actor: UnitId) -> UnitId {
-        let unit = &self.units[actor];
-        unit.form_owner.unwrap_or(unit.spec.rule_id)
     }
 
     /// 单位在原阵容中的输入位置。忆灵和独立事件没有阵容角色身份。

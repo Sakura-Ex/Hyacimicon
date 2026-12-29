@@ -234,11 +234,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         let event_target = self.event.target;
         let source_unit = self.event.source.and_then(Source::unit);
         let same_team = |i: UnitId| self.units[i].ally == self.units[actor].ally;
-        let event_actor = || {
-            self.event
-                .source
-                .and_then(|source| self.source_actor(source))
-        };
+        let event_actor = || self.event.source.and_then(|source| source.combatant(self));
         let allied_source = || event_actor().filter(|&i| !self.is_opening_event(i) && same_team(i));
         let teammates = || self.field.side(self.units[actor].ally).iter().copied();
         let check_hp = |scope: &str, fraction: &f64| {
@@ -556,7 +552,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                     _ => Some(self.expression_target(actor, *target)?),
                 };
                 unit.is_some_and(|i| {
-                    let owner = self.memosprite_owner(i).unwrap_or(i);
+                    let owner = self.memosprite_owner_or_self(i);
                     self.modifier_index
                         .resolve(id)
                         .is_some_and(|key| self.units[owner].modifiers.has_source(key, actor))

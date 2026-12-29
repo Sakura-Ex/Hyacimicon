@@ -131,12 +131,11 @@ impl<F: DamageFormula> State<'_, F> {
         let stacks = Expression::Constant {
             value: f64::from(count),
         };
-        let summon = self.current_summon.take();
-        let result = self.effect_step(true, |state| {
-            state.add_modifier(u, entry.name.into(), key, &stacks, Target::SelfUnit)
-        });
-        self.current_summon = summon;
-        result
+        self.with_source_scope(effects::SourceScope::InheritPanel(None), |state| {
+            state.effect_step(true, |state| {
+                state.add_modifier(u, entry.name.into(), key, &stacks, Target::SelfUnit)
+            })
+        })
     }
 
     pub(in crate::engine) fn phase_event(

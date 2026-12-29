@@ -50,20 +50,27 @@ impl Axis {
             dormant: false,
         }
     }
-    pub fn unit(&self) -> UnitId {
+    /// 普通轴和召唤轴能以单位身份出手。控制权转移后从当前轴重新读取。
+    pub(in crate::engine) fn combatant(&self) -> Option<UnitId> {
         match self.kind {
-            AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => unit,
-            AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
-                unreachable!("unit-owned axis")
-            }
+            AxisKind::Normal(id) | AxisKind::Summon { owner: id, .. } => Some(id),
+            AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => None,
         }
     }
+
+    /// 自然回合和召唤动作已确认轴种类，必须有出手单位。
+    pub fn unit(&self) -> UnitId {
+        match self.combatant() {
+            Some(id) => id,
+            None => unreachable!("unit-owned axis"),
+        }
+    }
+
+    /// 排期还要跟随计时条主人的在场状态。
     pub(in crate::engine) fn owner(&self) -> Option<UnitId> {
         match self.kind {
-            AxisKind::Normal(id)
-            | AxisKind::Summon { owner: id, .. }
-            | AxisKind::Timer { owner: id, .. } => Some(id),
-            AxisKind::Independent(_) | AxisKind::Countdown => None,
+            AxisKind::Timer { owner, .. } => Some(owner),
+            _ => self.combatant(),
         }
     }
     pub fn is_enemy(&self, units: &[state::CombatUnit<'_>]) -> bool {

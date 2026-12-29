@@ -330,18 +330,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|&i| self.units[i].alive())
     }
 
-    /// 按出手实例的声明查主人。治疗归属在主人零血待救援时仍然有效。
-    pub(in crate::engine) fn declared_memosprite_owner(&self, actor: UnitId) -> Option<UnitId> {
-        let id = self.rule_id(actor);
-        template(self.rules(), id).map(|(_, s)| s.owner)
-    }
-
-    /// 普通选人和联动要求主人当前存活。
-    pub(in crate::engine) fn memosprite_owner(&self, actor: UnitId) -> Option<UnitId> {
-        self.declared_memosprite_owner(actor)
-            .filter(|owner| self.units[*owner].alive())
-    }
-
     /// 先继承生命上限，再应用召唤时的生命比例，避免入场引发额外的耗血或治疗。
     pub(in crate::engine) fn summon_memosprite(
         &mut self,

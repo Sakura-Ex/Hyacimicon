@@ -299,7 +299,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
-        let unit = &self.units[self.memosprite_owner(i).unwrap_or(i)];
+        let unit = &self.units[self.memosprite_owner_or_self(i)];
         formations.iter().find_map(|(&owner, rule)| {
             let key = self.modifier_index.resolve(&rule.participant_status)?;
             (unit.modifiers.has_source(key, owner)

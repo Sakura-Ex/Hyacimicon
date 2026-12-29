@@ -13,19 +13,6 @@ pub(super) enum Scope<'a> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 可控召唤物沿用当前主人的单位身份，一次性召唤物独立提供伤害来源。
-    pub(super) fn attack_source(&self, actor: UnitId) -> Source {
-        if let Some(i) = self.current_summon {
-            let summon = &self.summons[i.0];
-            if !summon.controlled
-                && matches!(summon.action.effects.last(), Some(Effect::DismissSummon))
-            {
-                return Source::Axis(summon.axis);
-            }
-        }
-        actor.into()
-    }
-
     /// 监听器沿用外层攻击帧时仍按自身的执行资格结算。
     #[inline]
     pub(in crate::engine) fn is_linked_actor(&self, actor: UnitId) -> bool {
@@ -118,14 +105,6 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 监听和计时按可控召唤轴匹配一次。阵营判断和 EventSource 选人使用出手单位。
-    pub(super) fn effect_subject(&self, source: Source) -> Source {
-        self.current_summon
-            .map(|id| &self.summons[id.0])
-            .filter(|summon| summon.controlled)
-            .map_or(source, |summon| Source::Axis(summon.axis))
-    }
-
     fn attack_event(
         &mut self,
         event: BattleEvent,
@@ -136,8 +115,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.listeners.observes(event) {
             return Ok(());
         }
-        let source = self.attack_source(actor);
-        let subject = self.effect_subject(source);
+        let AttackIdentity { source, subject } = self.attack_identity(actor);
         let front_hit = event == BattleEvent::AttackCompleted
             && !self.units[actor].ally
             && self.attack.targets.iter().any(|&i| {

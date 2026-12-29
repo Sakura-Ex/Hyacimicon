@@ -150,7 +150,7 @@ impl<F: DamageFormula> State<'_, F> {
                     #[cfg(feature = "diagnostics")]
                     self.emit(
                         "set_next_turn_distance",
-                        self.trace_actor(actor, self.self_summon(target)),
+                        self.execution_source(actor, self.self_summon(target)),
                         Some(TraceAxis(axis)),
                         Some(action.label()),
                         TraceData::Value(Some(distance)),
@@ -388,7 +388,7 @@ impl<F: DamageFormula> State<'_, F> {
         #[cfg(feature = "diagnostics")]
         self.emit(
             "advance",
-            self.trace_actor(_actor, _summon),
+            self.execution_source(_actor, _summon),
             Some(TraceAxis(axis)),
             Some(_action.label()),
             TraceData::Value(Some(self.axes[axis].remaining)),

@@ -109,13 +109,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 全队光环按参战名单覆盖倒下的角色，再补入在场的临时形态和已登记忆灵。
     /// 这两种光环的配置均包含不可选队友，界外站位本身不赋予受益资格。
     pub(in crate::engine) fn team_aura_recipients(&self) -> Targets {
-        let sprites = &self.rules().memosprites;
         self.participant_ids()
             .chain(self.living_allies().filter(|&i| {
-                let unit = &self.units[i];
-                i.index() >= self.input.allies.len()
-                    && (unit.form_owner.is_some()
-                        || sprites.iter().any(|s| s.unit.id == unit.spec.rule_id))
+                i.index() >= self.input.allies.len() && self.declared_ally_owner(i).is_some()
             }))
             .collect()
     }
@@ -343,7 +339,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             {
                 let action = self.modifier_index[m.state.id].name.into();
                 self.apply_healing(
-                    m.state.source,
+                    m.state.source.into(),
                     action,
                     recipient,
                     &ValueBinding::Fixed(heal.snapshot.stacked(m.state.stacks)),
@@ -1193,7 +1189,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if self.trace {
                 for old in &changes {
                     if matches!(removal, Removal::Expired(_)) {
-                        let owner = self.trace_actor(recipient, summon);
+                        let owner = self.execution_source(recipient, summon);
                         self.emit(
                             "modifier_expired",
                             owner,
@@ -1265,8 +1261,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 "modifier_removed"
             },
-            self.trace_actor(actor, self.modifier_summon(Target::SelfUnit)),
-            Some(self.trace_actor(recipient, summon)),
+            self.execution_source(actor, self.modifier_summon(Target::SelfUnit)),
+            Some(self.execution_source(recipient, summon)),
             Some(self.modifier_index[key].name),
             TraceData::Value(stacks.map(f64::from)),
         );

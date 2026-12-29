@@ -146,7 +146,7 @@ impl<F: DamageFormula> State<'_, F> {
             let owner = if self.is_participating_character(panel) {
                 self.owner_id(panel)
             } else {
-                self.memosprite_owner(panel).unwrap_or(panel)
+                self.memosprite_owner_or_self(panel)
             };
             if let Some(&count) = self.units[owner]
                 .dynamic_values

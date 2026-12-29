@@ -98,13 +98,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             ));
         }
         self.ability_depth += 1;
-        // 能力归持有者，调用者的传统召唤轴和状态面板在退出后恢复。
-        let summon = self.current_summon.take();
-        let snapshot = self.modifier_snapshot.take();
-        let result =
-            self.apply_scoped_effects(owner, action, DynamicScope::Ability, parameters, effects);
-        self.modifier_snapshot = snapshot;
-        self.current_summon = summon;
+        let result = self.with_source_scope(super::SourceScope::Unit(None), |state| {
+            state.apply_scoped_effects(owner, action, DynamicScope::Ability, parameters, effects)
+        });
         self.ability_depth -= 1;
         result
     }

@@ -3,25 +3,6 @@ use crate::engine::listeners::HookOwner;
 use crate::engine::resolution_batch::BatchEntries;
 use crate::engine::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::engine) enum Source {
-    Unit(UnitId),
-    Axis(usize),
-}
-impl Source {
-    pub(in crate::engine) fn unit(self) -> Option<UnitId> {
-        match self {
-            Self::Unit(i) => Some(i),
-            Self::Axis(_) => None,
-        }
-    }
-}
-impl From<UnitId> for Source {
-    fn from(i: UnitId) -> Self {
-        Self::Unit(i)
-    }
-}
-
 /// 收集响应时固定实例身份、效果和施加时的面板。嵌套回调可刷新或移除原实例。
 struct ModifierResponse<'a> {
     priority: i32,
@@ -107,10 +88,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    #[cfg(feature = "diagnostics")]
-    pub(in crate::engine) fn trace_actor(&self, actor: UnitId, summon: Option<SummonId>) -> Source {
-        summon.map_or(Source::Unit(actor), |i| TraceAxis(self.summons[i.0].axis))
-    }
     pub(in crate::engine) fn dispatch_turn(
         &mut self,
         event: BattleEvent,
@@ -596,12 +573,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(());
         }
-        let summon = self.current_summon.take();
-        let old = std::mem::replace(&mut self.modifier_snapshot, response.snapshot);
-        let result = self.run_callback(event, response.source, action, response.effects);
-        self.modifier_snapshot = old;
-        self.current_summon = summon;
-        result
+        self.with_source_scope(super::SourceScope::Unit(response.snapshot), |state| {
+            state.run_callback(event, response.source, action, response.effects)
+        })
     }
 
     fn run_listeners(
@@ -910,15 +884,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             #[cfg(feature = "diagnostics")]
             self.emit(
                 "trigger",
-                self.trace_actor(owner, summon),
+                self.execution_source(owner, summon),
                 source,
                 action.map(EffectOrigin::label),
                 TraceData::Value(None),
             );
-            let previous = std::mem::replace(&mut self.current_summon, summon);
-            let result = self.run_callback(event, owner, action, effects);
-            self.current_summon = previous;
-            result?;
+            self.with_source_scope(super::SourceScope::InheritPanel(summon), |state| {
+                state.run_callback(event, owner, action, effects)
+            })?;
         }
         Ok(())
     }
@@ -948,7 +921,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let unit = if self.interval_trace {
             cast.map(|(id, _)| id)
-                .or_else(|| self.source_actor(actor))
+                .or_else(|| actor.combatant(self))
                 .filter(|&id| !self.is_opening_event(id))
         } else {
             None

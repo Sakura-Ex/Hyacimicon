@@ -787,17 +787,12 @@ impl<F: DamageFormula> State<'_, F> {
     /// 传统召唤物沿用主人面板，只有该轴实际出手时计入额外无视防御。
     fn attack_defense_ignore(&self, actor: UnitId) -> Result<f64, String> {
         let mut value = self.total(actor, Attribute::DefenseIgnore)?;
-        if self.summon_attacks_for(actor) {
+        if self.current_summon_owner() == Some(actor) {
             value += self.units[actor]
                 .modifiers
                 .delta(Property::SummonDefenseIgnore)?;
         }
         finite(value, "attack defense ignore")
-    }
-
-    fn summon_attacks_for(&self, actor: UnitId) -> bool {
-        self.current_summon
-            .is_some_and(|id| self.axes[self.summons[id.0].axis].unit() == actor)
     }
 
     /// 合并攻击者的实时面板与对应属性的增益。
@@ -822,7 +817,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn attack_stats(&self, actor: UnitId, element: Option<Element>) -> Result<Stats, String> {
         let mut stats = self.attack_panel(actor, element)?;
         stats.damage_bonus = self.total(actor, Attribute::DamageBonus)?;
-        if self.memosprite_owner(actor).is_some() || self.summon_attacks_for(actor) {
+        if self.memosprite_owner(actor).is_some() || self.current_summon_owner() == Some(actor) {
             stats.damage_bonus += self.units[actor]
                 .modifiers
                 .delta(Property::SummonDamageBonus)?;

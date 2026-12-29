@@ -1,6 +1,116 @@
 //! 事件只携带本次结算的数据，嵌套派发结束后恢复外层。
 use crate::engine::*;
 
+/// 事件保留原始单位或轴。只有单位来源能直接用于 `EventSource` 选人。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::engine) enum Source {
+    Unit(UnitId),
+    Axis(usize),
+}
+
+impl From<UnitId> for Source {
+    fn from(id: UnitId) -> Self {
+        Self::Unit(id)
+    }
+}
+
+impl Source {
+    pub(in crate::engine) fn unit(self) -> Option<UnitId> {
+        match self {
+            Self::Unit(id) => Some(id),
+            Self::Axis(_) => None,
+        }
+    }
+
+    /// 命中别名、阵营与回放按当前轴主查询。计时条的主人仅用于排期。
+    pub(super) fn combatant<F: DamageFormula>(self, state: &State<'_, F>) -> Option<UnitId> {
+        match self {
+            Self::Unit(id) => Some(id),
+            Self::Axis(axis) => state.axes[axis].combatant(),
+        }
+    }
+}
+
+/// 事件内容和监听主体在回调前一起确定。可控召唤物按轴触发监听，来源仍为单位。
+pub(super) struct AttackIdentity {
+    pub(super) source: Source,
+    pub(super) subject: Source,
+}
+
+/// 同步子任务可继承上层面板，或以单位身份指定本次状态面板。
+pub(in crate::engine) enum SourceScope {
+    InheritPanel(Option<SummonId>),
+    Unit(Option<std::sync::Arc<(Element, Stats)>>),
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 次数限制和诊断记录总是保留执行轴，包含沿用主人伤害来源的普通召唤物。
+    pub(in crate::engine) fn execution_source(
+        &self,
+        actor: UnitId,
+        summon: Option<SummonId>,
+    ) -> Source {
+        summon.map_or(Source::Unit(actor), |id| {
+            Source::Axis(self.summons[id.0].axis)
+        })
+    }
+
+    /// 控制权可能随形态转移，面板修正按本次出手时的主人判断。
+    pub(in crate::engine) fn current_summon_owner(&self) -> Option<UnitId> {
+        self.current_summon.map(|id| self.summon_action(id).0)
+    }
+
+    pub(super) fn attack_identity(&self, actor: UnitId) -> AttackIdentity {
+        let unit = Source::Unit(actor);
+        if let Some(id) = self.current_summon {
+            let summon = &self.summons[id.0];
+            let axis = Source::Axis(summon.axis);
+            // 可控轴即使在动作末尾退场，攻击来源仍归当前出手单位。
+            if summon.controlled {
+                return AttackIdentity {
+                    source: unit,
+                    subject: axis,
+                };
+            }
+            if summon.action.is_single_use_summon() {
+                return AttackIdentity {
+                    source: axis,
+                    subject: axis,
+                };
+            }
+        }
+        AttackIdentity {
+            source: unit,
+            subject: unit,
+        }
+    }
+
+    /// 即使子任务返回错误也逐层恢复出手身份。继承面板时仅切换召唤轴。
+    pub(in crate::engine) fn with_source_scope<T>(
+        &mut self,
+        scope: SourceScope,
+        run: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let summon = self.current_summon;
+        let previous = match scope {
+            SourceScope::InheritPanel(next) => {
+                self.current_summon = next;
+                None
+            }
+            SourceScope::Unit(panel) => {
+                self.current_summon = None;
+                Some(std::mem::replace(&mut self.modifier_snapshot, panel))
+            }
+        };
+        let result = run(self);
+        if let Some(panel) = previous {
+            self.modifier_snapshot = panel;
+        }
+        self.current_summon = summon;
+        result
+    }
+}
+
 /// 结算后的监听读取命中时的类别，此时外层攻击或提供别名的状态可能已结束。
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct HitType {
@@ -20,19 +130,8 @@ impl HitType {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 查询属性和命中别名时，传统召唤轴使用当前主人。事件来源仍保留轴身份。
-    pub(super) fn source_actor(&self, source: Source) -> Option<UnitId> {
-        match source {
-            Source::Unit(i) => Some(i),
-            Source::Axis(i) => match self.axes[i].kind {
-                AxisKind::Normal(unit) | AxisKind::Summon { owner: unit, .. } => Some(unit),
-                _ => None,
-            },
-        }
-    }
-
     pub(in crate::engine) fn classify_hit(&self, source: Source, original: AttackType) -> HitType {
-        let actor = self.source_actor(source);
+        let actor = source.combatant(self);
         HitType {
             original,
             regarded_as: actor.and_then(|i| self.regarded_hit_attack_type(i, original)),

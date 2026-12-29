@@ -89,7 +89,7 @@ impl<F: DamageFormula> State<'_, F> {
                 if !state.can_hit(victim) {
                     continue;
                 }
-                let source = state.attack_source(actor);
+                let source = state.attack_identity(actor).source;
                 if !state.before_being_attacked(source, victim, action, None)?
                     || !state.offer_guard_and_recheck(actor, victim, action, guard, None)?
                 {
@@ -108,39 +108,6 @@ impl<F: DamageFormula> State<'_, F> {
             Ok(())
         })?;
         self.end_segment(actor, action, opened)
-    }
-
-    /// 先绑定指定面板，攻击开始回调后复查。隐式来源保留原出手资格。
-    pub(super) fn elation_source(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        source: Option<Target>,
-        additional: bool,
-    ) -> Result<Option<combat::DamageSource>, String> {
-        let source = if let Some(target) = source {
-            let panel = self
-                .effect_values(actor, action)
-                .expression_target(actor, target)?;
-            if !self.units[panel].alive() {
-                return Ok(None);
-            }
-            combat::DamageSource {
-                actor: if additional && target == Target::EventSource {
-                    panel
-                } else {
-                    actor
-                },
-                panel,
-                binding: combat::LiveBinding::Panel,
-            }
-        } else {
-            actor.into()
-        };
-        if !additional && !self.ensure_attack(actor, action)? {
-            return Ok(None);
-        }
-        Ok(source.available(self).then_some(source))
     }
 
     /// 全体选人沿用原直接攻击的资格判定。分母与总倍率都在首个落点回调前确定。
@@ -169,7 +136,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 本段固定笑点或好活当赏。直接攻击共用一次基础值，收尾附伤逐人读取面板。
     pub(super) fn elation_hit(
         &mut self,
-        source: impl Into<combat::DamageSource>,
+        source: impl Into<Participants>,
         action: EffectOrigin<'_>,
         element: Element,
         hit: ElationHit,
@@ -247,7 +214,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     fn elation_base(
         &self,
-        source: combat::DamageSource,
+        source: Participants,
         ratio: f64,
         points: f64,
         direct: bool,
@@ -270,26 +237,6 @@ impl<F: DamageFormula> State<'_, F> {
 }
 
 impl<F: DamageFormula> operations::ValueContext<'_, '_, F> {
-    /// 同一次效果的两个来源都相对于执行者绑定，保留受控动作的主目标槽。
-    pub(super) fn damage_source(
-        &mut self,
-        caster: UnitId,
-        attacker: Target,
-        panel: Target,
-    ) -> Result<Option<combat::DamageSource>, String> {
-        let Some(actor) = self.condition_unit(caster, &attacker, "damage attacker")? else {
-            return Ok(None);
-        };
-        let Some(panel) = self.condition_unit(caster, &panel, "damage panel")? else {
-            return Ok(None);
-        };
-        Ok(Some(combat::DamageSource {
-            actor,
-            panel,
-            binding: combat::LiveBinding::Both,
-        }))
-    }
-
     pub(super) fn damage_coefficients(
         &mut self,
         actor: UnitId,
@@ -307,44 +254,45 @@ impl<F: DamageFormula> operations::ValueContext<'_, '_, F> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 附伤切换出手单位时暂时移除召唤物身份和原状态的面板快照。
-    pub(super) fn with_damage_source(
+    /// 借面板时先检查在场资格。攻击开始回调可能移除已绑定实例，
+    /// 所以在求值和消耗随机数前复查，保留已绑定的出手者和面板。
+    pub(super) fn damage_source(
         &mut self,
-        external: bool,
-        run: impl FnOnce(&mut Self) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let summon = self.current_summon;
-        let snapshot = if external {
-            self.current_summon = None;
-            self.modifier_snapshot.take()
-        } else {
-            None
+        caster: UnitId,
+        action: EffectOrigin<'_>,
+        effect: &Effect,
+    ) -> Result<Option<Participants>, String> {
+        let Some(source) = self.bind_participants(caster, action, effect)? else {
+            return Ok(None);
         };
-        let result = run(self);
-        if external {
-            self.modifier_snapshot = snapshot;
+        if !source.available(self) {
+            return Ok(None);
         }
-        self.current_summon = summon;
-        result
+        if effect.semantics().direct_attack_target().is_some()
+            && (!self.ensure_attack(caster, action)? || !source.available(self))
+        {
+            return Ok(None);
+        }
+        Ok(Some(source))
     }
 
     /// 元素取值按出手单位解析自身，按施放者的动作槽绑定主目标。
     pub(super) fn resolve_hit_element(
         &mut self,
-        caster: UnitId,
-        actor: UnitId,
+        source: impl Into<Participants>,
         action: EffectOrigin<'_>,
         element: DamageElement,
     ) -> Result<Element, String> {
+        let source = source.into();
         match element {
             DamageElement::Fixed { element } => Ok(element),
             DamageElement::Unit { target } => {
-                let owner = self
-                    .effect_values(caster, action)
-                    .expression_target(actor, target)?;
-                self.profile_element(owner)
+                let unit = self
+                    .effect_values(source.caster, action)
+                    .expression_target(source.actor, target)?;
+                self.profile_element(unit)
             }
-            DamageElement::RandomAll => self.draw_damage_element(actor, action),
+            DamageElement::RandomAll => self.draw_damage_element(source.actor, action),
         }
     }
 

@@ -215,10 +215,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.field.append_axis(&mut self.axes, axis)
     }
 
-    pub(in crate::engine) fn hp_recipient(&self, id: UnitId) -> UnitId {
-        self.units[id].hp_owner.unwrap_or(id)
-    }
-
     /// 先检查整组，再绑定现有实例。生命归属始终直接指向主体，防止重复扣血和循环。
     pub(in crate::engine) fn share_hp(
         &mut self,
@@ -300,12 +296,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let u = &self.units[id];
         // Death 回调先于复活扣次，仍有次数的实例继续占位。
         u.alive() || u.pending_zero || u.revivals_left > 0 || self.pending_phases.contains(&id)
-    }
-
-    /// 同波召唤者由建场时校验过的预留表指定。按规则编号解析，运行时实例号可能已经变化。
-    pub(in crate::engine) fn enemy_summoner(&self, child: UnitId) -> Option<UnitId> {
-        let owner = *self.rules().enemy_reserves.get(&self.rule_id(child))?;
-        self.living_side(false).find(|&i| self.rule_id(i) == owner)
     }
 
     pub(in crate::engine) fn enemy_reserve(

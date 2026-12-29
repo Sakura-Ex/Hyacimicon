@@ -168,6 +168,13 @@ impl Pending {
     }
 }
 
+impl Action {
+    /// 一次性召唤物在动作末尾退场。开场登记、部署、恢复和事件归属共用这一声明。
+    pub(super) fn is_single_use_summon(&self) -> bool {
+        matches!(self.effects.last(), Some(Effect::DismissSummon))
+    }
+}
+
 /// 返回回合动作下一次暂停选人的位置。此前的效果沿用本段主目标。
 fn next_turn_selection(effects: &[Effect]) -> Option<usize> {
     effects.iter().position(Effect::is_turn_selection)
@@ -409,7 +416,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         trace!(
             self,
             "request_queued",
-            self.trace_actor(actor, request.summon),
+            self.execution_source(actor, request.summon),
             None,
             None,
             self.units[actor].request_balance(request.kind)
@@ -778,43 +785,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    /// 由模板核对主人与忆灵的双向关系。两种联动都以实际出手者的在场实例结算。
-    fn linked_partner(
-        &self,
-        actor: UnitId,
-        memosprite: UnitId,
-        operation: &str,
-    ) -> Result<&'a Unit, String> {
-        let sprite = self
-            .rules()
-            .memosprites
-            .iter()
-            .find(|s| s.unit.id == memosprite)
-            .ok_or_else(|| format!("unknown memosprite {memosprite:?} for {operation}"))?;
-        let requester = &self.units[actor];
-        let partner =
-            if actor.index() < self.input.allies.len() && requester.spec.rule_id == sprite.owner {
-                &sprite.unit
-            } else if requester.ally && requester.spec.rule_id == memosprite {
-                &self.input.allies[sprite.owner.index()]
-            } else {
-                return Err(format!(
-                    "invalid {operation} requester {:?} for memosprite {memosprite:?}",
-                    requester.spec.rule_id
-                ));
-            };
-        Ok(partner)
-    }
-
-    fn active_partner(&self, actor: UnitId, partner: &Unit) -> Option<UnitId> {
-        let requester = &self.units[actor];
-        if !requester.alive() || requester.position.is_none() {
-            return None;
-        }
-        self.living_allies()
-            .find(|&id| self.rule_id(id) == partner.id)
-    }
-
     /// 只允许施放者自己的效果树调用。监听器与嵌套搭档不能借用外层施放者。
     pub(super) fn linked_attacker(
         &mut self,
@@ -830,10 +800,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err("linked_attack_instance requires the caster's own action".into());
         }
         let partner = self.linked_partner(actor, memosprite, "linked attack")?;
-        let Some(executor) = self
-            .active_partner(actor, partner)
-            .filter(|&i| self.can_act(i))
-        else {
+        let Some(executor) = partner.active.filter(|&i| self.can_act(i)) else {
             return Ok(None);
         };
         // 搭档能出手后才为确定的首击选敌。条件和概率分支留到执行时绑定。
@@ -865,12 +832,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.current_summon.is_some() {
             return Err("traditional summons cannot request linked follow-ups".into());
         }
-        let executor = self.active_partner(actor, partner);
         // 搭档缺席时仍按模板报告无效的追击配置。
-        let owner = executor.map_or(partner.id, |i| self.rule_id(i));
-        let table = self.action_table(executor.unwrap_or(partner.id));
-        let index = Self::follow_up_index(table, owner, action, "linked follow-up")?;
-        if let Some(executor) = executor {
+        let table = self.action_table(partner.active.unwrap_or(partner.template));
+        let index = Self::follow_up_index(table, partner.template, action, "linked follow-up")?;
+        if let Some(executor) = partner.active {
             self.enqueue_follow_up(executor, index)?;
         }
         Ok(())
@@ -1846,7 +1811,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         self.emit(
             "action",
-            self.trace_actor(actor, summon),
+            self.execution_source(actor, summon),
             _primary_target.map(Source::Unit),
             Some(&action.id),
             TraceData::Action(actor, action.kind),
@@ -1885,7 +1850,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         trace!(
             self,
             "action_end",
-            self.trace_actor(actor, summon),
+            self.execution_source(actor, summon),
             None,
             action.id.as_str()
         );
