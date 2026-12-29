@@ -110,7 +110,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                     .target_context
                     .frame
                     .is_some_and(|frame| frame.include_pending_death)
-                && self.units[unit].pending_zero_on_field())
+                && self.pending_target_on_field(unit))
     }
 
     fn any_status_target(

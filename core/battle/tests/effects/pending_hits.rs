@@ -101,6 +101,82 @@ fn strike_part(effects: Vec<Effect>) -> Effect {
     }
 }
 
+/// 生命池由召唤者持有，收尾名单和标记仍属于两次受击的部位。
+#[test]
+fn after_attack_visits_the_marked_shared_part_once_while_its_owner_is_pending() {
+    let target = Target::ContextTarget;
+    let mut s = scene(
+        true,
+        vec![Effect::DeferDeathSettlement {
+            effects: vec![Effect::AttackInstance {
+                effects: vec![strike_part(vec![damage(10., target), damage(5., target)])],
+            }],
+        }],
+    );
+    s.waves[0][0].initial_hp = 5.;
+    s.waves[0][0].revival = None;
+    let mark = war_buff(&mut s, "part", &[]);
+    s.mechanics.register_trigger(Trigger::new(
+        PART,
+        BattleEvent::BeforeBeingAttacked,
+        vec![mark],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        BattleEvent::AfterAttack,
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                area: TargetArea::AttackTargetsIncludingPendingDeath,
+                ..TargetSelection::new(TargetSide::Opposing)
+            },
+            effects: vec![Effect::Conditional {
+                condition: Condition::HasModifier {
+                    id: "part".into(),
+                    target,
+                },
+                then_effects: vec![reward(1.)],
+                else_effects: vec![reward(10.)],
+            }],
+        }],
+    ));
+
+    let r = simulate(&s, 42).unwrap();
+    assert_attack(&r, 2., 1.);
+    close(state(&r, HERO).energy, 1.);
+}
+
+/// 同层伤害可以追击归零者，批量拉条只移动仍存活的单位。复活保留原行动距离。
+#[test]
+fn selected_advance_skips_pending_targets_inside_deferred_damage() {
+    let mut s = scene(
+        false,
+        vec![Effect::DeferDeathSettlement {
+            effects: vec![
+                damage(10., Target::EnemyLowestHp),
+                Effect::WithTargets {
+                    selection: TargetSelection {
+                        area: TargetArea::AllIncludingPendingDeath {
+                            include_unselectable: false,
+                        },
+                        ..TargetSelection::new(TargetSide::Opposing)
+                    },
+                    effects: vec![Effect::Advance {
+                        fraction: 1.,
+                        target: Target::ContextTarget,
+                    }],
+                },
+            ],
+        }],
+    );
+    s.waves[0][0].initial_hp = 5.;
+
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, OWNER).hp, 500.);
+    // 施放者首次行动经过 100 AV，速度为 1 的召唤者从标准距离走了 100。
+    close(state(&r, OWNER).remaining_distance, 9900.);
+    close(state(&r, PART).remaining_distance, 0.);
+}
+
 #[test]
 fn pre_hit_revival_stops_later_callbacks_until_the_next_hit() {
     use BattleEvent::*;
