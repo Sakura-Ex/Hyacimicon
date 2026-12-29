@@ -152,6 +152,10 @@ pub enum BattleEvent {
     ShieldBroken,
     /// 盾层到期移除，可读取到期时剩余的盾量。
     ShieldExpired,
+    /// 普通能量结算后按接收者通知一次，早于实际收支和溢出事件。
+    /// 非零请求或显式带标签的请求都通知，含满能量和仅持有专属资源的接收者。
+    /// [EventValue::RequestedEnergy] 保留方向，[EventValue::ResourceAmount] 读取实际收支的绝对值。
+    EnergyChanged,
     /// 获得能量，主体是收取能量的单位。
     EnergyGained,
     /// 回能超过上限的部分，主体、来源和目标与 EnergyGained 相同。
@@ -241,6 +245,9 @@ pub enum EventValue {
     ShieldAmount,
     /// 本次笑点、能量或战技点实际收支的绝对值，EnergyOverflow 取溢出量。
     ResourceAmount,
+    /// 普通能量结算中应用恢复效率后、余额截断前的有符号点数。支付和扣减为负。
+    /// 可在 [BattleEvent::EnergyChanged]、实际收支和溢出回调中读取。
+    RequestedEnergy,
     /// 本次笑点增加后的总量，嵌套结算保留外层快照。
     PunchlineTotal,
     /// 本次经过的行动值。
@@ -270,6 +277,8 @@ pub enum EventFlag {
     SourceIsSelf,
     /// 事件目标是监听者本人。
     TargetIsSelf,
+    /// 当前普通能量事件带有 [Effect::TaggedEnergy] 指定的标签。来源单位另用 [Self::SourceIsSelf] 判断。
+    EnergyTag(u32),
     /// 仅当本次 [BattleEvent::DebuffApplied] 的状态含正值减防贡献时成立。
     /// 同一目标已有的其他状态不参与判断。
     DefenseDownApplied,

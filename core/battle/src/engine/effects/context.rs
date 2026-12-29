@@ -85,6 +85,7 @@ pub(in crate::engine) enum EventResult {
     Resource {
         amount: f64,
         side: usize,
+        energy: Option<resources::EnergyChange>,
     },
     Punchlines {
         amount: f64,
@@ -181,6 +182,14 @@ impl EventContext {
             (PunchlineTotal, EventResult::Punchlines { total, .. }) => Ok(total),
             (PunchlineTotal, _) => Err("event value requires punchline gain".into()),
             (ResourceAmount, _) => Err("event value requires resource change".into()),
+            (
+                RequestedEnergy,
+                EventResult::Resource {
+                    energy: Some(change),
+                    ..
+                },
+            ) => Ok(change.requested),
+            (RequestedEnergy, _) => Err("requested energy requires an energy event".into()),
             (ElapsedAv, EventResult::Elapsed(delta)) => Ok(delta),
             (ElapsedAv, _) => Err("event value requires time advance".into()),
             (ShieldAmount, EventResult::Shield { amount, .. }) => Ok(amount),
@@ -227,6 +236,9 @@ impl EventContext {
         match flag {
             EventFlag::SourceIsSelf => self.source.and_then(Source::unit) == Some(actor),
             EventFlag::TargetIsSelf => self.target == Some(actor),
+            EventFlag::EnergyTag(tag) => matches!(self.change,
+                EventResult::Resource { energy: Some(change), .. } if change.tag == Some(tag)
+            ),
             EventFlag::RecoveredFromZero => matches!(self.change, EventResult::RecoveredFromZero),
             EventFlag::DefenseDownApplied => {
                 matches!(

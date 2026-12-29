@@ -312,6 +312,224 @@ fn fixed_energy_skips_regeneration_bonus_and_regular_energy_uses_recipient_rate(
 }
 
 #[test]
+fn tagged_energy_uses_each_recipients_cap_and_separates_actual_gain_from_overflow() {
+    let target = Target::ContextTarget;
+    let fraction = |value| E::Multiply {
+        left: Box::new(E::TargetMaxEnergy { target }),
+        right: Box::new(num(value)),
+    };
+    let mut s = scene(vec![Effect::WithTargets {
+        selection: TargetSelection::new(TargetSide::Friendly),
+        effects: vec![
+            Effect::DynamicEnergy {
+                target,
+                amount: E::Subtract {
+                    left: Box::new(fraction(0.5)),
+                    right: Box::new(E::TargetEnergy { target }),
+                },
+            },
+            Effect::TaggedEnergy {
+                amount: fraction(0.75),
+                target,
+                tag: 42,
+            },
+        ],
+    }]);
+    boost_hero_regeneration(&mut s);
+    for (id, cap, initial) in [(0, 80., 78.), (1, 160., 10.)] {
+        s.allies[id].max_energy = cap;
+        s.allies[id].initial_energy = initial;
+        let owner = s.allies[id].id;
+        for (event, key, field) in [
+            (
+                BattleEvent::EnergyChanged,
+                "request",
+                EventValue::RequestedEnergy,
+            ),
+            (
+                BattleEvent::EnergyGained,
+                "actual",
+                EventValue::ResourceAmount,
+            ),
+            (
+                BattleEvent::EnergyOverflow,
+                "excess",
+                EventValue::ResourceAmount,
+            ),
+        ] {
+            s.mechanics.triggers.push(Trigger {
+                subject: Some(owner.into()),
+                ..hook(
+                    owner,
+                    event,
+                    vec![super::when(EventFlag::EnergyTag(42), record(key, field))],
+                )
+            });
+        }
+    }
+    let result = simulate(&s, 42).unwrap();
+    for (id, cap, request, actual, excess) in [
+        (UnitId(0), 80., 60., 40., 20.),
+        (UnitId(1), 160., 120., 80., 40.),
+    ] {
+        let unit = state(&result, id);
+        close(unit.energy, cap);
+        close(unit.dynamic_values[&"request".into()], request);
+        close(unit.dynamic_values[&"actual".into()], actual);
+        close(unit.dynamic_values[&"excess".into()], excess);
+    }
+}
+
+#[test]
+fn tagged_energy_keeps_the_outer_request_when_a_full_recipient_triggers_another_gain() {
+    let mut s = scene(vec![Effect::TaggedEnergy {
+        target: Target::SelfUnit,
+        amount: num(6.),
+        tag: 0,
+    }]);
+    s.allies[0].initial_energy = 100.;
+    s.mechanics.triggers.push(hook(
+        UnitId(1),
+        BattleEvent::EnergyChanged,
+        vec![
+            super::when(EventFlag::EnergyTag(0), reward(7.)),
+            super::when(
+                EventFlag::EnergyTag(0),
+                record("outer", EventValue::RequestedEnergy),
+            ),
+            super::when(
+                EventFlag::EnergyTag(0),
+                record("applied", EventValue::ResourceAmount),
+            ),
+        ],
+    ));
+    let result = simulate(&s, 42).unwrap();
+    let helper = state(&result, UnitId(1));
+    close(helper.energy, 7.);
+    close(helper.dynamic_values[&"outer".into()], 6.);
+    close(helper.dynamic_values[&"applied".into()], 0.);
+}
+
+#[test]
+fn tagged_energy_can_trigger_a_dedicated_balance_without_crediting_ordinary_energy() {
+    let mut s = with_ultimate(0., vec![reward(0.)]);
+    s.allies[0].max_energy = 0.;
+    s.allies[0].initial_hp = 500.;
+    let grant = |tag, value| Effect::TaggedEnergy {
+        target: Target::AllyLowestHp,
+        amount: num(value),
+        tag,
+    };
+    s.mechanics.triggers.push(hook(
+        UnitId(1),
+        BattleEvent::BattleStart,
+        vec![
+            grant(42, 0.),
+            grant(42, 16.),
+            grant(7, 16.),
+            grant(42, -10.),
+        ],
+    ));
+    s.mechanics.triggers.push(hook(
+        UnitId(0),
+        BattleEvent::EnergyChanged,
+        vec![Effect::Conditional {
+            condition: Condition::All {
+                conditions: vec![
+                    Condition::EventSourceIsTeammate,
+                    Condition::EventResourceInTeam,
+                    Condition::EventFlag {
+                        flag: EventFlag::TargetIsSelf,
+                    },
+                    Condition::EventFlag {
+                        flag: EventFlag::EnergyTag(42),
+                    },
+                    Condition::Compare {
+                        left: E::Event {
+                            field: EventValue::RequestedEnergy,
+                        },
+                        comparison: Comparison::GreaterEqual,
+                        right: num(0.),
+                    },
+                ],
+            },
+            then_effects: vec![charge(num(1.))],
+            else_effects: vec![],
+        }],
+    ));
+    for event in [
+        BattleEvent::EnergyGained,
+        BattleEvent::EnergySpent,
+        BattleEvent::EnergyOverflow,
+    ] {
+        s.mechanics
+            .triggers
+            .push(hook(UnitId(0), event, vec![charge(num(1.))]));
+    }
+    let result = simulate(&s, 42).unwrap();
+    let hero = state(&result, UnitId(0));
+    close(hero.energy, 0.);
+    assert_eq!(hero.ultimate_resource, Some(2.));
+}
+
+#[test]
+fn tagged_energy_preserves_a_signed_drain_and_excludes_ordinary_costs_and_gains() {
+    let mut s = scene(vec![Effect::TaggedEnergy {
+        amount: num(-30.),
+        target: Target::SelfUnit,
+        tag: 3,
+    }]);
+    s.allies[0].initial_energy = 13.;
+    s.allies[0].actions[0].energy_cost = 10.;
+    s.allies[0].actions[0].energy_gain = 8.;
+    boost_hero_regeneration(&mut s);
+    s.mechanics.triggers.push(hook(
+        UnitId(1),
+        BattleEvent::EnergySpent,
+        vec![Effect::Conditional {
+            condition: Condition::EventFlag {
+                flag: EventFlag::EnergyTag(3),
+            },
+            then_effects: vec![
+                record("drain", EventValue::RequestedEnergy),
+                record("spent", EventValue::ResourceAmount),
+            ],
+            else_effects: vec![record("cost", EventValue::RequestedEnergy)],
+        }],
+    ));
+    s.mechanics.triggers.push(hook(
+        UnitId(1),
+        BattleEvent::EnergyGained,
+        vec![
+            record("gain", EventValue::RequestedEnergy),
+            super::when(EventFlag::EnergyTag(3), reward(1.)),
+        ],
+    ));
+    let result = simulate(&s, 42).unwrap();
+    let helper = state(&result, UnitId(1));
+    close(helper.energy, 0.);
+    close(helper.dynamic_values[&"drain".into()], -30.);
+    close(helper.dynamic_values[&"spent".into()], 3.);
+    close(helper.dynamic_values[&"cost".into()], -10.);
+    close(helper.dynamic_values[&"gain".into()], 12.);
+    close(state(&result, UnitId(0)).energy, 12.);
+}
+
+#[test]
+fn requested_energy_rejects_skill_point_events() {
+    let mut s = scene(vec![points(1.)]);
+    s.ally_skill_points.initial = 0;
+    s.mechanics.triggers.push(hook(
+        UnitId(1),
+        BattleEvent::SkillPointsGained,
+        vec![record("request", EventValue::RequestedEnergy)],
+    ));
+    assert!(simulate(&s, 42)
+        .unwrap_err()
+        .contains("requested energy requires an energy event"));
+}
+
+#[test]
 fn caps_report_only_actual_amounts_and_do_not_spend_opposing_points() {
     let mut s = scene(vec![
         points(-9.0),

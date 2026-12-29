@@ -1745,11 +1745,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.unit_event(Some(origin), super::performers::Spent(spent), Some(actor))?;
         }
         self.notify_energy(
-            BattleEvent::EnergySpent,
             actor,
             actor,
             origin,
-            action.energy_cost,
+            resources::EnergyChange::payment(action.energy_cost),
         )
     }
 

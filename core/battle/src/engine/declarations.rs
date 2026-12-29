@@ -251,6 +251,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | TeamSkillPoints { amount: value, .. }
                 | TeamShield { amount: value, .. }
                 | DynamicEnergy { amount: value, .. }
+                | TaggedEnergy { amount: value, .. }
                 | GainDynamicPunchlines { amount: value }
                 | SetMemospriteHp { amount: value, .. }
                 | SupplyMemospriteHp { amount: value, .. }

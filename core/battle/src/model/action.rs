@@ -1032,6 +1032,30 @@ pub enum Effect {
         /// 扣减监听者名下的储备变量。
         reserve: ValueKey,
     },
+    /// 带来源标签的固定能量增减。标签随本次结算传给 [EventFlag::EnergyTag]。
+    /// 按能量上限计算时，用 [Self::WithTargets] 逐人绑定 [Target::ContextTarget]。
+    ///
+    /// ```
+    /// use battle_core::{expression::Expression, model::{BattleEvent, Condition, Effect, EventFlag, Target, Trigger, UnitId}};
+    /// let grant = Effect::TaggedEnergy {
+    ///     amount: Expression::Constant { value: 8.0 },
+    ///     target: Target::AbilityTarget,
+    ///     tag: 42,
+    /// };
+    /// let trigger = Trigger::new(UnitId(1), BattleEvent::EnergyChanged, vec![Effect::Conditional {
+    ///     condition: Condition::EventFlag { flag: EventFlag::EnergyTag(42) },
+    ///     then_effects: vec![Effect::Energy { amount: 2., target: Target::SelfUnit }],
+    ///     else_effects: vec![],
+    /// }]);
+    /// ```
+    TaggedEnergy {
+        /// 在执行者上下文求值的有符号点数，按固定值结算。
+        amount: Expression,
+        /// 能量接收者，也是 [BattleEvent::EnergyChanged] 的主体。
+        target: Target,
+        /// 场景分配的能量来源标识。零也是有效标识。
+        tag: u32,
+    },
     /// 按执行者表达式计算固定能量变化。
     DynamicEnergy {
         /// 按所属效果解释的数值或变化量。
