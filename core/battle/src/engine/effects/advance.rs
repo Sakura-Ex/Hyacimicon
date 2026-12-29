@@ -138,6 +138,27 @@ impl<F: DamageFormula> State<'_, F> {
                     batch.record(self.make_unit_ready(recipient)?);
                 }
             }
+            Effect::SetNextTurnDistance { ref ratio, target } => {
+                let Some(axis) = self.effect_axis(recipient, target) else {
+                    return Err("next turn distance requires an action axis".into());
+                };
+                let distance = nonnegative(
+                    self.effect_value(actor, action, ratio)? * DISTANCE,
+                    "next turn distance",
+                )?;
+                let shift = DISTANCE - distance;
+                if self.can_shift_axis(actor, axis, shift - self.axes[axis].next_shift) {
+                    self.axes[axis].next_shift = shift;
+                    #[cfg(feature = "diagnostics")]
+                    self.emit(
+                        "set_next_turn_distance",
+                        self.trace_actor(actor, self.self_summon(target)),
+                        Some(TraceAxis(axis)),
+                        Some(action.label()),
+                        TraceData::Value(Some(distance)),
+                    );
+                }
+            }
             Effect::Advance { fraction, target }
             | Effect::AdvanceNext { fraction, target }
             | Effect::AdvanceByTurn { fraction, target } => {
@@ -257,6 +278,21 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(includes_owner)
     }
 
+    /// 只按距离变化的方向检查权限。正值提前，负值延后。
+    fn can_shift_axis(&self, actor: UnitId, axis: usize, change: f64) -> bool {
+        let bar = &self.axes[axis];
+        let unit = bar.unit();
+        if bar.dormant && bar.speed == 0. {
+            return false;
+        }
+        if change < 0. {
+            return !self.units[unit]
+                .modifiers
+                .restricted(Permission::ReceiveDelay);
+        }
+        change == 0. || self.allows_advance(actor, Some(unit))
+    }
+
     /// 每次命中都调整距离。正向提前返回本次调整前的排期，整批结束后再检查哪些轴到零。
     pub(super) fn shift_axis(
         &mut self,
@@ -267,17 +303,10 @@ impl<F: DamageFormula> State<'_, F> {
         next: bool,
         _summon: Option<SummonId>,
     ) -> Result<Option<ReadyAxis>, String> {
-        let bar = &self.axes[axis];
-        let unit = bar.unit();
-        if (bar.dormant && bar.speed == 0.)
-            || (fraction < 0.
-                && self.units[unit]
-                    .modifiers
-                    .restricted(Permission::ReceiveDelay))
-            || (fraction > 0. && !self.allows_advance(_actor, Some(unit)))
-        {
+        if !self.can_shift_axis(_actor, axis, fraction) {
             return Ok(None);
         }
+        let bar = &self.axes[axis];
         let mut position = None;
         if next {
             self.axes[axis].next_shift += DISTANCE * fraction;

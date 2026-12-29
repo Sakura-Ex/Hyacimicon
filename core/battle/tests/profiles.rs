@@ -220,6 +220,81 @@ fn identity_and_audience_queries_distinguish_friend_from_enemy_and_self() {
 }
 
 #[test]
+fn filtered_path_counts_use_the_selected_units_and_reset_on_empty() {
+    use battle_core::{
+        dynamic_scope::DynamicScope, expression::TargetContextField, variables::VariableId,
+    };
+    let (a, b, c, d) = (UnitId(0), UnitId(1), UnitId(2), UnitId(3));
+    let mut s = scenario(
+        vec![unit(a, 120.), unit(b, 90.), unit(c, 80.), unit(d, 70.)],
+        vec![vec![unit(UnitId(4), 1.)]],
+    );
+    s.max_actions = 1;
+    for (id, character, path) in [
+        (a, 11, Some(BattlePath::Harmony)),
+        (b, 22, Some(BattlePath::Hunt)),
+        (c, 33, Some(BattlePath::Hunt)),
+        (d, 44, None),
+    ] {
+        s.mechanics
+            .battle_profiles
+            .insert(id, BattleProfile::new(character, path, Element::Ice));
+    }
+    let hide =
+        crate::common::restrict_turn(&mut s, "hidden", Permission::Target, Target::SelfUnit, None);
+    s.mechanics
+        .register_trigger(Trigger::new(b, BattleEvent::BattleStart, vec![hide]));
+
+    let scope = DynamicScope::Ability;
+    let id = VariableId::new(0);
+    let write = |value| Effect::SetScopedDynamicValue { scope, id, value };
+    let count = |area, path| Effect::WithFilteredTargets {
+        selection: TargetSelection {
+            area,
+            ..TargetSelection::new(TargetSide::Friendly)
+        },
+        condition: Condition::All {
+            conditions: vec![
+                Condition::ContextTargetIsCharacter,
+                Condition::PathIs {
+                    target: Target::ContextTarget,
+                    path,
+                },
+            ],
+        },
+        effects: vec![write(X::TargetContext {
+            field: TargetContextField::TargetIndex,
+        })],
+        empty_effects: vec![write(num(0.))],
+    };
+    let save = |key: &str| Effect::SetDynamicValue {
+        key: key.into(),
+        value: X::ScopedVariable { scope, id },
+        target: Target::SelfUnit,
+    };
+    s.allies[0].actions[0].effects = vec![Effect::WithDynamicScope {
+        scope,
+        effects: vec![
+            count(TargetArea::All, BattlePath::Hunt),
+            save("visible"),
+            count(TargetArea::AllIncludingUnselectable, BattlePath::Hunt),
+            save("including_hidden"),
+            count(TargetArea::AllIncludingUnselectable, BattlePath::Nihility),
+            save("empty"),
+        ],
+    }];
+    // 普通选区只有 c，放宽选区后有 b 和 c，最后一次空集覆盖前一次计数。
+    let result = simulate(&s, 42).unwrap();
+    let values = &state(&result, a).dynamic_values;
+    for (key, expected) in [("visible", 1.), ("including_hidden", 2.), ("empty", 0.)] {
+        close(
+            values[&battle_core::variables::ValueKey::from(key)],
+            expected,
+        );
+    }
+}
+
+#[test]
 fn next_action_ranks_by_remaining_distance_over_speed_after_a_shift() {
     let (a, b, c, d) = (UnitId(0), UnitId(1), UnitId(2), UnitId(3));
     let mut s = scenario(

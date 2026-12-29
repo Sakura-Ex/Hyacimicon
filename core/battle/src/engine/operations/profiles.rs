@@ -23,6 +23,7 @@ pub(super) fn support_target(effect: &Effect) -> Option<Target> {
         | Effect::AdvanceAxes { target, .. }
         | Effect::AdvanceWithSummons { target, .. }
         | Effect::AdvanceByTurn { target, .. }
+        | Effect::SetNextTurnDistance { target, .. }
         | Effect::AdvanceNext { target, .. } => Some(*target),
         _ => effect.added_modifier_target(),
     }

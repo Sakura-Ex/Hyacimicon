@@ -1804,6 +1804,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             MakeTargetReady { target }
             | Advance { target, .. }
             | AdvanceNext { target, .. }
+            | SetNextTurnDistance { target, .. }
             | AdvanceByTurn { target, .. }
             | AdvanceAxes { target, .. }
             | AdvanceWithSummons { target, .. } => {

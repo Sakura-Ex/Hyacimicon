@@ -108,6 +108,8 @@ cargo doc --locked --no-deps --lib -p battle-core --all-features --open
 
 [战斗身份](../../../core/battle/src/model/profiles.rs)通过 `Mechanics::battle_profiles` 按单位登记。建场时按每套动作表绑定强化普攻和施放目标，运行时直接读取动作槽中的分类。召唤物和心控另存无槽动作的分类。施放目标先查显式覆盖，再看友方单体绑定、直接攻击、团队支援与自身效果。复合技能和强化普攻由组装者补充明确的动作名。按命途统计参战角色时排除召唤物，按属性结算伤害时优先使用该实体自己的属性，未单独设置的忆灵可沿用主人的属性。
 
+`Condition::PathIs` 按绑定单位当前的战斗身份匹配指定命途。统计选区内符合条件的角色时，在 `WithFilteredTargets` 中组合 `ContextTargetIsCharacter` 和 `PathIs`，按需用 `AllIncludingUnselectable` 包含暂时不可选的队员。不限人数、按阵位遍历时，将每位入选者的 `TargetIndex` 写入临时槽，空集写零。遍历结束后读取一次即可取得人数。见[命途筛选测试](../../../core/battle/tests/profiles.rs)。
+
 `Effect::SkillPoints` 修改执行者一侧的战技点，`Effect::TeamSkillPoints` 可用 `TargetSide::Opposing` 修改对方余额。事件保留执行者为主体和来源。监听器用 `EventResourceInTeam` 判断变动的能量或战技点是否属于本方，用 `EventSourceInTeam` 判断执行者阵营。参战角色的回合消费只计入角色自己从本方余额实际支付的点数。见[资源事件测试](../../../core/battle/tests/effects/event_context/resources.rs)。
 
 `SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
@@ -436,6 +438,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 ## 当前回合的行动距离
 
 `Condition::IsTurnOwner` 查询绑定目标的行动轴是否持有当前自然回合。插入技能沿用被打断的回合，独立召唤物行动轴与主人分开判断。`Effect::AdvanceByTurn` 对正在执行的轴累计下次重排量，对其余轴立即调整剩余距离。正数提前，负数延后，群体效果逐人判定。`Property::DelayOnApplication` 在状态成功施加时使用相同的时机。显式的 Advance 和 AdvanceNext 仍分别指定当前距离和下次重排。
+
+`Effect::SetNextTurnDistance` 按执行者的表达式设置目标下次重排的距离。1 表示标准距离，0 表示重排后立即就绪。新值覆盖之前累计的调整，后续 `AdvanceNext` 继续累加。引擎按新距离相对已排定距离的变化检查提前和延后权限。本次等待时间保持不变，重排后恢复常规计时。见[重排距离测试](../../../core/battle/tests/session/engine.rs)。
 
 4.8 的 Monster_W3_TV_03_Ability 在 ByIsTurnOwnerEntity 成立时同时调用 ModifyCurrentSkillDelayCost 和 ModifyActionDelay。引擎在回合结束时重建距离，因此本回合只计入一次重排量。[行动轴测试](../../../core/battle/tests/session/engine.rs)覆盖队友施放、群体提前与延后、状态附加。插入和召唤物边界按现有行动轴语义处理，待实测。
 
