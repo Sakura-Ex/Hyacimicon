@@ -34,6 +34,10 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let after = self.store_checked_slot(actor, recipient, slot, amount)?;
         if let Some(before) = before.filter(|&old| old != after) {
+            // 回调可能立即按行动轴选人，其他单位的速度也可能由本次写入转化而来。
+            if !self.speed_targets.is_empty() {
+                self.sync_speeds()?;
+            }
             let key = self.units[recipient].dynamic_values.slot_key(slot).clone();
             self.dispatch_unit_change(
                 event,

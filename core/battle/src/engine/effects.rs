@@ -371,6 +371,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::Speed { .. }
                 | Effect::SetLocalVariable { .. }
                 | Effect::SetDynamicValue { .. }
+                | Effect::DispelMatching {
+                    count_key: Some(_),
+                    ..
+                }
                 | Effect::SetModifierDynamicValue { .. }
                 | Effect::SpendPunchlines { .. }
                 | Effect::RandomInteger { .. }
