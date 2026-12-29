@@ -38,6 +38,7 @@ mod property_modifiers;
 mod pursued_hits;
 mod script;
 mod shared_phase;
+mod skill_properties;
 mod status_events;
 mod target_parameters;
 mod targeted_status;

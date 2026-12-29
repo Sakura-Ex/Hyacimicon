@@ -1,6 +1,6 @@
 //! 条件和表达式共享主目标。只有正在执行的受控首段能在读取时选敌。
 use crate::engine::*;
-use crate::expression::{Expression, HitValue};
+use crate::expression::{Expression, HitValue, SkillProperty, SkillSelector};
 
 /// 逐击绑定，不借用外层事件、动作主目标或临时选人结果。
 #[derive(Clone, Copy)]
@@ -79,6 +79,45 @@ impl<'a, F> std::ops::Deref for ValueContext<'_, 'a, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 具名技能随目标换表重新查找。当前施放保留原槽，避免同名动作或换表改变读取结果。
+    pub(in crate::engine) fn skill_property(
+        &self,
+        actor: UnitId,
+        skill: &SkillSelector,
+        property: SkillProperty,
+    ) -> Result<f64, String> {
+        let (slot, action) = match skill {
+            SkillSelector::Named(name) => {
+                if name.trim().is_empty() {
+                    return Err("skill name must not be blank".into());
+                }
+                let table = self.action_table(actor);
+                match *table.named(name) {
+                    [slot] => (slot, table.get(slot)),
+                    [] => return Err(format!("missing skill {name:?} on {actor}")),
+                    _ => return Err(format!("ambiguous skill {name:?} on {actor}")),
+                }
+            }
+            SkillSelector::Current => {
+                let active = self
+                    .caster_action(actor)
+                    .ok_or_else(|| format!("no current skill for {actor}"))?;
+                let slot = active
+                    .source
+                    .slot()
+                    .ok_or_else(|| format!("current action has no skill slot for {actor}"))?;
+                (slot, active.definition)
+            }
+        };
+        Ok(match property {
+            SkillProperty::SlotIndex => slot.0 as f64,
+            SkillProperty::SkillPointCost => {
+                f64::from(self.sp_payment(actor, action, CastMode::Normal).0)
+            }
+            SkillProperty::EnergyCost => action.energy_cost,
+        })
+    }
+
     /// 事件层只读已有绑定，避免监听器替尚未执行的动作抽取目标。
     pub(in crate::engine) fn effect_values<'s>(
         &'s mut self,
