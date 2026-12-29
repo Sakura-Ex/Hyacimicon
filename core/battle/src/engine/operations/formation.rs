@@ -455,12 +455,6 @@ impl<F: DamageFormula> State<'_, F> {
         Ok((strength * weakness + area + intact) * priority * lock)
     }
 
-    /// 按 4.8 的单攻、弱点击破及邻位权重选择主目标。
-    ///
-    /// 先按阵位收集存活可选的敌人。后台将最低当前生命的第一名加 1 分，最终同分按阵位取首名。
-    /// 两侧都有可选邻位时邻位分为 100，否则为 10。单攻分可按生命比例或削韧条件计算。
-    /// 场景的普通、精英和首领分别采用对应类别的首档强度。
-    /// 自动选招与实际选敌共用候选、邻位判定和分值，平分时保留首个阵位。
     fn ordered_group(
         &self,
         actor: UnitId,
@@ -692,6 +686,12 @@ impl<F: DamageFormula> eligibility::TargetQuery<'_, '_, F> {
         })
     }
 
+    /// 按 4.8 的单攻、弱点击破及邻位权重选择主目标。
+    ///
+    /// 先按阵位收集存活可选的敌人。后台将最低当前生命的第一名加 1 分，最终同分按阵位取首名。
+    /// 两侧都有可选邻位时邻位分为 100，否则为 10。单攻分可按生命比例或削韧条件计算。
+    /// 场景的普通、精英和首领分别采用对应类别的首档强度。
+    /// 自动选招与实际选敌共用候选、邻位判定和分值，平分时保留首个阵位。
     /// 嘲讽限定合法中心，偏好只影响预检。正式选敌按槽位读取逐目标加分。
     pub(in crate::engine) fn best_blast(
         self,
@@ -768,13 +768,7 @@ impl<F: DamageFormula> eligibility::TargetQuery<'_, '_, F> {
                 base_score += single * (base * weakness + extra + strength);
             }
             // STAT_DOT 只判断有无，多个来源和层数共用一次加分。
-            if source == HealthWithDotBonus
-                && unit
-                    .modifiers
-                    .instances
-                    .iter()
-                    .any(|m| m.dot_element().is_some())
-            {
+            if source == HealthWithDotBonus && unit.modifiers.dots().next().is_some() {
                 base_score += 50.;
             }
             if let Some(op) = automatic {

@@ -40,11 +40,7 @@ impl HitValues {
                 Ok(match *field {
                     Stacks => f64::from(self.stacks),
                     DebuffCount => state.debuff_count(self.victim) as f64,
-                    DotCount => statuses
-                        .instances
-                        .iter()
-                        .filter(|m| m.dot_element().is_some())
-                        .count() as f64,
+                    DotCount => statuses.dots().count() as f64,
                     Imprisoned => f64::from(statuses.instances.iter().any(|m| m.imprisoned())),
                     DefenseDown => f64::from(statuses.defense_down()),
                     MarkedByAttacker(group) => f64::from(

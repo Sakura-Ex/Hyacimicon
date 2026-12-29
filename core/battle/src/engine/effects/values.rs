@@ -521,10 +521,8 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             }
             HasOwnDot { target } => {
                 let id = self.expression_target(actor, *target)?;
-                self.units[id]
-                    .modifiers
-                    .instances_from(Some(actor))
-                    .any(|m| m.dot_element().is_some())
+                let modifiers = &self.units[id].modifiers;
+                modifiers.dots().any(|m| m.state.source == actor)
             }
             AssistSkill => self.casting_assist(),
             CanSummonEnemy { capacity } => self.enemy_reserve(actor, *capacity, None)?.is_some(),

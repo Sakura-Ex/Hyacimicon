@@ -1595,6 +1595,11 @@ impl<'a> ModifierBook<'a> {
             .any(|(_, p, v)| matches!(p, Property::Immunity(k) if k.includes(kind)) && v > 0.)
     }
 
+    /// 逐个返回持续伤害实例。普通状态与击破状态按同一规则计数，层数不增加实例数。
+    pub(crate) fn dots(&self) -> impl Iterator<Item = &ModifierInstance<'a>> {
+        self.instances.iter().filter(|m| m.dot_element().is_some())
+    }
+
     pub(crate) fn has_dot(&self, element: Element) -> bool {
         self.instances.iter().any(|m| m.matches_dot(element))
     }
