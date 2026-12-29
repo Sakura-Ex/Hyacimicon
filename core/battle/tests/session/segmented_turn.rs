@@ -173,21 +173,26 @@ fn naming_the_same_enemy_runs_the_selector_once_with_or_without_a_default() {
     }
 }
 
-#[test]
-fn resuming_a_scored_ultimate_wraps_its_children_once() {
+fn scored_ultimate(child: Effect) -> (Scenario, Effect) {
     let select = Effect::WithScoredEnemy {
         key: "score".into(),
         manual: true,
-        effects: vec![gain(Target::ContextTarget, 5.)],
+        effects: vec![child],
     };
     let mut s = scene(vec![select.clone()]);
     s.mechanics.triggers.clear();
-    observe_selection(&mut s, &select);
     s.allies[0].initial_energy = 100.;
     let action = &mut s.allies[0].actions[0];
     action.kind = ActionKind::Ultimate;
     action.energy_cost = 100.;
     s.allies[0].actions.push(idle());
+    (s, select)
+}
+
+#[test]
+fn resuming_a_scored_ultimate_wraps_its_children_once() {
+    let (mut s, select) = scored_ultimate(gain(Target::ContextTarget, 5.));
+    observe_selection(&mut s, &select);
     let mut session = BattleSession::new(&s, 42).unwrap();
     let (id, op) = choice_at(&mut session, DecisionPoint::Insert);
     session.submit(id, Some(op)).unwrap();
@@ -202,6 +207,45 @@ fn resuming_a_scored_ultimate_wraps_its_children_once() {
             state(&r, UnitId(1)).energy + state(&r, UnitId(2)).energy,
             5.,
         );
+    }
+}
+
+#[test]
+fn a_defeated_manual_target_skips_its_children_without_redirecting_the_segment() {
+    // 群体回能可区分跳过整个子任务和子任务内部找不到原目标。
+    let (ultimate, scored) = scored_ultimate(gain(Target::AllEnemies, 5.));
+    let mut turn = scene(vec![
+        damage(1., Target::AbilityTarget),
+        select(),
+        gain(Target::AbilityTarget, 5.),
+    ]);
+    turn.mechanics.triggers.clear();
+    for (mut s, selector, point) in [
+        (turn, select(), DecisionPoint::NormalTurn),
+        (ultimate, scored, DecisionPoint::Insert),
+    ] {
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            selector.on_start(),
+            vec![damage(2000., Target::EnemyLowestHp)],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            selector.on_end(),
+            vec![gain(Target::AllEnemies, 2.)],
+        ));
+        s.allies[0].actions[0]
+            .effects
+            .push(gain(Target::AllEnemies, 1.));
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let (id, op) = choice_at(&mut session, point);
+        session.submit(id, Some(op)).unwrap();
+        let (id, op) = segment(&mut session);
+        session.submit_targeted(id, op, UnitId(1)).unwrap();
+        let r = done(session);
+        close(state(&r, UnitId(1)).hp, 0.);
+        // 已进入的选人节点正常收尾，再执行后续效果。没有转交的 5 点。
+        close(state(&r, UnitId(2)).energy, 3.);
     }
 }
 

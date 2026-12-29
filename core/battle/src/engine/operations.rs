@@ -1477,6 +1477,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let offset = segment.offset;
         let action = segment.action;
         let origin = (&skill.id).into();
+        // 点名通过校验后，开始响应仍可能使目标退场或不可选。
+        // 后续主目标在读取时复查，直接选人的子任务要在进入前复查。
+        if let Some(i) = target {
+            let available = match skill.effects[offset] {
+                Effect::ChoosePartyMember { .. } => self.has_party_choice(actor, Some(i)),
+                Effect::WithScoredEnemy { .. } => self.is_primary_enemy(actor, i),
+                _ => true,
+            };
+            if !available {
+                return Ok(());
+            }
+        }
         match (segment.turn, &skill.effects[offset], target) {
             (None, Effect::WithScoredEnemy { key, effects, .. }, target) => {
                 let selected = match target {
@@ -1489,10 +1501,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             (None, ..) => return Err("invalid target segment".into()),
             (_, Effect::ChoosePartyMember { effects }, Some(i)) => {
-                // 开始回调可能使已提交的队员失去资格，手动选择只认原目标。
-                if self.has_party_choice(actor, Some(i)) {
-                    self.apply_to_context_target(actor, origin, i, 1, effects)?;
-                }
+                self.apply_to_context_target(actor, origin, i, 1, effects)?;
             }
             (_, _, Some(i)) => self.bound_target = Some(i),
             (_, effect, None) => {
