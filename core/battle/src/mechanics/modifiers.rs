@@ -528,7 +528,8 @@ pub enum TickUnit {
 /// 状态按指定事件和单位扣减寿命的规则。
 ///
 /// 事件匹配后，全局事件跳过主体检查，其他事件按 [`TickUnit`] 匹配。
-/// 共享实例跟随原状态计时。持续伤害和回合治疗须在本阶段实际触发才扣次。
+/// 共享实例跟随原状态计时。自然计时要求持续伤害和回合治疗在本阶段实际触发。
+/// 施加时可用 [`crate::model::LifetimeStep`] 单独步进本次实例。
 /// 计数归零时整条实例及其所有层的贡献一起移除。
 pub struct Lifetime {
     /// 监听或寿命计时匹配的规则事件。
@@ -905,6 +906,15 @@ impl<'a> ModifierInstance<'a> {
             .is_some_and(|rule| rule.mode == StatusLinkMode::Shared)
     }
 
+    /// 消耗一次计数，返回是否需要立刻移除。调用方决定本次是否符合计时条件。
+    pub(crate) fn step_lifetime(&mut self) -> bool {
+        let Some(left) = &mut self.state.remaining_ticks else {
+            return false;
+        };
+        *left -= 1;
+        *left == 0
+    }
+
     fn tracks(&self, group: PropertyGroup) -> bool {
         self.groups & group.bit() != 0
     }
@@ -956,6 +966,14 @@ pub(crate) struct HealingSnapshot {
     pub below_half: f64,
     pub below_thirty: f64,
     pub per_missing: f64,
+}
+
+impl HealingSnapshot {
+    /// 持续治疗按结算时的层数放大基础量，保留施加时的治疗加成。
+    pub(crate) fn stacked(mut self, stacks: u32) -> Self {
+        self.base *= f64::from(stacks);
+        self
+    }
 }
 
 /// 持有者身上一条技能持续伤害的快照和结算进度。
@@ -1462,11 +1480,19 @@ impl<'a> ModifierBook<'a> {
     }
 
     /// 按阶段开始时记录的序号查找仍存续的实例，返回位置、结算层数和快照。
-    pub fn active_dot(&self, serial: u64) -> Option<(usize, u32, &DotSnapshot)> {
+    pub fn active_dot(
+        &self,
+        serial: u64,
+        applied: Option<u64>,
+    ) -> Option<(usize, u32, &DotSnapshot)> {
         self.instances
             .iter()
             .enumerate()
             .find_map(|(index, instance)| {
+                // 同源替换可沿用伤害序号，施加时的即时结算还须匹配原安装序号。
+                if applied.is_some_and(|id| id != instance.serial) {
+                    return None;
+                }
                 let dot = instance.dot.as_deref().filter(|dot| dot.serial == serial)?;
                 let fixed = instance
                     .definition
@@ -1591,13 +1617,7 @@ impl<'a> ModifierBook<'a> {
             {
                 return true;
             }
-            let left = m
-                .state
-                .remaining_ticks
-                .as_mut()
-                .expect("有限寿命在状态施加时初始化");
-            *left -= 1;
-            if *left != 0 {
+            if !m.step_lifetime() {
                 return true;
             }
             m.invalidate_stats(&mut self.speed_dirty, &mut self.currency_wars_revision);

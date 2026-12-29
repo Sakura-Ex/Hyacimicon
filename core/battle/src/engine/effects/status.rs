@@ -29,6 +29,9 @@ impl ModifierOptions {
         if self.duration_ticks.is_some() && definition.lifetime.is_none() {
             return Err("modifier duration requires a lifetime event".into());
         }
+        if self.lifetime_step.is_some() && definition.lifetime.is_none() {
+            return Err("modifier lifetime step requires a lifetime event".into());
+        }
         let positive = |n: f64, name: &str| {
             if !(1.0..=f64::from(u32::MAX)).contains(&n) || n.fract() != 0.0 {
                 return Err(format!("modifier {name} must be a positive u32 integer"));
@@ -71,6 +74,8 @@ impl ModifierOptions {
 pub(super) enum Removal {
     BySource(ModifierId, Option<UnitId>),
     Dispelled(u64),
+    /// 单次施加后的寿命归零，立即同步共享实例、上限和移除回调。
+    Expired(u64),
     Protection(ModifierId),
     Dots,
     /// 替换和转移只摘下本地实例。调用方装好新件后一起更新链接、上限和回调。
@@ -270,6 +275,64 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(result)
     }
 
+    /// 施加通知和周期效果都可能撤销原件。每次重新借用状态簿时按安装序号复查。
+    fn step_applied_lifetime(
+        &mut self,
+        recipient: UnitId,
+        summon: Option<SummonId>,
+        serial: u64,
+        step: LifetimeStep,
+    ) -> Result<(), String> {
+        if step == LifetimeStep::ResolvePeriodic
+            && summon.is_none()
+            && self.units[recipient].alive()
+        {
+            self.finish_effect(true)?;
+            let Some(m) = self.units[recipient]
+                .modifiers
+                .instances
+                .iter()
+                .find(|m| m.serial == serial)
+            else {
+                return Ok(());
+            };
+            let has_dot = m.dot.is_some();
+            if let Some(heal) = m
+                .healing
+                .as_deref()
+                .filter(|h| matches!(h.trigger, HealingTrigger::Turn { .. }))
+            {
+                let action = self.modifier_index[m.state.id].name.into();
+                self.apply_healing(
+                    m.state.source,
+                    action,
+                    recipient,
+                    heal.snapshot.stacked(m.state.stacks),
+                )?;
+            }
+            if has_dot {
+                self.resolve_dots(recipient, DotTrigger::LifetimeStep(serial))?;
+            }
+        }
+        let book = self.effect_modifiers(recipient, summon);
+        let Some(m) = book.instances.iter_mut().find(|m| m.serial == serial) else {
+            return Ok(());
+        };
+        let key = m.state.id;
+        let source = m.state.source;
+        if m.step_lifetime() {
+            self.remove_instances(
+                source,
+                Removal::Expired(serial),
+                summon,
+                Targets::one(recipient),
+            )?;
+        } else if summon.is_none() && self.has_status_links() {
+            self.sync_shared_links(recipient, key, &[])?;
+        }
+        Ok(())
+    }
+
     /// 共用一次选人和来源快照，在每名接收者的普通结算完成后执行相应分支。
     pub(super) fn apply_modifier(
         &mut self,
@@ -364,6 +427,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             });
         }
         let dot = definition.dot_spec(id)?;
+        if summon.is_some()
+            && dot.is_some()
+            && options.lifetime_step == Some(LifetimeStep::ResolvePeriodic)
+        {
+            return Err("summon axis cannot resolve periodic damage".into());
+        }
         // 同源刷新仅重算任务变量提供的倍率，来源面板沿用首次快照。
         let refresh_ratio = dot.is_some_and(|(_, change)| {
             matches!(
@@ -411,6 +480,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 state.with_target_scope(recipient, frame, |s| {
                     s.apply_effects(caster, action, effects)
                 })
+            };
+            let succeed = |state: &mut Self, serial| {
+                if let Some(step) = options.lifetime_step {
+                    state.step_applied_lifetime(recipient, summon, serial, step)?;
+                }
+                run(state, &options.on_success)
             };
             let extend = if definition.stack_mode == StackMode::ExtendBySource {
                 self.effect_modifiers(recipient, summon)
@@ -466,13 +541,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .ok_or_else(|| format!("cannot extend permanent modifier {id}"))?;
                 *ticks = ticks.saturating_add(1);
                 existing.dynamic_values.extend(initial);
+                let serial = existing.serial;
                 if applied_kind == Some(StatusKind::Buff) {
                     if self.has_status_links() {
                         self.sync_shared_links(recipient, key, &[])?;
                     }
                     self.dispatch_status(actor, action, recipient, Applied::Buff(key))?;
                 }
-                run(self, &options.on_success)?;
+                succeed(self, serial)?;
                 continue;
             }
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
@@ -612,7 +688,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.control_applied(actor, recipient, action)?;
                 }
             }
-            run(self, &options.on_success)?;
+            succeed(self, serial)?;
         }
         Ok(())
     }
@@ -1032,7 +1108,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             };
             let book = self.effect_modifiers(recipient, summon);
             let (removed, tracks_hp) = match removal {
-                Removal::LocalSerial(serial) => book.remove_local(serial, record),
+                Removal::LocalSerial(serial) | Removal::Expired(serial) => {
+                    book.remove_local(serial, record)
+                }
                 Removal::Dispelled(serial) => book.remove_dispelled(serial, record),
                 Removal::BySource(key, source) => book.remove(key, source, record),
                 Removal::Protection(key) => book.remove(key, Some(actor), record),
@@ -1064,7 +1142,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
             #[cfg(feature = "diagnostics")]
             if self.trace {
                 for old in &changes {
-                    self.trace_modifier_change(actor, recipient, summon, old.key, None);
+                    if matches!(removal, Removal::Expired(_)) {
+                        let owner = self.trace_actor(recipient, summon);
+                        self.emit(
+                            "modifier_expired",
+                            owner,
+                            Some(owner),
+                            Some(self.modifier_index[old.key].name),
+                            TraceData::Value(None),
+                        );
+                    } else {
+                        self.trace_modifier_change(actor, recipient, summon, old.key, None);
+                    }
                 }
                 if let Some(before) = weakness_before {
                     let name = changes

@@ -331,6 +331,23 @@ pub enum EnemyPlacement {
     Vacated,
 }
 
+/// 本次状态施加成功后，如何立即消耗一次有限寿命。
+///
+/// 这是脚本显式选择的模拟顺序。施加通知结束后，按安装序号找到原实例，
+/// 在 [`ModifierOptions::on_success`] 前步进。移除或替换后重施的实例保留自己的计数。
+/// 归零时先结清移除和回调，仍按施加成功处理。后续自然计时沿用 [`crate::modifiers::Lifetime`]。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum LifetimeStep {
+    /// 直接扣一次计数，跳过周期效果。
+    ClockOnly,
+    /// 先按当前层数结算一次回合治疗和技能持续伤害，再扣一次计数。
+    /// 此次结算独立于自然回合，受击治疗仍由受击触发。独立召唤轴缺少受击单位，
+    /// 对该轴的持续伤害请求周期结算会在写入前报错。
+    ResolvePeriodic,
+}
+
 /// 在一次状态施加中，给各接收者传参并按实际判定选择后续效果。
 ///
 /// 面板、计时和层数的长期规则由 [`crate::modifiers::ModifierDefinition`] 提供。
@@ -371,6 +388,13 @@ pub struct ModifierOptions {
     pub stack_increment: Option<Expression>,
     /// 限时状态的初始或刷新计数，须为正整数。计时事件和扣减对象沿用定义。
     pub duration_ticks: Option<Expression>,
+    /// 对本次新建、刷新或续期的实例立即步进一次。省略时仅按原事件计时。
+    /// 常驻定义缺少计时事件，显式请求步进会在选人前报错。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub lifetime_step: Option<LifetimeStep>,
     /// 本次固定概率或基础概率，免疫检查通过后逐个接收者求值一次。
     /// 省略时沿用状态定义。显式提供时替换原概率，仍由原有命中与抵抗逻辑判定。
     pub chance: Option<Chance<Expression>>,
