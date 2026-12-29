@@ -1209,6 +1209,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Err(format!("heal-first order for unknown death guard {id}"));
             }
         }
+        for id in rules.other_status_dispellable.keys() {
+            if !rules.modifier_definitions.contains_key(id) {
+                return Err(format!("unknown other status {id}"));
+            }
+            if rules.status_rules.contains_key(id) {
+                return Err(format!("conflicting dispel categories for {id}"));
+            }
+        }
         for (id, rule) in &rules.status_rules {
             if !rules.modifier_definitions.contains_key(id) {
                 return Err(format!("unknown status rule {id}"));

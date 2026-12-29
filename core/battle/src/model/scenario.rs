@@ -608,6 +608,10 @@ define_mechanics! {
         /// 按状态 ID 选择免疫、命中与驱散规则。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub status_rules: BTreeMap<String, StatusRule>,
+        /// [`DispelCategory::Other`] 的修饰器名及是否可驱散。须已有定义，且与 [`Self::status_rules`] 分开登记。
+        /// 未登记的普通修饰器保留。此表仅用于驱散筛选。
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        pub other_status_dispellable: BTreeMap<String, bool>,
         /// 共享阶段定义，键同时作为独立轴名。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub shared_phases: BTreeMap<String, SharedPhase>,

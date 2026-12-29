@@ -697,6 +697,23 @@ pub enum Effect {
         /// 全部移除回调结束后，将实际移除的实例总数写入执行者变量。无移除时写零。
         count_key: Option<ValueKey>,
     },
+    /// 按持有者和实例来源筛选后驱散。每名目标先按条件选出实例，再按安装序号从新到旧截取。
+    /// 移除回调和计数时点同 [`Self::DispelMatching`]。例如，清除敌方施加的控制时，
+    /// 用 [`DispelCategory::Status`] 指定控制类，并将 [`DispelOptions::source_side`] 设为 [`TargetSide::Opposing`]。
+    DispelWith {
+        /// 显式指定状态类别。
+        category: DispelCategory,
+        /// 空列表接受全部候选，否则满足任一条件即可。来源与持有者条件始终同时生效。
+        any_of: Vec<DispelFilter>,
+        /// 选人一次，各目标独立应用上限。
+        target: Target,
+        /// 在执行者环境求值一次。省略时移除全部匹配实例。
+        limit: Option<Expression>,
+        /// 全部移除回调结束后向执行者写入实际移除总数，含零。
+        count_key: Option<ValueKey>,
+        /// 控制驱散保护、来源、持有者条件及表现声明。
+        options: Box<DispelOptions>,
+    },
     /// 同一持有者、同一范围的相同 key 共享次数，执行前扣次。
     Limited {
         scope: LimitScope,

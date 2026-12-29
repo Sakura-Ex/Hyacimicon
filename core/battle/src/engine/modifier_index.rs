@@ -11,6 +11,7 @@ pub(super) struct Entry<'a> {
     pub name: &'a str,
     pub definition: Option<&'a ModifierDefinition>,
     pub status: Option<&'a StatusRule>,
+    pub other_dispellable: Option<bool>,
     pub control_action: Option<&'a Action>,
     pub weaknesses: &'a [Element],
     pub share: Option<f64>,
@@ -59,6 +60,7 @@ impl<'a> ModifierIndex<'a> {
                 name,
                 definition: rules.modifier_definitions.get(name),
                 status: rules.status_rules.get(name),
+                other_dispellable: rules.other_status_dispellable.get(name).copied(),
                 control_action: rules.control_actions.get(name),
                 weaknesses: rules
                     .modifier_weaknesses

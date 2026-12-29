@@ -473,8 +473,10 @@ impl<F: DamageFormula> State<'_, F> {
             recipient,
             recipient,
             Target::EventTarget,
-            StatusKind::Debuff,
-            super::control::DispelOrder::Oldest(None),
+            super::control::DispelOrder::Oldest {
+                kind: StatusKind::Debuff,
+                count: None,
+            },
         )
         .map(|_| ())
     }

@@ -242,6 +242,9 @@ impl<'a, 'i> References<'a, 'i> {
                 | DispelMatching {
                     limit: Some(value), ..
                 }
+                | DispelWith {
+                    limit: Some(value), ..
+                }
                 | SetTimer {
                     remaining_av: value,
                     ..
@@ -347,6 +350,11 @@ impl<'a, 'i> References<'a, 'i> {
                 | AdvanceWithSummons {
                     after: Some(id), ..
                 } => self.modifiers.push((id, true)),
+                DispelWith { options, .. } => {
+                    for id in &options.unless_holder_has {
+                        self.modifiers.push((id, false));
+                    }
+                }
                 SetModifierDynamicValue { variable, .. } => {
                     self.modifiers.push((&variable.id, false))
                 }
