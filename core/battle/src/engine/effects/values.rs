@@ -158,6 +158,9 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             Slowed { target } => {
                 self.any_status_target(actor, target, |_, unit| unit.modifiers.slowed())?
             }
+            OnBattleSide { target, ally } => self
+                .condition_binding(actor, target, "battle side")?
+                .is_some_and(|i| !self.is_opening_event(i) && self.units[i].ally == *ally),
             HasModifierFrom { id, target, source } => {
                 let source = self.condition_binding(actor, source, "modifier source")?;
                 let lookup = self.modifier_index.resolve(id).zip(source);

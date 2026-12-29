@@ -1581,6 +1581,14 @@ pub enum Condition {
     },
     /// 当前能量或战技点事件涉及监听者所在阵营的资源，包括对方引起的变动。
     EventResourceInTeam,
+    /// 检查绑定单位在场景中的固定阵营。单位倒下后仍保留原阵营。
+    /// 没有对应单位或绑定到独立开场事件时，两种阵营都返回假。
+    OnBattleSide {
+        /// 逐击时用 [Target::SelfUnit] 指实际攻击者，[Target::ContextTarget] 指受击者。
+        target: Target,
+        /// 与 [UnitResult::ally] 一致，玩家方填真，敌方填假。
+        ally: bool,
+    },
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
     EventSourceInTeam,
     /// 事件来自同阵营角色、忆灵或传统召唤物。传统召唤物按主人阵位判断。

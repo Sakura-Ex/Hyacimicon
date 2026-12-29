@@ -116,6 +116,8 @@ cargo doc --locked --no-deps --lib -p battle-core --all-features --open
 
 按 `TargetOrder::NextAction` 选择下一个行动者时，比较普通行动轴的预计等待 AV（剩余距离除以速度，加上适用的暂停时间），默认全体范围也会跳过无普通行动轴、行动轴未激活或速度非正的单位。没有合格者时返回空集。按来源计算的 `HitBaseFromSource` 在直接命中的伤害乘区前加算，可配合事件计时限制到指定的一击。
 
+用 `Condition::OnBattleSide { target, ally }` 核对场景中的固定阵营。玩家方填 `true`，敌方填 `false`，敌方执行动作时含义保持不变。缺少单位绑定和独立开场事件时，两侧均不匹配。相对施放者选人仍用 `TargetSide`。
+
 用 `Condition::HasModifierFrom { id, target, source }` 分别绑定状态持有者和施加者。例如筛选被事件来源标记的候选时，持有者填 `ContextTarget`，施加者填 `EventSource`。同名状态按施加者实例区分，零层仍算存在，共享镜像不参与匹配。逐击加成中，`SelfUnit` 指实际攻击者，`ContextTarget` 指本次受击者。对整个查询用 `Condition::Not` 取反，可筛出缺少该来源标记的目标。
 
 `Effect::WithFilteredTargets` 先按 `TargetSelection` 确定选区，在每位候选的 `ContextTarget` 下判断 `Condition`，再对通过者排序、限人数或抽取。条件中的 `TargetIndex` 按选区遍历顺序从 1 起算。名单在执行子效果前固定，`effects` 按选中顺序重新从 1 编号，扩散距离仍从原中心计算。名单为空时，`empty_effects` 在外层目标和序号下执行一次。随机池只有一人时直接选中。无条件选人沿用 `WithTargets`，`BreakBlast` 中心评分暂不接受条件过滤。

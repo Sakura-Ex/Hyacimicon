@@ -489,3 +489,54 @@ fn modifier_source_filter_binds_the_hit_pair_and_rejects_ambient_sources() {
         "{error}"
     );
 }
+
+#[test]
+fn battle_side_checks_the_actual_hit_pair() {
+    for (ally, expected) in [(true, 800.), (false, 600.)] {
+        let s = hit_scene(X::When {
+            condition: Box::new(Condition::All {
+                conditions: vec![
+                    Condition::OnBattleSide {
+                        target: Target::SelfUnit,
+                        ally: true,
+                    },
+                    Condition::OnBattleSide {
+                        target: Target::ContextTarget,
+                        ally,
+                    },
+                ],
+            }),
+            value: Box::new(constant(0.5)),
+        });
+        let result = simulate(&s, 1).unwrap();
+        close(state(&result, UnitId(1)).hp, expected);
+    }
+}
+
+#[test]
+fn battle_side_keeps_the_player_side_fixed_when_the_enemy_acts() {
+    let mut enemy = unit(UnitId(1), 100.);
+    enemy.actions = vec![action(
+        "probe",
+        vec![Effect::Conditional {
+            condition: Condition::All {
+                conditions: vec![
+                    Condition::OnBattleSide {
+                        target: Target::SelfUnit,
+                        ally: false,
+                    },
+                    Condition::OnBattleSide {
+                        target: Target::AbilityTarget,
+                        ally: true,
+                    },
+                ],
+            },
+            then_effects: vec![damage(20., Target::AbilityTarget)],
+            else_effects: vec![damage(10., Target::AbilityTarget)],
+        }],
+    )];
+    let mut s = scenario(vec![unit(UnitId(0), 1.)], vec![vec![enemy]]);
+    s.max_actions = 1;
+    let result = simulate(&s, 1).unwrap();
+    close(state(&result, UnitId(0)).hp, 980.);
+}

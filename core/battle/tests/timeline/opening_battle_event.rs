@@ -386,3 +386,36 @@ fn opening_actor_never_becomes_a_public_unit_reference() {
         );
     }
 }
+
+#[test]
+fn battle_side_excludes_the_opening_event_and_an_unbound_source() {
+    let hero = UnitId(0);
+    let mut s = with_train(vec![unit(hero, 100.)], vec![vec![unit(UnitId(1), 1.)]]);
+    s.max_actions = 1;
+    let check = Effect::Conditional {
+        condition: Condition::Any {
+            conditions: vec![
+                Condition::OnBattleSide {
+                    target: Target::EventSource,
+                    ally: true,
+                },
+                Condition::OnBattleSide {
+                    target: Target::EventSource,
+                    ally: false,
+                },
+            ],
+        },
+        then_effects: vec![],
+        else_effects: vec![Effect::Energy {
+            amount: 1.,
+            target: Target::SelfUnit,
+        }],
+    };
+    s.mechanics.triggers.push(start_effect(hero, check.clone()));
+    s.mechanics.triggers.push(Trigger {
+        uses: 1,
+        ..Trigger::new(hero, BattleEvent::Hit, vec![check])
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, hero).energy, 2.);
+}
