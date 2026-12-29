@@ -15,7 +15,7 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
     ) -> Result<(), String> {
         let event_target = self.event.target;
-        let targets = match target {
+        let mut targets = match target {
             // 退场回调仍可清理已死亡实例上的变量。
             Target::EventTarget if event_target.is_some_and(|i| !self.units[i].alive()) => {
                 Targets::One(event_target)
@@ -24,24 +24,18 @@ impl<F: DamageFormula> State<'_, F> {
             Target::EnemyField => self.enemy_field(actor, true),
             _ => self.variable_targets(actor, action, target)?,
         };
-        let mut shared = None;
-        for recipient in targets {
-            let amount = match shared {
-                Some(amount) => amount,
-                None => {
-                    let amount = self
-                        .effect_values(actor, action)
-                        .evaluate(recipient, value)?;
-                    if matches!(
-                        value,
-                        Expression::Constant { .. } | Expression::Event { .. }
-                    ) {
-                        shared = Some(amount);
-                    }
-                    amount
-                }
-            };
+        while let Some(recipient) = targets.next() {
+            let amount = self
+                .effect_values(actor, action)
+                .evaluate(recipient, value)?;
             self.write_dynamic_value(actor, recipient, key, amount)?;
+            if matches!(
+                value,
+                Expression::Constant { .. } | Expression::Event { .. }
+            ) {
+                return targets
+                    .try_for_each(|other| self.write_dynamic_value(actor, other, key, amount));
+            }
         }
         Ok(())
     }
@@ -75,10 +69,6 @@ impl<F: DamageFormula> State<'_, F> {
         self.state_targets(actor, action, target)
     }
 
-    fn source_character_or_sprite(&self) -> Option<UnitId> {
-        self.source_actor(self.event.source?)
-    }
-
     /// 查询和逐击加成只使用已绑定的主目标。
     pub(in crate::engine) fn condition(
         &self,
@@ -97,25 +87,11 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         target: &Target,
         check: &str,
     ) -> Result<Option<UnitId>, String> {
-        let index = match target {
-            Target::SelfUnit => Some(actor),
-            Target::OwnedMemosprite => self.owned_memosprite(actor),
-            Target::AbilityTargetMemosprite => self
-                .ability_target()?
-                .and_then(|t| self.owned_memosprite(t)),
-            Target::MemospriteOwner => self.memosprite_owner(actor),
-            Target::ActionCaster => self.action_caster(),
-            Target::AbilityTarget => self.ability_target()?,
-            Target::ContextTarget => Some(
-                self.target_context
-                    .target
-                    .ok_or("context target check used outside a target scope")?,
-            ),
-            Target::EventSource => self.event.source.and_then(Source::unit),
-            Target::EventTarget => self.event.target,
-            _ => return Err(format!("unsupported {check} target {target:?}")),
-        };
-        Ok(index.filter(|i| self.units[*i].alive()))
+        let unit = self.unit_binding(actor, *target, Some(check))?;
+        if *target == Target::ContextTarget && unit.is_none() {
+            return Err("context target check used outside a target scope".into());
+        }
+        Ok(unit.filter(|&i| self.units[i].alive()))
     }
 
     fn any_status_target(
@@ -135,32 +111,21 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         {
             return Ok(matches(self, &self.units[actor]));
         }
-        let single = match target {
+        let ally = self.units[actor].ally;
+        let test = |i: UnitId| matches(self, &self.units[i]);
+        Ok(match target {
+            // 存活队友和敌方光环接收者即使暂时不可选，状态也仍然有效。
+            Target::AllAllies => self.living_side(ally).any(test),
+            Target::EnemyAuraRecipients => self.living_side(!ally).any(test),
+            Target::AllEnemies => self.candidates(actor, !ally).any(test),
             Target::ContextTarget if self.target_context.target.is_none() => {
                 return Err("context target modifier check used outside a target scope".into());
             }
-            Target::SelfUnit
-            | Target::OwnedMemosprite
-            | Target::MemospriteOwner
-            | Target::ActionCaster
-            | Target::EventSource
-            | Target::EventTarget
-            | Target::ContextTarget
-            | Target::AbilityTarget
-            | Target::AbilityTargetMemosprite => self.condition_unit(actor, target, "modifier")?,
-            _ => None,
-        };
-        Ok(self.field.members().iter().any(|&i| {
-            let u = &self.units[i];
-            let selected = match target {
-                // 持有状态的存活队友即使暂时不可选，状态也仍然有效。
-                Target::AllAllies => u.ally == self.units[actor].ally,
-                Target::AllEnemies => self.is_primary_enemy(actor, i),
-                Target::EnemyAuraRecipients => u.ally != self.units[actor].ally,
-                _ => Some(i) == single,
-            };
-            selected && u.alive() && matches(self, u)
-        }))
+            _ => self.unit_binding(actor, *target, None)?.is_some_and(|i| {
+                let unit = &self.units[i];
+                unit.alive() && self.field.members().contains(&i) && matches(self, unit)
+            }),
+        })
     }
 
     /// 读取当前动作和命中上下文，短路计算条件树。
@@ -173,7 +138,19 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         let event_target = self.event.target;
         let source_unit = self.event.source.and_then(Source::unit);
         let same_team = |i: UnitId| self.units[i].ally == self.units[actor].ally;
+        let event_actor = || {
+            self.event
+                .source
+                .and_then(|source| self.source_actor(source))
+        };
+        let allied_source = || event_actor().filter(|&i| !self.is_opening_event(i) && same_team(i));
         let teammates = || self.field.side(self.units[actor].ally).iter().copied();
+        let check_hp = |scope: &str, fraction: &f64| {
+            (0.0..=1.0)
+                .contains(fraction)
+                .then_some(())
+                .ok_or_else(|| format!("{scope} HP threshold must be in [0, 1]"))
+        };
         Ok(match condition {
             Slowed { target } => {
                 self.any_status_target(actor, target, |_, unit| unit.modifiers.slowed())?
@@ -276,18 +253,14 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             }),
             EnemyTimelineSuspended => self.enemy_timeline_suspension.active(),
             CycleCountdownSuspended => self.cycle_suspension.active(),
-            TeamDamageToEnemy => match (
-                self.source_character_or_sprite(),
-                event_target,
-                self.event.change,
-            ) {
-                (
-                    Some(owner),
-                    Some(target),
-                    EventResult::Damage(_) | EventResult::Received(_, _),
-                ) => !self.is_opening_event(owner) && same_team(owner) && !same_team(target),
-                _ => false,
-            },
+            TeamDamageToEnemy => {
+                allied_source().is_some()
+                    && matches!(
+                        self.event.change,
+                        EventResult::Damage(_) | EventResult::Received(..)
+                    )
+                    && event_target.is_some_and(|i| !same_team(i))
+            }
             TeamAttackHitEnemy => self.finished_attack_hit_enemy(actor),
             AttackHitBrokenEnemy | AttackHitDefenseDownEnemy => {
                 let broken = matches!(condition, AttackHitBrokenEnemy);
@@ -375,9 +348,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 source_unit == Some(target)
             }
             FrontHpAtMost { fraction } | LivingFrontHpAtMost { fraction } => {
-                if !(0.0..=1.0).contains(fraction) {
-                    return Err("front HP threshold must be in [0, 1]".into());
-                }
+                check_hp("front", fraction)?;
                 let all_living = matches!(condition, LivingFrontHpAtMost { .. });
                 teammates().any(|i| {
                     let unit = &self.units[i];
@@ -396,9 +367,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 fraction,
                 include_unselectable,
             } => {
-                if !(0.0..=1.0).contains(fraction) {
-                    return Err("roster HP threshold must be in [0, 1]".into());
-                }
+                check_hp("roster", fraction)?;
                 teammates().any(|i| {
                     let unit = &self.units[i];
                     self.roster_on_row(i, *row)
@@ -425,10 +394,9 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .map(|turn| turn.roster_spent)
                 .or_else(|| self.turn.map(|_| self.natural_roster_spent))
                 .is_some_and(|spent| spent >= *amount),
-            AlliedSource { row } => self.source_character_or_sprite().is_some_and(|i| {
-                let unit = &self.units[i];
-                !self.is_opening_event(i) && same_team(i) && row.is_none_or(|r| unit.on_row(r))
-            }),
+            AlliedSource { row } => {
+                allied_source().is_some_and(|i| row.is_none_or(|r| self.units[i].on_row(r)))
+            }
             OwnerHasModifier { id, target }
                 if matches!(target, Target::AllEnemies | Target::EnemyAuraRecipients) =>
             {
@@ -439,7 +407,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             }
             OwnerHasModifier { id, target } => {
                 let unit = match target {
-                    Target::EventSource => self.source_character_or_sprite(),
+                    Target::EventSource => event_actor(),
                     _ => Some(self.expression_target(actor, *target)?),
                 };
                 unit.is_some_and(|i| {
@@ -609,9 +577,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 matches!(self.event.change, EventResult::Shield {key: Some(k),..} if k==*key)
             }
             EventHpBelow { fraction } => {
-                if !(0.0..=1.0).contains(fraction) {
-                    return Err("event HP threshold must be in [0, 1]".into());
-                }
+                check_hp("event", fraction)?;
                 let i = event_target.ok_or("HP threshold requires event target")?;
                 let unit = &self.units[i];
                 unit.hp < unit.health.max_hp * fraction

@@ -98,6 +98,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
 }
 
 impl<F: DamageFormula> ValueContext<'_, '_, F> {
+    /// 只在读取动作主目标或其忆灵时绑定。条件可指定检查名来拒绝非单体选择器。
+    pub(in crate::engine) fn unit_binding(
+        &mut self,
+        owner: UnitId,
+        target: Target,
+        check: Option<&str>,
+    ) -> Result<Option<UnitId>, String> {
+        Ok(match target {
+            Target::SelfUnit => Some(owner),
+            Target::OwnedMemosprite => self.owned_memosprite(owner),
+            Target::AbilityTargetMemosprite => self
+                .ability_target()?
+                .and_then(|i| self.owned_memosprite(i)),
+            Target::MemospriteOwner => self.memosprite_owner(owner),
+            Target::ActionCaster => self.action_caster(),
+            Target::AbilityTarget => self.ability_target()?,
+            Target::ContextTarget => self.target_context.target,
+            Target::EventSource => self.event.source.and_then(Source::unit),
+            Target::EventTarget => self.event.target,
+            _ => match check {
+                Some(check) => return Err(format!("unsupported {check} target {target:?}")),
+                None => None,
+            },
+        })
+    }
+
     /// 同一表达式或短路条件树的后续读取复用第一次选择。
     pub(in crate::engine) fn ability_target(&mut self) -> Result<Option<UnitId>, String> {
         if let Self::Opening(state, actor, action) = self {

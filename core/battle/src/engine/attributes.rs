@@ -47,6 +47,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 保留已走距离。跨单位实时转化可能依赖另一名角色的状态。
     pub(super) fn sync_speeds(&mut self) -> Result<(), String> {
+        let valid_speed =
+            |speed: f64| speed.is_finite() && speed > 0. && (DISTANCE / speed).is_finite();
         for summon in &mut self.summons {
             if summon.speed_links.is_empty() {
                 continue;
@@ -58,7 +60,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let Some(status) = book
                     .instances
                     .iter()
-                    .find(|m| m.state.id == key && m.state.source == source && m.link.is_none())
+                    .find(|m| m.is_from(key, source) && m.link.is_none())
                 else {
                     return false;
                 };
@@ -70,7 +72,7 @@ impl<F: DamageFormula> State<'_, F> {
                 true
             });
             let speed = summon.base_speed * (1. + bonus);
-            if speed <= 0. || !speed.is_finite() || !(DISTANCE / speed).is_finite() {
+            if !valid_speed(speed) {
                 return Err(format!("invalid modified speed for summon {:?}", axis.id));
             }
             axis.speed = speed;
@@ -99,7 +101,7 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             self.check_enemy_spawn_axis(actor, self.axes[axis].remaining, speed)?;
-            if !speed.is_finite() || speed <= 0.0 || !(DISTANCE / speed).is_finite() {
+            if !valid_speed(speed) {
                 return Err(format!(
                     "invalid modified speed for {:?}",
                     unit.spec.rule_id
@@ -135,7 +137,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let bonus = |i| {
                 rules.map_or(0., |rule| {
-                    rule.bonus(stat, self.performer_panel(i, owner), &self.units[owner])
+                    rule.bonus(stat, self.performer_panel(i, owner), source)
                 })
             };
             let mut value = bonus(actor);
@@ -307,10 +309,7 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
     ) -> Result<f64, String> {
         use Expression::{TargetEnergy, TargetHealth, TargetMaxEnergy, WeaknessCount, When};
         use VariableRef::*;
-        let health = match self {
-            Self::Hit(..) => None,
-            _ => Some(self.units[owner].health),
-        };
+        let health = (!matches!(self, Self::Hit(..))).then(|| self.units[owner].health);
         value.evaluate_in(
             self,
             &|state, variable| match (state, variable) {
@@ -320,7 +319,7 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                 (_, Local(id)) => state.units[owner].dynamic_values.get_local(id),
                 (_, Key(key)) => Ok(state.units[owner].dynamic_values.get(key).copied()),
             },
-            health,
+            health.as_ref(),
             &|state, node| match (node, state) {
                 (TargetHealth { target, field }, ctx) => {
                     let id = ctx.expression_target(owner, *target)?;
@@ -451,8 +450,9 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                     return Ok(0.);
                 };
                 unit.modifiers
-                    .instances_from(Some(owner))
-                    .find(|m| m.state.id == id && !m.shared())
+                    .instances
+                    .iter()
+                    .find(|m| m.matches_unshared(id, Some(owner)))
                     .map_or(0., |m| f64::from(m.state.stacks))
             }
             TargetMaxUltimateResource { target } | TargetUltimateResource { target } => {
@@ -503,28 +503,19 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
         if let Self::Hit(_, hit) = self {
             return hit.unit(target);
         }
-        Ok(match target {
-            Target::SelfUnit => owner,
-            Target::AbilityTargetMemosprite => self
-                .ability_target()?
-                .and_then(|i| self.owned_memosprite(i))
-                .ok_or("missing ability target's living memosprite")?,
-            Target::OwnedMemosprite => self
-                .owned_memosprite(owner)
-                .ok_or("missing living memosprite")?,
-            Target::MemospriteOwner => self
-                .memosprite_owner(owner)
-                .ok_or("missing living memosprite owner")?,
-            Target::EventSource => self
-                .event
-                .source
-                .and_then(Source::unit)
-                .ok_or("missing event source unit")?,
-            Target::EventTarget => self.event.target.ok_or("missing event target")?,
-            Target::ActionCaster => self.action_caster().ok_or("missing action caster")?,
-            Target::AbilityTarget => self.ability_target()?.ok_or("missing ability target")?,
-            Target::ContextTarget => self.target_context.target.ok_or("missing context target")?,
-            _ => return Err(format!("unsupported expression target {target:?}")),
+        self.unit_binding(owner, target, None)?.ok_or_else(|| {
+            match target {
+                Target::AbilityTargetMemosprite => "missing ability target's living memosprite",
+                Target::OwnedMemosprite => "missing living memosprite",
+                Target::MemospriteOwner => "missing living memosprite owner",
+                Target::EventSource => "missing event source unit",
+                Target::EventTarget => "missing event target",
+                Target::ActionCaster => "missing action caster",
+                Target::AbilityTarget => "missing ability target",
+                Target::ContextTarget => "missing context target",
+                _ => return format!("unsupported expression target {target:?}"),
+            }
+            .into()
         })
     }
 }

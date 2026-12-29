@@ -291,11 +291,6 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<Targets, String> {
         self.bind_effect_primary(actor, action, target)?;
         let side = self.units[actor].ally;
-        let alive = |i: &UnitId| self.units[*i].alive();
-        let bound = || {
-            self.bound_target
-                .filter(|&i| self.can_use_bound_target(actor, action, i))
-        };
         let selected = match target {
             Target::ParticipantRoster => {
                 return Err("participant_roster requires a modifier effect".into());
@@ -304,21 +299,19 @@ impl<F: DamageFormula> State<'_, F> {
             Target::TeamAuraRecipients | Target::EnemyAuraRecipients | Target::DefeatedSelf => {
                 return Err("target requires a compatible modifier effect".into());
             }
-            Target::EventSource => self.event.source.and_then(Source::unit).filter(alive),
-            Target::EventTarget => self.event.target.filter(alive),
-            Target::ActionCaster => self.action_caster().filter(alive),
-            Target::ContextTarget => {
-                let index = self
-                    .target_context
-                    .target
-                    .ok_or("context target used outside a retarget scope")?;
-                alive(&index).then_some(index)
+            Target::ContextTarget if self.target_context.target.is_none() => {
+                return Err("context target used outside a retarget scope".into())
             }
-            Target::AbilityTarget => bound(),
-            Target::SelfUnit => alive(&actor).then_some(actor),
-            Target::OwnedMemosprite => self.owned_memosprite(actor),
-            Target::AbilityTargetMemosprite => bound().and_then(|i| self.owned_memosprite(i)),
-            Target::MemospriteOwner => self.memosprite_owner(actor),
+            Target::AbilityTarget | Target::AbilityTargetMemosprite => {
+                let bound = self
+                    .bound_target
+                    .filter(|&i| self.can_use_bound_target(actor, action, i));
+                if target == Target::AbilityTarget {
+                    bound
+                } else {
+                    bound.and_then(|i| self.owned_memosprite(i))
+                }
+            }
             Target::AllyLowestHp => self.lowest_hp_target(actor, side),
             Target::EnemyLowestHp | Target::EnemyRandomUniform | Target::EnemyRandomTaunt => {
                 let query = self.active_targets(actor);
@@ -334,6 +327,9 @@ impl<F: DamageFormula> State<'_, F> {
                 let ally = side == (target == Target::AllAllies);
                 return Ok(self.by_formation(self.candidates(actor, ally)));
             }
+            _ => super::ValueContext::Query(self)
+                .unit_binding(actor, target, Some("effect"))?
+                .filter(|&i| self.units[i].alive()),
         };
         Ok(Targets::One(selected))
     }
@@ -364,7 +360,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         id: ActionId,
     ) -> Result<Option<UnitId>, String> {
-        let action = self.units[actor].spec.actions.get(id);
+        let action = self.action_table(actor).get(id);
         let pool = self
             .action_candidates(actor, id, !self.units[actor].ally)
             .collect();

@@ -570,10 +570,10 @@ impl Expression {
         &self,
         state: &mut C,
         lookup: &impl Fn(&C, VariableRef<'_>) -> Result<Option<f64>, String>,
-        health: Option<HealthValues>,
+        health: Option<&HealthValues>,
         read: &impl Fn(&mut C, &Self) -> Result<f64, String>,
     ) -> Result<f64, String> {
-        let eval = |state: &mut C, child: &Self| child.evaluate_in(state, lookup, health, read);
+        let mut eval = |child: &Self| child.evaluate_in(state, lookup, health, read);
         let hp = || health.ok_or("health value requires combat context");
         let value = match self {
             Self::Constant { value } => *value,
@@ -581,7 +581,7 @@ impl Expression {
                 left,
                 comparison,
                 right,
-            } => f64::from(comparison.test(eval(state, left)?, eval(state, right)?)),
+            } => f64::from(comparison.test(eval(left)?, eval(right)?)),
             Self::InitialMaxHp => hp()?.initial_max_hp,
             Self::MaxHp => hp()?.max_hp,
             Self::RecoverableHpCap => hp()?.recoverable_hp_cap,
@@ -598,20 +598,20 @@ impl Expression {
             }
             Self::ScopedVariable { scope, id } => lookup(state, VariableRef::Scoped(*scope, *id))?
                 .ok_or_else(|| format!("unresolved {scope:?} dynamic slot {}", id.index()))?,
-            Self::Add { left, right } => eval(state, left)? + eval(state, right)?,
-            Self::Subtract { left, right } => eval(state, left)? - eval(state, right)?,
-            Self::Multiply { left, right } => eval(state, left)? * eval(state, right)?,
+            Self::Add { left, right } => eval(left)? + eval(right)?,
+            Self::Subtract { left, right } => eval(left)? - eval(right)?,
+            Self::Multiply { left, right } => eval(left)? * eval(right)?,
             Self::Divide { left, right } => {
-                let denominator = eval(state, right)?;
+                let denominator = eval(right)?;
                 if denominator == 0.0 {
                     return Err("dynamic division by zero".into());
                 }
-                eval(state, left)? / denominator
+                eval(left)? / denominator
             }
-            Self::Negate { value } => -eval(state, value)?,
-            Self::Floor { value } => eval(state, value)?.floor(),
-            Self::Minimum { left, right } => eval(state, left)?.min(eval(state, right)?),
-            Self::Maximum { left, right } => eval(state, left)?.max(eval(state, right)?),
+            Self::Negate { value } => -eval(value)?,
+            Self::Floor { value } => eval(value)?.floor(),
+            Self::Minimum { left, right } => eval(left)?.min(eval(right)?),
+            Self::Maximum { left, right } => eval(left)?.max(eval(right)?),
             _ => read(state, self)?,
         };
         if !value.is_finite() {
