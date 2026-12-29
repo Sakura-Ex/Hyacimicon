@@ -376,6 +376,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     effect,
                     Effect::InstantDot { .. }
                         | Effect::DynamicInstantDot { .. }
+                        | Effect::FormulaDamage {
+                            attack_type: AttackType::Dot,
+                            ..
+                        }
                         | Effect::Detonate { .. }
                         | Effect::DetonateRandom { .. }
                 )
@@ -1033,6 +1037,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         |state| state.damage_hits(actor, action, amount, DamageRoll::Base, attack),
                     )?;
                 }
+            }
+            FormulaDamage {
+                scale,
+                ref ratio,
+                ref flat,
+                element,
+                attack_type: AttackType::Dot,
+                can_crit: false,
+                final_formula: FinalFormulaType::Default,
+                nonlethal,
+                target,
+            } => {
+                let (ratio, flat) = self
+                    .effect_values(actor, action)
+                    .damage_coefficients(actor, ratio, flat)?;
+                let element = self.resolve_hit_element(actor, actor, action, element)?;
+                let dot = self.formula_dot(actor, element, scale, ratio, flat)?;
+                self.instant_dot_targets(actor, action, dot, nonlethal, target)?;
             }
             ElementalDamage {
                 scale,
@@ -1721,14 +1743,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 let ratio = self.effect_value(actor, action, ratio)?;
-                self.instant_dot_targets(actor, action, element, ratio, target)?;
+                let dot = self.capture_dot(actor, element, ratio)?;
+                self.instant_dot_targets(actor, action, dot, false, target)?;
             }
             InstantDot {
                 element,
                 ratio,
                 target,
             } => {
-                self.instant_dot_targets(actor, action, element, ratio, target)?;
+                let dot = self.capture_dot(actor, element, ratio)?;
+                self.instant_dot_targets(actor, action, dot, false, target)?;
             }
             ExtendDot {
                 element,

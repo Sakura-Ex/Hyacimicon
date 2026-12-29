@@ -7,7 +7,10 @@ use crate::modifiers::{DotBase, DotSnapshot};
 #[derive(Clone, Copy)]
 pub(in crate::engine) enum DotTick {
     Attack(Target),
-    Instant(UnitId),
+    Instant {
+        source: UnitId,
+        nonlethal: bool,
+    },
     Periodic {
         stacks: u32,
         multiplier: f64,
@@ -103,6 +106,38 @@ impl<F: DamageFormula> State<'_, F> {
             attacker.max_hp = self.scale(actor, Scale::MaxHp)?;
         }
         let base = Self::dot_base(element, &attacker, ratio, property)?;
+        self.dot_snapshot(actor, element, attacker, base)
+    }
+
+    /// 即时公式指定伤害分类与元素，和元素击破能否附加周期状态分别判定。
+    pub(in crate::engine) fn formula_dot(
+        &self,
+        actor: UnitId,
+        element: Element,
+        scale: Scale,
+        ratio: f64,
+        flat: f64,
+    ) -> Result<DotSnapshot, String> {
+        let attacker = match self.modifier_snapshot.as_deref() {
+            Some((e, stats)) if *e == element => stats.clone(),
+            _ => self.snapshot_attack(actor, element)?,
+        };
+        let value = match scale {
+            Scale::Attack => attacker.attack,
+            _ => self.scale(actor, scale)?,
+        };
+        let amount = value * ratio + flat;
+        let base = Self::dot_base(element, &attacker, amount, Property::FormulaDot(element))?;
+        self.dot_snapshot(actor, element, attacker, base)
+    }
+
+    fn dot_snapshot(
+        &self,
+        actor: UnitId,
+        element: Element,
+        mut attacker: Stats,
+        base: DotBase,
+    ) -> Result<DotSnapshot, String> {
         attacker.damage_bonus += self.units[actor]
             .modifiers
             .delta(Property::DotDamageBonus)?;
@@ -174,7 +209,7 @@ impl<F: DamageFormula> State<'_, F> {
         tick: DotTick,
     ) -> Result<(), String> {
         let source = match tick {
-            DotTick::Instant(source) => source,
+            DotTick::Instant { source, .. } => source,
             _ => dot.source,
         };
         let interrupted = |state: &Self| {
@@ -235,6 +270,13 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let mut hit = calculate(self, victim)?;
         hit.burn = burn;
+        hit.nonlethal = matches!(
+            tick,
+            DotTick::Instant {
+                nonlethal: true,
+                ..
+            }
+        );
         // 登记命中和分摊前再次确认目标生命与联动出手者。
         if !self.before_dot_hit(source.into(), victim, id, Some(AttackType::Dot))?
             || interrupted(self)

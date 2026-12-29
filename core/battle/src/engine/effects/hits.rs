@@ -31,11 +31,10 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
-        element: Element,
-        ratio: f64,
+        snapshot: crate::modifiers::DotSnapshot,
+        nonlethal: bool,
         target: Target,
     ) -> Result<(), String> {
-        let snapshot = self.capture_dot(actor, element, ratio)?;
         let mut victims = self.targets(actor, action, target)?;
         let mut batch = self.damage_batch(victims.as_mut_slice());
         self.for_each_active(actor, victims, |state, victim| {
@@ -45,7 +44,10 @@ impl<F: DamageFormula> State<'_, F> {
                     victim,
                     action,
                     &snapshot,
-                    combat::DotTick::Instant(actor),
+                    combat::DotTick::Instant {
+                        source: actor,
+                        nonlethal,
+                    },
                 )?;
             }
             Ok(())

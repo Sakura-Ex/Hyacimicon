@@ -465,6 +465,7 @@ fn reviving_cancels_remaining_sources() {
     s.allies[2].actions[0].effects = vec![detonate(1., None)];
     close(state(&simulate(&s, 1).unwrap(), UnitId(3)).hp, 500.);
 }
+mod formula;
 mod removal;
 
 fn break_scene(element: Element) -> Scenario {

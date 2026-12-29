@@ -288,7 +288,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             victim,
                             origin,
                             &dot,
-                            combat::DotTick::Instant(actor),
+                            combat::DotTick::Instant {
+                                source: actor,
+                                nonlethal: false,
+                            },
                         )?;
                         self.finish_damage_batch(origin, batch)?;
                     }
