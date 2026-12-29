@@ -128,6 +128,23 @@ pub enum Expression {
         /// 提供普通能量上限的绑定单位。
         target: Target,
     },
+    /// 读取一个单位的技能槽或费用。先解析目标，再按 [SkillSelector] 确定技能。
+    ///
+    /// 在 [crate::model::Effect::SetDynamicValue] 中，[Target::SelfUnit] 指写入接收者。
+    /// 跨单位保存本次施放的费用时可指定 [Target::ActionCaster]。目标或技能无法唯一
+    /// 确定时求值失败，本次接收者的变量保持原值。
+    ///
+    /// [crate::model::Effect::WithNamedTarget] 绑定单位后可用 [Target::ContextTarget]
+    /// 读取其技能。将结果交给 [crate::model::Effect::SetScopedDynamicValue] 可保存到调用帧，
+    /// 交给 [crate::model::ModifierVariable::set] 可保存到指定状态实例。
+    TargetSkillProperty {
+        /// 持有技能的单个单位。
+        target: Target,
+        /// 由装配方明确选择具名槽或正在施放的技能。
+        skill: SkillSelector,
+        /// 从该技能读取的数值。
+        property: SkillProperty,
+    },
     /// 按来源、持有者和状态名读取唯一非共享实例的变量。
     ModifierDynamicValue {
         /// 来源和持有者均相对当前求值单位解析。
@@ -320,6 +337,34 @@ pub enum ModifierAggregation {
     SumStacks,
     /// 取各实例当前层数上限的最大值，包含施加时覆盖的上限。空集合没有最大值，求值报错。
     MaxStackLimit,
+}
+
+/// [Expression::TargetSkillProperty] 的技能来源。装配时应先确认脚本的读取目标和技能键。
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum SkillSelector {
+    /// 按 [crate::model::Action::id] 精确匹配目标当前动作表。空白、缺失或重名时报错。
+    /// 每次读取都使用当前形态和阶段的动作表，技能无需处于可施放状态。
+    Named(String),
+    /// 读取目标正在施放的单位技能，沿用施放时的槽和定义。
+    /// 目标并非当前施放者、没有施放或动作没有单位技能槽时返回错误。
+    Current,
+}
+
+/// 目标技能的数值属性。费用读取沿用战斗规则，读取过程中保留资源和抵扣层数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum SkillProperty {
+    /// 技能在所属动作表内从零开始的下标。跨表比较当前动作身份用 [FieldValue::ActionIdentity]。
+    /// 外部编号与本表顺序的对应关系由装配方核对。
+    SlotIndex,
+    /// 此刻正常施放所需的战技点，计入免耗和强化普攻抵扣。支付后读取会按剩余状态重算。
+    SkillPointCost,
+    /// 动作定义的普通能量需求 [crate::model::Action::energy_cost]，单位为点。
+    /// 专属终结技资源门槛和本次实际支付量另行结算。
+    EnergyCost,
 }
 
 /// 命中加成专用数据。布尔量成立时取 1，否则取 0。

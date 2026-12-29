@@ -439,6 +439,14 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                 let id = self.expression_target(owner, target)?;
                 self.expression_attribute(id, stat, read, path)?
             }
+            TargetSkillProperty {
+                target,
+                ref skill,
+                property,
+            } => {
+                let actor = self.expression_target(owner, target)?;
+                self.skill_property(actor, skill, property)?
+            }
             ModifierDynamicValue {
                 ref variable,
                 default,
