@@ -45,8 +45,9 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         use TargetArea as A;
         let unit = &self.state.units[i];
         let friendly = unit.ally == self.state.units[self.actor].ally;
-        let present =
-            || unit.alive() || (area.includes_pending_death() && unit.pending_zero_on_field());
+        let present = || {
+            unit.alive() || (area.includes_pending_death() && self.state.pending_target_on_field(i))
+        };
         let included = match area {
             A::All
             | A::AllIncludingPendingDeath {
@@ -156,6 +157,14 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 共生部位保留自己的阵位和状态，待死亡标记由生命池持有者维护。
+    pub(in crate::engine) fn pending_target_on_field(&self, id: UnitId) -> bool {
+        let unit = &self.units[id];
+        unit.entry.is_some()
+            && !unit.absent
+            && self.units[self.hp_recipient(id)].pending_zero_on_field()
+    }
+
     pub(in crate::engine) fn active_targets(&self, actor: UnitId) -> TargetQuery<'_, 'a, F> {
         self.target_query(actor, None)
     }

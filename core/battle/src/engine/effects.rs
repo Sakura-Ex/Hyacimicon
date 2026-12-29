@@ -305,12 +305,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.attack.guard_candidate =
             self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
         let result = self.for_each_active(actor, targets.enumerate(), |state, (index, target)| {
-            // 批量拉条直接操作行动轴。独立监听可以读取濒死者，但不能为其推进轴。
-            if state.can_hit(target)
-                || (frame.include_pending_death
-                    && advance.is_none()
-                    && state.units[target].pending_zero_on_field())
-            {
+            // 延后死亡期间仍可追击归零者，批量拉条始终要求目标存活。
+            let eligible = if advance.is_some() {
+                state.units[target].alive()
+            } else {
+                state.can_hit(target)
+                    || (frame.include_pending_death && state.pending_target_on_field(target))
+            };
+            if eligible {
                 frame.target_index = index + 1;
                 state.with_target_scope(target, frame, |state| {
                     if let Some(batch) = &mut advance {
