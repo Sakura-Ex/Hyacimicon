@@ -87,51 +87,44 @@ pub(crate) fn settle(
 ) -> SettlementResult {
     let total_weight = policy.enemy_weights.values().sum::<f64>();
     // 按与总权重一致的实例顺序求和，消除击败顺序引起的浮点差异。
-    let defeated = defeated_ids.iter().collect::<BTreeSet<_>>();
-    let defeated_weight = policy
-        .enemy_weights
+    let defeated_weight = defeated_ids
         .iter()
-        .filter(|(id, _)| defeated.contains(id))
-        .map(|(_, weight)| *weight)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|id| policy.enemy_weights.get(id))
         .sum::<f64>();
     let progress = defeated_weight / total_weight;
     let minimum_progress_met = progress >= policy.minimum_progress;
-    let mut result = SettlementResult {
-        status: "not_applied_incomplete".into(),
+    let applied = outcome != Outcome::Incomplete;
+    let loss = if minimum_progress_met {
+        0.0
+    } else {
+        policy.failure_loss
+    };
+    let actual_loss = loss.min(policy.hp_before);
+    let after_loss = policy.hp_before - actual_loss;
+    let actual_recovery = policy.recovery.min(policy.hp_cap - after_loss);
+    let hp_after = after_loss + actual_recovery;
+    SettlementResult {
+        status: if applied {
+            "applied_provisional"
+        } else {
+            "not_applied_incomplete"
+        }
+        .into(),
         policy: policy.clone(),
         defeated_ids,
         defeated_weight,
         total_weight,
         progress,
         minimum_progress_met,
-        requested_loss: None,
-        actual_loss: None,
-        requested_recovery: None,
-        actual_recovery: None,
-        loss_clipped: None,
-        recovery_clipped: None,
-        hp_after: None,
-        run_alive: None,
-    };
-    if outcome != Outcome::Incomplete {
-        let loss = if minimum_progress_met {
-            0.0
-        } else {
-            policy.failure_loss
-        };
-        let actual_loss = loss.min(policy.hp_before);
-        let after_loss = policy.hp_before - actual_loss;
-        let actual_recovery = policy.recovery.min(policy.hp_cap - after_loss);
-        let hp_after = after_loss + actual_recovery;
-        result.status = "applied_provisional".into();
-        result.requested_loss = Some(loss);
-        result.actual_loss = Some(actual_loss);
-        result.requested_recovery = Some(policy.recovery);
-        result.actual_recovery = Some(actual_recovery);
-        result.loss_clipped = Some(loss - actual_loss);
-        result.recovery_clipped = Some(policy.recovery - actual_recovery);
-        result.hp_after = Some(hp_after);
-        result.run_alive = Some(hp_after > 0.0);
+        requested_loss: applied.then_some(loss),
+        actual_loss: applied.then_some(actual_loss),
+        requested_recovery: applied.then_some(policy.recovery),
+        actual_recovery: applied.then_some(actual_recovery),
+        loss_clipped: applied.then_some(loss - actual_loss),
+        recovery_clipped: applied.then_some(policy.recovery - actual_recovery),
+        hp_after: applied.then_some(hp_after),
+        run_alive: applied.then_some(hp_after > 0.0),
     }
-    result
 }

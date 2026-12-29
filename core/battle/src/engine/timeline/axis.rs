@@ -58,18 +58,27 @@ impl Axis {
             }
         }
     }
-    pub fn is_enemy(&self, units: &[state::CombatUnit<'_>]) -> bool {
+    pub(in crate::engine) fn owner(&self) -> Option<UnitId> {
         match self.kind {
             AxisKind::Normal(id)
             | AxisKind::Summon { owner: id, .. }
-            | AxisKind::Timer { owner: id, .. } => !units[id.index()].ally,
+            | AxisKind::Timer { owner: id, .. } => Some(id),
+            AxisKind::Independent(_) | AxisKind::Countdown => None,
+        }
+    }
+    pub fn is_enemy(&self, units: &[state::CombatUnit<'_>]) -> bool {
+        match self.kind {
             AxisKind::Independent(id) => id.is_enemy(),
-            AxisKind::Countdown => false,
+            _ => self.owner().is_some_and(|id| !units[id].ally),
         }
     }
     /// 未计入暂停的自然等待。无速度时没有可到达的行动点。
     pub(in crate::engine) fn travel_av(&self) -> Option<f64> {
-        (self.speed > 0.).then(|| self.remaining.max(0.) / self.speed)
+        (self.speed > 0.).then(|| self.wait_av())
+    }
+
+    fn wait_av(&self) -> f64 {
+        self.remaining.max(0.) / self.speed
     }
 
     pub fn active(&self, units: &[state::CombatUnit<'_>]) -> bool {
@@ -77,16 +86,11 @@ impl Axis {
             && !self.dormant
             && self.owner_present(units)
             && !matches!(self.kind, AxisKind::Normal(id)
-                if units[id.index()].modifiers.restricted(Permission::NaturalTurn))
+                if units[id].modifiers.restricted(Permission::NaturalTurn))
     }
 
     pub(in crate::engine) fn owner_present(&self, units: &[state::CombatUnit<'_>]) -> bool {
-        match self.kind {
-            AxisKind::Normal(id)
-            | AxisKind::Summon { owner: id, .. }
-            | AxisKind::Timer { owner: id, .. } => units[id.index()].alive(),
-            AxisKind::Independent(_) | AxisKind::Countdown => true,
-        }
+        self.owner().is_none_or(|id| units[id].alive())
     }
 
     pub fn summon(&self) -> Option<SummonId> {
@@ -117,7 +121,7 @@ pub(in crate::engine) struct SummonAxis<'a> {
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn primary(&self, actor: UnitId) -> usize {
-        self.units[actor.index()]
+        self.units[actor]
             .axis
             .expect("scheduled unit has a primary axis")
     }
@@ -140,14 +144,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 观测按规则编号匹配，队列补位和重召使用各自的公开实例编号输出。
     pub(in crate::engine) fn axis_visibility(&self, id: &EventId) -> AxisVisibility {
-        self.input
-            .mechanics
+        self.rules()
             .axis_visibility
             .iter()
             .find(|rule| match (&rule.id, id) {
-                (EventId::Unit(a), EventId::Unit(b)) => *a == self.units[b.index()].spec.rule_id,
+                (EventId::Unit(a), EventId::Unit(b)) => *a == self.rule_id(*b),
                 (EventId::Timer { owner: a, key: x }, EventId::Timer { owner: b, key: y }) => {
-                    *a == self.units[b.index()].spec.rule_id && x == y
+                    *a == self.rule_id(*b) && x == y
                 }
                 _ => &rule.id == id,
             })
@@ -167,7 +170,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             0.
         };
-        Some(axis.travel_av()? + delay)
+        Some(axis.wait_av() + delay)
     }
 
     /// 同刻优先组先于普通轴，其他轴沿用入场登记次序。
@@ -205,14 +208,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             Next::Boundary
         };
-        let unit_first = self.input.mechanics.unit_before_cycle && cycle < unlock;
+        let unit_first = self.rules().unit_before_cycle && cycle < unlock;
         for (i, axis) in self.active_axes() {
             if enemy_locked && axis.is_enemy(&self.units) {
                 continue;
             }
-            let Some(wait) = axis.travel_av() else {
-                continue;
-            };
+            let wait = axis.wait_av();
             if wait < delta || (unit_first && matches!(next, Next::Boundary) && wait == delta) {
                 delta = wait;
                 next = Next::Act(i);
@@ -227,16 +228,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let clamp_ties = (unit_first && delta == cycle) || enemy_locked || cycle_locked;
         for &i in self.field.axes() {
             let axis = &mut self.axes[i];
-            if (cycle_locked && i == COUNTDOWN) || (enemy_locked && axis.is_enemy(&self.units)) {
+            if (cycle_locked && i == COUNTDOWN)
+                || (enemy_locked && axis.is_enemy(&self.units))
+                || !axis.active(&self.units)
+            {
                 continue;
             }
-            if axis.active(&self.units) {
-                axis.remaining = if clamp_ties && axis.remaining / axis.speed <= delta {
-                    0.
-                } else {
-                    (axis.remaining - delta * axis.speed).max(0.)
-                };
-            }
+            axis.remaining = if clamp_ties && axis.remaining / axis.speed <= delta {
+                0.
+            } else {
+                (axis.remaining - delta * axis.speed).max(0.)
+            };
         }
         self.cycle_suspension.elapse(delta);
         self.enemy_timeline_suspension.elapse(delta);
@@ -247,16 +249,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 TraceAxis(COUNTDOWN),
                 None,
                 None,
-                None,
                 None
             );
         }
-        self.finish_advance(delta, next, enemy_locked)
-    }
 
-    /// 同刻先结清到期效果，再让会话重查行动权、候选与轮次边界。
-    fn finish_advance(&mut self, delta: f64, next: Next, locked: bool) -> Result<Next, String> {
-        let expired = self.settle_timers(locked)?;
+        // 同刻先结清到期效果，再让会话重查行动权、候选与轮次边界。
+        let expired = self.settle_timers(enemy_locked)?;
         let notified = self.notify_elapsed(delta)?;
         Ok(expired.unwrap_or(if notified { Next::Boundary } else { next }))
     }

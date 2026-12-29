@@ -2,7 +2,7 @@
 use super::operations::ValueContext;
 use super::*;
 use crate::expression::{
-    Expression, FieldValue, TargetContextField, TargetHealthField, TargetValue, VariableRef,
+    Expression, FieldValue, TargetContextField, TargetHealthField, VariableRef,
 };
 
 struct Path<'a> {
@@ -18,12 +18,12 @@ impl<F: DamageFormula> State<'_, F> {
         uses_base: bool,
     ) -> Result<(), String> {
         let id = self.owner_id(recipient);
-        let unit = &mut self.units[recipient.index()];
-        if unit.spec.stats.speed == 0. && self.input.mechanics.inactive_turns.contains(&id) {
+        let mechanics = self.rules();
+        let unit = &mut self.units[recipient];
+        if unit.spec.stats.speed == 0. && mechanics.inactive_turns.contains(&id) {
             return Ok(());
         }
         if uses_base {
-            let mechanics = &self.input.mechanics;
             unit.modifiers.base_speed = mechanics
                 .base_speed
                 .get(&id)
@@ -52,7 +52,7 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let axis = &mut self.axes[summon.axis];
-            let book = &self.units[axis.unit().index()].modifiers;
+            let book = &self.units[axis.unit()].modifiers;
             let mut bonus = 0.;
             summon.speed_links.retain(|&(key, source)| {
                 let Some(status) = book
@@ -77,7 +77,8 @@ impl<F: DamageFormula> State<'_, F> {
         }
         for i in (0..self.speed_targets.len()).rev() {
             let actor = self.speed_targets[i];
-            let book = &self.units[actor.index()].modifiers;
+            let unit = &self.units[actor];
+            let book = &unit.modifiers;
             let elation_speed = self.tracks_elation_speed(actor);
             if !elation_speed && !book.needs_speed_update() {
                 continue;
@@ -90,25 +91,22 @@ impl<F: DamageFormula> State<'_, F> {
                 self.speed_targets.swap_remove(i);
             }
             let speed = self.total(actor, Attribute::Speed)?;
-            let Some(axis) = self.units[actor.index()].axis else {
+            let Some(axis) = unit.axis else {
                 continue;
             };
-            if self.axes[axis].dormant && self.units[actor.index()].spec.stats.speed == 0. {
-                self.units[actor.index()].modifiers.speed_dirty = false;
+            if self.axes[axis].dormant && unit.spec.stats.speed == 0. {
+                self.units[actor].modifiers.speed_dirty = false;
                 continue;
             }
             self.check_enemy_spawn_axis(actor, self.axes[axis].remaining, speed)?;
             if !speed.is_finite() || speed <= 0.0 || !(DISTANCE / speed).is_finite() {
                 return Err(format!(
                     "invalid modified speed for {:?}",
-                    self.units[actor.index()].spec.rule_id
+                    unit.spec.rule_id
                 ));
             }
             self.axes[axis].speed = speed;
-            if self.units[actor.index()]
-                .modifiers
-                .update_speed_steps(speed)
-            {
+            if self.units[actor].modifiers.update_speed_steps(speed) {
                 self.refresh_modified_hp(actor)?;
             }
         }
@@ -123,7 +121,7 @@ impl<F: DamageFormula> State<'_, F> {
         stat: Attribute,
         parent: Option<&Path<'_>>,
     ) -> Result<f64, String> {
-        if !self.units[actor.index()].ally {
+        if !self.units[actor].ally {
             return Ok(0.);
         }
         let mut total = 0.;
@@ -131,17 +129,13 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(0.);
         };
         for &(owner, field, share, rules) in entries {
-            let source = &self.units[owner.index()];
+            let source = &self.units[owner];
             if !source.alive() || !source.modifiers.contains(field) {
                 continue;
             }
             let bonus = |i| {
                 rules.map_or(0., |rule| {
-                    rule.bonus(
-                        stat,
-                        self.performer_panel(i, owner),
-                        &self.performer_values(owner),
-                    )
+                    rule.bonus(stat, self.performer_panel(i, owner), &self.units[owner])
                 })
             };
             let mut value = bonus(actor);
@@ -183,16 +177,19 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
+    fn attribute_peak(&self, owner: UnitId, stat: Attribute) -> Option<f64> {
+        self.attribute_peaks
+            .iter()
+            .find(|&&(i, s, _)| i == owner && s == stat)
+            .map(|&(_, _, peak)| peak)
+    }
+
     pub(super) fn track_attribute_peak(
         &mut self,
         owner: UnitId,
         stat: Attribute,
     ) -> Result<(), String> {
-        if self
-            .attribute_peaks
-            .iter()
-            .any(|&(unit, attr, _)| unit == owner && attr == stat)
-        {
+        if self.attribute_peak(owner, stat).is_some() {
             return Ok(());
         }
         let value = self.expression_attribute(owner, stat, Read::Total, None)?;
@@ -205,7 +202,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn sync_attribute_peaks(&mut self) -> Result<(), String> {
         for i in 0..self.attribute_peaks.len() {
             let (owner, stat, peak) = self.attribute_peaks[i];
-            if self.units[owner.index()].alive() {
+            if self.units[owner].alive() {
                 let value = self.expression_attribute(owner, stat, Read::Total, None)?;
                 self.attribute_peaks[i].2 = peak.max(finite(value, "attribute peak")?);
             }
@@ -249,251 +246,252 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(value)
     }
 
-    /// 动态属性以施加者为求值单位，逐目标赋值以当前接收者为求值单位。
-    /// 局部编号直接访问该单位的槽位。持久变量和临时变量借用表达式中的数字键，
+    pub(super) fn living_side(&self, ally: bool) -> impl Iterator<Item = UnitId> + '_ {
+        self.field
+            .side(ally)
+            .iter()
+            .copied()
+            .filter(|i| self.units[*i].alive())
+    }
+
     fn field_value(&self, owner: UnitId, field: FieldValue) -> Result<f64, String> {
         use FieldValue::*;
         let id = self.owner_id(owner);
-        let side = self.units[owner.index()].ally;
-        let mechanics = &self.input.mechanics;
-        let base = match field {
-            EnemyCount => {
-                return Ok(self
-                    .field
-                    .side(!side)
-                    .iter()
-                    .filter(|&&i| self.units[i.index()].alive() && !self.is_opening_event(i))
-                    .count() as f64)
-            }
-            ShieldedCharacters => {
-                return Ok(self
-                    .field
-                    .side(side)
-                    .iter()
-                    .filter(|&&i| {
-                        self.roster_position(i).is_some()
-                            && self.units[i.index()].alive()
-                            && self.shield_total(&self.units[i.index()]) > 0.
-                    })
-                    .count() as f64)
-            }
-            SkillPointCap => return Ok(f64::from(self.sp_max(self.side(owner)))),
-            Banger => return Ok(self.banger(owner)),
-            Punchlines => return Ok(self.punchlines()),
-            ActionIdentity => return Ok(self.current_action_identity()),
-            InMoment => return Ok(f64::from(self.independents.moment_damage.is_some())),
-            PathCount(path) => return Ok(self.path_count(owner, path) as f64),
-            AttributePeak(stat) => {
-                return self
-                    .attribute_peaks
-                    .iter()
-                    .find(|&&(unit, attr, _)| unit == owner && attr == stat)
-                    .map(|&(_, _, peak)| peak)
-                    .ok_or_else(|| format!("attribute peak not tracked for {owner} {stat:?}"))
-            }
-            BaseAttack => &mechanics.base_attack,
-            BaseDefense => &mechanics.base_defense,
-            BaseSpeed => &mechanics.base_speed,
+        let side = self.units[owner].ally;
+        let mechanics = self.rules();
+        let base = |value: Option<&f64>| {
+            value
+                .copied()
+                .filter(|x| x.is_finite() && *x >= 0.)
+                .ok_or_else(|| format!("missing or invalid {field:?} for unit {id}"))
         };
-        base.get(&id)
-            .copied()
-            .filter(|x| x.is_finite() && *x >= 0.)
-            .ok_or_else(|| format!("missing or invalid {field:?} for unit {id}"))
+        Ok(match field {
+            EnemyCount => self
+                .living_side(!side)
+                .filter(|&i| !self.is_opening_event(i))
+                .count() as f64,
+            ShieldedCharacters => self
+                .living_side(side)
+                .filter(|&i| {
+                    self.roster_position(i).is_some() && self.shield_total(&self.units[i]) > 0.
+                })
+                .count() as f64,
+            SkillPointCap => f64::from(self.sp_max(self.side(owner))),
+            Banger => self.banger(owner),
+            Punchlines => self.punchlines(),
+            ActionIdentity => self.current_action_identity(),
+            InMoment => f64::from(self.independents.moment_damage.is_some()),
+            PathCount(path) => self.path_count(owner, path) as f64,
+            AttributePeak(stat) => self
+                .attribute_peak(owner, stat)
+                .ok_or_else(|| format!("attribute peak not tracked for {owner} {stat:?}"))?,
+            BaseAttack => base(mechanics.base_attack.get(&id))?,
+            BaseDefense => base(mechanics.base_defense.get(&id))?,
+            BaseSpeed => base(mechanics.base_speed.get(&id))?,
+        })
     }
 }
 
-impl<F: DamageFormula> ValueContext<'_, '_, F> {
+impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
     pub(super) fn evaluate(&mut self, owner: UnitId, value: &Expression) -> Result<f64, String> {
         self.formula(owner, value, None)
     }
 
-    /// 跨单位读取时先解析目标，再用同一个键查询目标的持久变量表。
+    /// 动态属性以施加者为求值单位，逐目标赋值以当前接收者为求值单位。
+    /// 局部编号直接访问该单位的槽位，持久变量和临时变量沿用表达式中的键和帧内槽号。
     fn formula(
         &mut self,
         owner: UnitId,
         value: &Expression,
         path: Option<&Path<'_>>,
     ) -> Result<f64, String> {
-        let health = self.units[owner.index()].health;
+        use Expression::{TargetEnergy, TargetHealth, TargetMaxEnergy, WeaknessCount, When};
+        use VariableRef::*;
+        let health = match self {
+            Self::Hit(..) => None,
+            _ => Some(self.units[owner].health),
+        };
         value.evaluate_in(
             self,
-            &|state, variable| match variable {
-                VariableRef::Scoped(scope, id) => Ok(state.dynamic_scopes.get(owner, scope, id)),
-                VariableRef::Local(id) => state.units[owner.index()].dynamic_values.get_local(id),
-                VariableRef::Key(key) => {
-                    Ok(state.units[owner.index()].dynamic_values.get(key).copied())
-                }
+            &|state, variable| match (state, variable) {
+                (Self::Hit(..), Scoped(..)) => Ok(None),
+                (Self::Hit(..), _) => Err("variables unavailable in hit bonus".into()),
+                (_, Scoped(scope, id)) => Ok(state.dynamic_scopes.get(owner, scope, id)),
+                (_, Local(id)) => state.units[owner].dynamic_values.get_local(id),
+                (_, Key(key)) => Ok(state.units[owner].dynamic_values.get(key).copied()),
             },
-            &|state, stat, read| state.expression_attribute(owner, stat, read, path),
-            Some(health),
-            &|state, field| state.event.value(field, state.attack.snapshot.as_ref()),
-            &|state, value| match value {
-                TargetValue::Instance(target) => {
-                    Ok((state.expression_target(owner, target)?.index() + 1) as f64)
-                }
-                TargetValue::Field(field) => state.field_value(owner, field),
-                TargetValue::LuckyHitRate => {
-                    let roster = state
-                        .roster_position(owner)
-                        .ok_or("lucky hit rate requires a currency wars panel")?;
-                    let panel = state
-                        .input
-                        .mechanics
-                        .currency_wars
-                        .get(roster)
-                        .ok_or("lucky hit rate requires a currency wars panel")?;
-                    Ok(CurrencyWarsDamage::effective_panel(
-                        panel,
-                        &state.units[owner.index()].modifiers,
-                    )?
-                    .lucky_hit_rate)
-                }
-                TargetValue::ModifierGroupCount(group, side, row) => {
-                    let ally = state.units[owner.index()].ally == (side == TargetSide::Friendly);
-                    Ok(state
-                        .field
-                        .side(ally)
-                        .iter()
-                        .filter(|&&i| {
-                            let unit = &state.units[i.index()];
-                            unit.alive()
-                                && unit.on_row(row)
-                                && !state.is_opening_event(i)
-                                && unit.modifiers.group(group).is_some()
-                        })
-                        .count() as f64)
-                }
-                TargetValue::TeamCount(summons_only) => {
-                    let team = state.units[owner.index()].ally;
-                    let units = state
-                        .field
-                        .side(team)
-                        .iter()
-                        .filter(|&&i| {
-                            state.units[i.index()].alive()
-                                && !state.is_opening_event(i)
-                                && (!summons_only || state.memosprite_owner(i).is_some())
-                        })
-                        .count();
-                    let axes = if summons_only {
-                        state
-                            .summons
-                            .iter()
-                            .filter(|s| {
-                                let axis = &state.axes[s.axis];
-                                state.units[axis.unit().index()].ally == team
-                                    && axis.active(&state.units)
-                            })
-                            .count()
-                    } else {
-                        0
-                    };
-                    Ok((units + axes) as f64)
-                }
-                TargetValue::ShieldedAllyCount {
-                    exclude_self,
-                    front_only,
-                } => Ok(state
-                    .field
-                    .side(state.units[owner.index()].ally)
-                    .iter()
-                    .filter(|&&i| {
-                        (!exclude_self || i != owner)
-                            && state.units[i.index()].alive()
-                            && (!front_only || state.units[i.index()].on_row(BattleRow::Front))
-                            && state.shield_total(&state.units[i.index()]) > 0.
-                    })
-                    .count() as f64),
-                TargetValue::Variable(target, key, default) => {
-                    let id = state.expression_target(owner, target)?;
-                    let unit = &state.units[id.index()];
-                    Ok(unit.dynamic_values.get(key).copied().unwrap_or(default))
-                }
-                TargetValue::Attribute(target, stat, read) => {
-                    let id = state.expression_target(owner, target)?;
-                    state.expression_attribute(id, stat, read, path)
-                }
-                TargetValue::Health(target, field) => {
-                    let id = state.expression_target(owner, target)?;
-                    let unit = &state.units[id.index()];
+            health,
+            &|state, node| match (node, state) {
+                (TargetHealth { target, field }, ctx) => {
+                    let id = ctx.expression_target(owner, *target)?;
+                    let unit = &ctx.units[id];
+                    use TargetHealthField::*;
                     Ok(match field {
-                        TargetHealthField::Shield => state.shield_total(unit),
-                        TargetHealthField::Hp => unit.hp,
-                        TargetHealthField::MaxHp => unit.health.max_hp,
-                        TargetHealthField::RecoverableHpCap => unit.health.recoverable_hp_cap,
-                        TargetHealthField::AccumulatedHpLoss => unit.health.accumulated_hp_loss,
+                        Hp => unit.hp,
+                        MaxHp => unit.health.max_hp,
+                        _ if matches!(ctx, Self::Hit(..)) => {
+                            return Err("unsupported hit health field".into())
+                        }
+                        Shield => ctx.shield_total(unit),
+                        RecoverableHpCap => unit.health.recoverable_hp_cap,
+                        AccumulatedHpLoss => unit.health.accumulated_hp_loss,
                     })
                 }
-                TargetValue::MaxEnergy(target) => {
-                    let id = state.expression_target(owner, target)?;
-                    Ok(state.units[id.index()].spec.max_energy)
+                (TargetEnergy { target }, ctx) => Ok(ctx.bound_unit(owner, *target)?.energy),
+                (TargetMaxEnergy { target }, ctx) => {
+                    Ok(ctx.bound_unit(owner, *target)?.spec.max_energy)
                 }
-                TargetValue::ModifierStacks(target, id) => {
-                    let recipient = state.expression_target(owner, target)?;
-                    let unit = &state.units[recipient.index()];
-                    let Some(id) = state.modifier_index.resolve(id) else {
-                        return Ok(0.);
-                    };
-                    Ok(unit
-                        .modifiers
-                        .instances
-                        .iter()
-                        .find(|m| m.state.id == id && m.state.source == owner && !m.shared())
-                        .map_or(0., |m| f64::from(m.state.stacks)))
+                (WeaknessCount { target }, ctx) => {
+                    let id = ctx.expression_target(owner, *target)?;
+                    Ok(f64::from(ctx.weakness_count(id)))
                 }
-                TargetValue::MaxUltimateResource(target) => {
-                    let id = state.expression_target(owner, target)?;
-                    let unit = &state.units[id.index()];
-                    unit.ultimate_resource
-                        .map(|b| b.current_maximum(unit, || state.elation_promoted(id)))
-                        .ok_or_else(|| "target has no ultimate resource".to_owned())
-                }
-                TargetValue::UltimateResource(target) => {
-                    let id = state.expression_target(owner, target)?;
-                    let unit = &state.units[id.index()];
-                    unit.ultimate_resource
-                        .map(|balance| balance.amount(unit))
-                        .ok_or_else(|| "target has no ultimate resource".to_owned())
-                }
-                TargetValue::TargetBanger(target) => {
-                    let id = state.expression_target(owner, target)?;
-                    Ok(state.banger(id))
-                }
-                TargetValue::Energy(target) => {
-                    let id = state.expression_target(owner, target)?;
-                    Ok(state.units[id.index()].energy)
-                }
-                TargetValue::WeaknessCount(target) => {
-                    let i = state.expression_target(owner, target)?;
-                    Ok(f64::from(state.weakness_count(i)))
-                }
-                TargetValue::ToughnessBars(target) => {
-                    let id = state.expression_target(owner, target)?;
-                    Ok(f64::from(state.units[id.index()].toughness_bars))
-                }
-                TargetValue::MaxToughness(target) => {
-                    let i = state.expression_target(owner, target)?;
-                    let unit = &state.units[i.index()];
-                    state
-                        .checked_gauge(i, unit.toughness, "target toughness")?
-                        .ok_or_else(|| format!("missing max_toughness for {}", unit.spec.rule_id))
-                }
-                TargetValue::Toughness(target, ratio) => {
-                    let i = state.expression_target(owner, target)?;
-                    let unit = &state.units[i.index()];
-                    if !ratio || unit.toughness == 0. {
-                        return Ok(unit.toughness);
+                (When { condition, value }, ctx @ Self::Hit(..)) => {
+                    if ctx.condition(owner, condition)? {
+                        ctx.evaluate(owner, value)
+                    } else {
+                        Ok(0.)
                     }
-                    let max = state
-                        .checked_gauge(i, unit.toughness, "target toughness")?
-                        .ok_or_else(|| {
-                            format!("missing max_toughness for {}", unit.spec.rule_id)
-                        })?;
-                    Ok(unit.toughness / max)
                 }
-                TargetValue::Context(field) => state.target_context_value(field),
+                (_, Self::Hit(state, hit)) => hit.read(state, node),
+                (_, ctx) => ctx.battle_value(owner, node, path),
             },
         )
+    }
+
+    fn bound_unit(
+        &mut self,
+        owner: UnitId,
+        target: Target,
+    ) -> Result<&state::CombatUnit<'a>, String> {
+        let id = self.expression_target(owner, target)?;
+        Ok(&self.units[id])
+    }
+
+    /// 跨单位读取时先解析目标，再用同一个键查询目标的持久变量表。
+    fn battle_value(
+        &mut self,
+        owner: UnitId,
+        node: &Expression,
+        path: Option<&Path<'_>>,
+    ) -> Result<f64, String> {
+        use Expression::*;
+        Ok(match *node {
+            Attribute { stat, read } => self.expression_attribute(owner, stat, read, path)?,
+            Event { field } => self.event.value(field, self.attack.snapshot.as_ref())?,
+            Instance { target } => (self.expression_target(owner, target)?.index() + 1) as f64,
+            Field { field } => self.field_value(owner, field)?,
+            LuckyHitRate => {
+                let panel = self
+                    .roster_position(owner)
+                    .and_then(|i| self.rules().currency_wars.get(i))
+                    .ok_or("lucky hit rate requires a currency wars panel")?;
+                CurrencyWarsDamage::effective_panel(panel, &self.units[owner].modifiers)?
+                    .lucky_hit_rate
+            }
+            ModifierGroupCount { group, side, row } => {
+                let ally = self.units[owner].ally == (side == TargetSide::Friendly);
+                self.living_side(ally)
+                    .filter(|&i| {
+                        let unit = &self.units[i];
+                        unit.on_row(row)
+                            && !self.is_opening_event(i)
+                            && unit.modifiers.group(group).is_some()
+                    })
+                    .count() as f64
+            }
+            TeamCount { summons_only } => {
+                let team = self.units[owner].ally;
+                let units = self
+                    .living_side(team)
+                    .filter(|&i| !self.is_opening_event(i));
+                if !summons_only {
+                    return Ok(units.count() as f64);
+                }
+                let sprites = units
+                    .filter(|&i| self.memosprite_owner(i).is_some())
+                    .count();
+                let axes = self
+                    .summons
+                    .iter()
+                    .filter(|s| {
+                        let axis = &self.axes[s.axis];
+                        self.units[axis.unit()].ally == team && axis.active(&self.units)
+                    })
+                    .count();
+                (sprites + axes) as f64
+            }
+            ShieldedAllyCount {
+                exclude_self,
+                front_only,
+            } => self
+                .living_side(self.units[owner].ally)
+                .filter(|&i| {
+                    let unit = &self.units[i];
+                    (!exclude_self || i != owner)
+                        && (!front_only || unit.on_row(BattleRow::Front))
+                        && self.shield_total(unit) > 0.
+                })
+                .count() as f64,
+            TargetVariable {
+                target,
+                ref key,
+                default,
+            } => {
+                let unit = self.bound_unit(owner, target)?;
+                unit.dynamic_values.get(key).copied().unwrap_or(default)
+            }
+            TargetAttribute { target, stat, read } => {
+                let id = self.expression_target(owner, target)?;
+                self.expression_attribute(id, stat, read, path)?
+            }
+            ModifierStacks { target, ref id } => {
+                let recipient = self.expression_target(owner, target)?;
+                let unit = &self.units[recipient];
+                let Some(id) = self.modifier_index.resolve(id) else {
+                    return Ok(0.);
+                };
+                unit.modifiers
+                    .instances_from(Some(owner))
+                    .find(|m| m.state.id == id && !m.shared())
+                    .map_or(0., |m| f64::from(m.state.stacks))
+            }
+            TargetMaxUltimateResource { target } | TargetUltimateResource { target } => {
+                let id = self.expression_target(owner, target)?;
+                let unit = &self.units[id];
+                let balance = unit
+                    .ultimate_resource
+                    .ok_or("target has no ultimate resource")?;
+                if matches!(node, TargetMaxUltimateResource { .. }) {
+                    balance.current_maximum(unit, || self.elation_promoted(id))
+                } else {
+                    balance.amount(unit)
+                }
+            }
+            TargetBanger { target } => {
+                let id = self.expression_target(owner, target)?;
+                self.banger(id)
+            }
+            TargetToughnessBars { target } => {
+                f64::from(self.bound_unit(owner, target)?.toughness_bars)
+            }
+            TargetMaxToughness { target } | TargetToughness { target, .. } => {
+                let id = self.expression_target(owner, target)?;
+                let unit = &self.units[id];
+                let maximum = || {
+                    self.checked_gauge(id, unit.toughness, "target toughness")?
+                        .ok_or_else(|| format!("missing max_toughness for {}", unit.spec.rule_id))
+                };
+                match node {
+                    TargetMaxToughness { .. } => maximum()?,
+                    TargetToughness { ratio: true, .. } if unit.toughness != 0. => {
+                        unit.toughness / maximum()?
+                    }
+                    _ => unit.toughness,
+                }
+            }
+            TargetContext { field } => self.target_context_value(field)?,
+            _ => return Err("hit expression requires hit context".into()),
+        })
     }
 
     /// 按表达式所属单位解析单个绑定目标，缺失或传入群体选择器时报错。
@@ -502,77 +500,60 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         owner: UnitId,
         target: Target,
     ) -> Result<UnitId, String> {
-        match target {
-            Target::SelfUnit => Ok(owner),
+        if let Self::Hit(_, hit) = self {
+            return hit.unit(target);
+        }
+        Ok(match target {
+            Target::SelfUnit => owner,
             Target::AbilityTargetMemosprite => self
                 .ability_target()?
                 .and_then(|i| self.owned_memosprite(i))
-                .ok_or_else(|| "missing ability target's living memosprite".into()),
+                .ok_or("missing ability target's living memosprite")?,
             Target::OwnedMemosprite => self
                 .owned_memosprite(owner)
-                .ok_or_else(|| "missing living memosprite".into()),
+                .ok_or("missing living memosprite")?,
             Target::MemospriteOwner => self
                 .memosprite_owner(owner)
-                .ok_or_else(|| "missing living memosprite owner".into()),
+                .ok_or("missing living memosprite owner")?,
             Target::EventSource => self
                 .event
                 .source
                 .and_then(Source::unit)
-                .ok_or_else(|| "missing event source unit".into()),
-            Target::EventTarget => self
-                .event
-                .target
-                .ok_or_else(|| "missing event target".into()),
-            Target::ActionCaster => self
-                .action_caster()
-                .ok_or_else(|| "missing action caster".into()),
-            Target::AbilityTarget => self
-                .ability_target()?
-                .ok_or_else(|| "missing ability target".into()),
-            Target::ContextTarget => self
-                .target_context
-                .target
-                .ok_or_else(|| "missing context target".into()),
-            _ => Err(format!("unsupported expression target {target:?}")),
-        }
+                .ok_or("missing event source unit")?,
+            Target::EventTarget => self.event.target.ok_or("missing event target")?,
+            Target::ActionCaster => self.action_caster().ok_or("missing action caster")?,
+            Target::AbilityTarget => self.ability_target()?.ok_or("missing ability target")?,
+            Target::ContextTarget => self.target_context.target.ok_or("missing context target")?,
+            _ => return Err(format!("unsupported expression target {target:?}")),
+        })
     }
 }
 
 impl<F: DamageFormula> State<'_, F> {
     fn target_context_value(&self, field: TargetContextField) -> Result<f64, String> {
+        use TargetContextField::*;
         let target = self.target_context.target.ok_or("missing context target")?;
         let frame = self.target_context.frame.ok_or("missing target context")?;
+        let bounce = || frame.bounce.ok_or("missing bounce context");
         Ok(match field {
-            TargetContextField::TargetIndex => frame.target_index as f64,
-            TargetContextField::HitIndex => frame.hit_index.ok_or("missing hit index")? as f64,
-            TargetContextField::BounceIndex => {
-                f64::from(frame.bounce.ok_or("missing bounce context")?.index)
-            }
-            TargetContextField::PreviousHits => {
-                f64::from(frame.bounce.ok_or("missing bounce context")?.previous_hits)
-            }
-            TargetContextField::RepeatFactor => {
-                frame.bounce.ok_or("missing bounce context")?.repeat_factor
-            }
-            TargetContextField::IsPrimary => {
-                if target == frame.primary.ok_or("missing primary target")? {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            TargetContextField::Distance => {
+            TargetIndex => frame.target_index as f64,
+            HitIndex => frame.hit_index.ok_or("missing hit index")? as f64,
+            BounceIndex => f64::from(bounce()?.index),
+            PreviousHits => f64::from(bounce()?.previous_hits),
+            RepeatFactor => bounce()?.repeat_factor,
+            IsPrimary => f64::from(target == frame.primary.ok_or("missing primary target")?),
+            Distance => {
                 let primary = frame.primary.ok_or("missing primary target for distance")?;
-                match (frame.anchor, self.units[target.index()].position) {
+                use BattlePosition::Line;
+                let unit = &self.units[target];
+                match (frame.anchor, unit.position) {
                     (
-                        Some(BattlePosition::Line { row, slot }),
-                        Some(BattlePosition::Line {
+                        Some(Line { row, slot }),
+                        Some(Line {
                             row: other,
                             slot: dest,
                         }),
-                    ) if row == other
-                        && self.units[primary.index()].ally == self.units[target.index()].ally =>
-                    {
+                    ) if row == other && self.units[primary].ally == unit.ally => {
                         slot.abs_diff(dest) as f64
                     }
                     _ => return Err("target distance requires positions in the same row".into()),
@@ -588,16 +569,10 @@ impl<F: DamageFormula> State<'_, F> {
         read: Read,
         parent: Option<&Path<'_>>,
     ) -> Result<f64, String> {
-        let unit = &self.units[actor.index()];
+        let unit = &self.units[actor];
         let stats = unit.spec.stats;
-        if stat == Attribute::Speed
-            && stats.speed == 0.
-            && self
-                .input
-                .mechanics
-                .inactive_turns
-                .contains(&unit.spec.rule_id)
-        {
+        let inactive = &self.rules().inactive_turns;
+        if stat == Attribute::Speed && stats.speed == 0. && inactive.contains(&unit.spec.rule_id) {
             return Ok(0.);
         }
         let base = match stat {
@@ -606,13 +581,13 @@ impl<F: DamageFormula> State<'_, F> {
             Attribute::Defense => stats.defense,
             Attribute::CritRate => stats.crit_rate,
             Attribute::CritDamage => stats.crit_damage,
-            Attribute::Elation => 0.,
             Attribute::DamageBonus => stats.damage_bonus,
             Attribute::HealingBonus => stats.healing_bonus,
             Attribute::EnergyRegenRate => 1.0,
             Attribute::BreakEffect => unit.borrowed.as_ref().map_or(0., |b| b.break_effect),
             Attribute::BreakEfficiency => unit.borrowed.as_ref().map_or(0., |b| b.break_efficiency),
-            Attribute::EffectHit
+            Attribute::Elation
+            | Attribute::EffectHit
             | Attribute::EffectRes
             | Attribute::ControlRes
             | Attribute::SuperBreakBonus
@@ -639,8 +614,8 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let value = self.modified_attribute::<INHERITING>(actor, stat, read, parent, base)?;
         if matches!(stat, Attribute::CritRate | Attribute::CritDamage) {
-            if let Some(rule) = self.listeners.performers.critical.get(&actor) {
-                return rule.adjust(stat, value, &self.performer_values(actor), &|| {
+            if let Some(rule) = self.listeners.performers.personal(actor).critical {
+                return rule.adjust(stat, value, unit, &|| {
                     let crit = Attribute::CritRate;
                     let raw = stats.crit_rate
                         + self.character_attribute(actor, crit)
@@ -659,7 +634,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(super) fn incoming_retention(&self, actor: UnitId) -> Result<f64, String> {
-        if self.units[actor.index()].modifiers.reduction_disabled() {
+        if self.units[actor].modifiers.reduction_disabled() {
             return Ok(1.0);
         }
         self.damage_retention(actor)
@@ -667,7 +642,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 结算时直接使用承伤倍率，避免很小的倍率经两次相减后丢失。
     pub(super) fn damage_retention(&self, actor: UnitId) -> Result<f64, String> {
-        let unit = &self.units[actor.index()];
+        let unit = &self.units[actor];
         let base = self.modified_attribute::<false>(
             actor,
             Attribute::DamageReduction,
@@ -695,7 +670,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             base,
         )?;
-        let modifiers = &self.units[actor.index()].modifiers;
+        let modifiers = &self.units[actor].modifiers;
         if let Some(element) = element {
             let value = finite(
                 value + modifiers.delta(Property::ElementResistanceDelta(element))?,
@@ -712,12 +687,11 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 百分比攻击加成共享同一白值。未单独提供时沿用单位模板。
     pub(super) fn base_attack_stat(&self, actor: UnitId) -> f64 {
-        self.input
-            .mechanics
+        self.rules()
             .base_attack
             .get(&self.owner_id(actor))
             .copied()
-            .unwrap_or(self.units[actor.index()].spec.stats.attack)
+            .unwrap_or(self.units[actor].spec.stats.attack)
     }
 
     #[inline]
@@ -729,43 +703,40 @@ impl<F: DamageFormula> State<'_, F> {
         parent: Option<&Path<'_>>,
         base: f64,
     ) -> Result<f64, String> {
-        if !self.units[actor.index()].modifiers.touches(stat) {
+        if !self.units[actor].modifiers.touches(stat) {
             return Ok(base);
         }
-        self.apply_attribute_changes::<INHERITING>(actor, stat, read, parent, base)
+        let path = Path {
+            key: (actor, stat, read),
+            parent,
+        };
+        self.apply_attribute_changes::<INHERITING>(&path, base)
     }
 
     fn apply_attribute_changes<const INHERITING: bool>(
         &self,
-        actor: UnitId,
-        stat: Attribute,
-        read: Read,
-        parent: Option<&Path<'_>>,
+        path: &Path<'_>,
         base: f64,
     ) -> Result<f64, String> {
-        let unit = &self.units[actor.index()];
-        let key = (actor, stat, read);
-        let mut ancestor = parent;
-        let mut depth = 0;
-        while let Some(step) = ancestor {
-            if step.key == key {
+        let (actor, stat, read) = path.key;
+        let unit = &self.units[actor];
+        for (depth, step) in std::iter::successors(path.parent, |step| step.parent).enumerate() {
+            if step.key == path.key {
                 return Err(format!(
                     "cyclic attribute conversion on {} {stat:?}",
                     unit.spec.rule_id
                 ));
             }
-            depth += 1;
-            if depth > 32 {
+            if depth >= 32 {
                 return Err("attribute conversion chain exceeds 32 links".into());
             }
-            ancestor = step.parent;
         }
-        let path = Path { key, parent };
+        let query = |stat, read| self.attribute::<INHERITING>(actor, stat, read, Some(path));
         // 继承计入忆灵基本区。主人按总值读取，共用转化路径以检测反向依赖。
         let mut delta = match unit.modifiers.inherited(stat) {
             Some(InheritedValue::Snapshot(value)) => *value,
             Some(InheritedValue::Dynamic { owner, ratio }) => {
-                self.inheritance_source(*owner, stat, Some(&path))? * ratio
+                self.inheritance_source(*owner, stat, Some(path))? * ratio
             }
             None => 0.0,
         };
@@ -784,57 +755,50 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let stacks = f64::from(instance.state.stacks);
             for &(property, value) in &instance.values {
-                if property.attribute() == Some(stat)
-                    && !matches!(property, Property::Snapshot {layer, ..} if !layer.included(read))
+                if property.attribute() != Some(stat)
+                    || matches!(property, Property::Snapshot {layer, ..} if !layer.included(read))
                 {
-                    match property {
-                        Property::AttackAddedRatio | Property::HitAttackAddedRatio => {
-                            delta += self.base_attack_stat(actor) * value * stacks;
-                        }
-                        Property::VulnerabilityOnce => delta += value,
-                        Property::VulnerabilityPerGroup { size } => {
-                            delta += value * f64::from(instance.state.stacks / size);
-                        }
-                        Property::AttackBonusIfEffectHit { threshold_percent } => {
-                            let hit = self.attribute::<INHERITING>(
-                                actor,
-                                Attribute::EffectHit,
-                                Read::Total,
-                                Some(&path),
-                            )?;
-                            if hit >= f64::from(threshold_percent) / 100. {
-                                delta += self.base_attack_stat(actor) * value * stacks;
-                            }
-                        }
-                        Property::ZeroDefense if value > 0. => return Ok(0.),
-                        Property::DefenseAddedRatio => defense_ratio += value * stacks,
-                        Property::CritDamageWhileShieldedBySource => {
-                            let source = instance.state.source;
-                            if self.units[source.index()].alive() && unit.shields.has_source(source)
-                            {
-                                delta += value * stacks;
-                            }
-                        }
-                        Property::OverflowCritDamage => {
-                            if read == Read::Basic {
-                                continue;
-                            }
-                            let rate = self.attribute::<INHERITING>(
-                                actor,
-                                Attribute::CritRate,
-                                Read::Basic,
-                                Some(&path),
-                            )?;
-                            // 层数提高暴击率，溢出部分只转化一次。
-                            delta += (rate - 1.).max(0.) * value;
-                        }
-                        Property::SpeedAddedRatio => {
-                            delta += value * unit.modifiers.base_speed * stacks
-                        }
-                        Property::TauntRatio => delta += unit.spec.stats.taunt * value * stacks,
-                        _ => delta += value * stacks,
-                    }
+                    continue;
                 }
+                delta += match property {
+                    Property::AttackAddedRatio | Property::HitAttackAddedRatio => {
+                        self.base_attack_stat(actor) * value * stacks
+                    }
+                    Property::VulnerabilityOnce => value,
+                    Property::VulnerabilityPerGroup { size } => {
+                        value * f64::from(instance.state.stacks / size)
+                    }
+                    Property::AttackBonusIfEffectHit { threshold_percent } => {
+                        if query(Attribute::EffectHit, Read::Total)?
+                            >= f64::from(threshold_percent) / 100.
+                        {
+                            self.base_attack_stat(actor) * value * stacks
+                        } else {
+                            continue;
+                        }
+                    }
+                    Property::ZeroDefense if value > 0. => return Ok(0.),
+                    Property::DefenseAddedRatio => {
+                        defense_ratio += value * stacks;
+                        continue;
+                    }
+                    Property::CritDamageWhileShieldedBySource => {
+                        let source = instance.state.source;
+                        if !self.units[source].alive() || !unit.shields.has_source(source) {
+                            continue;
+                        }
+                        value * stacks
+                    }
+                    Property::OverflowCritDamage if read == Read::Basic => continue,
+                    Property::OverflowCritDamage => {
+                        let rate = query(Attribute::CritRate, Read::Basic)?;
+                        // 层数提高暴击率，溢出部分只转化一次。
+                        (rate - 1.).max(0.) * value
+                    }
+                    Property::SpeedAddedRatio => value * unit.modifiers.base_speed * stacks,
+                    Property::TauntRatio => unit.spec.stats.taunt * value * stacks,
+                    _ => value * stacks,
+                };
             }
             // 只有实时转化不进入施加时的快照列表。
             if instance.values.as_slice().len() == instance.definition.properties.len() {
@@ -852,9 +816,8 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                     _ => continue,
                 };
-                delta +=
-                    ValueContext::Query(self).formula(evaluator, &change.value, Some(&path))?
-                        * stacks;
+                delta += ValueContext::Query(self).formula(evaluator, &change.value, Some(path))?
+                    * stacks;
             }
         }
         if stat == Attribute::Defense {

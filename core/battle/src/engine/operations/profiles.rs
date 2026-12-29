@@ -31,8 +31,8 @@ pub(super) fn support_target(effect: &Effect) -> Option<Target> {
 
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn profile(&self, unit: UnitId) -> Option<&BattleProfile> {
-        let all = &self.input.mechanics.battle_profiles;
-        all.get(&self.units[unit.index()].spec.rule_id)
+        let all = &self.rules().battle_profiles;
+        all.get(&self.rule_id(unit))
             .or_else(|| all.get(&self.owner_id(unit)))
     }
     pub(in crate::engine) fn profile_element(&self, unit: UnitId) -> Result<Element, String> {
@@ -42,19 +42,13 @@ impl<F: DamageFormula> State<'_, F> {
             .ok_or_else(|| format!("missing battle profile for unit {}", self.owner_id(unit)))
     }
     pub(in crate::engine) fn path_count(&self, unit: UnitId, path: BattlePath) -> usize {
-        if !self.units[unit.index()].ally {
+        if !self.units[unit].ally {
             return 0;
         }
+        let profiles = &self.rules().battle_profiles;
         self.input
             .participants()
-            .filter(|(_, u)| {
-                self.input
-                    .mechanics
-                    .battle_profiles
-                    .get(&u.id)
-                    .and_then(|p| p.path)
-                    == Some(path)
-            })
+            .filter(|(_, u)| profiles.get(&u.id).and_then(|p| p.path) == Some(path))
             .count()
     }
     pub(in crate::engine) fn current_action_identity(&self) -> f64 {
@@ -69,18 +63,12 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn current_audience(&self) -> Option<SkillAudience> {
         let a = self.current_action?;
+        let same_side = |i: UnitId| self.units[i].ally == self.units[a.actor].ally;
         Some(match a.profile.audience {
-            Audience::Fixed(value) => value,
-            Audience::BoundOr(fallback) => {
-                if self
-                    .bound_target
-                    .is_some_and(|i| self.units[i.index()].ally == self.units[a.actor.index()].ally)
-                {
-                    SkillAudience::SingleAlly
-                } else {
-                    fallback
-                }
+            Audience::BoundOr(_) if self.bound_target.is_some_and(same_side) => {
+                SkillAudience::SingleAlly
             }
+            Audience::Fixed(value) | Audience::BoundOr(value) => value,
         })
     }
 }
@@ -123,54 +111,50 @@ impl ActionProfile {
 
 impl Audience {
     fn infer(effects: &[Effect]) -> Self {
-        if effects.iter().any(|e| {
-            targets::direct_attack_target(e).is_some()
+        let mut team = false;
+        let mut fallback = SkillAudience::Opponent;
+        for effect in effects {
+            if targets::direct_attack_target(effect).is_some()
                 || matches!(
-                    e,
+                    effect,
                     Effect::AttackInstance { .. }
                         | Effect::AttackSegment { .. }
                         | Effect::DynamicBounce { .. }
                         | Effect::PreselectedVolley { .. }
                 )
-        }) {
-            return Self::Fixed(SkillAudience::Opponent);
-        }
-        if effects.iter().any(|e| {
-            matches!(
-                support_target(e),
-                Some(Target::AllAllies | Target::TeamAuraRecipients | Target::ParticipantRoster)
-            ) || matches!(
-                e,
-                Effect::WithTargets {
-                    selection: TargetSelection {
-                        side: TargetSide::Friendly,
-                        area: TargetArea::All | TargetArea::AllIncludingUnselectable,
-                        count: None,
-                        ..
-                    },
-                    ..
-                }
-            )
-        }) {
-            return Self::Fixed(SkillAudience::Team);
-        }
-        Self::BoundOr(
-            if effects
-                .iter()
-                .any(|e| support_target(e) == Some(Target::SelfUnit))
             {
-                SkillAudience::Caster
+                return Self::Fixed(SkillAudience::Opponent);
+            }
+            // 团队支援覆盖自身效果，后续若有直接攻击仍以攻击为准。
+            if let Effect::WithTargets { selection, .. } = effect {
+                team |= selection.side == TargetSide::Friendly
+                    && selection.count.is_none()
+                    && matches!(
+                        selection.area,
+                        TargetArea::All | TargetArea::AllIncludingUnselectable
+                    );
             } else {
-                SkillAudience::Opponent
-            },
-        )
+                match support_target(effect) {
+                    Some(
+                        Target::AllAllies | Target::TeamAuraRecipients | Target::ParticipantRoster,
+                    ) => team = true,
+                    Some(Target::SelfUnit) => fallback = SkillAudience::Caster,
+                    _ => {}
+                }
+            }
+        }
+        if team {
+            Self::Fixed(SkillAudience::Team)
+        } else {
+            Self::BoundOr(fallback)
+        }
     }
 }
 
 /// 没有普通动作槽的传统召唤物和心控动作，在建场时绑定事件名和动作分类。
 #[derive(Default)]
 pub(in crate::engine) struct ActionProfiles {
-    controls: std::collections::BTreeMap<String, Vec<(ActionProfile, Option<EventNameId>)>>,
+    controls: std::collections::BTreeMap<String, (Vec<ActionProfile>, Option<EventNameId>)>,
     summons: Vec<SummonProfile>,
 }
 struct SummonProfile {
@@ -193,23 +177,16 @@ impl ActionProfiles {
             .values()
             .chain(rules.mind_control.iter().map(|c| &c.action))
         {
-            let event_name = events.lookup(&action.id);
-            result.controls.insert(
-                action.id.clone(),
-                units
-                    .iter()
-                    .map(|unit| {
-                        (
-                            ActionProfile::unbound(
-                                action,
-                                rules.battle_profiles.get(&unit.spec.rule_id),
-                                ids.next().unwrap(),
-                            ),
-                            event_name,
-                        )
-                    })
-                    .collect(),
-            );
+            let profiles = units
+                .iter()
+                .map(|unit| {
+                    let profile = rules.battle_profiles.get(&unit.spec.rule_id);
+                    ActionProfile::unbound(action, profile, ids.next().unwrap())
+                })
+                .collect();
+            result
+                .controls
+                .insert(action.id.clone(), (profiles, events.lookup(&action.id)));
         }
         // 受控召唤物会在变身时移交给实体，实体没有独立资料时沿用主人资料。
         for summon in &rules.traditional_summons {
@@ -242,10 +219,10 @@ impl<F: DamageFormula> State<'_, F> {
         action: &Action,
         source: CastSource,
     ) -> (ActionProfile, Option<EventNameId>) {
-        let unit = &self.units[actor.index()];
+        let unit = &self.units[actor];
         match source {
             CastSource::Slot(id) => {
-                let selected = &unit.spec.actions.choices.selections[id.0];
+                let selected = self.selection(actor, id);
                 (selected.profile, selected.event_name)
             }
             CastSource::Summon(id) => {
@@ -258,7 +235,8 @@ impl<F: DamageFormula> State<'_, F> {
                 (profile, binding.event_name)
             }
             CastSource::Controlled => {
-                self.action_profiles.controls[&action.id][unit.spec.rule_id.index()]
+                let (profiles, name) = &self.action_profiles.controls[&action.id];
+                (profiles[unit.spec.rule_id.index()], *name)
             }
         }
     }

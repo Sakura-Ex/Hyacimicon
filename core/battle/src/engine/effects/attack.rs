@@ -99,30 +99,21 @@ impl<F: DamageFormula> State<'_, F> {
         items: impl IntoIterator<Item = T>,
         mut step: impl FnMut(&mut Self, T) -> Result<(), String>,
     ) -> Result<(), String> {
-        if self.is_linked_actor(actor) {
-            return self.for_each_linked(actor, items, step);
-        }
-        let run = |state: &mut Self| items.into_iter().try_for_each(|item| step(state, item));
-        if self.attack.depth != self.event_depth {
-            return self.with_listener_aliases(run);
-        }
-        run(self)
-    }
-
-    #[cold]
-    fn for_each_linked<T>(
-        &mut self,
-        actor: UnitId,
-        items: impl IntoIterator<Item = T>,
-        mut step: impl FnMut(&mut Self, T) -> Result<(), String>,
-    ) -> Result<(), String> {
-        for item in items {
-            if !self.can_act(actor) {
-                break;
+        let linked = self.is_linked_actor(actor);
+        let run = |state: &mut Self| {
+            for item in items {
+                if linked && !state.can_act(actor) {
+                    break;
+                }
+                step(state, item)?;
             }
-            step(self, item)?;
+            Ok(())
+        };
+        if self.attack.depth != self.event_depth {
+            self.with_listener_aliases(run)
+        } else {
+            run(self)
         }
-        Ok(())
     }
 
     pub(in crate::engine) fn attack_snapshot(&self) -> Option<state::AttackSnapshot> {
@@ -131,20 +122,16 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(|_| self.attack.depth == self.event_depth)
     }
 
-    pub(in crate::engine) fn has_attack_listener(&self, event: BattleEvent) -> bool {
-        self.listeners.observes(event)
-    }
-
     fn observes_selection(&self) -> bool {
-        self.has_attack_listener(BattleEvent::BeforeAttackHit)
-            || self.has_attack_listener(BattleEvent::ActionTargetResolved)
+        self.listeners.observes(BattleEvent::BeforeAttackHit)
+            || self.listeners.observes(BattleEvent::ActionTargetResolved)
     }
 
     /// 同一段先通知所有新目标，再逐人结算。动态段展开后的单体伤害复用本次通知。
     pub(in crate::engine) fn before_attack_hits(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         victims: &[UnitId],
     ) -> Result<(), String> {
         let event = BattleEvent::BeforeAttackHit;
@@ -152,12 +139,12 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         for &victim in victims {
-            if self.units[actor.index()].ally != self.units[victim.index()].ally
-                && self.units[victim.index()].alive()
+            if self.units[actor].ally != self.units[victim].ally
+                && self.units[victim].alive()
                 && !self.attack.announced_targets.contains(&victim)
             {
                 self.attack.announced_targets.push(victim);
-                if self.has_attack_listener(BattleEvent::ActionTargetResolved)
+                if self.listeners.observes(BattleEvent::ActionTargetResolved)
                     && self.acting_unit() == Some(actor)
                     && !self.action_targets.contains(&victim)
                 {
@@ -174,23 +161,17 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn resolve_action_targets(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         for pos in 0..self.action_targets.len() {
             let target = self.action_targets[pos];
-            if self.units[target.index()].alive() || self.pending_phases.contains(&target) {
+            if self.units[target].alive() || self.pending_phases.contains(&target) {
                 // 一次施放可有多个独立攻击帧；最后一帧的命中统计不代表整次施放。
-                let source = Some(actor.into());
-                self.dispatch_event(
+                self.dispatch_action_event(
                     BattleEvent::ActionTargetResolved,
-                    source,
-                    Some(action),
-                    None,
-                    EventContext {
-                        source,
-                        target: Some(target),
-                        change: EventResult::None,
-                    },
+                    actor.into(),
+                    action,
+                    Some(target),
                 )?;
             }
         }
@@ -202,10 +183,10 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         event: BattleEvent,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         target: Option<UnitId>,
     ) -> Result<(), String> {
-        if !self.has_attack_listener(event) {
+        if !self.listeners.observes(event) {
             return Ok(());
         }
         let source = self.attack_source(actor);
@@ -216,9 +197,9 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(|summon| summon.controlled)
             .map_or(source, |summon| Source::Axis(summon.axis));
         let front_hit = event == BattleEvent::AttackCompleted
-            && !self.units[actor.index()].ally
+            && !self.units[actor].ally
             && self.attack.targets.iter().any(|&i| {
-                let unit = &self.units[i.index()];
+                let unit = &self.units[i];
                 unit.ally && unit.alive() && unit.on_row(BattleRow::Front)
             });
         self.dispatch_event(
@@ -226,20 +207,14 @@ impl<F: DamageFormula> State<'_, F> {
             Some(subject),
             Some(action),
             front_hit.then_some(Reaction::FrontAttacked),
-            EventContext {
-                source: Some(source),
-                target,
-                change: self
-                    .attack_snapshot()
-                    .map_or(EventResult::None, EventResult::Attack),
-            },
+            self.attack_event_context(source, target),
         )
     }
 
     fn start_attack(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         explicit: Option<&[Effect]>,
     ) -> Result<(), String> {
         self.attack_serial += 1;
@@ -267,7 +242,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn ensure_attack(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<bool, String> {
         if self.attack.snapshot.is_some() {
             return Ok(true);
@@ -294,7 +269,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn end_segment(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         opened: bool,
     ) -> Result<(), String> {
         self.end_segment_at(actor, action, opened, self.bound_target)
@@ -304,7 +279,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn end_segment_at(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         opened: bool,
         target: Option<UnitId>,
     ) -> Result<(), String> {
@@ -319,7 +294,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn finish_attack_marker(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         if !self.attack.is_current(actor, self.event_depth) {
             return self.dispatch_source(BattleEvent::AfterAttack, actor.into(), action);
@@ -342,7 +317,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn apply_attack_effects(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
         self.apply_attack_chunk(actor, action, effects, &[])
@@ -353,13 +328,13 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn apply_attack_chunk(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         effects: &[Effect],
         following: &[Effect],
     ) -> Result<(), String> {
         if self.attack.completed
             || (self.listeners.performers.attacks.is_empty()
-                && !self.has_attack_listener(BattleEvent::AttackCompleted))
+                && !self.listeners.observes(BattleEvent::AttackCompleted))
         {
             return self.apply_effects(actor, action, effects);
         }
@@ -381,7 +356,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn finish_attack(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         if self.attack.boundary != AttackBoundary::Manual {
             self.finish_attack_group(actor, action)?;
@@ -390,17 +365,13 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 一次完整攻击共用命中名单。先结算附伤，再让完成事件看到各组命中过的状态。
-    fn complete_attack(
-        &mut self,
-        actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-    ) -> Result<(), String> {
+    fn complete_attack(&mut self, actor: UnitId, action: EffectOrigin<'_>) -> Result<(), String> {
         if self.attack.completed {
             return Ok(());
         }
         self.attack.completed = true;
         self.performer_attack_completed(actor, action)?;
-        if !self.has_attack_listener(BattleEvent::AttackCompleted) {
+        if !self.listeners.observes(BattleEvent::AttackCompleted) {
             return Ok(());
         }
         self.attack
@@ -413,7 +384,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         event: BattleEvent,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         // 嵌套攻击切换整帧。当前帧仅允许追加，故原始名单始终是这段前缀。
         let count = self.attack.targets.len();
@@ -433,7 +404,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn finish_attack_group(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
         debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
@@ -450,7 +421,7 @@ impl<F: DamageFormula> State<'_, F> {
                 crate::engine::performers::AttackEnd(insert_hit),
             )?;
         }
-        if self.has_attack_listener(BattleEvent::AfterAttack) {
+        if self.listeners.observes(BattleEvent::AfterAttack) {
             self.dispatch_attack_finish(BattleEvent::AfterAttack, actor, action)?;
             if self.attack.boundary == AttackBoundary::Manual {
                 self.finish_group_modifiers();
@@ -460,7 +431,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {
             if self.observes_received_attack() {
                 for &(recipient, damage) in &segment {
-                    if self.units[recipient.index()].alive() {
+                    if self.units[recipient].alive() {
                         self.dispatch_received_attack(actor.into(), recipient, action, damage)?;
                     }
                 }
@@ -479,7 +450,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 下一组只看新命中的状态，完整攻击还要看到各组曾命中过的状态。
     fn finish_group_modifiers(&mut self) {
         self.attack.group_marks.clear();
-        if !self.has_attack_listener(BattleEvent::AttackCompleted) {
+        if !self.listeners.observes(BattleEvent::AttackCompleted) {
             self.attack.hit_modifiers.clear();
             return;
         }
@@ -493,7 +464,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn attack_scope(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         mode: Scope<'_>,
     ) -> Result<(), String> {
         let frame = AttackFrame {

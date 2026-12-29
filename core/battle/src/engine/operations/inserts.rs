@@ -3,27 +3,6 @@
 use super::*;
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(super) fn notify_insert_effect(
-        &mut self,
-        event: BattleEvent,
-        actor: UnitId,
-        id: &str,
-        target: Option<UnitId>,
-    ) -> Result<(), String> {
-        let source = Some(actor.into());
-        self.dispatch_event(
-            event,
-            source,
-            Some(id.into()),
-            None,
-            EventContext {
-                source,
-                target,
-                change: EventResult::None,
-            },
-        )
-    }
-
     /// 普通请求使用登记时的实例；有序请求从仍合格的候选里选出首位。
     /// 开始通知后若患者变更，结束本次请求，下一次复查再选择新的患者。
     fn inserted_effect_ready(
@@ -33,7 +12,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         watched: Option<usize>,
         primary: Option<UnitId>,
     ) -> Result<bool, String> {
-        let skill = self.units[actor.index()].spec.actions.get(action);
+        let skill = self.units[actor].spec.actions.get(action);
         if primary
             .is_some_and(|i| i != actor && !self.can_use_bound_target(actor, (&skill.id).into(), i))
         {
@@ -57,7 +36,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let actor = request.actor;
         let action = request.action.ok_or("missing inserted effect action")?;
-        let skill = self.units[actor.index()].spec.actions.get(action);
+        let skill = self.units[actor].spec.actions.get(action);
         let watched = self.request_watch(&request);
         // 预先绑定的实例也传给中止监听。名单型请求到出队时才选人。
         let primary = match (
@@ -78,13 +57,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 "insert_effect_start",
                 actor,
                 primary,
-                Some(&skill.id),
-                None,
+                skill.id.as_str(),
                 None
             );
             if state.listeners.observes(start) {
                 state.pending.starting_target = primary;
-                let notified = state.notify_insert_effect(start, actor, &skill.id, primary);
+                let notified =
+                    state.dispatch_action_event(start, actor.into(), (&skill.id).into(), primary);
                 state.pending.starting_target = None;
                 notified?;
                 if state.pending.active_effect != Some((actor, action))
@@ -114,12 +93,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             },
             actor,
             primary,
-            Some(&skill.id),
-            None,
+            skill.id.as_str(),
             None
         );
         if self.listeners.observes(event) {
-            self.notify_insert_effect(event, actor, &skill.id, primary)?;
+            self.dispatch_action_event(event, actor.into(), (&skill.id).into(), primary)?;
         }
         Ok(())
     }

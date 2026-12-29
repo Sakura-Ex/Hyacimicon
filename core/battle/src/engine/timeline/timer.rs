@@ -2,6 +2,7 @@
 use super::axis::Next;
 use crate::engine::*;
 use crate::variables::ValueKey;
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub(in crate::engine) struct Timer {
@@ -13,21 +14,33 @@ pub(in crate::engine) struct Timer {
     /// 同一持有者按装配时确定的键复用轴位。到期事件按此键筛选。
     pub(in crate::engine) key: ValueKey,
     /// 附带动作时执行一次并开放插入。纯计时条由到期监听负责收尾。
-    action: Option<Box<Effect>>,
+    action: Option<Arc<Effect>>,
     /// 纯计时条独占剩余行动值槽，附带动作的计时条不占用字段。
     remaining_slot: Option<state::ValueSlot>,
 }
 
+impl Axis {
+    fn timer_owner(&self) -> UnitId {
+        let AxisKind::Timer { owner, .. } = self.kind else {
+            unreachable!()
+        };
+        owner
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
+    fn timer_index(&self, owner: UnitId, key: &ValueKey) -> Option<usize> {
+        self.timers
+            .iter()
+            .position(|timer| &timer.key == key && self.axes[timer.axis].timer_owner() == owner)
+    }
+
     /// 取消该主人绑定的到期动作，保留轴位供下次重设。
     pub(in crate::engine) fn cancel_timer_action(&mut self, owner: UnitId, key: &ValueKey) {
-        for timer in &self.timers {
-            let axis = &mut self.axes[timer.axis];
-            if &timer.key == key
-                && timer.action.is_some()
-                && matches!(axis.kind, AxisKind::Timer { owner: id, .. } if id == owner)
-            {
-                axis.dormant = true;
+        if let Some(i) = self.timer_index(owner, key) {
+            let timer = &self.timers[i];
+            if timer.action.is_some() {
+                self.axes[timer.axis].dormant = true;
             }
         }
     }
@@ -36,9 +49,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn timer_owns_slot(&self, owner: UnitId, slot: state::ValueSlot) -> bool {
         self.timers.iter().any(|timer| {
             let axis = &self.axes[timer.axis];
-            !axis.dormant
-                && timer.remaining_slot == Some(slot)
-                && matches!(axis.kind,AxisKind::Timer{owner:id,..} if id==owner)
+            !axis.dormant && timer.remaining_slot == Some(slot) && axis.timer_owner() == owner
         })
     }
 
@@ -52,15 +63,12 @@ impl<F: DamageFormula> State<'_, F> {
         if !speed.is_finite() || speed <= 0. {
             return Err("timer speed must be finite and positive".into());
         }
-        let Some(timer) = self.timers.iter_mut().find(|timer| {
-            &timer.key == key
-                && timer.action.is_none()
-                && matches!(self.axes[timer.axis].kind, AxisKind::Timer { owner: id, .. } if id == owner)
-        }) else {
+        let Some(i) = self.timer_index(owner, key) else {
             return Ok(());
         };
+        let timer = &mut self.timers[i];
         let axis = &mut self.axes[timer.axis];
-        if axis.dormant || axis.remaining == 0. || timer.speed == speed {
+        if timer.action.is_some() || axis.dormant || axis.remaining == 0. || timer.speed == speed {
             return Ok(());
         }
         let remaining = axis.remaining * timer.speed / speed;
@@ -71,9 +79,7 @@ impl<F: DamageFormula> State<'_, F> {
         let slot = timer
             .remaining_slot
             .ok_or_else(|| format!("missing timer value {key:?}"))?;
-        self.units[owner.index()]
-            .dynamic_values
-            .sync_timer(slot, remaining);
+        self.units[owner].dynamic_values.sync_timer(slot, remaining);
         timer.speed = speed;
         timer.deadline = deadline;
         axis.remaining = remaining;
@@ -102,59 +108,47 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("timer requires a name, positive speed and finite non-negative AV".into());
         }
         let remaining_slot = if action.is_none() {
-            let unit = &mut self.units[owner.index()];
+            let unit = &mut self.units[owner];
             if unit.dynamic_values.resolve(key).is_some() {
                 return Err(format!("timer conflicts with resource {key:?}"));
             }
             let slot = unit.dynamic_values.reserve(key);
-            if unit
-                .ultimate_resource
-                .is_some_and(|b| b.dynamic_slot() == Some(slot))
-            {
+            if unit.slot_balance(slot).is_some() {
                 return Err(format!("timer conflicts with resource {key:?}"));
             }
             Some(slot)
         } else {
             None
         };
-        let current = self.timers.iter().position(|t| {
-            &t.key == key && matches!(self.axes[t.axis].kind, AxisKind::Timer { owner: id, .. } if id == owner)
-        });
-        let slot = if let Some(slot) = current {
-            if self.timers[slot].action.is_some() != action.is_some() {
+        if let Some(i) = self.timer_index(owner, key) {
+            let timer = &mut self.timers[i];
+            if timer.action.is_some() != action.is_some() {
                 return Err(format!("conflicting timer {key:?}"));
             }
-            slot
-        } else {
-            if remaining_av == 0. {
-                if let Some(slot) = remaining_slot {
-                    self.store_timer(owner, slot, remaining_av);
-                }
-                return Ok(());
-            }
+            timer.action = action.map(Arc::new);
+            timer.deadline = deadline;
+            timer.speed = speed;
+            let axis = &mut self.axes[timer.axis];
+            axis.remaining = remaining_av;
+            axis.dormant = remaining_av == 0.;
+        } else if remaining_av > 0. {
             let slot = self.timers.len();
-            let axis = self.append_axis(Axis::new(
+            let mut axis = Axis::new(
                 key.timer_axis_id(owner),
                 1.,
                 AxisKind::Timer { owner, slot },
-            ));
+            );
+            axis.remaining = remaining_av;
+            let axis = self.append_axis(axis);
             self.timers.push(Timer {
                 axis,
                 deadline,
                 speed,
                 key: key.clone(),
                 remaining_slot,
-                action: None,
+                action: action.map(Arc::new),
             });
-            slot
-        };
-        let timer = &mut self.timers[slot];
-        timer.action = action.map(Box::new);
-        let axis = &mut self.axes[timer.axis];
-        timer.deadline = deadline;
-        timer.speed = speed;
-        axis.remaining = remaining_av;
-        axis.dormant = remaining_av == 0.;
+        }
         if let Some(slot) = remaining_slot {
             self.store_timer(owner, slot, remaining_av);
         }
@@ -181,11 +175,9 @@ impl<F: DamageFormula> State<'_, F> {
             if axis.remaining > 0. {
                 axis.remaining = (timer.deadline - self.timeline.now).max(0.);
             }
-            let AxisKind::Timer { owner, .. } = axis.kind else {
-                unreachable!()
-            };
+            let owner = axis.timer_owner();
             if let Some(slot) = timer.remaining_slot {
-                self.units[owner.index()]
+                self.units[owner]
                     .dynamic_values
                     .sync_timer(slot, axis.remaining);
             }
@@ -204,9 +196,7 @@ impl<F: DamageFormula> State<'_, F> {
             {
                 continue;
             }
-            let AxisKind::Timer { owner, .. } = axis.kind else {
-                unreachable!()
-            };
+            let owner = axis.timer_owner();
             axis.dormant = true;
             // 先固定本次到期的来源。附带动作可能重设计时条或向表尾追加新条。
             let key = timer.key.clone();

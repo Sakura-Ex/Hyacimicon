@@ -1,11 +1,12 @@
 //! 严格回放逐次核对决策步骤、单位实例、技能和随机分支。
+use super::{EffectOrigin, TargetDraw};
 use crate::{
     elements::Element,
     engine::PublicIds,
     model::{EventId, UnitId},
 };
 use serde::{de::IntoDeserializer, Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -71,50 +72,49 @@ fn deserialize_element_name<'de, D: serde::Deserializer<'de>>(
     Element::deserialize(String::deserialize(input)?.into_deserializer())
 }
 
-impl RecordedResult {
-    fn kind(&self) -> &'static str {
+impl TargetDraw {
+    fn kind(self) -> &'static str {
         match self {
-            Self::DamageElement { .. } => "damage_element",
-            Self::Critical { .. } => "critical",
-            Self::RandomInteger { .. } => "random_integer",
-            Self::EffectChance { .. } => "effect_chance",
-            Self::LuckyHit { .. } => "lucky_hit",
-            Self::UniformEnemy { .. } => "uniform_enemy",
-            Self::Formation { .. } => "formation",
-            Self::TauntEnemy { .. } => "taunt_enemy",
-            Self::HitRetarget { .. } => "hit_retarget",
-            Self::ReporterMark { .. } => "reporter_mark",
-            Self::ReporterDeathTarget { .. } => "reporter_death_target",
-            Self::EnemySpawnDelay { .. } => "enemy_spawn_delay",
+            Self::UniformEnemy => "uniform_enemy",
+            Self::Formation => "formation",
+            Self::TauntEnemy => "taunt_enemy",
+            Self::HitRetarget => "hit_retarget",
+            Self::ReporterMark => "reporter_mark",
+            Self::ReporterDeathTarget => "reporter_death_target",
         }
     }
+}
 
+impl RecordedResult {
     pub(in crate::engine) fn target(mut self) -> Option<UnitId> {
-        self.target_mut().copied()
+        self.kind_and_target().1.copied()
     }
 
     // 绑定和读取共用这份字段清单，新增随机分支时由穷尽匹配提示归类。
-    fn target_mut(&mut self) -> Option<&mut UnitId> {
+    fn kind_and_target(&mut self) -> (&'static str, Option<&mut UnitId>) {
         match self {
-            Self::EffectChance { target, .. }
-            | Self::Critical { target, .. }
-            | Self::LuckyHit { target, .. }
-            | Self::UniformEnemy { target }
-            | Self::Formation { target }
-            | Self::TauntEnemy { target }
-            | Self::HitRetarget { target }
-            | Self::ReporterMark { target }
-            | Self::ReporterDeathTarget { target } => Some(target),
-            Self::DamageElement { .. }
-            | Self::RandomInteger { .. }
-            | Self::EnemySpawnDelay { .. } => None,
+            Self::DamageElement { .. } => ("damage_element", None),
+            Self::Critical { target, .. } => ("critical", Some(target)),
+            Self::RandomInteger { .. } => ("random_integer", None),
+            Self::EffectChance { target, .. } => ("effect_chance", Some(target)),
+            Self::LuckyHit { target, .. } => ("lucky_hit", Some(target)),
+            Self::UniformEnemy { target } => (TargetDraw::UniformEnemy.kind(), Some(target)),
+            Self::Formation { target } => (TargetDraw::Formation.kind(), Some(target)),
+            Self::TauntEnemy { target } => (TargetDraw::TauntEnemy.kind(), Some(target)),
+            Self::HitRetarget { target } => (TargetDraw::HitRetarget.kind(), Some(target)),
+            Self::ReporterMark { target } => (TargetDraw::ReporterMark.kind(), Some(target)),
+            Self::ReporterDeathTarget { target } => {
+                (TargetDraw::ReporterDeathTarget.kind(), Some(target))
+            }
+            Self::EnemySpawnDelay { .. } => ("enemy_spawn_delay", None),
         }
     }
 }
 
 #[derive(Clone)]
 pub(in crate::engine) struct RecordedRandom {
-    draws: VecDeque<RecordedDraw<UnitId>>,
+    /// 分支共享已绑定的脚本，各自从 consumed 指向的记录继续核对。
+    draws: Arc<[RecordedDraw<UnitId>]>,
     /// 报错时恢复脚本中的独立来源名和公开编号。
     ids: PublicIds,
     step: Option<usize>,
@@ -125,7 +125,7 @@ impl RecordedRandom {
     /// 开场事件占用内部槽位，公开实例号跳过该槽。仅在建场时转换脚本副本，
     /// 回放报告保留原始来源和目标，重召的每个实例各自匹配。
     pub(in crate::engine) fn new(draws: Vec<RecordedDraw>, ids: PublicIds) -> Result<Self, String> {
-        let mut bound = VecDeque::with_capacity(draws.len());
+        let mut bound = Vec::with_capacity(draws.len());
         for (index, mut draw) in draws.into_iter().enumerate() {
             let internal = |id| {
                 ids.internal(id).ok_or_else(|| {
@@ -141,10 +141,10 @@ impl RecordedRandom {
                     ))
                 }
             };
-            if let Some(target) = draw.result.target_mut() {
+            if let (_, Some(target)) = draw.result.kind_and_target() {
                 *target = internal(*target)?;
             }
-            bound.push_back(RecordedDraw {
+            bound.push(RecordedDraw {
                 step: draw.step,
                 actor,
                 action: draw.action,
@@ -152,7 +152,7 @@ impl RecordedRandom {
             });
         }
         Ok(Self {
-            draws: bound,
+            draws: bound.into(),
             ids,
             step: None,
             consumed: 0,
@@ -161,23 +161,19 @@ impl RecordedRandom {
 
     /// 报错时使用脚本中的执行者身份，避免提示用户填入隐藏的内部槽位。
     pub(super) fn describe_source(&self, actor: UnitId, action: &str) -> String {
-        let source = match &self.ids.opening {
-            Some((slot, name)) if *slot == actor => format!("{name:?}"),
-            _ => format!("{:?}", self.ids.unit(actor)),
-        };
-        format!("{source}/{action:?}")
+        match &self.ids.opening {
+            Some((slot, name)) if *slot == actor => format!("{name:?}/{action:?}"),
+            _ => format!("{:?}/{action:?}", self.ids.unit(actor)),
+        }
     }
 
     fn describe_draw(&self, draw: &RecordedDraw<UnitId>) -> String {
         let mut result = draw.result;
-        if let Some(target) = result.target_mut() {
+        if let (_, Some(target)) = result.kind_and_target() {
             *target = self.ids.unit(*target);
         }
-        format!(
-            "step {:?}, {result:?} from {}",
-            draw.step,
-            self.describe_source(draw.actor, &draw.action)
-        )
+        let source = self.describe_source(draw.actor, &draw.action);
+        format!("step {:?}, {result:?} from {source}", draw.step)
     }
 
     pub(in crate::engine) fn set_step(&mut self, step: usize) {
@@ -200,22 +196,19 @@ impl RecordedRandom {
                 None => format!("{kind} from {source}"),
             }
         };
-        let draw = self
-            .draws
-            .front()
-            .ok_or_else(|| format!("missing random outcome {index}: {}", expected()))?;
-        if draw.step > self.step {
-            return Err(format!(
-                "missing random outcome {index}: {}; next record is for step {:?}",
-                expected(),
-                draw.step
-            ));
+        let missing = || format!("missing random outcome {index}: {}", expected());
+        let draw = self.draws.get(index).ok_or_else(missing)?;
+        let step = draw.step;
+        if step > self.step {
+            return Err(format!("{}; next record is for step {step:?}", missing()));
         }
-        if draw.step != self.step
-            || draw.result.kind() != kind
+        let mut result = draw.result;
+        let (actual_kind, target) = result.kind_and_target();
+        if step != self.step
+            || actual_kind != kind
             || draw.actor != actor
             || draw.action != action
-            || hit_target.is_some_and(|target| draw.result.target() != Some(target))
+            || hit_target.is_some_and(|id| target.copied() != Some(id))
         {
             return Err(format!(
                 "random outcome {index} mismatch: expected {}, got {}",
@@ -223,25 +216,60 @@ impl RecordedRandom {
                 self.describe_draw(draw)
             ));
         }
-        let draw = self
-            .draws
-            .pop_front()
-            .ok_or("random record disappeared during consumption")?;
         self.consumed += 1;
-        Ok(draw.result)
+        Ok(result)
+    }
+
+    /// 先核对随机分支和受击实例，再读取该次判定的成败。
+    pub(super) fn roll(
+        &mut self,
+        kind: &str,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: UnitId,
+    ) -> Result<bool, String> {
+        Ok(matches!(
+            self.take(kind, actor, action.label(), Some(target))?,
+            RecordedResult::Critical { critical: true, .. }
+                | RecordedResult::LuckyHit { lucky: true, .. }
+                | RecordedResult::EffectChance { success: true, .. }
+        ))
+    }
+
+    /// 唯一候选可以直接确定，其余抽取严格匹配当前候选中的实例。
+    pub(super) fn target(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        candidates: &[UnitId],
+        draw: TargetDraw,
+    ) -> Result<UnitId, String> {
+        if let [only] = candidates {
+            return Ok(*only);
+        }
+        let kind = draw.kind();
+        let action = action.label();
+        let result = self.take(kind, actor, action, None)?;
+        let target = result.target().ok_or("expected a recorded target result")?;
+        if !candidates.contains(&target) {
+            let source = self.describe_source(actor, action);
+            return Err(format!(
+                "illegal {kind} target {} from {source}: outside the current pool",
+                self.ids.unit(target)
+            ));
+        }
+        Ok(target)
     }
 
     /// 每个区间结束时核对剩余记录，终局时必须全部用完。
     pub(in crate::engine) fn check_remaining(&self, terminal: bool) -> Result<(), String> {
-        if let Some(next) = self.draws.front() {
-            if terminal || next.step <= self.step {
-                return Err(format!(
-                    "unused random outcome {}: {}",
-                    self.consumed,
-                    self.describe_draw(next)
-                ));
+        let index = self.consumed;
+        match self.draws.get(index) {
+            Some(next) if terminal || next.step <= self.step => {
+                let draw = self.describe_draw(next);
+                Err(format!("unused random outcome {index}: {draw}"))
             }
+            _ => Ok(()),
         }
-        Ok(())
     }
 }

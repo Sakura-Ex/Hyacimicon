@@ -26,19 +26,12 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         input: HitRuleInput,
     ) -> Result<HitBonuses, String> {
-        let HitRuleInput {
-            kind,
-            action,
-            alias,
-            element,
-            base_break_effect,
-        } = input;
-        let modifiers = &self.units[source.panel.index()].modifiers;
+        let modifiers = &self.units[source.panel].modifiers;
         let mut result = HitBonuses::default();
         if !modifiers.tracks_hit_bonus {
             return Ok(result);
         }
-        let attack = match kind {
+        let attack = match input.kind {
             HitKind::Attack(ty) => Some(ty),
             _ => None,
         };
@@ -50,7 +43,7 @@ impl<F: DamageFormula> State<'_, F> {
                 if attack.is_none() && stat != HitStat::DefenseIgnore {
                     continue;
                 }
-                let is = |ty| attack.is_some_and(|a| a.matches_attack_type(alias, ty));
+                let is = |ty| attack.is_some_and(|a| a.matches_attack_type(input.alias, ty));
                 let matches = match filter {
                     HitFilter::Attacks {
                         basic,
@@ -61,24 +54,30 @@ impl<F: DamageFormula> State<'_, F> {
                         (ultimate && is(AttackType::Ultimate))
                             || (insert && is(AttackType::Insert))
                             || (attack == Some(AttackType::Direct)
-                                && ((basic && action == Some(ActionKind::Basic))
-                                    || (skill && action == Some(ActionKind::Skill))))
+                                && ((basic && input.action == Some(ActionKind::Basic))
+                                    || (skill && input.action == Some(ActionKind::Skill))))
                     }
                     HitFilter::Break => attack.is_none(),
-                    HitFilter::SuperBreak => matches!(kind, HitKind::SuperBreak),
-                    HitFilter::Dot => matches!(kind, HitKind::BreakDot) || is(AttackType::Dot),
+                    HitFilter::SuperBreak => matches!(input.kind, HitKind::SuperBreak),
+                    HitFilter::Dot => {
+                        matches!(input.kind, HitKind::BreakDot) || is(AttackType::Dot)
+                    }
                     HitFilter::Elation => is(AttackType::Elation),
-                    HitFilter::Element(required) => element == Some(required),
-                    HitFilter::Assist => action.is_some() && self.casting_assist(),
+                    HitFilter::Element(required) => input.element == Some(required),
+                    HitFilter::Assist => input.action.is_some() && self.casting_assist(),
                     HitFilter::Any => true,
                 };
                 if !matches {
                     continue;
                 }
                 let stacks = instance.state.stacks;
-                let value =
-                    self.hit_value(source, victim, stacks, base_break_effect, &change.value)?
-                        * f64::from(stacks);
+                let value = self.hit_value(
+                    source,
+                    victim,
+                    stacks,
+                    input.base_break_effect,
+                    &change.value,
+                )? * f64::from(stacks);
                 match stat {
                     HitStat::DefenseIgnore => result.defense_ignore += value,
                     HitStat::Damage => result.damage += value,

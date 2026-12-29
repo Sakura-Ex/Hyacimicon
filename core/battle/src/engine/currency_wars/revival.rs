@@ -3,7 +3,6 @@ use crate::engine::*;
 
 #[derive(Clone)]
 pub(in crate::engine) struct RevivalCountdown {
-    axis: usize,
     charged: f64,
 }
 
@@ -60,7 +59,6 @@ impl<F: DamageFormula> State<'_, F> {
         let id = self
             .independents
             .register(IndependentAction::RevivalCountdown(RevivalCountdown {
-                axis: COUNTDOWN,
                 charged: 0.,
             }));
         self.axes[COUNTDOWN].kind = AxisKind::Independent(id);
@@ -88,31 +86,30 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         id: IndependentId,
         target: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<bool, String> {
-        let Some(rule) = self.units[target.index()].spec.revival else {
+        let Some(rule) = self.units[target]
+            .spec
+            .revival
+            .filter(|r| r.av_penalty != 0.)
+        else {
             return Ok(false);
         };
-        let amount = rule.av_penalty;
-        if amount == 0. {
-            return Ok(false);
-        }
         self.restore_reviving_unit(target, action)?;
         let IndependentAction::RevivalCountdown(clock) = self.independents.get_mut(id) else {
             unreachable!("revival listener")
         };
-        let remaining = &mut self.axes[clock.axis].remaining;
-        let applied = amount.min(*remaining);
+        let remaining = &mut self.axes[COUNTDOWN].remaining;
+        let applied = rule.av_penalty.min(*remaining);
         clock.charged = finite(clock.charged + applied, "cumulative revival AV penalty")?;
         *remaining -= applied;
         trace!(
             self,
             "revival_av_penalty",
             target,
-            Some(target),
-            Some(action.label()),
-            Some(applied),
-            None
+            target,
+            action.label(),
+            applied
         );
         Ok(true)
     }

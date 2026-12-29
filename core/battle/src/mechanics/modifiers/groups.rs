@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct ModifierGroups<K> {
     reserved: BTreeSet<u32>,
     assigned: BTreeMap<K, u32>,
-    next: Option<u32>,
+    available: std::ops::RangeInclusive<u32>,
 }
 
 impl<K: Ord> ModifierGroups<K> {
@@ -30,18 +30,15 @@ impl<K: Ord> ModifierGroups<K> {
         let reserved = mechanics
             .modifier_definitions
             .values()
-            .filter_map(|d| {
-                if let StackMode::ReplaceGroup(group) = d.stack_mode {
-                    Some(group)
-                } else {
-                    None
-                }
+            .filter_map(|d| match d.stack_mode {
+                StackMode::ReplaceGroup(group) => Some(group),
+                _ => None,
             })
             .collect();
         Self {
             reserved,
             assigned: BTreeMap::new(),
-            next: Some(0),
+            available: 0..=u32::MAX,
         }
     }
 
@@ -50,14 +47,13 @@ impl<K: Ord> ModifierGroups<K> {
         use std::collections::btree_map::Entry;
         match self.assigned.entry(key) {
             Entry::Occupied(entry) => Ok(*entry.get()),
-            Entry::Vacant(entry) => loop {
-                let id = self.next.ok_or("modifier group IDs exhausted")?;
-                self.next = id.checked_add(1);
-                if !self.reserved.contains(&id) {
-                    entry.insert(id);
-                    return Ok(id);
-                }
-            },
+            Entry::Vacant(entry) => {
+                let id = self
+                    .available
+                    .find(|id| !self.reserved.contains(id))
+                    .ok_or("modifier group IDs exhausted")?;
+                Ok(*entry.insert(id))
+            }
         }
     }
 }

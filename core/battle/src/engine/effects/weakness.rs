@@ -10,19 +10,25 @@ fn element_mask(elements: impl Iterator<Item = Element>) -> u8 {
 
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn reveal_weakness(&mut self, owner: UnitId, element: Element) {
-        if let Some((weakness, visible)) = &mut self.units[owner.index()].secret_weakness {
+        if let Some((weakness, visible)) = &mut self.units[owner].secret_weakness {
             if *weakness == element {
                 *visible = true;
             }
         }
     }
-    fn natural_mask(&self, owner: UnitId) -> u8 {
-        let rule = self.units[owner.index()].spec.rule_id;
-        self.input
-            .mechanics
+    pub(in crate::engine) fn natural_weaknesses(&self, owner: UnitId) -> Option<&[Element]> {
+        self.rules()
             .natural_weaknesses
-            .get(&rule)
-            .map_or(0, |elements| element_mask(elements.iter().copied()))
+            .get(&self.rule_id(owner))
+            .map(Vec::as_slice)
+    }
+    fn natural_mask(&self, owner: UnitId) -> u8 {
+        element_mask(
+            self.natural_weaknesses(owner)
+                .unwrap_or_default()
+                .iter()
+                .copied(),
+        )
     }
 
     /// 合并天然和附加弱点后统计不同属性的个数。
@@ -34,7 +40,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn implant_weakness(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         target: Target,
         modifiers: &[String],
         missing_weight: u32,
@@ -43,7 +49,7 @@ impl<F: DamageFormula> State<'_, F> {
         let owner = self
             .effect_values(actor, action)
             .expression_target(actor, target)?;
-        if !self.units[owner.index()].alive() {
+        if !self.units[owner].alive() {
             return Ok(());
         }
         let natural = self.natural_mask(owner);
@@ -89,43 +95,22 @@ impl<F: DamageFormula> State<'_, F> {
         natural.contains(&element) || self.attached_weaknesses(target).any(|e| e == element)
     }
 
-    /// 自然弱点随入场实例固定。按变化的元素更新附加弱点与并集。
+    /// 自然弱点在入场时固定。附加弱点变化时重新生成观测中的弱点并集。
     pub(in crate::engine) fn refresh_weaknesses(
         &self,
         owner: UnitId,
         out: &mut Option<WeaknessState>,
     ) {
         if let Some(previous) = out {
-            let attached = self.attached_mask(owner);
-            let changes = element_mask(previous.attached.iter().copied()) ^ attached;
-            if changes == 0 {
-                return;
-            }
-            for element in Element::ALL {
-                let bit = 1 << element as u8;
-                if changes & bit == 0 {
-                    continue;
-                }
-                if attached & bit != 0 {
-                    previous.attached.insert(element);
-                    previous.all.insert(element);
-                } else {
-                    previous.attached.remove(&element);
-                    if !previous.natural.contains(&element) {
-                        previous.all.remove(&element);
-                    }
-                }
+            if element_mask(previous.attached.iter().copied()) != self.attached_mask(owner) {
+                *out = self.weakness_state(owner);
             }
         }
     }
 
     pub(in crate::engine) fn weakness_state(&self, owner: UnitId) -> Option<WeaknessState> {
         let natural = self
-            .input
-            .mechanics
-            .natural_weaknesses
-            .get(&self.units[owner.index()].spec.rule_id)
-            .map(|elements| elements.as_slice())
+            .natural_weaknesses(owner)
             .or_else(|| self.weakness_override(owner).is_some().then_some(&[][..]))?;
         Some(WeaknessState::compose(
             natural,
@@ -138,7 +123,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(super) fn attached_weaknesses(&self, owner: UnitId) -> impl Iterator<Item = Element> + '_ {
-        self.units[owner.index()]
+        self.units[owner]
             .modifiers
             .instances
             .iter()
@@ -149,14 +134,14 @@ impl<F: DamageFormula> State<'_, F> {
                     .copied()
             })
             .chain(
-                self.units[owner.index()]
+                self.units[owner]
                     .secret_weakness
                     .and_then(|(e, visible)| visible.then_some(e)),
             )
             .chain(
                 self.form
                     .as_ref()
-                    .filter(move |_| !self.units[owner.index()].ally)
+                    .filter(move |_| !self.units[owner].ally)
                     .map(|f| f.rule.weakness),
             )
             .chain(
@@ -174,7 +159,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         owner: UnitId,
         before: u8,
-        action: Option<crate::engine::EffectOrigin<'_>>,
+        action: Option<EffectOrigin<'_>>,
     ) {
         let after = self.attached_mask(owner);
         if after != before {
@@ -186,9 +171,9 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn record_expired_weaknesses(
         &mut self,
         expired: &[(Source, ModifierId)],
-        action: Option<crate::engine::EffectOrigin<'_>>,
+        action: Option<EffectOrigin<'_>>,
     ) {
-        let sources = &self.input.mechanics.modifier_weaknesses;
+        let sources = &self.rules().modifier_weaknesses;
         if sources.is_empty() {
             return;
         }
@@ -215,23 +200,17 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         owner: UnitId,
         attached: u8,
-        action: Option<crate::engine::EffectOrigin<'_>>,
+        action: Option<EffectOrigin<'_>>,
     ) {
-        if let Some(natural) = self
-            .input
-            .mechanics
-            .natural_weaknesses
-            .get(&self.units[owner.index()].spec.rule_id)
-        {
+        if let Some(natural) = self.natural_weaknesses(owner) {
             let all = attached | element_mask(natural.iter().copied());
             trace!(
                 self,
                 "weakness_count",
                 owner,
-                Some(owner),
+                owner,
                 action.map(EffectOrigin::label),
-                Some(f64::from(all.count_ones())),
-                None
+                f64::from(all.count_ones())
             );
         }
     }

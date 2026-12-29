@@ -35,14 +35,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Err(format!("invalid mind control hit count for {id:?}"));
             }
         }
-        let valid = |a: &Action| {
-            !a.id.is_empty()
-                && a.kind == ActionKind::Basic
-                && a.sp_cost == 0
-                && a.sp_gain == 0
-                && a.energy_cost == 0.
-                && a.energy_gain == 0.
-        };
+        let valid = |a: &Action| !a.id.is_empty() && a.resource_free_as(ActionKind::Basic);
         for name in rules.control_actions.keys().chain(&rules.control_basics) {
             if name.is_empty()
                 || !rules.modifier_definitions.contains_key(name)
@@ -90,7 +83,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn controlled_by(&self, actor: UnitId, owner: UnitId, id: ModifierId) -> bool {
-        self.units[actor.index()]
+        self.units[actor]
             .modifiers
             .instances
             .iter()
@@ -98,11 +91,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn status_control(&self, actor: UnitId) -> Option<ControlledTurn<'a>> {
-        let rules = &self.input.mechanics;
+        let rules = self.rules();
         if rules.control_actions.is_empty() && rules.control_basics.is_empty() {
             return None;
         }
-        let holder = &self.units[actor.index()];
+        let holder = &self.units[actor];
         holder.modifiers.instances.iter().find_map(|m| {
             if m.shared() {
                 return None;
@@ -112,7 +105,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !basic && entry.control_action.is_none() {
                 return None;
             }
-            let source = &self.units[m.state.source.index()];
+            let source = &self.units[m.state.source];
             if source.ally == holder.ally || !source.alive() {
                 return None;
             }
@@ -132,32 +125,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn mutual_controlled(&self, actor: UnitId) -> bool {
         self.status_control(actor).is_some()
             || self.control.is_some_and(|(owner, c)| {
-                !self.units[actor.index()].ally
-                    && self.units[owner.index()].alive()
+                !self.units[actor].ally
+                    && self.units[owner].alive()
                     && self.controlled_by(actor, owner, c.mutual)
             })
     }
 
+    fn control_targets(&self, owner: UnitId) -> impl Iterator<Item = UnitId> + '_ {
+        let excluded = &self.rules().mind_control_excluded;
+        self.field.side(false).iter().copied().filter(move |&i| {
+            self.is_primary_enemy(owner, i) && !excluded.contains(&self.rule_id(i))
+        })
+    }
+
     /// 互妨只攻击其他敌人。生命相同时保留入场顺序。
     fn charm_target(&self, owner: UnitId, actor: UnitId) -> Option<UnitId> {
-        self.field
-            .side(false)
-            .iter()
-            .copied()
-            .filter(|&i| {
-                i != actor
-                    && self.is_primary_enemy(owner, i)
-                    && !self
-                        .input
-                        .mechanics
-                        .mind_control_excluded
-                        .contains(&self.units[i.index()].spec.rule_id)
-            })
-            .min_by(|&a, &b| {
-                self.units[b.index()]
-                    .hp
-                    .total_cmp(&self.units[a.index()].hp)
-            })
+        self.control_targets(owner)
+            .filter(|&i| i != actor)
+            .min_by(|&a, &b| self.units[b].hp.total_cmp(&self.units[a].hp))
     }
 
     pub(in crate::engine) fn refresh_control(&mut self) -> Result<(), String> {
@@ -165,14 +150,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         };
         // 暂离暂停施加者的能力，保留尚未到期的控制状态。
-        let active = self.units[owner.index()].hp > 0.;
-        let mutual_id = c.mutual;
-        let self_harm = c.self_harm;
+        let active = self.units[owner].hp > 0.;
+        let statuses = [c.mutual, c.self_harm];
         let mut expired = Vec::new();
         let mut controlled = false;
         for &i in self.field.side(false) {
-            if self.controlled_by(i, owner, mutual_id) || self.controlled_by(i, owner, self_harm) {
-                if active && self.units[i.index()].alive() {
+            if statuses.iter().any(|&id| self.controlled_by(i, owner, id)) {
+                if active && self.units[i].alive() {
                     controlled = true;
                     break;
                 }
@@ -180,7 +164,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         for holder in expired {
-            for key in [mutual_id, self_harm] {
+            for key in statuses {
                 self.remove_modifier_from_targets(
                     owner,
                     key,
@@ -190,23 +174,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
         }
-        if controlled {
-            return Ok(());
-        }
-        if !self.can_act(owner) {
+        if controlled || !self.can_act(owner) {
             return Ok(());
         }
 
-        let rules = &self.input.mechanics;
-        let eligible = |i: UnitId| {
-            self.is_primary_enemy(owner, i)
-                && !rules
-                    .mind_control_excluded
-                    .contains(&self.units[i.index()].spec.rule_id)
-                && !self.status_immune(i, StatusKind::Debuff)
+        let rules = self.rules();
+        let eligible = || {
+            self.control_targets(owner)
+                .filter(|&i| !self.status_immune(i, StatusKind::Debuff))
         };
-        let can_attack = |i: UnitId| {
-            let u = &self.units[i.index()];
+        let can_attack = |&i: &UnitId| {
+            let u = &self.units[i];
             !self.is_boss(u.spec.rule_id)
                 && !rules.mind_control_resistant.contains(&u.spec.rule_id)
                 && !self.status_immune(i, StatusKind::Control)
@@ -216,33 +194,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .iter()
                     .any(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
         };
-        let mut pool: Targets = self
-            .field
-            .side(false)
-            .iter()
-            .copied()
-            .filter(|&i| eligible(i) && can_attack(i))
-            .collect();
+        let mut pool: Targets = eligible().filter(can_attack).collect();
         let mutual = !pool.as_mut_slice().is_empty();
         if !mutual {
             // 自妨先在常规候选中抽取。候补仍可承受互妨攻击。
-            let candidates = |include_fallback: bool| -> Targets {
-                self.field
-                    .side(false)
-                    .iter()
-                    .copied()
-                    .filter(|&i| {
-                        eligible(i)
-                            && (include_fallback
-                                || !rules
-                                    .mind_control_fallback
-                                    .contains(&self.units[i.index()].spec.rule_id))
-                    })
-                    .collect()
-            };
-            pool = candidates(false);
+            pool = eligible()
+                .filter(|&i| !rules.mind_control_fallback.contains(&self.rule_id(i)))
+                .collect();
             if pool.as_mut_slice().is_empty() {
-                pool = candidates(true);
+                pool = eligible().collect();
             }
         }
         let key = if mutual { c.mutual } else { c.self_harm };
@@ -258,7 +218,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             state.apply_bound_modifier(owner, key, Target::AbilityTarget)
         })?;
         if mutual
-            && self.controlled_by(target, owner, mutual_id)
+            && self.controlled_by(target, owner, c.mutual)
             && self.allows_advance(owner, Some(target))
         {
             let axis = self.primary(target);
@@ -272,10 +232,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some((owner, c)) = self.control else {
             return Ok(());
         };
-        if !self.units[owner.index()].alive()
-            || !self.units[actor.index()].alive()
-            || self.units[actor.index()].ally
-        {
+        if !self.units[owner].alive() || !self.units[actor].alive() || self.units[actor].ally {
             return Ok(());
         }
         let id = if self.controlled_by(actor, owner, c.self_harm) {
@@ -306,13 +263,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         };
         let hits = self
-            .input
-            .mechanics
+            .rules()
             .mind_control_hits
-            .get(&self.units[actor.index()].spec.rule_id)
+            .get(&self.rule_id(actor))
             .copied()
             .unwrap_or(1);
-        let lives = self.units[victim.index()].revivals_left;
+        let lives = self.units[victim].revivals_left;
+        let valid_victim = |state: &Self| {
+            state.is_primary_enemy(owner, victim) && state.units[victim].revivals_left == lives
+        };
         for effect in &action.effects {
             match effect {
                 Effect::InstantDot {
@@ -322,18 +281,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 } => {
                     let dot = self.capture_dot(owner, *element, *ratio / f64::from(hits))?;
                     for _ in 0..hits {
-                        if !self.is_primary_enemy(owner, victim)
-                            || self.units[victim.index()].revivals_left != lives
-                        {
+                        if !valid_victim(self) {
                             return Ok(());
                         }
-                        self.instant_dot_from(actor, victim, (&action.id).into(), &dot)?;
+                        let mut batch = self.damage_batch(&[victim]);
+                        let origin = (&action.id).into();
+                        self.stage_dot(
+                            &mut batch,
+                            victim,
+                            origin,
+                            &dot,
+                            combat::DotTick::Instant(actor),
+                        )?;
+                        self.finish_damage_batch(origin, batch)?;
                     }
                 }
                 _ => {
-                    if !self.is_primary_enemy(owner, victim)
-                        || self.units[victim.index()].revivals_left != lives
-                    {
+                    if !valid_victim(self) {
                         return Ok(());
                     }
                     self.apply_effect(owner, (&action.id).into(), effect)?;
@@ -377,11 +341,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn force_basic(&mut self, actor: UnitId, id: ActionId, mode: CastMode) -> Result<(), String> {
         // 施放时检查对手是否存在。回调和首段效果仍可能改变嘲讽与可选资格。
-        if self
-            .action_candidates(actor, id, !self.units[actor.index()].ally)
-            .next()
-            .is_none()
-        {
+        if self.marked_enemy(actor, id).is_none() {
             return Ok(());
         }
         self.controlled_opening_pending = true;
@@ -397,11 +357,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         effect: &Effect,
     ) -> Result<(), String> {
-        if matches!(
-            effect,
-            Effect::SelectNextEnemy { .. } | Effect::ChoosePartyMember { .. }
-        ) && self.action_caster() == Some(actor)
-        {
+        if effect.is_turn_selection() && self.action_caster() == Some(actor) {
             self.controlled_opening_pending = false;
         } else if targets::uses_primary_now(effect) {
             self.bind_controlled_primary(actor, action)?;
@@ -442,38 +398,39 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         choice: ControlledAction<'a>,
     ) -> Result<(), String> {
-        let (owner, action) = match choice {
+        let (owner, action, target) = match choice {
             ControlledAction::Basic(id, mode) => return self.force_basic(actor, id, mode),
-            ControlledAction::Fixed(owner, action) | ControlledAction::Mutual(owner, action) => {
-                (owner, action)
-            }
-        };
-        let target = if matches!(choice, ControlledAction::Fixed(..)) {
-            let attacking_opponent = owner == actor;
-            let selection = TargetSelection {
-                order: TargetOrder::Random,
-                count: Some(1),
-                exclude_self: !attacking_opponent,
-                ..TargetSelection::new(if attacking_opponent {
+            ControlledAction::Fixed(owner, action) => {
+                let side = if owner == actor {
                     TargetSide::Opposing
                 } else {
                     TargetSide::Friendly
-                })
-            };
-            self.select_group_for(actor, (&action.id).into(), selection, Some(action.kind))?
-                .0
-                .next()
-                .unwrap_or(actor)
-        } else {
+                };
+                let selection = TargetSelection {
+                    order: TargetOrder::Random,
+                    count: Some(1),
+                    exclude_self: owner != actor,
+                    ..TargetSelection::new(side)
+                };
+                let (mut targets, _) = self.select_group_for(
+                    actor,
+                    (&action.id).into(),
+                    selection,
+                    Some(action.kind),
+                )?;
+                (owner, action, targets.next())
+            }
             // 独处时的伤害已在回合开始结算，仍需完成受控动作的计数和收尾。
-            self.charm_target(owner, actor).unwrap_or(actor)
+            ControlledAction::Mutual(owner, action) => {
+                (owner, action, self.charm_target(owner, actor))
+            }
         };
         self.execute_action(
             actor,
             action,
             CastSource::Controlled,
             CastMode::Controlled(owner),
-            Some(target),
+            Some(target.unwrap_or(actor)),
         )
     }
 }

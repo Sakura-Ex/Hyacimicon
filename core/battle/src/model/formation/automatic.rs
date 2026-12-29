@@ -136,66 +136,39 @@ impl Mechanics {
         if action.kind != ActionKind::Skill {
             return Err(format!("invalid automatic skill {owner:?}/{id:?}"));
         }
+        let basic = |name: &str| {
+            unit.actions
+                .iter()
+                .any(|a| a.id == name && a.kind == ActionKind::Basic)
+        };
         let has_basic = |name: &str| {
-            self.break_blast_targets
-                .get(&owner)
-                .is_some_and(|m| m.contains_key(name))
-                && unit
-                    .actions
-                    .iter()
-                    .any(|a| a.id == name && a.kind == ActionKind::Basic)
+            action_rule(owner, name, &self.break_blast_targets).is_some() && basic(name)
         };
         if let Some(pair) = &rule.compare_enemy_scores {
-            let scored = |name: &str| {
-                self.enemy_scores
-                    .get(&owner)
-                    .is_some_and(|m| m.contains_key(name))
-            };
-            let basic = unit
-                .actions
-                .iter()
-                .any(|a| a.kind == ActionKind::Basic && a.id == pair.attack);
+            let scored = |name: &str| action_rule(owner, name, &self.enemy_scores).is_some();
             if !scored(id)
-                || !basic
-                || (!scored(&pair.attack) && !has_basic(&pair.attack))
+                || !basic(&pair.attack)
+                || (!scored(&pair.attack)
+                    && action_rule(owner, &pair.attack, &self.break_blast_targets).is_none())
                 || pair.by_sp.is_empty()
                 || pair.by_sp.iter().any(|n| !n.is_finite())
-                || self
-                    .auto_blast_attacks
-                    .get(&owner)
-                    .is_some_and(|m| m.contains_key(id))
-                || self
-                    .auto_marked_attacks
-                    .get(&owner)
-                    .is_some_and(|m| m.contains_key(id))
-                || self
-                    .auto_healing
-                    .get(&owner)
-                    .is_some_and(|m| m.contains_key(id))
+                || action_rule(owner, id, &self.auto_blast_attacks).is_some()
+                || action_rule(owner, id, &self.auto_marked_attacks).is_some()
+                || action_rule(owner, id, &self.auto_healing).is_some()
             {
                 return Err(format!("invalid enemy score comparison {owner:?}/{id:?}"));
             }
         }
         if rule.blast_precheck.is_some()
-            && !self
-                .auto_blast_attacks
-                .get(&owner)
-                .and_then(|m| m.get(id))
+            && !action_rule(owner, id, &self.auto_blast_attacks)
                 .is_some_and(|r| has_basic(&r.attack))
         {
             return Err(format!("invalid blast precheck {owner:?}/{id:?}"));
         }
         if rule.marked_coverage.is_some() {
-            let Some(marked) = self
-                .auto_marked_attacks
-                .get(&owner)
-                .and_then(|m| m.get(id))
-                .filter(|r| {
-                    has_basic(&r.attack)
-                        && !r.by_sp.is_empty()
-                        && r.by_sp.iter().all(|v| v.is_finite())
-                })
-            else {
+            let Some(marked) = action_rule(owner, id, &self.auto_marked_attacks).filter(|r| {
+                has_basic(&r.attack) && !r.by_sp.is_empty() && r.by_sp.iter().all(|v| v.is_finite())
+            }) else {
                 return Err(format!("invalid marked coverage {owner:?}/{id:?}"));
             };
             self.validate_enemy_binding(unit, id, &marked.modifier)?;
@@ -215,10 +188,7 @@ impl Mechanics {
                     key.registered_key(self.variable_keys.get(&owner))?;
                 }
                 AutoTargetCheck::OwnMark
-                    if !self
-                        .enemy_target_modifiers
-                        .get(&owner)
-                        .is_some_and(|m| m.contains_key(id)) =>
+                    if action_rule(owner, id, &self.enemy_target_modifiers).is_none() =>
                 {
                     return Err(format!("missing automatic target mark {owner:?}/{id:?}"));
                 }
@@ -235,14 +205,11 @@ impl Mechanics {
         for (&owner, rules) in &self.automatic_actions {
             let unit = self.target_owner(allies, owner)?;
             for (id, rule) in rules {
-                let mut matches = unit.actions.iter().filter(|a| a.id == *id);
-                let Some(action) = matches
-                    .next()
-                    .filter(|_| !id.is_empty() && matches.next().is_none())
+                let Some(action) = unique_action(&unit.actions, id).filter(|_| !id.is_empty())
                 else {
                     return Err(format!("invalid automatic action {owner:?}/{id:?}"));
                 };
-                let blast = self.break_blast_targets.get(&owner).and_then(|m| m.get(id));
+                let blast = action_rule(owner, id, &self.break_blast_targets);
                 if rule.minimum_skill_points.is_some()
                     || rule.blast_precheck.is_some()
                     || rule.marked_coverage.is_some()
@@ -251,18 +218,9 @@ impl Mechanics {
                     self.validate_skill_prechecks(unit, action, rule)?;
                 }
                 if rule.minimum_score.is_some() || rule.score_attribute.is_some() {
-                    let friendly = self
-                        .ally_target_actions
-                        .get(&owner)
-                        .is_some_and(|ids| ids.contains(id));
-                    let weighted = self
-                        .ally_target_weights
-                        .get(&owner)
-                        .is_some_and(|m| m.contains_key(id))
-                        || self
-                            .ally_preferences
-                            .get(&owner)
-                            .is_some_and(|m| m.contains_key(id));
+                    let friendly = self.targets_ally(owner, id);
+                    let weighted = action_rule(owner, id, &self.ally_target_weights).is_some()
+                        || action_rule(owner, id, &self.ally_preferences).is_some();
                     if !friendly || !weighted {
                         return Err(format!(
                             "automatic ally score requires ally weights {owner:?}/{id:?}"
@@ -274,7 +232,7 @@ impl Mechanics {
                         return Err(format!("missing front power panels for {owner:?}/{id:?}"));
                     }
                 }
-                let enemy = self.enemy_scores.get(&owner).and_then(|m| m.get(id));
+                let enemy = action_rule(owner, id, &self.enemy_scores);
                 if rule.unmarked_percent.is_some() && enemy.is_none() {
                     return Err(format!(
                         "missing enemy scores for unmarked strength {owner:?}/{id:?}"
@@ -283,10 +241,7 @@ impl Mechanics {
                 if !rule.enemy_bonuses.is_empty() {
                     if blast.is_none()
                         || enemy.is_some()
-                        || self
-                            .strong_enemy_targets
-                            .get(&owner)
-                            .is_some_and(|m| m.contains_key(id))
+                        || action_rule(owner, id, &self.strong_enemy_targets).is_some()
                     {
                         return Err(format!("invalid automatic target bonus {owner:?}/{id:?}"));
                     }

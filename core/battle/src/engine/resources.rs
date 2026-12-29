@@ -1,6 +1,8 @@
 //! 行动费用在付款时检查，效果按余额截断。回能溢出单独通知。
 use super::*;
-use state::BalanceStorage;
+use crate::variables::ValueKey;
+use state::{BalanceStorage, UltimateBalance};
+use ResourceOrigin::FixedEffect;
 
 /// 动作自带收益已有动作回放，显式效果单独记录。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -10,14 +12,10 @@ pub(super) enum ResourceOrigin {
     RegularEffect,
 }
 
-impl<F: DamageFormula> State<'_, F> {
-    fn observes_resource(&self, event: BattleEvent) -> bool {
-        self.listeners.observes(event)
-    }
-
+impl<'a, F: DamageFormula> State<'a, F> {
     /// 时间回调可能改变行动条或排入终结技，返回调度边界重新选取。
     pub(super) fn notify_elapsed(&mut self, delta: f64) -> Result<bool, String> {
-        if delta <= 0.0 || !self.observes_resource(BattleEvent::TimeAdvanced) {
+        if delta <= 0.0 || !self.listeners.observes(BattleEvent::TimeAdvanced) {
             return Ok(false);
         }
         self.dispatch_event(
@@ -40,29 +38,10 @@ impl<F: DamageFormula> State<'_, F> {
         event: BattleEvent,
         actor: UnitId,
         recipient: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
-        self.resource_event_on(
-            event,
-            actor,
-            recipient,
-            action,
-            amount,
-            self.side(recipient),
-        )
-    }
-
-    /// 跨阵营效果将余额侧与事件主体分开。扣除对手余额不属于角色付款。
-    fn resource_event_on(
-        &mut self,
-        event: BattleEvent,
-        actor: UnitId,
-        recipient: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-        amount: f64,
-        side: usize,
-    ) -> Result<(), String> {
+        let side = self.side(recipient);
         if amount == 0.0 {
             return Ok(());
         }
@@ -87,30 +66,21 @@ impl<F: DamageFormula> State<'_, F> {
         event: BattleEvent,
         actor: UnitId,
         recipient: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         amount: f64,
         side: usize,
     ) -> Result<(), String> {
-        if !self.observes_resource(event) {
+        if !self.listeners.observes(event) {
             return Ok(());
         }
-        self.dispatch_event(
-            event,
-            Some(recipient.into()),
-            Some(action),
-            None,
-            EventContext {
-                source: Some(actor.into()),
-                target: Some(recipient),
-                change: EventResult::Resource { amount, side },
-            },
-        )
+        let change = EventResult::Resource { amount, side };
+        self.dispatch_unit_change(event, actor, recipient, Some(action), change)
     }
 
     pub(super) fn energy_targets(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         target: Target,
         amount: f64,
         origin: ResourceOrigin,
@@ -127,11 +97,11 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
         recipient: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         base: f64,
         origin: ResourceOrigin,
     ) -> Result<(), String> {
-        let amount = if origin != ResourceOrigin::FixedEffect {
+        let amount = if origin != FixedEffect {
             let rate = self.total(recipient, Attribute::EnergyRegenRate)?;
             if rate < 0.0 {
                 return Err("negative regeneration rate".into());
@@ -141,7 +111,7 @@ impl<F: DamageFormula> State<'_, F> {
             base
         };
         finite(amount, "energy change")?;
-        let unit = &mut self.units[recipient.index()];
+        let unit = &mut self.units[recipient];
         if unit.spec.max_energy == 0. && unit.ultimate_resource.is_some() {
             return Ok(());
         }
@@ -149,30 +119,21 @@ impl<F: DamageFormula> State<'_, F> {
         let overflow = (amount - (unit.spec.max_energy - before)).max(0.0);
         unit.energy = (before + amount).clamp(0.0, unit.spec.max_energy);
         let actual = unit.energy - before;
+        #[cfg(feature = "diagnostics")]
         if origin != ResourceOrigin::Action {
-            trace!(
-                self,
-                "energy",
-                actor,
-                Some(recipient),
-                Some(action.label()),
-                Some(actual),
-                None
-            );
+            trace!(self, "energy", actor, recipient, action.label(), actual);
         }
         let event = if actual > 0.0 {
             BattleEvent::EnergyGained
         } else {
             BattleEvent::EnergySpent
         };
-        self.resource_event(event, actor, recipient, action, actual.abs())?;
-        self.resource_event(
-            BattleEvent::EnergyOverflow,
-            actor,
-            recipient,
-            action,
-            overflow,
-        )?;
+        for (event, value) in [
+            (event, actual.abs()),
+            (BattleEvent::EnergyOverflow, overflow),
+        ] {
+            self.resource_event(event, actor, recipient, action, value)?;
+        }
         if amount > 0. {
             self.unit_event(
                 None,
@@ -189,9 +150,9 @@ impl<F: DamageFormula> State<'_, F> {
         fill: bool,
         actor: UnitId,
         recipient: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        let unit = &self.units[recipient.index()];
+        let unit = &self.units[recipient];
         if let Some(balance) = unit.ultimate_resource {
             let threshold = if fill {
                 balance.current_maximum(unit, || self.elation_promoted(recipient))
@@ -199,25 +160,14 @@ impl<F: DamageFormula> State<'_, F> {
                 balance.threshold(unit)
             };
             if balance.amount(unit) < threshold {
-                self.write_ultimate_resource(actor, recipient, action, threshold)?;
+                self.write_ultimate_resource(actor, recipient, action, balance, threshold)?;
             }
             return Ok(());
         }
         let missing = unit.spec.max_energy - unit.energy;
-        if missing > 0.
-            && unit
-                .spec
-                .actions
-                .iter()
-                .any(|a| a.kind == ActionKind::Ultimate)
-        {
-            self.change_energy(
-                actor,
-                recipient,
-                action,
-                missing,
-                ResourceOrigin::FixedEffect,
-            )?;
+        let actions = &unit.spec.actions;
+        if missing > 0. && actions.iter().any(|a| a.kind == ActionKind::Ultimate) {
+            self.change_energy(actor, recipient, action, missing, FixedEffect)?;
         }
         Ok(())
     }
@@ -227,16 +177,11 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
         recipient: UnitId,
-        _action: crate::engine::EffectOrigin<'_>,
+        _action: EffectOrigin<'_>,
+        mut balance: UltimateBalance<'a>,
         value: f64,
     ) -> Result<(), String> {
-        let unit = &self.units[recipient.index()];
-        let Some(mut balance) = unit.ultimate_resource else {
-            return Err(format!(
-                "missing ultimate resource for {:?}",
-                unit.spec.rule_id
-            ));
-        };
+        let unit = &self.units[recipient];
         let _before = match balance.storage {
             BalanceStorage::Bound(id) => return self.write_resource(actor, recipient, id, value),
             BalanceStorage::Dynamic(slot) => {
@@ -246,15 +191,14 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let next = balance.clamp(unit, value, || self.elation_promoted(recipient));
         balance.storage = BalanceStorage::Direct(next);
-        self.units[recipient.index()].ultimate_resource = Some(balance);
+        self.units[recipient].ultimate_resource = Some(balance);
         trace!(
             self,
             "ultimate_resource",
             actor,
-            Some(recipient),
-            Some(_action.label()),
-            Some(next - _before),
-            None
+            recipient,
+            _action.label(),
+            next - _before
         );
         Ok(())
     }
@@ -263,12 +207,12 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn change_ultimate_resource(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         target: Target,
         amount: f64,
     ) -> Result<(), String> {
         for recipient in self.targets(actor, action, target)? {
-            let unit = &self.units[recipient.index()];
+            let unit = &self.units[recipient];
             if !unit.alive() {
                 continue;
             }
@@ -279,7 +223,7 @@ impl<F: DamageFormula> State<'_, F> {
                 ));
             };
             let next = balance.amount(unit) + amount;
-            self.write_ultimate_resource(actor, recipient, action, next)?;
+            self.write_ultimate_resource(actor, recipient, action, balance, next)?;
         }
         Ok(())
     }
@@ -292,12 +236,8 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 读取已登记的战技点储备。储备和共享余额都以整数点计量。
-    fn reserved_points(
-        &self,
-        actor: UnitId,
-        key: &crate::variables::ValueKey,
-    ) -> Result<u8, String> {
-        let value = self.units[actor.index()]
+    fn reserved_points(&self, actor: UnitId, key: &ValueKey) -> Result<u8, String> {
+        let value = self.units[actor]
             .dynamic_values
             .get(key)
             .copied()
@@ -312,9 +252,9 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn recover_skill_points(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         amount: u8,
-        reserve: &crate::variables::ValueKey,
+        reserve: &ValueKey,
         cap: u8,
     ) -> Result<(), String> {
         let side = self.side(actor);
@@ -324,7 +264,7 @@ impl<F: DamageFormula> State<'_, F> {
             action,
             f64::from(amount),
             TargetSide::Friendly,
-            ResourceOrigin::FixedEffect,
+            FixedEffect,
         )?;
         if overflow > 0 {
             let saved = self.reserved_points(actor, reserve)?;
@@ -338,8 +278,8 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn refill_skill_points(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-        reserve: &crate::variables::ValueKey,
+        action: EffectOrigin<'_>,
+        reserve: &ValueKey,
     ) -> Result<(), String> {
         let side = self.side(actor);
         let count = self
@@ -351,24 +291,19 @@ impl<F: DamageFormula> State<'_, F> {
                 break;
             }
             self.write_dynamic_value(actor, actor, reserve, f64::from(saved - 1))?;
-            self.change_points(
-                actor,
-                action,
-                1.,
-                TargetSide::Friendly,
-                ResourceOrigin::FixedEffect,
-            )?;
+            self.change_points(actor, action, 1., TargetSide::Friendly, FixedEffect)?;
         }
         Ok(())
     }
 
+    /// 跨阵营效果将余额侧与事件主体分开。扣除对手余额不属于角色付款。
     pub(super) fn change_points(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         points: f64,
         team: TargetSide,
-        origin: ResourceOrigin,
+        _origin: ResourceOrigin,
     ) -> Result<(), String> {
         if points == 0.0 {
             return Ok(());
@@ -383,25 +318,22 @@ impl<F: DamageFormula> State<'_, F> {
         let before = self.sp[side];
         self.sp[side] = (f64::from(before) + points).clamp(0.0, f64::from(self.sp_max(side))) as u8;
         let actual = f64::from(self.sp[side]) - f64::from(before);
-        if origin != ResourceOrigin::Action {
-            trace!(
-                self,
-                "skill_points",
-                actor,
-                Some(actor),
-                Some(action.label()),
-                Some(actual),
-                None
-            );
+        #[cfg(feature = "diagnostics")]
+        if _origin != ResourceOrigin::Action {
+            trace!(self, "skill_points", actor, actor, action.label(), actual);
         }
         let event = if actual > 0.0 {
             BattleEvent::SkillPointsGained
         } else {
             BattleEvent::SkillPointsSpent
         };
-        self.resource_event_on(event, actor, actor, action, actual.abs(), side)?;
+        if matches!(team, TargetSide::Friendly) {
+            self.resource_event(event, actor, actor, action, actual.abs())?;
+        } else if actual != 0. {
+            self.notify_resource(event, actor, actor, action, actual.abs(), side)?;
+        }
         if points > 0. {
-            self.resource_event_on(
+            self.notify_resource(
                 BattleEvent::SkillPointsRestored,
                 actor,
                 actor,

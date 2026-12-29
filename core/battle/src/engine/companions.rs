@@ -13,14 +13,14 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         &mut self.companions
     }
     fn alive(&self, i: UnitId) -> bool {
-        self.units[i.index()].alive()
+        self.units[i].alive()
     }
     fn energy(&self, i: UnitId) -> (f64, f64) {
-        let u = &self.units[i.index()];
+        let u = &self.units[i];
         (u.energy, u.spec.max_energy)
     }
     fn max_hp(&self, i: UnitId) -> f64 {
-        self.units[i.index()].health.max_hp
+        self.units[i].health.max_hp
     }
     fn recharge(
         &mut self,
@@ -67,7 +67,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         }
     }
     fn invalidate_speed(&mut self, i: UnitId) {
-        self.units[i.index()].modifiers.speed_dirty = true;
+        self.units[i].modifiers.speed_dirty = true;
     }
     fn refresh(&mut self, actors: &[UnitId]) -> Result<(), String> {
         for &i in actors {
@@ -92,13 +92,10 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         (self.owned_memosprite(source) == Some(actor)).then_some(source)
     }
     fn form(&self, owner: UnitId) -> Option<&UltimateForm> {
-        self.input
-            .mechanics
-            .resource_forms
-            .get(&self.units[owner.index()].spec.rule_id)
+        self.rules().resource_forms.get(&self.rule_id(owner))
     }
     fn value(&self, i: UnitId, key: &ValueKey) -> Option<f64> {
-        self.units[i.index()].dynamic_values.get(key).copied()
+        self.units[i].dynamic_values.get(key).copied()
     }
     fn clear(&mut self, i: UnitId, key: &ValueKey) -> Result<(), String> {
         self.clear_dynamic_value(i, key)
@@ -106,11 +103,10 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
     /// 伙伴声明通过名称查询。引擎已有 `ModifierId` 时直接按编号检查实例，保留来源和链接筛选。
     fn applied(&self, actor: UnitId, to: UnitId, name: &str) -> bool {
         self.modifier_index.resolve(name).is_some_and(|key| {
-            self.units[to.index()]
+            self.units[to]
                 .modifiers
-                .instances
-                .iter()
-                .any(|m| m.link.is_none() && m.state.source == actor && m.state.id == key)
+                .instances_from(Some(actor))
+                .any(|m| m.link.is_none() && m.state.id == key)
         })
     }
     fn true_hit(
@@ -138,7 +134,7 @@ impl<F: DamageFormula> State<'_, F> {
         for (visible, out) in units.iter_mut().enumerate() {
             self.companions.project(
                 self.runtime_actor_index(visible),
-                |owner| self.units[owner.index()].alive(),
+                |owner| self.units[owner].alive(),
                 out,
             );
         }
@@ -153,7 +149,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
     pub(super) fn companion_auto(&self, actor: UnitId, action: &Action) -> bool {
         self.companions.auto(actor, &action.id, |i| {
-            let u = &self.units[i.index()];
+            let u = &self.units[i];
             (u.hp, u.health.max_hp)
         })
     }
@@ -163,9 +159,6 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn character_sprite_exit(&mut self, actor: UnitId) -> Result<(), String> {
         Links::dispatch(self, Event::Exit(actor))
     }
-    pub(super) fn companion_immune(&self, actor: UnitId, kind: StatusKind) -> bool {
-        self.companions.immune(actor, kind)
-    }
     pub(super) fn companion_cast(&mut self, actor: UnitId, a: &Action) -> Result<(), String> {
         Links::dispatch(self, Event::Cast(actor, a))
     }
@@ -173,16 +166,8 @@ impl<F: DamageFormula> State<'_, F> {
         self.companions.attribute(
             i,
             stat,
-            |owner| self.units[owner.index()].alive(),
-            |owner| {
-                let u = &self.units[owner.index()];
-                self.input
-                    .mechanics
-                    .base_speed
-                    .get(&u.spec.rule_id)
-                    .copied()
-                    .unwrap_or(u.spec.stats.speed)
-            },
+            |owner| self.units[owner].alive(),
+            |owner| self.base_speed(owner),
             |actor| self.axes[self.primary(actor)].speed,
         )
     }
@@ -214,9 +199,6 @@ impl<F: DamageFormula> State<'_, F> {
             || self.axes[self.primary(actor)].speed,
             bonus,
         )
-    }
-    pub(super) fn character_record_hit(&mut self, index: usize, target: UnitId, amount: f64) {
-        self.companions.record(index, target, amount);
     }
     pub(super) fn companion_end(
         &mut self,

@@ -1,4 +1,5 @@
 //! 欢愉角色共享一个时刻，参演顺序和升格选择由命途维护。
+use super::formation::unique_action;
 use super::{ActionKind, BattleRow, Mechanics, Scenario, StatusKind, Unit, UnitId};
 use std::collections::BTreeMap;
 pub(crate) const MOMENT_AXIS: &str = "elation/aha_moment";
@@ -335,14 +336,10 @@ impl FinaleRules {
             }
         }
         if let Some(d) = &self.designation {
-            let mut actions = owner.actions.iter().filter(|a| a.id == d.action);
             if d.action.is_empty()
-                || !matches!(actions.next(), Some(a) if a.kind == ActionKind::Skill)
-                || actions.next().is_some()
-                || !m
-                    .ally_target_actions
-                    .get(&owner.id)
-                    .is_some_and(|ids| ids.contains(&d.action))
+                || !unique_action(&owner.actions, &d.action)
+                    .is_some_and(|a| a.kind == ActionKind::Skill)
+                || !m.targets_ally(owner.id, &d.action)
                 || d.status.is_empty()
                 || !m.modifier_definitions.contains_key(&d.status)
                 || d.weights.values().any(|w| !w.is_finite())
@@ -492,12 +489,9 @@ impl AhaMoment {
 
 /// 确认指定编号唯一对应一个零消耗的欢愉技。
 fn check_skill(unit: &Unit, id: &str) -> Result<(), String> {
-    let mut actions = unit.actions.iter().filter(|a| a.id == id);
     if id.is_empty()
-        || !actions
-            .next()
+        || !unique_action(&unit.actions, id)
             .is_some_and(|a| a.kind == ActionKind::Elation && a.sp_cost == 0 && a.energy_cost == 0.)
-        || actions.next().is_some()
     {
         return Err(format!(
             "expected unique cost-free elation skill {:?}/{id}",

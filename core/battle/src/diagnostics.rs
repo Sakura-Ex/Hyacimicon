@@ -1,6 +1,7 @@
 //! 开发工具专用的场景来源、输入指纹、回放与临时结算。
 use crate::model::{AttackType, BattleResult, EventId, Scenario};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Debug, Serialize)]
@@ -75,6 +76,18 @@ pub(crate) fn deserialize_mechanics<'de, D: serde::Deserializer<'de>>(
     serde_json::from_value(value).map_err(D::Error::custom)
 }
 
+/// 按字段从场景中取出诊断信息，保留缺省和显式 null 的区别。
+fn take_field<T: DeserializeOwned>(
+    object: &mut Map<String, Value>,
+    name: &str,
+) -> Result<Option<T>, String> {
+    object
+        .remove(name)
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())
+}
+
 impl ScenarioFile {
     /// 解析开发 JSON，拆出附加信息并构造战斗配置。
     ///
@@ -86,7 +99,7 @@ impl ScenarioFile {
         // 展示名随场景恢复，指纹仅排除这一张表，保留实际配置和资料来源。
         let names = value
             .pointer_mut("/mechanics/characters")
-            .and_then(serde_json::Value::as_object_mut)
+            .and_then(Value::as_object_mut)
             .and_then(|characters| characters.remove("names"));
         let fingerprint = format!(
             "{:x}",
@@ -98,29 +111,15 @@ impl ScenarioFile {
         let object = value
             .as_object_mut()
             .ok_or("scenario file must be an object")?;
-        let provenance = object
-            .remove("provenance")
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(|e| e.to_string())?
-            .unwrap_or_default();
-        object.remove("schema_version");
-        object.remove("ruleset");
-        object.remove("unsupported_mechanics");
-        let mut assumptions = vec![];
+        let provenance = take_field(object, "provenance")?.unwrap_or_default();
+        for key in ["schema_version", "ruleset", "unsupported_mechanics"] {
+            object.remove(key);
+        }
+        let mut assumptions = Vec::new();
         let mut settlement: Option<settlement::SettlementPolicy> = None;
-        if let Some(mechanics) = object.get_mut("mechanics").and_then(|v| v.as_object_mut()) {
-            assumptions = mechanics
-                .remove("assumptions")
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|e| e.to_string())?
-                .unwrap_or_default();
-            settlement = mechanics
-                .remove("settlement")
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|e| e.to_string())?;
+        if let Some(mechanics) = object.get_mut("mechanics").and_then(Value::as_object_mut) {
+            assumptions = take_field(mechanics, "assumptions")?.unwrap_or_default();
+            settlement = take_field(mechanics, "settlement")?;
         }
         let battle: Scenario = serde_json::from_value(value).map_err(|e| e.to_string())?;
         battle.validate_lineup_ids()?;

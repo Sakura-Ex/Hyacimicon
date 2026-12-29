@@ -2,10 +2,12 @@
 #[cfg(feature = "diagnostics")]
 pub(super) mod recorded_rng;
 
-use super::{finite, Attribute, DamageFormula, Element, State};
+use super::{finite, Attribute, DamageFormula, EffectOrigin, Element, State};
 use crate::model::UnitId;
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
+#[cfg(feature = "diagnostics")]
+use recorded_rng::RecordedResult;
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,24 +18,6 @@ pub(super) enum TargetDraw {
     HitRetarget,
     ReporterMark,
     ReporterDeathTarget,
-}
-
-impl TargetDraw {
-    fn is_reporter(self) -> bool {
-        matches!(self, Self::ReporterMark | Self::ReporterDeathTarget)
-    }
-
-    #[cfg(feature = "diagnostics")]
-    fn kind(self) -> &'static str {
-        match self {
-            Self::UniformEnemy => "uniform_enemy",
-            Self::Formation => "formation",
-            Self::TauntEnemy => "taunt_enemy",
-            Self::HitRetarget => "hit_retarget",
-            Self::ReporterMark => "reporter_mark",
-            Self::ReporterDeathTarget => "reporter_death_target",
-        }
-    }
 }
 
 /// 用种子和用途域派生一条独立 ChaCha8 随机流。
@@ -55,13 +39,13 @@ pub(super) struct HitRng<'r> {
     pub(super) criticals: &'r mut ChaCha8Rng,
     pub(super) lucky_hits: &'r mut Option<ChaCha8Rng>,
     #[cfg(feature = "diagnostics")]
-    pub(super) recorded_random: &'r mut Option<super::recorded_rng::RecordedRandom>,
+    pub(super) recorded_random: &'r mut Option<recorded_rng::RecordedRandom>,
 }
 impl HitRng<'_> {
     pub(super) fn roll_lucky_hit(
         &mut self,
         _actor: UnitId,
-        _action: crate::engine::EffectOrigin<'_>,
+        _action: EffectOrigin<'_>,
         _victim: UnitId,
         rate: f64,
     ) -> Result<bool, String> {
@@ -70,11 +54,7 @@ impl HitRng<'_> {
         }
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = self.recorded_random.as_mut() {
-            let result = recorded.take("lucky_hit", _actor, _action.label(), Some(_victim))?;
-            return Ok(matches!(
-                result,
-                super::recorded_rng::RecordedResult::LuckyHit { lucky: true, .. }
-            ));
+            return recorded.roll("lucky_hit", _actor, _action, _victim);
         }
 
         let rng = self
@@ -87,21 +67,18 @@ impl HitRng<'_> {
     pub(super) fn roll_critical(
         &mut self,
         _actor: UnitId,
-        _action: crate::engine::EffectOrigin<'_>,
+        _action: EffectOrigin<'_>,
         _victim: UnitId,
         rate: f64,
     ) -> Result<bool, String> {
+        // 普通暴击即使概率确定也推进随机流，严格回放只消费不确定的判定。
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = self.recorded_random.as_mut() {
             let rate = finite(rate, "recorded critical rate")?;
             if rate <= 0.0 || rate >= 1.0 {
                 return Ok(rate >= 1.0);
             }
-            let result = recorded.take("critical", _actor, _action.label(), Some(_victim))?;
-            return Ok(matches!(
-                result,
-                super::recorded_rng::RecordedResult::Critical { critical: true, .. }
-            ));
+            return recorded.roll("critical", _actor, _action, _victim);
         }
         Ok(uniform(self.criticals) < rate)
     }
@@ -111,15 +88,14 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn draw_damage_element(
         &mut self,
         _actor: UnitId,
-        _action: crate::engine::EffectOrigin<'_>,
+        _action: EffectOrigin<'_>,
     ) -> Result<Element, String> {
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = self.recorded_random.as_mut() {
-            let result = recorded.take("damage_element", _actor, _action.label(), None)?;
-            let recorded_rng::RecordedResult::DamageElement { element } = result else {
-                return Err("expected recorded damage element".into());
+            return match recorded.take("damage_element", _actor, _action.label(), None)? {
+                RecordedResult::DamageElement { element } => Ok(element),
+                _ => Err("expected recorded damage element".into()),
             };
-            return Ok(element);
         }
         Ok(Element::ALL[(uniform(&mut self.elements) * Element::ALL.len() as f64) as usize])
     }
@@ -128,7 +104,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn draw_effect_integer(
         &mut self,
         _actor: UnitId,
-        _action: crate::engine::EffectOrigin<'_>,
+        _action: EffectOrigin<'_>,
         min: u32,
         max: u32,
     ) -> Result<u32, String> {
@@ -141,7 +117,7 @@ impl<F: DamageFormula> State<'_, F> {
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = self.recorded_random.as_mut() {
             let result = recorded.take("random_integer", _actor, _action.label(), None)?;
-            let super::recorded_rng::RecordedResult::RandomInteger { value } = result else {
+            let RecordedResult::RandomInteger { value } = result else {
                 return Err("expected recorded random integer".into());
             };
             if !(min..=max).contains(&value) {
@@ -164,7 +140,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn roll_effect(
         &mut self,
         _actor: UnitId,
-        _action: crate::engine::EffectOrigin<'_>,
+        _action: EffectOrigin<'_>,
         _target: UnitId,
         rate: f64,
     ) -> Result<bool, String> {
@@ -173,11 +149,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = self.recorded_random.as_mut() {
-            let result = recorded.take("effect_chance", _actor, _action.label(), Some(_target))?;
-            return Ok(matches!(
-                result,
-                super::recorded_rng::RecordedResult::EffectChance { success: true, .. }
-            ));
+            return recorded.roll("effect_chance", _actor, _action, _target);
         }
         Ok(uniform(&mut self.effect_chances) < rate)
     }
@@ -191,7 +163,7 @@ impl<F: DamageFormula> State<'_, F> {
         #[cfg(feature = "diagnostics")]
         if let Some(recorded) = &mut self.recorded_random {
             let result = recorded.take("enemy_spawn_delay", _actor, "enemy_spawn", None)?;
-            let super::recorded_rng::RecordedResult::EnemySpawnDelay { option } = result else {
+            let RecordedResult::EnemySpawnDelay { option } = result else {
                 return Err("expected recorded enemy spawn delay".into());
             };
             if option >= options {
@@ -220,23 +192,20 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn draw_by_score(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         ids: &mut [UnitId],
     ) -> Result<UnitId, String> {
         // 评分按场景登记的实例查询，抽取结果和严格记录保留当前出场实例。
-        let scores = self
-            .input
-            .mechanics
-            .target_scores
-            .get(&self.units[actor.index()].spec.rule_id);
-        let mut total = 0.;
-        let mut count = 0;
-        let score = |i: UnitId| {
+        let rule_id = |id: UnitId| self.units[id].spec.rule_id;
+        let scores = self.rules().target_scores.get(&rule_id(actor));
+        let score = |i| {
             scores
-                .and_then(|scores| scores.get(&self.units[i.index()].spec.rule_id))
+                .and_then(|row| row.get(&rule_id(i)))
                 .copied()
                 .unwrap_or(0.)
         };
+        let mut total = 0.;
+        let mut count = 0;
         for pos in 0..ids.len() {
             let i = ids[pos];
             let w = score(i);
@@ -252,12 +221,13 @@ impl<F: DamageFormula> State<'_, F> {
         if count == 0 {
             return self.draw_target(actor, action, ids, TargetDraw::Formation);
         }
+        let candidates = &ids[..count];
         #[cfg(feature = "diagnostics")]
-        if self.recorded_random.is_some() {
-            return self.recorded_target(actor, action, &ids[..count], TargetDraw::Formation);
+        if let Some(recorded) = &mut self.recorded_random {
+            return recorded.target(actor, action, candidates, TargetDraw::Formation);
         }
         let mut sample = uniform(&mut self.targets) * total;
-        for &i in &ids[..count] {
+        for &i in candidates {
             sample -= score(i);
             if sample < 0. {
                 return Ok(i);
@@ -270,30 +240,37 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn draw_target(
         &mut self,
         _actor: UnitId,
-        _action: crate::engine::EffectOrigin<'_>,
+        _action: EffectOrigin<'_>,
         candidates: &[UnitId],
         draw: TargetDraw,
     ) -> Result<UnitId, String> {
         if draw == TargetDraw::TauntEnemy {
-            let total = candidates.iter().try_fold(0.0, |sum, &i| {
-                finite(sum + self.total(i, Attribute::Taunt)?, "taunt sum")
-            })?;
+            let mut total = 0.0;
             #[cfg(feature = "diagnostics")]
-            if self.recorded_random.is_some() {
-                let mut eligible = Vec::new();
-                for &i in candidates {
-                    let weight = self.total(i, Attribute::Taunt)?;
-                    if weight < 0.0 || total <= 0.0 {
-                        return Err(
-                            "recorded taunt draw requires nonnegative weights and a positive total"
-                                .into(),
-                        );
-                    }
+            let mut eligible = Vec::new();
+            #[cfg(feature = "diagnostics")]
+            let mut negative = false;
+            for &i in candidates {
+                let weight = self.total(i, Attribute::Taunt)?;
+                total = finite(total + weight, "taunt sum")?;
+                #[cfg(feature = "diagnostics")]
+                if self.recorded_random.is_some() {
+                    negative |= weight < 0.0;
                     if weight > 0.0 {
                         eligible.push(i);
                     }
                 }
-                return self.recorded_target(_actor, _action, &eligible, draw);
+            }
+            #[cfg(feature = "diagnostics")]
+            if let Some(recorded) = &mut self.recorded_random {
+                // 先核对全部属性和总和，再报告严格回放中的非法权重。
+                if negative || (total <= 0.0 && !candidates.is_empty()) {
+                    return Err(
+                        "recorded taunt draw requires nonnegative weights and a positive total"
+                            .into(),
+                    );
+                }
+                return recorded.target(_actor, _action, &eligible, draw);
             }
             let mut sample = uniform(&mut self.targets) * total;
             for &i in candidates {
@@ -310,48 +287,20 @@ impl<F: DamageFormula> State<'_, F> {
                 .ok_or_else(|| "target selection unexpectedly empty".into());
         }
         #[cfg(feature = "diagnostics")]
-        if self.recorded_random.is_some() {
-            return self.recorded_target(_actor, _action, candidates, draw);
+        if let Some(recorded) = &mut self.recorded_random {
+            return recorded.target(_actor, _action, candidates, draw);
         }
-        if draw.is_reporter() {
-            if let [only] = candidates {
-                return Ok(*only);
+        let rng = match draw {
+            TargetDraw::ReporterMark | TargetDraw::ReporterDeathTarget => {
+                if let [only] = candidates {
+                    return Ok(*only);
+                }
+                self.reporter_targets
+                    .as_mut()
+                    .ok_or("reporter random stream is missing")?
             }
-            let rng = self
-                .reporter_targets
-                .as_mut()
-                .ok_or("reporter random stream is missing")?;
-            return Ok(candidates[(uniform(rng) * candidates.len() as f64) as usize]);
-        }
-        Ok(candidates[(uniform(&mut self.targets) * candidates.len() as f64) as usize])
-    }
-
-    /// 唯一候选可以直接确定，其余抽取严格匹配当前候选中的实例。
-    #[cfg(feature = "diagnostics")]
-    fn recorded_target(
-        &mut self,
-        actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-        candidates: &[UnitId],
-        draw: TargetDraw,
-    ) -> Result<UnitId, String> {
-        if let [only] = candidates {
-            return Ok(*only);
-        }
-        let recorded = self
-            .recorded_random
-            .as_mut()
-            .expect("recorded_target requires a recorded random source");
-        let result = recorded.take(draw.kind(), actor, action.label(), None)?;
-        let target = result.target().ok_or("expected a recorded target result")?;
-        if !candidates.contains(&target) {
-            let source = recorded.describe_source(actor, action.label());
-            return Err(format!(
-                "illegal {} target {} from {source}: outside the current pool",
-                draw.kind(),
-                self.public_ids.unit(target)
-            ));
-        }
-        Ok(target)
+            _ => &mut self.targets,
+        };
+        Ok(candidates[(uniform(rng) * candidates.len() as f64) as usize])
     }
 }

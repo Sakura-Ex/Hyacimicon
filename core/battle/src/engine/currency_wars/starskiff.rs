@@ -6,17 +6,28 @@ const ACTION: &str = "starskiff_attack";
 pub(in crate::engine) struct StarskiffState {
     #[cfg(feature = "diagnostics")]
     axis: usize,
-    members: Vec<UnitId>,
     damage_total: f64,
 }
 
-impl<F: DamageFormula> State<'_, F> {
+impl<'a, F: DamageFormula> State<'a, F> {
+    // 成员和倍率在场景中固定，战斗分支只需保存本场的累计伤害。
+    fn starskiff(
+        &mut self,
+        id: IndependentId,
+    ) -> Result<(&mut StarskiffState, &'a Starskiff), String> {
+        let config = self.rules().starskiff.as_ref();
+        let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
+            return Err("expected starskiff axis".into());
+        };
+        Ok((event, config.expect("scheduled starskiff")))
+    }
+
     /// Place the event on the axis before any battle-start damage can accrue.
     pub(in crate::engine) fn spawn_starskiff(&mut self) -> Result<(), String> {
-        let Some(config) = &self.input.mechanics.starskiff else {
+        let Some(config) = &self.rules().starskiff else {
             return Ok(());
         };
-        let mechanics = &self.input.mechanics;
+        let mechanics = self.rules();
         let id = &config.id;
         if id.is_empty()
             || mechanics.traditional_summons.iter().any(|s| s.id == *id)
@@ -44,14 +55,14 @@ impl<F: DamageFormula> State<'_, F> {
                 "starskiff needs a positive trait level and at least one fleet member".into(),
             );
         }
-        let mut members = Vec::with_capacity(config.members.len());
-        for member in &config.members {
-            if !self.input.is_participant(member.index()) || members.contains(member) {
+        for (index, member) in config.members.iter().enumerate() {
+            if !self.input.is_participant(member.index())
+                || config.members[..index].contains(member)
+            {
                 return Err(format!(
                     "unknown or repeated starskiff fleet ally {member:?}"
                 ));
             }
-            members.push(*member);
         }
 
         let (listener, _axis) = self.register_independent(
@@ -60,7 +71,6 @@ impl<F: DamageFormula> State<'_, F> {
             IndependentAction::Starskiff(StarskiffState {
                 #[cfg(feature = "diagnostics")]
                 axis: self.axes.len(),
-                members,
                 damage_total: 0.0,
             }),
         );
@@ -74,8 +84,7 @@ impl<F: DamageFormula> State<'_, F> {
             Source::Axis(_axis),
             None,
             None,
-            Some(speed),
-            None
+            speed
         );
         Ok(())
     }
@@ -86,33 +95,24 @@ impl<F: DamageFormula> State<'_, F> {
         id: IndependentId,
         hit: listeners::CalculatedDamage<'_>,
     ) -> Result<(), String> {
-        let listeners::CalculatedDamage {
-            actor,
-            action: _action,
-            amount,
-            ..
-        } = hit;
-        let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
-            return Err("expected starskiff axis".into());
-        };
-        if amount <= 0.0 {
+        let (event, config) = self.starskiff(id)?;
+        if hit.amount <= 0. || !config.members.contains(&hit.actor) {
             return Ok(());
         }
-        if !event.members.contains(&actor) {
-            return Ok(());
-        }
-        let total = finite(event.damage_total + amount, "starskiff accumulated damage")?;
+        let total = finite(
+            event.damage_total + hit.amount,
+            "starskiff accumulated damage",
+        )?;
         event.damage_total = total;
         #[cfg(feature = "diagnostics")]
         let target = Source::Axis(event.axis);
         #[cfg(feature = "diagnostics")]
         self.emit(
             "starskiff_damage_accumulated",
-            actor,
+            hit.actor,
             Some(target),
-            Some(_action.label()),
-            Some(total),
-            None,
+            Some(hit.action.label()),
+            TraceData::Value(Some(total)),
         );
         Ok(())
     }
@@ -124,22 +124,14 @@ impl<F: DamageFormula> State<'_, F> {
         axis: usize,
     ) -> Result<(), String> {
         let source = Source::Axis(axis);
-        trace!(self, "starskiff_turn", source, None, None, None, None);
+        trace!(self, "starskiff_turn", source, None, None, None);
         self.record_resolution(None, ACTION)?;
         self.actions += 1;
         self.dispatch_source(BattleEvent::ActionStart, source, ACTION.into())?;
         self.dispatch_source(BattleEvent::BeforeSkillUse, source, ACTION.into())?;
-        trace!(self, "action", source, None, Some(ACTION), None, None);
-        let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
-            return Err("expected starskiff axis".into());
-        };
+        trace!(self, "action", source, None, ACTION, None);
+        let (event, config) = self.starskiff(id)?;
         let total = event.damage_total;
-        let config = self
-            .input
-            .mechanics
-            .starskiff
-            .as_ref()
-            .expect("scheduled starskiff");
         let split = if config.trait_level >= 2 {
             finite(total * config.true_damage_ratio, "starskiff extra damage")?
         } else {
@@ -150,34 +142,18 @@ impl<F: DamageFormula> State<'_, F> {
             "starskiff_damage_snapshot",
             source,
             None,
-            Some(ACTION),
-            Some(total),
-            None
+            ACTION,
+            total
         );
-        trace!(
-            self,
-            "damage_element_fire",
-            source,
-            None,
-            Some(ACTION),
-            None,
-            None
-        );
+        trace!(self, "damage_element_fire", source, None, ACTION, None);
         let fire = Some(Element::Fire);
         let attacker =
             Self::element_stats(config.stats.clone(), Some(&config.element_profile), fire)?;
         let outer_blocks = std::mem::take(&mut self.attack.blocked_targets);
-        let mut targets: Vec<_> = self
-            .field
-            .side(false)
-            .iter()
-            .copied()
-            .filter(|&i| self.units[i.index()].alive())
-            .map(|i| (i, 0.))
-            .collect();
+        let mut targets: Vec<_> = self.living_side(false).map(|i| (i, 0.)).collect();
         for (victim, original) in &mut targets {
             let victim = *victim;
-            if !self.units[victim.index()].alive() {
+            if !self.units[victim].alive() {
                 continue;
             }
             // 火伤和后续分摊真伤属于同一次星槎攻击。
@@ -190,11 +166,11 @@ impl<F: DamageFormula> State<'_, F> {
             *original =
                 self.resolve_hit(source, victim, ACTION.into(), DamageResult::plain(amount))?;
         }
-        targets.retain(|&(i, _)| self.units[i.index()].alive());
+        targets.retain(|&(i, _)| self.units[i].alive());
         if split > 0.0 && !targets.is_empty() {
             let amount = split / targets.len() as f64;
             for &(victim, _) in &targets {
-                if self.units[victim.index()].alive() {
+                if self.units[victim].alive() {
                     self.resolve_true_damage(source, victim, ACTION.into(), amount)?;
                 }
             }
@@ -202,27 +178,16 @@ impl<F: DamageFormula> State<'_, F> {
         self.dispatch_source(BattleEvent::AfterAttack, source, ACTION.into())?;
         if self.observes_received_attack() {
             for (victim, damage) in targets {
-                if self.units[victim.index()].alive() {
+                if self.units[victim].alive() {
                     self.dispatch_received_attack(source, victim, ACTION.into(), damage)?;
                 }
             }
         }
         self.attack.blocked_targets = outer_blocks;
-        let IndependentAction::Starskiff(event) = self.independents.get_mut(id) else {
-            return Err("expected starskiff axis".into());
-        };
-        event.damage_total = 0.0;
-        trace!(
-            self,
-            "starskiff_damage_reset",
-            source,
-            None,
-            Some(ACTION),
-            Some(0.0),
-            None
-        );
+        self.starskiff(id)?.0.damage_total = 0.0;
+        trace!(self, "starskiff_damage_reset", source, None, ACTION, 0.0);
         self.dispatch_source(BattleEvent::ActionEnd, source, ACTION.into())?;
-        trace!(self, "action_end", source, None, Some(ACTION), None, None);
+        trace!(self, "action_end", source, None, ACTION, None);
         Ok(())
     }
 }

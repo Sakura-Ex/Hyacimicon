@@ -120,7 +120,7 @@ pub(super) struct CalculatedDamage<'e> {
     /// 本次实际承伤单位的下标。
     pub victim: UnitId,
     /// 产生本击的动作名称。
-    pub action: crate::engine::EffectOrigin<'e>,
+    pub action: EffectOrigin<'e>,
     /// 护盾吸收前的伤害量，尚未按剩余生命截断。
     pub amount: f64,
     /// 本击是否为真实伤害。
@@ -245,7 +245,10 @@ impl<'a, F> Registry<'a, F> {
             if !scenario.is_participant(actor.index()) {
                 return Err(format!("unknown persistent listener owner {actor:?}"));
             }
-            let actions = &units[actor.index()].spec.actions;
+            let actions = &units[actor].spec.actions;
+            let bind = |name: &str, kind, label: &str| {
+                State::<F>::request_action_index(actions, actor, name, kind, label)
+            };
             let mut ordered = None;
             let (kind, action) = match &rule.response {
                 PersistentResponse::Effects { id, effects } => {
@@ -272,32 +275,15 @@ impl<'a, F> Registry<'a, F> {
                 PersistentResponse::FollowUp { action }
                 | PersistentResponse::AllyFollowUp { action } => (
                     RequestKind::FollowUp,
-                    State::<F>::follow_up_index(
-                        actions,
-                        rule.owner,
-                        action,
-                        "persistent follow-up",
-                    )?,
+                    bind(action, ActionKind::FollowUp, "persistent follow-up")?,
                 ),
                 PersistentResponse::ExtraTurnSkill { action } => (
                     RequestKind::ExtraTurn,
-                    State::<F>::request_action_index(
-                        actions,
-                        rule.owner,
-                        action,
-                        ActionKind::Skill,
-                        "persistent extra-turn skill",
-                    )?,
+                    bind(action, ActionKind::Skill, "persistent extra-turn skill")?,
                 ),
                 PersistentResponse::FreeUltimate { action } => (
                     RequestKind::FreeUltimate,
-                    State::<F>::request_action_index(
-                        actions,
-                        rule.owner,
-                        action,
-                        ActionKind::Ultimate,
-                        "persistent free ultimate",
-                    )?,
+                    bind(action, ActionKind::Ultimate, "persistent free ultimate")?,
                 ),
                 PersistentResponse::InsertEffects { action } => (
                     RequestKind::InsertEffects,
@@ -315,12 +301,9 @@ impl<'a, F> Registry<'a, F> {
                         RequestKind::InsertEffects => {
                             State::<F>::insert_effect_index(actions, action)?
                         }
-                        RequestKind::FollowUp => State::<F>::follow_up_index(
-                            actions,
-                            rule.owner,
-                            action,
-                            "ordered follow-up",
-                        )?,
+                        RequestKind::FollowUp => {
+                            bind(action, ActionKind::FollowUp, "ordered follow-up")?
+                        }
                         _ => {
                             return Err(
                                 "ordered listeners require inserted effects or follow-up".into()
@@ -508,7 +491,7 @@ impl<F> State<'_, F> {
     pub(super) fn notify_independent_death(
         &mut self,
         target: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<bool, String> {
         for i in 0..self.listeners.after_death.len() {
             let (owner, callback) = self.listeners.after_death[i];
@@ -563,7 +546,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             effects,
         } in &self.listeners.effects
         {
-            if self.units[actor.index()].alive() && self.condition(actor, condition)? {
+            if self.units[actor].alive() && self.condition(actor, condition)? {
                 self.record_resolution(Some(actor), id)?;
                 self.apply_effects(actor, id.into(), effects)?;
                 return Ok(true);
@@ -575,16 +558,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 普通事件可以先申请同一动作。按执行者、动作下标和请求方式匹配同一持续监听。
     /// 终结技重放、传统召唤物和未选招的请求单独调度。
     pub(super) fn request_watch(&self, request: &Pending) -> Option<usize> {
-        if request.target_policy == state::TargetPolicy::ReplayUltimate {
-            return None;
-        }
-        if !matches!(
-            request.kind,
-            RequestKind::FollowUp
-                | RequestKind::InsertEffects
-                | RequestKind::FreeUltimate
-                | RequestKind::ExtraTurn
-        ) || request.summon.is_some()
+        // 只能匹配已登记的请求种类，按动作槽和种类一起核对。
+        if request.summon.is_some() || request.target_policy == state::TargetPolicy::ReplayUltimate
         {
             return None;
         }
@@ -627,17 +602,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.refresh_ordered()?;
         for index in 0..self.listeners.persistent.len() {
             let w = self.listeners.persistent[index];
-            let added = self.enqueue_if_new(
-                Pending {
-                    actor: w.actor,
-                    kind: w.kind,
-                    summon: None,
-                    action: Some(w.action),
-                    primary_target: None,
-                    target_policy: state::TargetPolicy::Normal,
-                },
-                None,
-            )?;
+            let request = Pending::for_action(w.actor, w.kind, w.action, None);
+            let added = self.enqueue_if_new(request, None)?;
             if added
                 && w.kind == RequestKind::InsertEffects
                 && self.listeners.observes(BattleEvent::InsertEffectsQueued)

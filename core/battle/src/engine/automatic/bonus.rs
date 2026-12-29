@@ -4,18 +4,19 @@ use super::*;
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn enemy_target_bonus(
         &self,
-        actor: UnitId,
+        op: BoundOperation,
         target: UnitId,
         bonuses: &[AutoTargetBonus],
-        mark: Option<ModifierId>,
         matches: bool,
         neighbors: usize,
     ) -> Result<f64, String> {
         use AutoTargetCheck::*;
-        let unit = &self.units[target.index()];
+        let actor = op.actor;
+        let mark = self.selection(actor, op.action).mark;
+        let unit = &self.units[target];
         let rank = self.enemy_rank(target);
         let value = |key| {
-            self.units[actor.index()]
+            self.units[actor]
                 .dynamic_values
                 .get_local(key)?
                 .ok_or_else(|| format!("missing automatic score variable {actor:?}/{key:?}"))

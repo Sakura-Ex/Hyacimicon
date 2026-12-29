@@ -4,12 +4,8 @@ use crate::engine::state::{AttackBoundary, GroupSuperBreak};
 
 /// 削韧段开始时的转化来源和攻击侧乘区。目标防御、易伤和破韧状态逐笔读取。
 pub(super) struct SuperBreakSnapshot {
-    /// 本段伤害属性，用来选择抗性及抗性穿透。
-    element: Element,
-    /// 计入等级、削韧量、击破特攻及超击破增伤后的基础伤害。
-    base: f64,
-    /// 命中门槛还会读取此刻的动态加成。
-    base_break_effect: f64,
+    /// 本段属性、基础伤害和动态加成读取前的击破特攻。
+    part: BreakPart,
     /// 本段开始时玩法提供的击破伤害乘数。
     factor: f64,
     /// 技能自身的转化倍率，先于状态提供的倍率结算。
@@ -22,20 +18,18 @@ pub(super) struct SuperBreakSnapshot {
 }
 
 // 面板影响逐击无视防御，但不是攻击组的分组键。
-fn accumulate(parts: &mut Vec<BreakPart>, base_break_effect: f64, base: f64) -> Result<(), String> {
-    if base == 0. {
+fn accumulate(parts: &mut Vec<BreakPart>, mut next: BreakPart) -> Result<(), String> {
+    if next.base == 0. {
         return Ok(());
     }
     if let Some(part) = parts
         .iter_mut()
-        .find(|part| part.base_break_effect == base_break_effect)
+        .find(|part| part.base_break_effect == next.base_break_effect)
     {
-        part.base = finite(part.base + base, "group super break")?;
+        part.base = finite(part.base + next.base, "group super break")?;
     } else {
-        parts.push(BreakPart {
-            base: finite(base, "group super break")?,
-            base_break_effect,
-        });
+        next.base = finite(next.base, "group super break")?;
+        parts.push(next);
     }
     Ok(())
 }
@@ -59,12 +53,12 @@ impl<F: DamageFormula> State<'_, F> {
         else {
             return Ok(None);
         };
-        let modifiers = &self.units[actor.index()].modifiers;
+        let modifiers = &self.units[actor].modifiers;
         let early = Property::SuperBreakBeforeBreak;
         if reduction == 0.
             || (!broken
                 && modifiers.delta(early)? <= 0.
-                && self.units[victim.index()].modifiers.delta(early)? <= 0.)
+                && self.units[victim].modifiers.delta(early)? <= 0.)
         {
             return Ok(None);
         }
@@ -93,9 +87,11 @@ impl<F: DamageFormula> State<'_, F> {
             "super break factor",
         )?;
         Ok(Some(SuperBreakSnapshot {
-            element,
-            base_break_effect: profile.break_effect,
-            base,
+            part: BreakPart {
+                element,
+                base,
+                base_break_effect: profile.break_effect,
+            },
             factor,
             skill: super_break,
             grants,
@@ -108,10 +104,10 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn finish_group_super_breaks(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         for item in std::mem::take(&mut self.attack.group_super_breaks) {
-            let victim = item.victim;
+            let victim = item.life.victim;
             for parts in [item.skill, item.trace]
                 .into_iter()
                 .chain(item.team.into_iter().map(|(_, amount)| amount))
@@ -120,7 +116,7 @@ impl<F: DamageFormula> State<'_, F> {
                     break;
                 }
                 if !parts.is_empty() {
-                    self.deal_super_break(actor, victim, action, item.element, &parts, 1.)?;
+                    self.deal_super_break(actor, victim, action, &parts, 1.)?;
                 }
             }
         }
@@ -132,12 +128,12 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
         victim: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         snapshot: SuperBreakSnapshot,
     ) -> Result<(), String> {
         let life = self.damage_life(victim);
         if snapshot.grouped {
-            let (base, factor, element) = (snapshot.base, snapshot.factor, snapshot.element);
+            let element = snapshot.part.element;
             let pending = &mut self.attack.group_super_breaks;
             let entry = if let Some(entry) = pending
                 .iter_mut()
@@ -147,7 +143,6 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 let index = pending.len();
                 pending.push(GroupSuperBreak {
-                    victim,
                     life,
                     element,
                     skill: Vec::new(),
@@ -157,7 +152,13 @@ impl<F: DamageFormula> State<'_, F> {
                 &mut pending[index]
             };
             let collect = |parts: &mut Vec<BreakPart>, ratio| {
-                accumulate(parts, snapshot.base_break_effect, base * factor * ratio)
+                accumulate(
+                    parts,
+                    BreakPart {
+                        base: snapshot.part.base * snapshot.factor * ratio,
+                        ..snapshot.part
+                    },
+                )
             };
             if snapshot.personal {
                 collect(&mut entry.skill, snapshot.grants.skill)?;
@@ -181,10 +182,9 @@ impl<F: DamageFormula> State<'_, F> {
                 actor,
                 victim,
                 action,
-                snapshot.element,
                 &[BreakPart {
-                    base: finite(snapshot.base * ratio, "super break damage")?,
-                    base_break_effect: snapshot.base_break_effect,
+                    base: finite(snapshot.part.base * ratio, "super break damage")?,
+                    ..snapshot.part
                 }],
                 snapshot.factor,
             )?;
@@ -197,27 +197,20 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
         victim: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-        element: Element,
+        action: EffectOrigin<'_>,
         parts: &[BreakPart],
         factor: f64,
     ) -> Result<(), String> {
-        if !self.before_damage_roll(actor, victim, action, None, false)? {
+        if !self.before_damage_roll(actor, victim, action, DamagePreview::Break)? {
             return Ok(());
         }
         // 各面板共用同一目标状态。只在合计后触发扣血、击败与结算回调。
         let mut amount = 0.;
         for part in parts {
-            let damage = self.break_amount(
-                actor,
-                victim,
-                action,
-                element,
-                *part,
-                BreakPhase::Super(factor),
-            )?;
+            let damage =
+                self.break_amount(actor, victim, action, *part, BreakPhase::Super(factor))?;
             amount = finite(amount + damage, "total super break damage")?;
         }
-        self.settle_break_damage(actor, victim, action, HitKind::SuperBreak, amount)
+        self.settle_break_damage(actor, victim, action, DamageOrigin::SuperBreak, amount)
     }
 }

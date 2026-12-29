@@ -78,6 +78,15 @@ impl VariableId {
         })
     }
 
+    /// 预留跳过的槽，临时帧和持久变量布局按同一局部编号寻址。
+    pub(crate) fn write_slot<T>(self, slots: &mut Vec<Option<T>>, value: T) {
+        let index = self.index();
+        if index >= slots.len() {
+            slots.resize_with(index + 1, || None);
+        }
+        slots[index] = Some(value);
+    }
+
     pub(crate) fn bind_name(self, name: &'static str) -> Self {
         // 登记器可能已加上装备等来源的前缀，优先保留最终登记名。
         #[cfg(feature = "diagnostics")]
@@ -94,25 +103,19 @@ impl VariableId {
         self,
         layout: Option<&VariableLayout>,
     ) -> Result<&ValueKey, String> {
+        let index = self.index();
         let key = layout
-            .and_then(|l| l.key(self.index()))
-            .ok_or_else(|| format!("unregistered local variable {}", self.index()))?;
+            .and_then(|l| l.key(index))
+            .ok_or_else(|| format!("unregistered local variable {index}"))?;
         #[cfg(feature = "diagnostics")]
-        self.check_field(key)?;
-        Ok(key)
-    }
-
-    #[cfg(feature = "diagnostics")]
-    fn check_field(self, key: &ValueKey) -> Result<(), String> {
-        let SlotId::Bound { slot, field } = self.0 else {
-            return Ok(());
-        };
-        if field != key.field_identity() {
-            return Err(format!(
-                "local variable {slot} field mismatch: found {key:?}, expected {field:02x?}"
-            ));
+        if let SlotId::Bound { slot, field } = self.0 {
+            if field != key.field_identity() {
+                return Err(format!(
+                    "local variable {slot} field mismatch: found {key:?}, expected {field:02x?}"
+                ));
+            }
         }
-        Ok(())
+        Ok(key)
     }
 }
 
@@ -155,10 +158,7 @@ impl VariableLayout {
             ));
         }
         let slots = Arc::make_mut(&mut self.0);
-        if index >= slots.keys.len() {
-            slots.keys.resize(index + 1, None);
-        }
-        slots.keys[index] = Some(key.clone());
+        id.write_slot(&mut slots.keys, key.clone());
         slots.ids.insert(key, id);
         while slots.keys.get(slots.next).is_some_and(Option::is_some) {
             slots.next += 1;
@@ -214,8 +214,7 @@ impl VariableRegistrar for OwnerVariables<'_> {
             return Err(format!("duplicate variable {owner:?}/{name:?}"));
         }
         let layout = self.mechanics.variable_keys.entry(owner).or_default();
-        let index = layout.0.next;
-        let id = layout.register(index, key.clone())?;
+        let id = layout.register(layout.0.next, key.clone())?;
         #[cfg(feature = "diagnostics")]
         let id = id.bind_key(&key);
         values.entry(owner).or_default().insert(key, initial);

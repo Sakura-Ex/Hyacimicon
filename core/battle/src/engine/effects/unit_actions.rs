@@ -65,16 +65,13 @@ impl UnitSignal for Control {
 struct ActionContext<'s, 'a, F> {
     state: &'s mut State<'a, F>,
     owner: UnitId,
-    action: crate::engine::EffectOrigin<'s>,
+    action: EffectOrigin<'s>,
     own: bool,
 }
 
 impl<F> Values for ActionContext<'_, '_, F> {
     fn counters(&self) -> Option<&Counters> {
-        self.state.units[self.owner.index()]
-            .dynamic_values
-            .bound
-            .as_ref()
+        self.state.units[self.owner].counters()
     }
 }
 
@@ -87,9 +84,7 @@ impl<F: DamageFormula> UnitContext for ActionContext<'_, '_, F> {
         if !value.is_finite() {
             return Err(format!(
                 "nonfinite {}",
-                self.state.units[i.index()]
-                    .dynamic_values
-                    .resource_key(slot)
+                self.state.units[i].dynamic_values.resource_key(slot)
             ));
         }
         self.state.write_resource(i, i, slot, value)
@@ -107,7 +102,7 @@ impl<F: DamageFormula> UnitContext for ActionContext<'_, '_, F> {
 
 impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
     fn alive(&self) -> bool {
-        self.state.units[self.owner.index()].alive()
+        self.state.units[self.owner].alive()
     }
     fn extra_turn(&self) -> bool {
         self.state.in_extra_turn(self.owner)
@@ -168,21 +163,23 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
     fn direct_hit(&mut self, element: Element, base: f64, target: Target) -> Result<(), String> {
         let i = self.owner;
         let action = self.action;
-        self.state.with_damage_element(
-            i,
-            action,
-            DamageElement::Fixed { element },
-            AttackType::Direct,
-            |state| state.damage_hits(i, action, base, DamageSequence::Attack(1), true, target),
-        )
+        self.state
+            .with_damage_element(i, action, element, AttackType::Direct, |state| {
+                state.damage_hits(
+                    i,
+                    action,
+                    base,
+                    DamageRoll::Normal { can_crit: true },
+                    DamageSequence::Attack(target, 1),
+                )
+            })
     }
     fn elation_hit(&mut self, element: Element, ratio: f64, target: Target) -> Result<(), String> {
         self.state.elation_hit(
             self.owner,
             self.action,
             element,
-            ratio,
-            DamageSequence::Attack(1),
+            ElationHit::Attack(ratio),
             target,
         )
     }
@@ -212,9 +209,9 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
         let i = self.owner;
         let targets = self.state.targets(i, self.action, Target::AllEnemies)?;
         let Some(victim) = targets.max_by(|&a, &b| {
-            self.state.units[a.index()]
+            self.state.units[a]
                 .hp
-                .total_cmp(&self.state.units[b.index()].hp)
+                .total_cmp(&self.state.units[b].hp)
                 .then(b.cmp(&a))
         }) else {
             return Ok(());
@@ -226,7 +223,7 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn weakness_override(&self, target: UnitId) -> Option<fn(f64) -> f64> {
-        if self.units[target.index()].ally {
+        if self.units[target].ally {
             return None;
         }
         self.listeners.performers.weakness
@@ -235,7 +232,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 控制与施放允许退场来源。未指定动作时使用登记的基础欢愉技。
     pub(in crate::engine) fn unit_event<E: UnitSignal + 'a>(
         &mut self,
-        action: Option<crate::engine::EffectOrigin<'_>>,
+        action: Option<EffectOrigin<'_>>,
         event: E,
         actor: Option<UnitId>,
     ) -> Result<(), String> {
@@ -244,8 +241,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let own = actor == Some(owner);
             let allowed = match E::AUDIENCE {
                 Audience::Caster => own,
-                Audience::Living => self.units[owner.index()].alive(),
-                Audience::LivingOwner => own && self.units[owner.index()].alive(),
+                Audience::Living => self.units[owner].alive(),
+                Audience::LivingOwner => own && self.units[owner].alive(),
                 Audience::All => true,
             };
             if !allowed {
@@ -269,13 +266,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         source: UnitId,
         target: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         self.unit_event(
             Some(action),
             Control {
-                source_ally: self.units[source.index()].ally,
-                target_ally: self.units[target.index()].ally,
+                source_ally: self.units[source].ally,
+                target_ally: self.units[target].ally,
             },
             None,
         )
@@ -284,15 +281,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn unit_attack(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         attack: SkillAttack,
     ) -> Result<(), String> {
         let skills = self
             .listeners
             .performers
+            .personal(actor)
             .special
-            .get(&actor)
-            .copied()
             .ok_or("missing performer attack owner")?;
         if !self.ensure_attack(actor, action)? {
             return Ok(());
@@ -312,7 +308,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn resume_unit_actions(&mut self) -> Result<(), String> {
         for index in 0..self.listeners.performers.resume.len() {
             let (i, resume) = self.listeners.performers.resume[index];
-            let Some((slot, next)) = resume(&self.performer_values(i))? else {
+            let Some((slot, next)) = resume(&self.units[i])? else {
                 continue;
             };
             if !self.can_act(i) {
@@ -325,16 +321,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .any(|&j| self.is_primary_enemy(i, j))
             {
                 // 续放回合出队后若又发生清场，下一波可用原进度重新申请。
-                if self.enqueue_if_new(
-                    Pending {
-                        actor: i,
-                        kind: RequestKind::ExtraTurn,
-                        summon: None,
-                        action: None,
-                        primary_target: None,
-                        target_policy: state::TargetPolicy::ResumeTurn,
-                    },
-                    Some(InsertActionPriority::Chain),
+                if self.request_extra_turn(
+                    i,
+                    InsertActionPriority::Chain,
+                    state::TargetPolicy::ResumeTurn,
                 )? {
                     self.write_resource(i, i, slot, next)?;
                 }

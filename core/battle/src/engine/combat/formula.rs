@@ -14,7 +14,7 @@ pub(in crate::engine) enum HitKind {
 pub(in crate::engine) struct HitContext<'a> {
     pub source: super::DamageSource,
     pub victim: UnitId,
-    pub action: crate::engine::EffectOrigin<'a>,
+    pub action: EffectOrigin<'a>,
     pub kind: HitKind,
     pub direct_action: Option<ActionKind>,
     pub input: math::DamageInput,
@@ -134,7 +134,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<DamageResult, String> {
         // 只把本次暴击率置零，保留货币战争幸运一击的独立判定。
         if hit.crit_rate.is_some()
-            && self.units[hit.victim.index()]
+            && self.units[hit.victim]
                 .modifiers
                 .restricted(crate::model::Permission::ReceiveCritical)
         {
@@ -142,14 +142,14 @@ impl<F: DamageFormula> State<'_, F> {
         }
         // 装备增幅取自面板提供者。忆灵沿用主人件数。
         let panel = hit.source.panel;
-        let modifiers = &self.units[panel.index()].modifiers;
+        let modifiers = &self.units[panel].modifiers;
         if modifiers.tracks_equipment_damage {
             let owner = if self.is_participating_character(panel) {
                 self.owner_id(panel)
             } else {
                 self.memosprite_owner(panel).unwrap_or(panel)
             };
-            if let Some(&count) = self.units[owner.index()]
+            if let Some(&count) = self.units[owner]
                 .dynamic_values
                 .get(&self.builtin_keys.equipment_count)
             {
@@ -173,10 +173,9 @@ impl<F: DamageFormula> State<'_, F> {
                 self,
                 "lucky_hit",
                 hit.source.actor,
-                Some(hit.victim),
-                Some(hit.action.label()),
-                Some(multiplier),
-                None
+                hit.victim,
+                hit.action.label(),
+                multiplier
             );
         }
         Ok(result)

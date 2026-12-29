@@ -82,11 +82,11 @@ impl Iterator for Targets {
 
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn elite_or_boss(&self, id: UnitId) -> bool {
-        self.input.mechanics.elite_enemies.contains(&id) || self.is_boss(id)
+        self.rules().elite_enemies.contains(&id) || self.is_boss(id)
     }
 
     pub(in crate::engine) fn is_boss(&self, id: UnitId) -> bool {
-        let m = &self.input.mechanics;
+        let m = self.rules();
         m.boss_enemies.contains(&id) || m.enemy_phases.contains_key(&id)
     }
 
@@ -95,7 +95,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn debuff_count_from(&self, i: UnitId, source: Option<UnitId>) -> usize {
-        self.units[i.index()]
+        self.units[i]
             .modifiers
             .instances_from(source)
             .filter(|m| {
@@ -110,19 +110,20 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn scored_enemy(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         key: &crate::variables::ValueKey,
         manual: bool,
     ) -> Result<Option<UnitId>, String> {
-        if manual && self.event_depth == 0 && self.action_caster() == Some(actor) {
-            if let Some(i) = self.active_targets(actor).active_taunt_source() {
+        let query = self.active_targets(actor);
+        if manual {
+            if let Some(i) = query.active_taunt_source() {
                 return Ok(Some(i));
             }
         }
         let mut best = None;
         let mut tied = Vec::new();
-        for i in self.candidates(actor, !self.units[actor.index()].ally) {
-            let u = &self.units[i.index()];
+        for i in query.opponents() {
+            let u = &self.units[i];
             let score = (
                 u.dynamic_values.get(key).copied().unwrap_or_default(),
                 !manual && self.elite_or_boss(u.spec.rule_id),
@@ -146,33 +147,21 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 救援只要求敌人仍存活，即使其暂时不能成为攻击目标。
     pub(in crate::engine) fn has_living_enemy(&self, actor: UnitId) -> bool {
-        self.field
-            .side(!self.units[actor.index()].ally)
-            .iter()
-            .any(|&i| self.units[i.index()].alive())
+        self.living_side(!self.units[actor].ally).next().is_some()
     }
 
     /// 条件表达式和解控后的追击复查使用相同的主目标范围。
     pub(in crate::engine) fn has_selectable_enemy(&self, actor: UnitId) -> bool {
-        self.candidates(actor, !self.units[actor.index()].ally)
-            .next()
-            .is_some()
+        self.active_targets(actor).opponents().next().is_some()
     }
 
     /// Only living regular opponents may be selected as primary enemies.
     pub(in crate::engine) fn is_primary_enemy(&self, actor: UnitId, index: UnitId) -> bool {
-        let unit = &self.units[index.index()];
-        self.selectable(actor, index) && unit.ally != self.units[actor.index()].ally
+        self.units[index].ally != self.units[actor].ally && self.selectable(actor, index)
     }
 
     pub(in crate::engine) fn targets_allies(&self, actor: UnitId, id: ActionId) -> bool {
-        self.units[actor.index()].ally && self.selection(actor, id).friendly
-    }
-
-    pub(super) fn has_segment_target(&self, actor: UnitId) -> bool {
-        self.candidates(actor, !self.units[actor.index()].ally)
-            .next()
-            .is_some()
+        self.units[actor].ally && self.selection(actor, id).friendly
     }
 
     /// 与手动分段共用当前嘲讽和目的阵列。首段绑定可能已退场或失去可选资格。
@@ -185,26 +174,22 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(source) = self.active_targets(actor).active_taunt_source() {
             return Ok(Some(source));
         }
-        if mode == AutoSegmentTarget::Retain {
-            if let Some(previous) = self
+        if mode == AutoSegmentTarget::Retain
+            && self
                 .bound_target
-                .filter(|&i| self.is_primary_enemy(actor, i))
-            {
-                return Ok(Some(previous));
-            }
+                .is_some_and(|i| self.is_primary_enemy(actor, i))
+        {
+            return Ok(self.bound_target);
         }
         self.default_primary(actor, action)
     }
 
-    /// 群攻命中当前技能阵列的所有可选敌人。主目标的来源标记和嘲讽不限制群攻范围。
     pub(in crate::engine) fn action_opponents(
         &self,
         actor: UnitId,
         id: ActionId,
     ) -> impl Iterator<Item = UnitId> + '_ {
-        let unit = &self.units[actor.index()];
-        self.target_query(actor, Some(unit.spec.actions.get(id).kind))
-            .candidates(!unit.ally)
+        self.action_targets(actor, id).opponents()
     }
 
     /// 选招预检与施放入口按同一动作的目的阵列和主目标规则检查强制嘲讽。
@@ -213,44 +198,46 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         id: ActionId,
     ) -> Option<UnitId> {
-        let kind = self.units[actor.index()].spec.actions.get(id).kind;
-        self.target_query(actor, Some(kind)).forced_primary(id)
+        self.action_targets(actor, id).forced_primary(id)
     }
 
     /// Return selectable runtime instances for an already validated operation.
     pub(in crate::engine) fn primary_candidates(
         &self,
         actor: UnitId,
-        action: ActionId,
+        id: ActionId,
     ) -> Result<impl Iterator<Item = UnitId> + '_, NoPrimary> {
-        let selecting_segment = self
+        let segment = self
             .segment
-            .is_some_and(|s| s.actor == actor && s.action == action);
-        let combo = self.combo(actor, action).is_some();
-        let id = action;
-        let action = self.units[actor.index()].spec.actions.get(action);
-        if !selecting_segment && action.next_target_segment(0).is_some() {
-            return Err(NoPrimary::AfterLaunch);
-        }
+            .is_some_and(|s| s.actor == actor && s.action == id);
+        let table = self.action_table(actor);
+        let action = table.get(id);
         // 分段窗口由当前选敌效果声明。首段可能选友方，后续段也可以只影响资源。
-        let friendly = !selecting_segment && self.targets_allies(actor, id);
-        if !selecting_segment && !friendly && !combo && !self.selection(actor, id).targets.primary {
-            return Err(NoPrimary::Unbound);
+        let party = segment && self.choosing_party_member();
+        let friendly = !segment && self.targets_allies(actor, id);
+        if !segment {
+            if action.next_target_segment(0).is_some() {
+                return Err(NoPrimary::AfterLaunch);
+            }
+            if !friendly && table.combo(id).is_none() && !self.selection(actor, id).targets.primary
+            {
+                return Err(NoPrimary::Unbound);
+            }
         }
-        let party = selecting_segment && self.choosing_party_member();
         let query = self.target_query(actor, Some(action.kind));
         let forced = if party {
             None
-        } else if selecting_segment {
+        } else if segment {
             query.active_taunt_source()
         } else {
             query.forced_primary(id)
         };
-        Ok(query
-            .candidates(party || friendly == self.units[actor.index()].ally)
-            .filter(move |&i| !party || self.is_participating_character(i))
-            .filter(move |&i| forced.is_none_or(|source| source == i))
-            .filter(move |&i| selecting_segment || self.primary_rule_matches(actor, id, i)))
+        let side = party || friendly == self.units[actor].ally;
+        Ok(query.candidates(side).filter(move |&i| match forced {
+            Some(source) => i == source,
+            None if party => self.is_participating_character(i),
+            None => segment || self.primary_rule_matches(actor, id, i),
+        }))
     }
 
     pub(in crate::engine) fn candidates(
@@ -259,6 +246,11 @@ impl<F: DamageFormula> State<'_, F> {
         ally: bool,
     ) -> impl Iterator<Item = UnitId> + '_ {
         self.active_targets(actor).candidates(ally)
+    }
+
+    pub(in crate::engine) fn hp_ratio(&self, i: UnitId) -> f64 {
+        let unit = &self.units[i];
+        unit.hp / unit.health.max_hp
     }
 
     pub(in crate::engine) fn lowest_hp_target(&self, actor: UnitId, ally: bool) -> Option<UnitId> {
@@ -279,19 +271,11 @@ impl<F: DamageFormula> State<'_, F> {
         candidates: impl Iterator<Item = UnitId>,
         by_slot: bool,
     ) -> Option<UnitId> {
-        let ratio = |i: UnitId| {
-            let unit = &self.units[i.index()];
-            unit.hp / unit.health.max_hp
-        };
+        let order = |i| by_slot.then(|| self.auto_target_order(i, false));
         candidates.min_by(|&a, &b| {
-            ratio(a).total_cmp(&ratio(b)).then_with(|| {
-                if by_slot {
-                    self.auto_target_order(a, false)
-                        .cmp(&self.auto_target_order(b, false))
-                } else {
-                    std::cmp::Ordering::Equal
-                }
-            })
+            self.hp_ratio(a)
+                .total_cmp(&self.hp_ratio(b))
+                .then_with(|| order(a).cmp(&order(b)))
         })
     }
 
@@ -300,7 +284,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn bind_effect_primary(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         target: Target,
     ) -> Result<(), String> {
         if self.controlled_opening_pending
@@ -321,11 +305,16 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn targets(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         target: Target,
     ) -> Result<Targets, String> {
         self.bind_effect_primary(actor, action, target)?;
-        let side = self.units[actor.index()].ally;
+        let side = self.units[actor].ally;
+        let alive = |i: &UnitId| self.units[*i].alive();
+        let bound = || {
+            self.bound_target
+                .filter(|&i| self.can_use_bound_target(actor, action, i))
+        };
         let selected = match target {
             Target::ParticipantRoster => {
                 return Err("participant_roster requires a modifier effect".into());
@@ -334,61 +323,45 @@ impl<F: DamageFormula> State<'_, F> {
             Target::TeamAuraRecipients | Target::EnemyAuraRecipients | Target::DefeatedSelf => {
                 return Err("target requires a compatible modifier effect".into());
             }
-            Target::EventSource => self
-                .event
-                .source
-                .and_then(Source::unit)
-                .filter(|&i| self.units[i.index()].alive()),
-            Target::EventTarget => self.event.target.filter(|&i| self.units[i.index()].alive()),
-            Target::ActionCaster => self
-                .action_caster()
-                .filter(|&i| self.units[i.index()].alive()),
+            Target::EventSource => self.event.source.and_then(Source::unit).filter(alive),
+            Target::EventTarget => self.event.target.filter(alive),
+            Target::ActionCaster => self.action_caster().filter(alive),
             Target::ContextTarget => {
                 let index = self
                     .target_context
                     .target
                     .ok_or("context target used outside a retarget scope")?;
-                self.units[index.index()].alive().then_some(index)
+                alive(&index).then_some(index)
             }
-            Target::AbilityTarget => self
-                .bound_target
-                .filter(|&i| self.can_use_bound_target(actor, action, i)),
-            Target::SelfUnit => self.units[actor.index()].alive().then_some(actor),
+            Target::AbilityTarget => bound(),
+            Target::SelfUnit => alive(&actor).then_some(actor),
             Target::OwnedMemosprite => self.owned_memosprite(actor),
-            Target::AbilityTargetMemosprite => self
-                .bound_target
-                .filter(|&i| self.can_use_bound_target(actor, action, i))
-                .and_then(|i| self.owned_memosprite(i)),
+            Target::AbilityTargetMemosprite => bound().and_then(|i| self.owned_memosprite(i)),
             Target::MemospriteOwner => self.memosprite_owner(actor),
             Target::AllyLowestHp => self.lowest_hp_target(actor, side),
-            Target::EnemyLowestHp => self
-                .active_targets(actor)
-                .active_taunt_source()
-                .or_else(|| self.lowest_hp_target(actor, !side)),
-            Target::AllAllies | Target::AllEnemies => {
-                return Ok(self.all_targets(actor, target));
-            }
-            Target::EnemyRandomUniform | Target::EnemyRandomTaunt => {
-                match self.active_targets(actor).active_taunt_source() {
+            Target::EnemyLowestHp | Target::EnemyRandomUniform | Target::EnemyRandomTaunt => {
+                let query = self.active_targets(actor);
+                match query.active_taunt_source() {
                     Some(source) => Some(source),
-                    None => self.random_enemy(actor, action, target)?,
+                    None if target == Target::EnemyLowestHp => {
+                        self.lowest_hp_among(query.opponents())
+                    }
+                    None => self.draw_enemy(actor, action, query.opponents().collect(), target)?,
                 }
+            }
+            Target::AllAllies | Target::AllEnemies => {
+                let ally = side == (target == Target::AllAllies);
+                return Ok(self.by_formation(self.candidates(actor, ally)));
             }
         };
         Ok(Targets::One(selected))
     }
 
-    fn all_targets(&self, actor: UnitId, target: Target) -> Targets {
-        let ally = self.units[actor.index()].ally == (target == Target::AllAllies);
-        let mut targets: Targets = self.candidates(actor, ally).collect();
-        targets.as_mut_slice().sort_unstable_by_key(|&i| {
-            super::formation::formation_key(
-                self.units[i.index()]
-                    .position
-                    .unwrap_or(BattlePosition::Beyond),
-                self.observed_actor_index(i),
-            )
-        });
+    pub(super) fn by_formation(&self, candidates: impl Iterator<Item = UnitId>) -> Targets {
+        let mut targets: Targets = candidates.collect();
+        targets
+            .as_mut_slice()
+            .sort_unstable_by_key(|&i| self.auto_target_order(i, false));
         targets
     }
 
@@ -410,46 +383,39 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         id: ActionId,
     ) -> Result<Option<UnitId>, String> {
-        let action = self.units[actor.index()].spec.actions.get(id);
+        let action = self.units[actor].spec.actions.get(id);
         let pool = self
-            .action_candidates(actor, id, !self.units[actor.index()].ally)
+            .action_candidates(actor, id, !self.units[actor].ally)
             .collect();
-        self.draw_enemy(
-            actor,
-            (&action.id).into(),
-            pool,
-            rng::TargetDraw::UniformEnemy,
-        )
+        self.draw_enemy(actor, (&action.id).into(), pool, Target::EnemyRandomUniform)
     }
 
     pub(in crate::engine) fn random_enemy(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         target: Target,
     ) -> Result<Option<UnitId>, String> {
-        let pool = self
-            .candidates(actor, !self.units[actor.index()].ally)
-            .collect();
-        let draw = if target == Target::EnemyRandomUniform {
-            rng::TargetDraw::UniformEnemy
-        } else {
-            rng::TargetDraw::TauntEnemy
-        };
-        self.draw_enemy(actor, action, pool, draw)
+        let pool = self.active_targets(actor).opponents().collect();
+        self.draw_enemy(actor, action, pool, target)
     }
 
     fn draw_enemy(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         mut pool: Targets,
-        draw: rng::TargetDraw,
+        target: Target,
     ) -> Result<Option<UnitId>, String> {
         let candidates = pool.as_mut_slice();
         if candidates.is_empty() {
             return Ok(None);
         }
+        let draw = if target == Target::EnemyRandomUniform {
+            rng::TargetDraw::UniformEnemy
+        } else {
+            rng::TargetDraw::TauntEnemy
+        };
         self.draw_target(actor, action, candidates, draw).map(Some)
     }
 }
@@ -457,20 +423,13 @@ impl<F: DamageFormula> State<'_, F> {
 /// 选招与攻击预告共用能直接确定落点的攻击类型。
 pub(super) fn direct_attack_target(effect: &Effect) -> Option<Target> {
     match effect {
+        Effect::PerformerArea { .. } => Some(Target::AllEnemies),
         Effect::ElationDamageBy {
             target,
             additional: false,
             ..
-        } => Some(*target),
-        _ => unconditional_attack_target(effect),
-    }
-}
-
-// 借用面板的攻击要等到确认面板提供者仍在场后才取主目标。
-fn unconditional_attack_target(effect: &Effect) -> Option<Target> {
-    match effect {
-        Effect::PerformerArea { .. } => Some(Target::AllEnemies),
-        Effect::Damage {
+        }
+        | Effect::Damage {
             hits: 1.., target, ..
         }
         | Effect::DynamicDamage {
@@ -498,14 +457,10 @@ pub(super) fn has_bound_enemy_hit(effects: &[Effect], depth: usize) -> bool {
 pub(super) fn uses_primary_now(effect: &Effect) -> bool {
     // 攻击开始时只预告首个子效果已确定的主目标。前置效果可能选敌或改变嘲讽。
     let current = match effect {
-        Effect::AttackInstance { effects } | Effect::AttackSegment { effects } => {
-            let Some(first) = effects.first() else {
-                return false;
-            };
-            first
-        }
-        _ => effect,
+        Effect::AttackInstance { effects } | Effect::AttackSegment { effects } => effects.first(),
+        _ => Some(effect),
     };
+    let Some(current) = current else { return false };
     // 预告、选区中心和弹射起点直接读取绑定。其他效果按执行顺序在首次取值时选敌。
     match current {
         Effect::WithTargets { selection, .. } => {
@@ -517,14 +472,10 @@ pub(super) fn uses_primary_now(effect: &Effect) -> bool {
             BounceSelection::BoundFirst | BounceSelection::PreferUnhit
         ),
         Effect::DotAttack { target, .. } => *target == Target::AbilityTarget,
-        _ => unconditional_attack_target(current) == Some(Target::AbilityTarget),
+        // 借用面板的攻击要等到确认面板提供者仍在场后才取主目标。
+        Effect::ElationDamageBy { .. } => false,
+        _ => direct_attack_target(current) == Some(Target::AbilityTarget),
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Analysis {
-    Action,
-    Preparation,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -568,11 +519,7 @@ fn offensive_target(effect: &Effect) -> Option<Target> {
         | Effect::DerivedDamage { target, .. }
         | Effect::TrueDamage { target, .. }
         | Effect::ElationAdditionalDamage { target, .. }
-        | Effect::ElationDamageBy {
-            target,
-            additional: true,
-            ..
-        }
+        | Effect::ElationDamageBy { target, .. }
         | Effect::AdditionalBreakDamage { target, .. }
         | Effect::Toughness { target, .. }
         | Effect::DynamicToughness { target, .. }
@@ -590,34 +537,31 @@ fn offensive_target(effect: &Effect) -> Option<Target> {
         | Effect::ExtendDot { target, .. }
         | Effect::Detonate { target, .. }
         | Effect::DetonateRandom { target, .. } => Some(*target),
-        _ => direct_attack_target(effect),
+        _ => None,
     }
 }
 
 impl EnemyTargets {
     pub(in crate::engine) fn analyze(effects: &[Effect], depth: usize) -> Self {
         let mut result = Self::default();
-        let mode = if matches!(effects.first(), Some(Effect::PrepareSkill { .. })) {
-            Analysis::Preparation
-        } else {
-            Analysis::Action
-        };
-        result.visit(effects, Aim::Other, depth, mode);
+        let preparing = matches!(effects.first(), Some(Effect::PrepareSkill { .. }));
+        result.visit(effects, Aim::Other, depth, preparing);
         result
     }
 
-    fn visit(&mut self, effects: &[Effect], context: Aim, depth: usize, mode: Analysis) {
+    fn visit(&mut self, effects: &[Effect], context: Aim, depth: usize, preparing: bool) {
         if depth >= 64 {
             return;
         }
         for effect in effects {
-            if let Some(target) = offensive_target(effect) {
+            let direct = direct_attack_target(effect);
+            if let Some(target) = direct.or_else(|| offensive_target(effect)) {
                 let aim = context.resolve(target);
                 self.cast |= aim != Aim::Other;
                 self.primary |= aim == Aim::Primary;
                 self.taunt |= aim == Aim::Primary;
                 self.area |= aim == Aim::AllEnemies
-                    && (direct_attack_target(effect).is_some()
+                    && (direct.is_some()
                         || matches!(
                             effect,
                             Effect::AdditionalDamage { .. } | Effect::DerivedDamage { .. }
@@ -625,14 +569,14 @@ impl EnemyTargets {
                 continue;
             }
             let visit = |targets: &mut Self, child: &[Effect], aim| {
-                targets.visit(child, aim, depth + 1, mode);
+                targets.visit(child, aim, depth + 1, preparing);
             };
             let nested = match effect {
                 Effect::Conditional {
                     then_effects,
                     else_effects,
                     ..
-                } if mode == Analysis::Action => {
+                } if !preparing => {
                     // 普通动作只绑定两条分支都能使用的主目标。准备输入先选目标，再执行本次分支。
                     let mut yes = Self::default();
                     let mut no = Self::default();
@@ -644,35 +588,34 @@ impl EnemyTargets {
                     self.area |= yes.area || no.area;
                     continue;
                 }
-                Effect::WithTargets { selection, .. } => {
-                    match (selection.side, selection.area, selection.count) {
-                        (TargetSide::Friendly, _, _) => Aim::Other,
-                        (_, TargetArea::All, None) => Aim::AllEnemies,
-                        (_, TargetArea::Blast | TargetArea::Splash, _) => {
-                            self.primary = true;
-                            Aim::Opposing
-                        }
-                        _ => Aim::Opposing,
-                    }
+                Effect::WithTargets { selection, .. } if selection.side == TargetSide::Friendly => {
+                    Aim::Other
+                }
+                Effect::WithTargets { selection, .. }
+                    if selection.area == TargetArea::All && selection.count.is_none() =>
+                {
+                    Aim::AllEnemies
+                }
+                Effect::WithTargets { .. } | Effect::DynamicBounce { .. } => {
+                    self.primary |= uses_primary_now(effect);
+                    Aim::Opposing
                 }
                 Effect::WithEnemyTargets { selection, .. } => match selection {
                     EnemyTargetSelection::All => Aim::AllEnemies,
                     EnemyTargetSelection::RandomUniform => Aim::Opposing,
                 },
                 Effect::WithScoredEnemy { manual, .. } => {
-                    let segment = *manual && depth == 0 && mode == Analysis::Action;
+                    let segment = *manual && depth == 0 && !preparing;
                     self.primary |= segment;
                     self.taunt |= segment;
                     Aim::Opposing
                 }
-                Effect::DynamicBounce { selection, .. } => {
-                    self.primary |= matches!(
-                        selection,
-                        BounceSelection::BoundFirst | BounceSelection::PreferUnhit
-                    );
-                    Aim::Opposing
-                }
-                Effect::Chance { target, .. } => {
+                Effect::RemoveDots { target }
+                | Effect::SetHiddenWeakness { target, .. }
+                | Effect::ExitBreakState { target }
+                | Effect::ResetToughness { target, .. }
+                | Effect::ResetToughnessBars { target }
+                | Effect::Chance { target, .. } => {
                     let aim = context.resolve(*target);
                     self.primary |= aim == Aim::Primary;
                     self.taunt |= aim == Aim::Primary;
@@ -696,16 +639,6 @@ impl EnemyTargets {
                 } => {
                     visit(self, effects, Aim::Other);
                     visit(self, empty_effects, context);
-                    continue;
-                }
-                Effect::RemoveDots { target }
-                | Effect::SetHiddenWeakness { target, .. }
-                | Effect::ExitBreakState { target }
-                | Effect::ResetToughness { target, .. }
-                | Effect::ResetToughnessBars { target } => {
-                    let primary = context.resolve(*target) == Aim::Primary;
-                    self.primary |= primary;
-                    self.taunt |= primary;
                     continue;
                 }
                 Effect::Repeat {

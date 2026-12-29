@@ -49,11 +49,9 @@ impl DynamicValues {
             layout,
             ..Self::default()
         };
-        if let Some(initial) = mechanics.dynamic_values.get(&owner) {
-            for (key, &value) in initial {
-                let slot = values.reserve(key);
-                values.write(slot, value);
-            }
+        for (key, &value) in mechanics.dynamic_values.get(&owner).into_iter().flatten() {
+            let slot = values.reserve(key);
+            values.write(slot, value);
         }
         values
     }
@@ -119,11 +117,10 @@ impl DynamicValues {
     ) -> Result<(), String> {
         let keys = state.keys();
         if let Some(previous) = &self.bound {
-            return if previous.keys() == keys {
-                Ok(())
-            } else {
-                Err(format!("conflicting performer counters {owner:?}"))
-            };
+            if previous.keys() != keys {
+                return Err(format!("conflicting performer counters {owner:?}"));
+            }
+            return Ok(());
         }
         if keys.len() > usize::from(u8::MAX) + 1 {
             return Err(format!("too many performer counters {owner:?}"));
@@ -137,10 +134,12 @@ impl DynamicValues {
             if self.private_id(key).is_some() {
                 return Err(format!("conflicting private variable {owner:?}/{key}"));
             }
-            let value = *self
-                .get(key)
+            state[ResourceId::new(id)] = self
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(key))
+                .and_then(|&slot| self.read(slot))
                 .ok_or_else(|| format!("missing performer counter {owner:?}/{key}"))?;
-            state[ResourceId::new(id)] = value;
         }
         if let Some(extra) = self.extra.as_mut() {
             for key in state.keys() {
@@ -179,7 +178,9 @@ impl DynamicValues {
         owner: &Self,
         rule: &crate::model::Transformation,
     ) {
-        for (key, value) in owner.clone().into_map() {
+        let mut inherited = ValueMap::new();
+        owner.snapshot(&mut inherited);
+        for (key, value) in inherited {
             self.initialize(key, value);
         }
         self.initialize(rule.remaining_resource.clone(), f64::from(rule.turns));
@@ -215,11 +216,9 @@ impl DynamicValues {
                 }
             }
         }
-        if let Some(extra) = &self.extra {
-            for (key, &slot) in extra.iter() {
-                if let Some(value) = self.read(slot) {
-                    put(key, value);
-                }
+        for (key, &slot) in self.extra.as_deref().into_iter().flatten() {
+            if let Some(value) = self.read(slot) {
+                put(key, value);
             }
         }
         if let Some(bound) = &self.bound {

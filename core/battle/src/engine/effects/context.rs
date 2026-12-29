@@ -116,6 +116,18 @@ pub(in crate::engine) struct EventContext {
 }
 
 impl EventContext {
+    pub(in crate::engine) fn for_unit(
+        source: impl Into<Source>,
+        target: UnitId,
+        change: EventResult,
+    ) -> Self {
+        Self {
+            source: Some(source.into()),
+            target: Some(target),
+            change,
+        }
+    }
+
     pub(in crate::engine) fn damage(&self) -> Option<DamageReport> {
         match self.change {
             EventResult::Damage(d) => Some(d),

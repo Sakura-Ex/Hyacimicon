@@ -16,16 +16,22 @@ enum Removal {
     LocalSerial(u64),
 }
 
+pub(super) enum Applied {
+    Buff(ModifierId),
+    Debuff(ModifierId, bool),
+    Weakness,
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 敌方光环只给存活实例。撤销光环、转移唯一标记和清理变量时，还要处理
     /// 等待转阶段的零血实例，因为下一阶段可以保留原实例的状态。
     pub(super) fn enemy_field(&self, actor: UnitId, include_pending: bool) -> Targets {
         self.field
-            .side(!self.units[actor.index()].ally)
+            .side(!self.units[actor].ally)
             .iter()
             .copied()
             .filter(|&i| {
-                self.units[i.index()].alive() || include_pending && self.pending_phases.contains(&i)
+                self.units[i].alive() || include_pending && self.pending_phases.contains(&i)
             })
             .collect()
     }
@@ -33,12 +39,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 全队光环按参战名单覆盖倒下的角色，再补入在场的临时形态和已登记忆灵。
     /// 这两种光环的配置均包含不可选队友，界外站位本身不赋予受益资格。
     pub(in crate::engine) fn team_aura_recipients(&self) -> Targets {
-        let sprites = &self.input.mechanics.memosprites;
+        let sprites = &self.rules().memosprites;
         self.input
             .participants()
             .map(|(_, unit)| unit.id)
             .chain(self.living_allies().filter(|&i| {
-                let unit = &self.units[i.index()];
+                let unit = &self.units[i];
                 i.index() >= self.input.allies.len()
                     && (unit.form_owner.is_some()
                         || sprites.iter().any(|s| s.unit.id == unit.spec.rule_id))
@@ -48,28 +54,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn dispatch_status(
         &mut self,
-        event: BattleEvent,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         recipient: UnitId,
-        key: ModifierId,
-        defense_down: bool,
+        applied: Applied,
     ) -> Result<(), String> {
+        let (event, change) = match applied {
+            Applied::Buff(key) => (
+                BattleEvent::BuffApplied,
+                EventResult::AppliedModifier {
+                    key,
+                    defense_down: false,
+                },
+            ),
+            Applied::Debuff(key, defense_down) => (
+                BattleEvent::DebuffApplied,
+                EventResult::AppliedModifier { key, defense_down },
+            ),
+            Applied::Weakness => (BattleEvent::WeaknessApplied, EventResult::None),
+        };
         // 监听器可以立即按行动轴选人，外层效果结束时才同步会读到旧速度。
         if self.listeners.observes(event) {
             self.sync_speeds()?;
         }
-        self.dispatch_event(
-            event,
-            Some(recipient.into()),
-            Some(action),
-            None,
-            EventContext {
-                source: Some(actor.into()),
-                target: Some(recipient),
-                change: EventResult::AppliedModifier { key, defense_down },
-            },
-        )
+        self.dispatch_unit_change(event, actor, recipient, Some(action), change)
     }
 
     // 轴位监听器拥有自己的标记。固定动作产生的战斗效果归主人。
@@ -84,7 +92,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> &mut ModifierBook<'a> {
         match summon {
             Some(i) => &mut self.summons[i.0].modifiers,
-            None => &mut self.units[recipient.index()].modifiers,
+            None => &mut self.units[recipient].modifiers,
         }
     }
 
@@ -140,26 +148,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn can_apply_modifier(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-        _id: &str,
+        action: EffectOrigin<'_>,
+        key: ModifierId,
         recipient: UnitId,
         summon: Option<SummonId>,
-        rule: StatusRule,
     ) -> Result<bool, String> {
+        let entry = self.modifier_index[key];
+        let Some(rule) = entry.status else {
+            return Ok(true);
+        };
         let immune = match summon {
             Some(_) => self.effect_modifiers(recipient, summon).immune(rule.kind),
             None => self.block_incoming_status(actor, recipient, rule.kind)?,
         };
         if immune {
-            trace!(
-                self,
-                "effect_immune",
-                actor,
-                Some(recipient),
-                Some(_id),
-                None,
-                None
-            );
+            trace!(self, "effect_immune", actor, recipient, entry.name, None);
             return Ok(false);
         }
         match rule.chance {
@@ -177,7 +180,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn add_modifier(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         key: ModifierId,
         stacks: &Expression,
         target: Target,
@@ -187,11 +190,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let definition = entry
             .definition
             .ok_or_else(|| format!("unknown modifier definition {id}"))?;
-        if self
-            .spent_death_guards
-            .iter()
-            .any(|&(source, spent)| source == actor && spent == key)
-        {
+        if self.spent_death_guards.contains(&(actor, key)) {
             return Ok(());
         }
         let count = self.effect_value(actor, action, stacks)?;
@@ -285,7 +284,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
                 Target::ParticipantRoster | Target::TeamAuraRecipients
             ) && recipient.index() < self.input.allies.len();
-            if index > 0 && !roster_member && !self.units[recipient.index()].alive() {
+            if index > 0 && !roster_member && !self.units[recipient].alive() {
                 continue;
             }
             if definition.stack_mode == StackMode::ExtendBySource {
@@ -305,22 +304,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         if self.has_status_links() {
                             self.sync_shared_links(recipient, key, &[])?;
                         }
-                        self.dispatch_status(
-                            BattleEvent::BuffApplied,
-                            actor,
-                            action,
-                            recipient,
-                            key,
-                            false,
-                        )?;
+                        self.dispatch_status(actor, action, recipient, Applied::Buff(key))?;
                     }
                     continue;
                 }
             }
-            if let Some(&rule) = rule {
-                if !self.can_apply_modifier(actor, action, id, recipient, summon, rule)? {
-                    continue;
-                }
+            if !self.can_apply_modifier(actor, action, key, recipient, summon)? {
+                continue;
             }
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
             let contributions = if index + 1 == recipients.len() {
@@ -451,23 +441,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             #[cfg(feature = "diagnostics")]
             {
                 if global.is_some() {
-                    self.trace_modifier_change(
-                        "modifier_removed",
-                        actor,
-                        recipient,
-                        summon,
-                        id,
-                        None,
-                    );
+                    self.trace_modifier_change(actor, recipient, summon, key, None);
                 }
-                self.trace_modifier_change(
-                    "modifier_applied",
-                    actor,
-                    recipient,
-                    summon,
-                    id,
-                    Some(f64::from(_count)),
-                );
+                self.trace_modifier_change(actor, recipient, summon, key, Some(_count));
                 if let Some(before) = weakness_before {
                     self.record_weakness_change(recipient, before, Some(id.into()));
                 }
@@ -477,40 +453,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && !entry.weaknesses.is_empty()
                 && self.listeners.observes(BattleEvent::WeaknessApplied)
             {
-                self.sync_speeds()?;
-                self.dispatch_event(
-                    BattleEvent::WeaknessApplied,
-                    Some(recipient.into()),
-                    Some(action),
-                    None,
-                    EventContext {
-                        source: Some(actor.into()),
-                        target: Some(recipient),
-                        change: EventResult::None,
-                    },
-                )?;
+                self.dispatch_status(actor, action, recipient, Applied::Weakness)?;
             }
             if notify_debuff {
-                self.dispatch_status(
-                    BattleEvent::DebuffApplied,
-                    actor,
-                    action,
-                    recipient,
-                    key,
-                    defense_down,
-                )?;
+                self.dispatch_status(actor, action, recipient, Applied::Debuff(key, defense_down))?;
                 if rule.is_some_and(|r| r.kind == StatusKind::Control) {
                     self.control_applied(actor, recipient, action)?;
                 }
             } else if buff {
-                self.dispatch_status(
-                    BattleEvent::BuffApplied,
-                    actor,
-                    action,
-                    recipient,
-                    key,
-                    false,
-                )?;
+                self.dispatch_status(actor, action, recipient, Applied::Buff(key))?;
             }
         }
         Ok(())
@@ -521,7 +472,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn redistribute_modifier(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         id: &str,
         from_exit: bool,
     ) -> Result<(), String> {
@@ -539,7 +490,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let enemies = self.targets(actor, action, Target::AllEnemies)?;
         let stacks = |i: UnitId| {
-            self.units[i.index()]
+            self.units[i]
                 .modifiers
                 .instances
                 .iter()
@@ -550,11 +501,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter_map(|i| stacks(i).map(|count| (i, count)))
             .collect();
         holders.sort_by(|&(a, _), &(b, _)| {
-            self.enemy_rank(b).cmp(&self.enemy_rank(a)).then_with(|| {
-                self.units[b.index()]
-                    .hp
-                    .total_cmp(&self.units[a.index()].hp)
-            })
+            self.enemy_rank(b)
+                .cmp(&self.enemy_rank(a))
+                .then_with(|| self.units[b].hp.total_cmp(&self.units[a].hp))
         });
         let mut counts: Vec<_> = holders.iter().map(|&(_, count)| count).collect();
         if from_exit {
@@ -606,7 +555,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn transfer_modifier(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         id: &str,
         target: Target,
     ) -> Result<(), String> {
@@ -617,7 +566,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some(key) = self.modifier_index.resolve(id) else {
             return Ok(());
         };
-        let Some(instance) = self.units[from.index()]
+        let Some(instance) = self.units[from]
             .modifiers
             .instances
             .iter()
@@ -637,7 +586,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err("modifier transfer requires a single recipient".into());
         }
         let definition = instance.definition;
-        let destination = &self.units[to.index()].modifiers;
+        let destination = &self.units[to].modifiers;
         let occupied = match definition.stack_mode {
             crate::modifiers::StackMode::ReplaceGroup(group) => destination
                 .group(group)
@@ -664,17 +613,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let displaced = self.replace_group_member(actor, key, definition.stack_mode, to, None)?;
         #[cfg(feature = "diagnostics")]
         let stacks = instance.state.stacks;
-        let (serial, _) = self.units[to.index()].modifiers.install(None, instance);
+        let (serial, _) = self.units[to].modifiers.install(None, instance);
         self.sync_replacement(to, key, serial, displaced, Some(from))?;
         #[cfg(feature = "diagnostics")]
-        self.trace_modifier_change(
-            "modifier_applied",
-            actor,
-            to,
-            None,
-            id,
-            Some(f64::from(stacks)),
-        );
+        self.trace_modifier_change(actor, to, None, key, Some(stacks));
         self.finish_replacement(to, None, displaced)?;
         self.notify_modifier_removed(from, key, actor)?;
         if self.modifier_index[key]
@@ -705,7 +647,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn remove_modifier(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         id: &str,
         from_any_source: bool,
         target: Target,
@@ -714,32 +656,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let key = self.modifier_index.resolve(id);
         let source = (!from_any_source).then_some(actor);
         // 转移全队唯一状态时，原持有者可能无法选中或等待复活。
-        let recipients = if target == Target::EnemyAuraRecipients {
-            self.enemy_field(actor, true)
-        } else if target == Target::SelfUnit && self.pending_responder(actor) {
-            Targets::One(Some(actor))
-        } else if target == Target::EventTarget
-            && self
-                .event
-                .target
-                .is_some_and(|i| self.pending_phases.contains(&i))
-        {
-            // 原施放已经耗尽标记，切换阶段时即使保留状态也不能带到下一条生命。
-            Targets::One(self.event.target)
-        } else if target == Target::DefeatedSelf {
-            Targets::One(self.event.target.filter(|&i| {
-                i == actor && self.units[i.index()].hp == 0. && !self.units[i.index()].pending_zero
-            }))
-        } else if target == Target::ParticipantRoster
-            || target == Target::AllAllies && key.is_some_and(|k| self.clears_roster(actor, k))
-        {
-            self.input
-                .participants()
-                .map(|(_, unit)| unit.id)
-                .collect::<Targets>()
-        } else {
-            self.targets_with_away_self(actor, action, target)?
-        };
+        let recipients =
+            if target == Target::EnemyAuraRecipients {
+                self.enemy_field(actor, true)
+            } else if target == Target::SelfUnit && self.pending_responder(actor) {
+                Targets::One(Some(actor))
+            } else if target == Target::EventTarget
+                && self
+                    .event
+                    .target
+                    .is_some_and(|i| self.pending_phases.contains(&i))
+            {
+                // 原施放已经耗尽标记，切换阶段时即使保留状态也不能带到下一条生命。
+                Targets::One(self.event.target)
+            } else if target == Target::DefeatedSelf {
+                Targets::One(self.event.target.filter(|&i| {
+                    i == actor && self.units[i].hp == 0. && !self.units[i].pending_zero
+                }))
+            } else if target == Target::ParticipantRoster
+                || target == Target::AllAllies && key.is_some_and(|k| self.clears_roster(actor, k))
+            {
+                self.input
+                    .participants()
+                    .map(|(_, unit)| unit.id)
+                    .collect::<Targets>()
+            } else {
+                self.targets_with_away_self(actor, action, target)?
+            };
         let Some(key) = key else {
             return Ok(());
         };
@@ -874,16 +817,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 回调内可能立刻按行动顺序选人。
         self.sync_speeds()?;
-        self.dispatch_event(
+        self.dispatch_unit_change(
             BattleEvent::ModifierRemoved,
-            Some(recipient.into()),
+            source,
+            recipient,
             None,
-            None,
-            EventContext {
-                source: Some(source.into()),
-                target: Some(recipient),
-                change: EventResult::RemovedModifier(key),
-            },
+            EventResult::RemovedModifier(key),
         )
     }
 
@@ -932,10 +871,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let record_ids = record_ids || self.trace;
         for recipient in recipients {
             #[cfg(feature = "diagnostics")]
-            let weakness_before = (self.trace
-                && !self.input.mechanics.modifier_weaknesses.is_empty())
-            .then(|| self.attached_mask(recipient));
-            let mut changes = crate::entries::Entries::Empty;
+            let weakness_before = (self.trace && !self.rules().modifier_weaknesses.is_empty())
+                .then(|| self.attached_mask(recipient));
+            let mut changes = Entries::Empty;
             let record = |m: &ModifierInstance<'_>| {
                 let old = RemovedModifier::of(m);
                 if record_ids || (!deferred && old.energy > 0) {
@@ -975,14 +913,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             #[cfg(feature = "diagnostics")]
             if self.trace {
                 for old in &changes {
-                    self.trace_modifier_change(
-                        "modifier_removed",
-                        actor,
-                        recipient,
-                        summon,
-                        self.modifier_index[old.key].name,
-                        None,
-                    );
+                    self.trace_modifier_change(actor, recipient, summon, old.key, None);
                 }
                 if let Some(before) = weakness_before {
                     let name = changes
@@ -1024,20 +955,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
     #[cfg(feature = "diagnostics")]
     fn trace_modifier_change(
         &mut self,
-        kind: &str,
         actor: UnitId,
         recipient: UnitId,
         summon: Option<SummonId>,
-        id: &str,
-        stacks: Option<f64>,
+        key: ModifierId,
+        stacks: Option<u32>,
     ) {
         self.emit(
-            kind,
-            self.trace_actor(actor, self.current_summon.filter(|_| self.event_depth > 0)),
+            if stacks.is_some() {
+                "modifier_applied"
+            } else {
+                "modifier_removed"
+            },
+            self.trace_actor(actor, self.modifier_summon(Target::SelfUnit)),
             Some(self.trace_actor(recipient, summon)),
-            Some(id),
-            stacks,
-            None,
+            Some(self.modifier_index[key].name),
+            TraceData::Value(stacks.map(f64::from)),
         );
     }
 }

@@ -12,30 +12,39 @@ type Permission = fn(&str, &dyn Values) -> bool;
 type Immunity = fn(StatusKind, &dyn Values) -> bool;
 type FieldBonus<'a> = (UnitId, ModifierId, f64, Option<&'a dyn Bonus>);
 
+/// 同一单位的个人规则共用一个索引项。同类规则重复登记时沿用最后一项。
+#[derive(Default, Clone, Copy)]
+pub(super) struct PersonalRules<'a> {
+    /// 未登记参演的角色没有编号，压轴持有者也不参与按编号转移好活。
+    pub(super) number: Option<u32>,
+    modifier: Option<&'static Effect>,
+    replace: Option<&'a dyn Replacement>,
+    pub(super) borrow: f64,
+    pub(super) points: Option<&'a dyn MomentPoints>,
+    pub(super) merry: Option<&'a dyn Merrymaking>,
+    pub(super) allows: Option<Permission>,
+    pub(super) immune: Option<Immunity>,
+    pub(super) critical: Option<&'a dyn Critical>,
+    pub(super) special: Option<&'a dyn SpecialAttack>,
+}
+
 /// 建场后只读。属性按查询键分组，个人规则按实例查找，团队规则按登记顺序执行。
 #[derive(Default)]
 pub(super) struct Index<'a> {
     attributes: BTreeMap<Attribute, Vec<(UnitId, Scope, &'a dyn Bonus)>>,
     pub(super) fields: BTreeMap<Attribute, Vec<FieldBonus<'a>>>,
     pub(super) attacks: Vec<(UnitId, &'a dyn AttackBonus)>,
-    modifiers: BTreeMap<UnitId, &'static Effect>,
+    personal: BTreeMap<UnitId, PersonalRules<'a>>,
     pub(super) cast: Actions<'a, Cast>,
     pub(super) attack_end: Actions<'a, AttackEnd>,
     pub(super) action_end: Actions<'a, ActionEnd>,
     pending: Vec<(UnitId, &'static str, Check)>,
-    replace: BTreeMap<UnitId, &'a dyn Replacement>,
     pub(super) after: Vec<(UnitId, f64)>,
     pub(super) team_speed: bool,
     pub(super) defense: Vec<(UnitId, f64)>,
     pub(super) multiplier: Vec<(UnitId, f64)>,
     pub(super) extra: Vec<(UnitId, Option<Scope>, f64)>,
-    pub(super) borrow: BTreeMap<UnitId, f64>,
     pub(super) weakness: Option<fn(f64) -> f64>,
-    pub(super) allows: BTreeMap<UnitId, Permission>,
-    pub(super) immune: BTreeMap<UnitId, Immunity>,
-    pub(super) critical: BTreeMap<UnitId, &'a dyn Critical>,
-    pub(super) points: BTreeMap<UnitId, &'a dyn MomentPoints>,
-    pub(super) merry: BTreeMap<UnitId, &'a dyn Merrymaking>,
     pub(super) unit_cast: Reactions<'a, Cast>,
     pub(super) punchlines: Reactions<'a, Punchlines>,
     pub(super) banger: Reactions<'a, Banger>,
@@ -45,10 +54,13 @@ pub(super) struct Index<'a> {
     pub(super) spent: Reactions<'a, Spent>,
     pub(super) control: Reactions<'a, Control>,
     pub(super) resume: Vec<(UnitId, Continuation)>,
-    pub(super) special: BTreeMap<UnitId, &'a dyn SpecialAttack>,
 }
 
-impl Index<'_> {
+impl<'a> Index<'a> {
+    pub(super) fn personal(&self, owner: UnitId) -> PersonalRules<'a> {
+        self.personal.get(&owner).copied().unwrap_or_default()
+    }
+
     pub(super) fn bonus_mask(&self) -> u32 {
         self.attributes
             .keys()
@@ -59,7 +71,7 @@ impl Index<'_> {
 
 /// 事件类型固定对应的处理器和来源范围，派发点只传入事件数据。
 pub(super) trait ActionSignal: Copy {
-    const OWNER_ONLY: bool;
+    const OWNER_ONLY: bool = false;
     fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Actions<'a, Self>;
 }
 impl ActionSignal for Cast {
@@ -69,37 +81,14 @@ impl ActionSignal for Cast {
     }
 }
 impl ActionSignal for AttackEnd {
-    const OWNER_ONLY: bool = false;
     fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Actions<'a, Self> {
         &index.attack_end
     }
 }
 impl ActionSignal for ActionEnd {
-    const OWNER_ONLY: bool = false;
     fn handlers<'s, 'a>(index: &'s Index<'a>) -> &'s Actions<'a, Self> {
         &index.action_end
     }
-}
-
-fn validate_owner(s: &Scenario, owner: UnitId, base: &str) -> Result<(), String> {
-    let unit = &s.allies[owner.index()];
-    let has_skill = unit
-        .actions
-        .iter()
-        .any(|a| a.kind == ActionKind::Elation && a.id == base);
-    let registered = s.mechanics.aha_moment.as_ref().is_some_and(|moment| {
-        moment
-            .performers
-            .iter()
-            .any(|p| p.owner == unit.id && p.action == base)
-    });
-    if !has_skill || !registered {
-        return Err(format!(
-            "invalid dynamic value rule owner {owner}: {:?} does not own and perform {base:?}",
-            unit.id
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn bind<'a>(
@@ -108,12 +97,22 @@ pub(super) fn bind<'a>(
     modifiers: &super::modifier_index::ModifierIndex<'_>,
 ) -> Result<Index<'a>, String> {
     let mut index = Index::default();
-    let listeners = Bindings::listeners(&s.mechanics.characters);
-    for (owner, registration) in listeners {
-        if owner.index() >= s.allies.len() {
+    let rules = &s.mechanics;
+    let roster = rules
+        .aha_moment
+        .as_ref()
+        .map(|m| m.performers.as_slice())
+        .unwrap_or_default();
+    // 手写场景也可以只登记参演顺序。沿用查找首项的规则，重复编号由时刻校验报告。
+    for performer in roster {
+        let personal = index.personal.entry(performer.owner).or_default();
+        personal.number.get_or_insert(performer.number);
+    }
+    for (owner, registration) in Bindings::listeners(&rules.characters) {
+        let Some(ally) = s.allies.get(owner.index()) else {
             return Err(format!("invalid performer owner {owner}"));
-        }
-        let unit = &mut units[owner.index()];
+        };
+        let unit = &mut units[owner];
         let id = unit.spec.rule_id;
         if unit.absent {
             return Err(format!(
@@ -121,7 +120,20 @@ pub(super) fn bind<'a>(
             ));
         }
         let base = registration.base;
-        validate_owner(s, owner, base)?;
+        let has_skill = ally
+            .actions
+            .iter()
+            .any(|a| a.kind == ActionKind::Elation && a.id == base);
+        let registered = roster
+            .iter()
+            .any(|p| p.owner == ally.id && p.action == base);
+        if !has_skill || !registered {
+            return Err(format!(
+                "invalid dynamic value rule owner {owner}: {:?} does not own and perform {base:?}",
+                ally.id
+            ));
+        }
+        let personal = index.personal.entry(owner).or_default();
         for rule in registration.rules {
             match rule {
                 Rule::Attribute(stat, scope, bonus) => index
@@ -130,7 +142,7 @@ pub(super) fn bind<'a>(
                     .or_default()
                     .push((owner, scope, bonus)),
                 Rule::Field(key, stat, share, bonus) => {
-                    if !s.mechanics.modifier_definitions.contains_key(key) {
+                    if !rules.modifier_definitions.contains_key(key) {
                         return Err(format!("missing performer field {id:?}/{key}"));
                     }
                     let field = modifiers.known(key);
@@ -146,46 +158,32 @@ pub(super) fn bind<'a>(
                             id,
                             stacks: crate::expression::Expression::Constant { value },
                             target: Target::AllAllies,
-                        } if *value == 1. && s.mechanics.modifier_definitions.contains_key(id) => {}
+                        } if *value == 1. && rules.modifier_definitions.contains_key(id) => {}
                         _ => return Err(format!("invalid performer team modifier for {id:?}")),
                     }
-                    index.modifiers.insert(owner, effect);
+                    personal.modifier = Some(effect);
                 }
                 Rule::Cast(h) => index.cast.push((owner, h)),
                 Rule::AttackEnd(h) => index.attack_end.push((owner, h)),
                 Rule::ActionEnd(h) => index.action_end.push((owner, h)),
                 Rule::AttackBonus(h) => index.attacks.push((owner, h)),
                 Rule::Pending(h) => index.pending.push((owner, base, h)),
-                Rule::Replace(h) => {
-                    index.replace.insert(owner, h);
-                }
+                Rule::Replace(h) => personal.replace = Some(h),
                 Rule::AfterMoment(n) => index.after.push((owner, n)),
                 Rule::TeamSpeed => index.team_speed = true,
                 Rule::DefenseIgnore(n) => index.defense.push((owner, n)),
                 Rule::ExtraMultiplier(n) => index.multiplier.push((owner, n)),
                 Rule::TeamMerrymaking(n) => index.extra.push((owner, None, n)),
                 Rule::ScopedMerrymaking(scope, n) => index.extra.push((owner, Some(scope), n)),
-                Rule::BasicBorrow(n) => {
-                    index.borrow.insert(owner, n);
-                }
+                Rule::BasicBorrow(n) => personal.borrow = n,
                 Rule::Weakness(f) => index.weakness = Some(f),
                 Rule::Values(v) => unit.value_rules = v,
                 Rule::Amplification(h) => unit.amplification = Some(h),
-                Rule::Allows(h) => {
-                    index.allows.insert(owner, h);
-                }
-                Rule::Immune(h) => {
-                    index.immune.insert(owner, h);
-                }
-                Rule::Critical(h) => {
-                    index.critical.insert(owner, h);
-                }
-                Rule::MomentPoints(h) => {
-                    index.points.insert(owner, h);
-                }
-                Rule::Merrymaking(h) => {
-                    index.merry.insert(owner, h);
-                }
+                Rule::Allows(h) => personal.allows = Some(h),
+                Rule::Immune(h) => personal.immune = Some(h),
+                Rule::Critical(h) => personal.critical = Some(h),
+                Rule::MomentPoints(h) => personal.points = Some(h),
+                Rule::Merrymaking(h) => personal.merry = Some(h),
                 Rule::UnitCast(h) => index.unit_cast.push((owner, base, h)),
                 Rule::Punchlines(h) => index.punchlines.push((owner, base, h)),
                 Rule::Banger(h) => index.banger.push((owner, base, h)),
@@ -197,9 +195,7 @@ pub(super) fn bind<'a>(
                 Rule::Spent(h) => index.spent.push((owner, base, h)),
                 Rule::Control(h) => index.control.push((owner, base, h)),
                 Rule::Continue(h) => index.resume.push((owner, h)),
-                Rule::Attack(h) => {
-                    index.special.insert(owner, h);
-                }
+                Rule::Attack(h) => personal.special = Some(h),
             }
         }
         if let Some(state) = registration.counters {
@@ -207,8 +203,7 @@ pub(super) fn bind<'a>(
         }
         // 计数器绑定成功后，按场景数字键解析一次。后续付款和观测直接使用资源编号。
         if let Some(balance) = &mut unit.ultimate_resource {
-            if let Some(resource) = s
-                .mechanics
+            if let Some(resource) = rules
                 .resources
                 .get(&id)
                 .and_then(|r| r.dynamic_key.as_ref())
@@ -217,31 +212,27 @@ pub(super) fn bind<'a>(
                 balance.storage = state::BalanceStorage::Bound(resource);
             }
         }
-        if !unit.value_rules.is_empty() {
-            for rule in unit.value_rules.iter().filter(|rule| rule.ultimate_balance) {
-                if !matches!(unit.ultimate_resource.map(|b| b.storage), Some(state::BalanceStorage::Bound(resource)) if resource == rule.id)
-                {
-                    return Err(format!(
-                        "invalid dynamic value rule owner {owner}: missing resource {id:?}/{}",
-                        unit.dynamic_values.resource_key(rule.id)
-                    ));
-                }
+        let bound = unit.ultimate_resource.map(|b| b.storage);
+        for rule in unit.value_rules.iter().filter(|rule| rule.ultimate_balance) {
+            if !matches!(bound, Some(state::BalanceStorage::Bound(resource)) if resource == rule.id)
+            {
+                return Err(format!(
+                    "invalid dynamic value rule owner {owner}: missing resource {id:?}/{}",
+                    unit.dynamic_values.resource_key(rule.id)
+                ));
             }
-            // 开战面板尚未计入变量，初值已封顶时首击也要重算。
-            if unit.value_rules.iter().any(|rule| rule.damage_bonus) {
-                unit.modifiers.currency_wars_revision += 1;
-            }
+        }
+        // 开战面板尚未计入变量，初值已封顶时首击也要重算。
+        if unit.value_rules.iter().any(|rule| rule.damage_bonus) {
+            unit.modifiers.currency_wars_revision += 1;
         }
     }
     Ok(index)
 }
 
-pub(super) struct Slots<'a> {
-    pub(super) unit: &'a state::CombatUnit<'a>,
-}
-impl Values for Slots<'_> {
+impl Values for state::CombatUnit<'_> {
     fn counters(&self) -> Option<&Counters> {
-        self.unit.dynamic_values.bound.as_ref()
+        self.dynamic_values.bound.as_ref()
     }
 }
 
@@ -249,21 +240,18 @@ struct Dispatch<'s, 'a, F> {
     state: &'s mut State<'a, F>,
     owner: UnitId,
     actor: UnitId,
-    action: crate::engine::EffectOrigin<'s>,
+    action: EffectOrigin<'s>,
 }
 
 impl<F> Values for Dispatch<'_, '_, F> {
     fn counters(&self) -> Option<&Counters> {
-        self.state.units[self.owner.index()]
-            .dynamic_values
-            .bound
-            .as_ref()
+        self.state.units[self.owner].counters()
     }
 }
 
 impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
     fn counters_mut(&mut self) -> &mut Counters {
-        self.state.units[self.owner.index()]
+        self.state.units[self.owner]
             .dynamic_values
             .bound
             .as_mut()
@@ -273,7 +261,7 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
         self.actor == self.owner
     }
     fn front(&self) -> bool {
-        self.state.units[self.actor.index()].on_row(BattleRow::Front)
+        self.state.units[self.actor].on_row(BattleRow::Front)
     }
     fn in_moment(&self) -> bool {
         self.state.independents.moment_damage.is_some()
@@ -282,7 +270,7 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
         self.state.elation_promoted(self.owner)
     }
     fn enhanced(&self) -> bool {
-        self.state.input.mechanics.extended_manifold()
+        self.state.rules().extended_manifold()
     }
     fn gain_banger(&mut self, amount: f64) -> Result<(), String> {
         self.state.gain_banger(self.owner, amount)
@@ -295,56 +283,54 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
             .gain_punchlines(Some(self.owner), self.action, amount)
     }
     fn add_team_modifier(&mut self) -> Result<(), String> {
-        let effect = self
-            .state
-            .listeners
-            .performers
-            .modifiers
-            .get(&self.owner)
-            .copied()
-            .ok_or("undeclared performer modifier")?;
+        let rules = self.state.listeners.performers.personal(self.owner);
+        let effect = rules.modifier.ok_or("undeclared performer modifier")?;
         self.state
             .apply_effects(self.owner, self.action, std::slice::from_ref(effect))
     }
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
+    /// 伙伴联动和参演面板共用场景白值，缺省时采用角色配置速度。
+    pub(super) fn base_speed(&self, actor: UnitId) -> f64 {
+        let spec = &self.units[actor].spec;
+        self.rules()
+            .base_speed
+            .get(&spec.rule_id)
+            .copied()
+            .unwrap_or(spec.stats.speed)
+    }
+
+    pub(super) fn panel_speed(&self, actor: UnitId) -> f64 {
+        let unit = &self.units[actor];
+        unit.axis
+            .map_or(unit.unmodified_speed, |i| self.axes[i].speed)
+    }
+
     pub(super) fn performer_panel(&self, actor: UnitId, owner: UnitId) -> Panel {
-        let u = &self.units[actor.index()];
+        let u = &self.units[actor];
         Panel {
             own: actor == owner,
             enemy: !u.ally,
             front: u.on_row(BattleRow::Front),
-            speed: u.axis.map_or(u.unmodified_speed, |a| self.axes[a].speed),
-            base_speed: self
-                .input
-                .mechanics
-                .base_speed
-                .get(&u.spec.rule_id)
-                .copied()
-                .unwrap_or(u.spec.stats.speed),
+            speed: self.panel_speed(actor),
+            base_speed: self.base_speed(actor),
             promoted: self.elation_promoted(owner),
             punchlines: self.punchlines(),
-            enhanced: self.input.mechanics.extended_manifold(),
-        }
-    }
-
-    pub(super) fn performer_values(&self, owner: UnitId) -> Slots<'_> {
-        Slots {
-            unit: &self.units[owner.index()],
+            enhanced: self.rules().extended_manifold(),
         }
     }
 
     /// 个人常驻项跟随本人。团队项要求来源存活，并按本次结算时的阵位筛选受益者。
     pub(super) fn performer_applies(&self, actor: UnitId, owner: UnitId, scope: Scope) -> bool {
-        let target = &self.units[actor.index()];
+        let target = &self.units[actor];
         let matches = match scope {
             Scope::Personal => return actor == owner,
             Scope::Enemies => !target.ally,
             Scope::Allies => target.ally,
             Scope::AlliesExceptRow(row) => target.ally && !target.on_row(row),
         };
-        matches && self.units[owner.index()].alive()
+        matches && self.units[owner].alive()
     }
 
     /// 只读取该属性的来源。自身常驻项保留退场后的面板语义。
@@ -357,11 +343,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(entries) = self.listeners.performers.attributes.get(&stat) {
             for &(owner, scope, rule) in entries {
                 if self.performer_applies(actor, owner, scope) {
-                    bonus += rule.bonus(
-                        stat,
-                        self.performer_panel(actor, owner),
-                        &self.performer_values(owner),
-                    );
+                    bonus +=
+                        rule.bonus(stat, self.performer_panel(actor, owner), &self.units[owner]);
                 }
             }
         }
@@ -372,15 +355,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn performer_event<E: ActionSignal + 'a>(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         event: E,
     ) -> Result<(), String> {
-        if !self.units[actor.index()].ally || self.is_opening_event(actor) {
+        if !self.units[actor].ally || self.is_opening_event(actor) {
             return Ok(());
         }
         for i in 0..E::handlers(&self.listeners.performers).len() {
             let (owner, handler) = E::handlers(&self.listeners.performers)[i];
-            if !self.units[owner.index()].alive() || (E::OWNER_ONLY && owner != actor) {
+            if !self.units[owner].alive() || (E::OWNER_ONLY && owner != actor) {
                 continue;
             }
             handler.handle(
@@ -402,35 +385,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         index: ActionId,
     ) -> Result<ActionId, String> {
-        let unit = &self.units[actor.index()];
+        let unit = &self.units[actor];
         let actions = &unit.spec.actions;
-        if actions.get(index).kind != ActionKind::Elation {
+        let action = actions.get(index);
+        if action.kind != ActionKind::Elation || !unit.alive() {
             return Ok(index);
         }
-        if let Some(rule) = self
-            .listeners
-            .performers
-            .replace
-            .get(&actor)
-            .filter(|_| unit.alive())
-        {
-            if let Some(id) = rule.replacement(
-                &actions.get(index).id,
-                &self.performer_values(actor),
-                self.independents.moment_damage.is_some(),
-            ) {
-                return actions
-                    .find(id, |a| a.kind == ActionKind::Elation)
-                    .ok_or_else(|| "missing enhanced performance".into());
-            }
+        let Some(rule) = self.listeners.performers.personal(actor).replace else {
+            return Ok(index);
+        };
+        let in_moment = self.independents.moment_damage.is_some();
+        match rule.replacement(&action.id, unit, in_moment) {
+            Some(id) => actions
+                .find(id, |a| a.kind == ActionKind::Elation)
+                .ok_or_else(|| "missing enhanced performance".into()),
+            None => Ok(index),
         }
-        Ok(index)
     }
 
     pub(super) fn pending_performance(&self) -> Result<Option<(UnitId, ActionId)>, String> {
         for &(id, base, pending) in &self.listeners.performers.pending {
-            let unit = &self.units[id.index()];
-            if !unit.alive() || !pending(&self.performer_values(id)) || !self.can_act(id) {
+            let unit = &self.units[id];
+            if !unit.alive() || !pending(unit) || !self.can_act(id) {
                 continue;
             }
             let index = unit

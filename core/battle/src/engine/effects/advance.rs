@@ -86,7 +86,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.prioritize_advanced(batch.axes);
         let Some(id) = batch.after else { return Ok(()) };
         self.for_each_active(actor, batch.marks, |state, (recipient, frame)| {
-            if !state.units[recipient.index()].alive() {
+            if !state.units[recipient].alive() {
                 return Ok(());
             }
             state.with_target_scope(recipient, frame, |state| {
@@ -165,7 +165,7 @@ impl<F: DamageFormula> State<'_, F> {
                 fraction, scope, ..
             } => {
                 if scope != AxisScope::Summons {
-                    if let Some(axis) = self.units[recipient.index()].axis {
+                    if let Some(axis) = self.units[recipient].axis {
                         batch.record(self.shift_axis(actor, action, axis, fraction, false, None)?);
                     }
                 }
@@ -201,7 +201,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.accepts_advance(unit) {
             return Ok(None);
         }
-        let Some(axis) = self.units[unit.index()].axis else {
+        let Some(axis) = self.units[unit].axis else {
             return Ok(None);
         };
         self.check_enemy_spawn_axis(unit, 0., self.axes[axis].speed)?;
@@ -219,8 +219,8 @@ impl<F: DamageFormula> State<'_, F> {
         batch: &mut AdvanceBatch<'_>,
     ) -> Result<bool, String> {
         // 直接选中的忆灵也受主人排除项约束。权限则由每个直接目标独立判断。
-        let id = self.units[owner.index()].spec.rule_id;
-        let sprites = &self.input.mechanics.memosprites;
+        let id = self.rule_id(owner);
+        let sprites = &self.rules().memosprites;
         if excluded.contains(&id)
             || (!excluded.is_empty()
                 && sprites
@@ -230,15 +230,15 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(false);
         }
-        let primary = self.units[owner.index()].axis;
+        let primary = self.units[owner].axis;
         let summons = self
             .summons
             .iter()
             .filter_map(|s| (self.axes[s.axis].unit() == owner).then_some(s.axis));
         let sprites = self
             .owned_memosprites(owner)
-            .filter(|i| !excluded.contains(&self.units[i.index()].spec.rule_id))
-            .filter_map(|i| self.units[i.index()].axis);
+            .filter(|i| !excluded.contains(&self.rule_id(*i)))
+            .filter_map(|i| self.units[i].axis);
         let mut leader = None;
         let mut includes_owner = false;
         for axis in primary.into_iter().chain(summons).chain(sprites) {
@@ -267,7 +267,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn shift_axis(
         &mut self,
         _actor: UnitId,
-        _action: crate::engine::EffectOrigin<'_>,
+        _action: EffectOrigin<'_>,
         axis: usize,
         fraction: f64,
         next: bool,
@@ -303,7 +303,7 @@ impl<F: DamageFormula> State<'_, F> {
             if delayed {
                 self.ready_group.retain(|&i| i != axis);
                 if let AxisKind::Normal(unit) = self.axes[axis].kind {
-                    let remove: Vec<_> = self.units[unit.index()]
+                    let remove: Vec<_> = self.units[unit]
                         .modifiers
                         .instances
                         .iter()
@@ -332,8 +332,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.trace_actor(_actor, _summon),
             Some(TraceAxis(axis)),
             Some(_action.label()),
-            Some(self.axes[axis].remaining),
-            None,
+            TraceData::Value(Some(self.axes[axis].remaining)),
         );
         Ok(position)
     }

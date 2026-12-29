@@ -1,4 +1,5 @@
 //! 角色与战斗的静态接点。校验动作和主目标，为内置自动战斗提供候选。
+use super::performers::{ActionEnd, Cast};
 use super::*;
 mod transformation;
 pub(super) use transformation::{Form, FormActions};
@@ -17,17 +18,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn status_immune(&self, actor: UnitId, kind: StatusKind) -> bool {
-        if self.units[actor.index()].modifiers.immune(kind) {
-            return true;
-        }
-        if self.companion_immune(actor, kind) {
-            return true;
-        }
-        self.listeners
-            .performers
-            .immune
-            .get(&actor)
-            .is_some_and(|check| check(kind, &self.performer_values(actor)))
+        self.units[actor].modifiers.immune(kind)
+            || self.companions.immune(actor, kind)
+            || self
+                .listeners
+                .performers
+                .personal(actor)
+                .immune
+                .is_some_and(|check| check(kind, &self.units[actor]))
             || (kind == StatusKind::Control && self.transformed(actor))
     }
 
@@ -35,36 +33,35 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn clears_roster(&self, actor: UnitId, key: ModifierId) -> bool {
         self.modifier_index.designation == Some(key)
             && self
-                .input
-                .mechanics
+                .rules()
                 .finale
                 .as_ref()
-                .is_some_and(|f| f.owner == self.units[actor.index()].spec.rule_id)
+                .is_some_and(|f| f.owner == self.rule_id(actor))
     }
 
     /// 动作槽只在本次施放者的当前表中有效。
     pub(super) fn selection(&self, actor: UnitId, id: ActionId) -> &action::Selection<'a> {
-        &self.units[actor.index()].spec.actions.choices.selections[id.0]
+        &self.units[actor].spec.actions.choices.selections[id.0]
     }
     /// 按参战顺序列出其余可选队员，排除召唤物和独立事件。
     pub(super) fn teammates(&self, actor: UnitId) -> impl Iterator<Item = (UnitId, UnitId)> + '_ {
         self.living_participants()
             .filter(move |&i| i != actor && self.selectable(actor, i))
-            .map(|i| (i, self.units[i.index()].spec.rule_id))
+            .map(|i| (i, self.rule_id(i)))
     }
 
     fn action_modifier_allows(&self, actor: UnitId, id: ActionId) -> bool {
-        let unit = &self.units[actor.index()];
-        unit.spec.actions.choices.selections[id.0]
+        let unit = &self.units[actor];
+        self.selection(actor, id)
             .requirement
             .is_none_or(|(key, required)| unit.modifiers.contains(key) == required)
     }
     pub(super) fn character_allows(&self, actor: UnitId, id: ActionId) -> bool {
-        let table = &self.units[actor.index()].spec.actions;
+        let unit = &self.units[actor];
+        let table = &unit.spec.actions;
         let action = table.get(id);
-        let rules = &self.input.mechanics.action_replacements;
+        let rules = &self.rules().action_replacements;
         if !rules.is_empty() && matches!(action.kind, ActionKind::Basic | ActionKind::Skill) {
-            let unit = &self.units[actor.index()];
             let active = unit.modifiers.instances.iter().find_map(|mark| {
                 rules
                     .get(self.modifier_index[mark.state.id].name)
@@ -74,31 +71,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             .any(|a| a.kind == action.kind && names.contains(&a.id))
                     })
             });
-            if let Some(names) = active {
-                if !names.contains(&action.id) {
-                    return false;
-                }
-            } else if rules.values().any(|names| names.contains(&action.id)) {
+            let replaced = active.map_or_else(
+                || rules.values().any(|names| names.contains(&action.id)),
+                |names| !names.contains(&action.id),
+            );
+            if replaced {
                 return false;
             }
         }
+        let selection = self.selection(actor, id);
+        let performers = &self.listeners.performers;
         let allowed = self.action_modifier_allows(actor, id)
             && self.breath_allows(actor, id)
-            && table.choices.selections[id.0]
-                .form_checks
-                .is_none_or(|checks| {
-                    checks
-                        .iter()
-                        .all(|c| matches!(self.condition(actor, c), Ok(true)))
-                })
-            && self
-                .listeners
-                .performers
+            && selection.form_checks.is_none_or(|checks| {
+                checks
+                    .iter()
+                    .all(|c| matches!(self.condition(actor, c), Ok(true)))
+            })
+            && performers
+                .personal(actor)
                 .allows
-                .get(&actor)
-                .is_none_or(|check| check(&action.id, &self.performer_values(actor)));
-        let allowed = allowed && self.companions.allows(actor, &action.id);
-        let selection = self.selection(actor, id);
+                .is_none_or(|check| check(&action.id, unit))
+            && self.companions.allows(actor, &action.id);
         if selection.required_enemy_mark.is_some() {
             return allowed && self.marked_enemy(actor, id).is_some();
         }
@@ -146,23 +140,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.default_primary(actor, id)
     }
 
-    /// 独立轴和传统召唤物也会形成行动边界，不占角色本人连续行动次数。
-    pub(super) fn character_before(&mut self, actor: Option<UnitId>, ally: bool) {
-        self.companions.before(actor, ally);
-    }
-
     pub(super) fn character_cast(&mut self, actor: UnitId, action: &Action) -> Result<(), String> {
         if self.current_summon.is_none() {
-            self.performer_event(
-                actor,
-                (&action.id).into(),
-                super::performers::Cast(action.kind),
-            )?;
-            self.unit_event(
-                Some((&action.id).into()),
-                super::performers::Cast(action.kind),
-                Some(actor),
-            )?;
+            let origin = (&action.id).into();
+            self.performer_event(actor, origin, Cast(action.kind))?;
+            self.unit_event(Some(origin), Cast(action.kind), Some(actor))?;
         }
         if !self.companions.is_empty() && self.current_summon.is_none() {
             self.companion_cast(actor, action)?;
@@ -180,23 +162,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             self.companion_end(actor, action, unit)?;
             if unit {
-                self.performer_event(
-                    actor,
-                    (&action.id).into(),
-                    super::performers::ActionEnd(action.kind),
-                )?;
-            }
-            if unit && !self.input.mechanics.currency_wars.is_empty() {
-                self.try_currency_wars_combo(actor, action)?;
+                self.performer_event(actor, (&action.id).into(), ActionEnd(action.kind))?;
+                if !self.rules().currency_wars.is_empty() {
+                    self.try_currency_wars_combo(actor, action)?;
+                }
             }
         } else {
             self.companions.after_action();
         }
         Ok(())
-    }
-
-    pub(super) fn project_characters(&self, units: &mut [UnitResult]) {
-        self.companion_snapshot(units);
     }
 
     pub(super) fn project_countdowns(&self, axis: &mut Vec<AxisPosition>) {
@@ -210,22 +184,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let speed = self.form_speed(form);
             let waiting_av = form.distance / speed;
-            // 倒计时在同一时刻的其他轴之后，等同于追加后稳定排序。
-            let slot = axis.partition_point(|a| a.display_av.total_cmp(&waiting_av).is_le());
-            axis.insert(
-                slot,
-                AxisPosition {
-                    id: EventId::Timer {
-                        owner: self.public_ids.unit(form.entity),
-                        key: "countdown".into(),
-                    },
-                    summon_owner: Some(self.public_ids.unit(form.owner)),
-                    remaining_distance: form.distance,
-                    speed,
-                    waiting_av: Some(waiting_av),
-                    display_av: waiting_av,
-                },
-            );
+            // 倒计时追加在最后，稳定排序时排在同刻其他轴之后。
+            axis.push(AxisPosition {
+                id: self.public_ids.axis(&id),
+                summon_owner: Some(self.public_ids.unit(form.owner)),
+                remaining_distance: form.distance,
+                speed,
+                waiting_av: Some(waiting_av),
+                display_av: waiting_av,
+            });
         }
     }
 }

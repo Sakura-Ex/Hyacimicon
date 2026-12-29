@@ -71,19 +71,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn away_during_form(&self, actor: UnitId) -> bool {
-        self.units[actor.index()].absent
+        self.units[actor].absent
             && self
                 .form
                 .as_ref()
                 .is_some_and(|form| form.away.contains(&actor))
     }
 
-    fn active_form(&self, actor: UnitId) -> Option<&Form<'a>> {
-        self.form.as_ref().filter(|form| form.entity == actor)
-    }
-
     pub(in crate::engine) fn transformed(&self, actor: UnitId) -> bool {
-        self.active_form(actor).is_some()
+        self.form.as_ref().is_some_and(|form| form.entity == actor)
     }
 
     /// 只有约定归队时交还的变量在变身期间改由临时实体持有。
@@ -92,20 +88,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         owner: UnitId,
         key: &crate::variables::ValueKey,
     ) -> Option<f64> {
-        let holder = if let Some(form) = self.form.as_ref().filter(|form| {
-            form.owner == owner && form.rule.returned_values.iter().any(|k| k == key)
-        }) {
-            &self.units[form.entity.index()]
-        } else {
-            &self.units[owner.index()]
-        };
-        holder.dynamic_values.get(key).copied()
+        let holder = self
+            .form
+            .as_ref()
+            .filter(|form| form.owner == owner && form.rule.returned_values.contains(key))
+            .map_or(owner, |form| form.entity);
+        self.units[holder].dynamic_values.get(key).copied()
     }
 
     /// 归队交还最终值，保留退场实例的快照，避免重复触发资源变化事件。
     fn return_form_values(&mut self, form: &Form<'_>) -> Result<(), String> {
         for key in &form.rule.returned_values {
-            let value = *self.units[form.entity.index()]
+            let value = *self.units[form.entity]
                 .dynamic_values
                 .get(key)
                 .ok_or_else(|| format!("missing returned variable {key:?}"))?;
@@ -115,42 +109,39 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn enter_form(&mut self, actor: UnitId, action: &str) -> Result<(), String> {
-        let owner = &self.units[actor.index()];
+        let owner = &self.units[actor];
         if !owner.ally || !owner.alive() {
             return Ok(());
         }
-        let Some(rule) = self
-            .input
-            .mechanics
-            .transformations
-            .get(&owner.spec.rule_id)
-        else {
+        let transformations = &self.rules().transformations;
+        let Some(rule) = transformations.get(&owner.spec.rule_id) else {
             return Ok(());
         };
         if self.form.is_some() {
             return Err("invalid transformation".into());
         }
-        let actions = self.units[rule.entity_id.index()].spec.actions.clone();
+        let actions = self.units[rule.entity_id].spec.actions.clone();
         let finisher = self
             .form_actions
             .as_ref()
             .and_then(|forms| forms.get(&owner.spec.rule_id))
             .cloned()
             .ok_or("missing transformation action binding")?;
+        let inherited = |m: &crate::modifiers::ModifierInstance<'_>| {
+            m.dot.is_none()
+                && m.break_tick.is_none()
+                && self.modifier_index[m.state.id]
+                    .status
+                    .is_none_or(|s| s.kind == StatusKind::Buff)
+        };
         if let Some(turn) = self.turn {
             let axis = turn.axis();
             let current = self.axes[axis].unit();
-            if self.units[current.index()].ally {
+            if self.units[current].ally {
                 if self.axes[axis].summon().is_none() {
                     // TurnStart 已结算，仅补回本次 TurnEnd 将扣除的增益寿命。
-                    for m in &mut self.units[current.index()].modifiers.instances {
-                        if !m.ticks_on(BattleEvent::TurnEnd, Some(current), true)
-                            || self.modifier_index[m.state.id]
-                                .status
-                                .is_some_and(|s| s.kind != StatusKind::Buff)
-                            || m.dot.is_some()
-                            || m.break_tick.is_some()
-                        {
+                    for m in &mut self.units[current].modifiers.instances {
+                        if !m.ticks_on(BattleEvent::TurnEnd, Some(current), true) || !inherited(m) {
                             continue;
                         }
                         if let Some(left) = &mut m.state.remaining_ticks {
@@ -161,7 +152,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.turn = Some(state::NaturalTurn::Resolving(axis));
             }
         }
-        let owner = &self.units[actor.index()];
+        let owner = &self.units[actor];
         let spec = state::UnitSpec {
             rule_id: rule.entity_id,
             stats: owner.spec.stats,
@@ -175,24 +166,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
             owner.position.ok_or("missing form owner position")?,
             owner.hp,
             0.,
-            &self.input.mechanics,
+            self.rules(),
         );
         unit.form_owner = Some(actor);
         unit.dynamic_values
             .inherit_form(&owner.dynamic_values, rule);
         unit.modifiers = owner.modifiers.clone();
-        unit.modifiers.instances.retain(|m| {
-            m.dot.is_none()
-                && m.break_tick.is_none()
-                && self.modifier_index[m.state.id]
-                    .status
-                    .is_none_or(|s| s.kind == StatusKind::Buff)
-        });
+        unit.modifiers.instances.retain(inherited);
         unit.unmodified_speed = owner.unmodified_speed;
         unit.refresh_hp_limits()?;
         let away: Vec<_> = self.living_allies().collect();
         for &i in &away {
-            self.units[i.index()].absent = true;
+            self.units[i].absent = true;
         }
         let entity = self.enter_unit(unit);
         self.formula.register_form(entity, actor)?;
@@ -212,23 +197,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             lethal: false,
             selecting: false,
         });
-        trace!(
-            self,
-            "form_enter",
-            entity,
-            Some(actor),
-            Some(action),
-            None,
-            None
-        );
+        trace!(self, "form_enter", entity, actor, action, None);
         self.apply_effects(entity, action.into(), &rule.enter_effects)
     }
 
     fn transfer_controlled_summons(&mut self, from: UnitId, to: UnitId) {
-        for summon in &self.summons {
-            let axis = &mut self.axes[summon.axis];
-            if axis.unit() == from && summon.controlled {
-                if let AxisKind::Summon { owner, .. } = &mut axis.kind {
+        for summon in self.summons.iter().filter(|s| s.controlled) {
+            if let AxisKind::Summon { owner, .. } = &mut self.axes[summon.axis].kind {
+                if *owner == from {
                     *owner = to;
                 }
             }
@@ -237,10 +213,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(in crate::engine) fn form_speed(&self, form: &Form<'_>) -> f64 {
         let rule = form.rule;
-        let unit = &self.units[form.owner.index()];
+        let unit = &self.units[form.owner];
         let base = self
-            .input
-            .mechanics
+            .rules()
             .base_speed
             .get(&unit.spec.rule_id)
             .copied()
@@ -266,12 +241,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return;
         };
         if let Some(form) = &mut self.form {
-            let distance = if form.distance / speed <= delta {
+            form.distance = if form.distance / speed <= delta {
                 0.
             } else {
-                form.distance - speed * delta
+                (form.distance - speed * delta).max(0.)
             };
-            form.distance = distance.max(0.);
         }
     }
 
@@ -279,13 +253,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn set_form_remaining(&mut self, remaining: u8) -> Result<&mut Form<'a>, String> {
         let form = self.form.as_ref().ok_or("missing form countdown")?;
         let entity = form.entity;
-        let rule = form.rule;
-        self.write_dynamic_value(
-            entity,
-            entity,
-            &rule.remaining_resource,
-            f64::from(remaining),
-        )?;
+        let key = &form.rule.remaining_resource;
+        self.write_dynamic_value(entity, entity, key, f64::from(remaining))?;
         let form = self.form.as_mut().ok_or("missing form countdown")?;
         form.remaining = remaining;
         Ok(form)
@@ -323,38 +292,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self,
                 "form_renew",
                 entity,
-                Some(owner),
-                Some(&rule.finisher),
-                Some(f64::from(rule.turns)),
-                None
+                owner,
+                rule.finisher.as_str(),
+                f64::from(rule.turns)
             );
             return Ok(());
         }
         let form = self.form.take().ok_or("missing transformation")?;
         self.transfer_controlled_summons(entity, owner);
         self.remove_ally(entity);
-        self.units[entity.index()].absent = true;
+        self.units[entity].absent = true;
         for &i in &form.away {
-            self.units[i.index()].absent = false;
+            self.units[i].absent = false;
         }
         self.return_form_values(&form)?;
+        let finisher = &rule.finisher;
         if self.listeners.observes(BattleEvent::FormExit) {
-            self.dispatch(
-                BattleEvent::FormExit,
-                Some(owner),
-                Some((&rule.finisher).into()),
-            )?;
+            self.dispatch(BattleEvent::FormExit, Some(owner), Some(finisher.into()))?;
         }
-        trace!(
-            self,
-            "form_exit",
-            entity,
-            Some(owner),
-            Some(&rule.finisher),
-            None,
-            None
-        );
-        self.apply_effects(owner, (&rule.finisher).into(), &rule.end_effects)
+        trace!(self, "form_exit", entity, owner, finisher.as_str(), None);
+        self.apply_effects(owner, finisher.into(), &rule.end_effects)
     }
 }
 

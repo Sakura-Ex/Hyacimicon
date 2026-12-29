@@ -7,10 +7,10 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
         recipient: UnitId,
-        key: &crate::variables::ValueKey,
+        key: &ValueKey,
         amount: f64,
     ) -> Result<(), String> {
-        let values = &mut self.units[recipient.index()].dynamic_values;
+        let values = &mut self.units[recipient].dynamic_values;
         if let Some(id) = values.resolve(key) {
             return self.write_resource(actor, recipient, id, amount);
         }
@@ -29,13 +29,10 @@ impl<F: DamageFormula> State<'_, F> {
         if self.timer_owns_slot(recipient, slot) {
             return Err(format!("use SetTimer to change active timer {slot:?}"));
         }
-        let unit = &self.units[recipient.index()];
-        let amount = match unit.ultimate_resource {
-            Some(balance) if balance.dynamic_slot() == Some(slot) => {
-                balance.clamp(unit, amount, || self.elation_promoted(recipient))
-            }
-            _ => amount,
-        };
+        let unit = &self.units[recipient];
+        let amount = unit.slot_balance(slot).map_or(amount, |balance| {
+            balance.clamp(unit, amount, || self.elation_promoted(recipient))
+        });
         self.store_slot(_actor, recipient, slot, amount);
         Ok(())
     }
@@ -48,25 +45,27 @@ impl<F: DamageFormula> State<'_, F> {
         slot: state::ValueSlot,
         amount: f64,
     ) {
-        self.units[recipient.index()]
-            .dynamic_values
-            .write(slot, amount);
+        self.units[recipient].dynamic_values.write(slot, amount);
         #[cfg(feature = "diagnostics")]
-        if self.trace {
-            let key = self.units[recipient.index()]
-                .dynamic_values
-                .slot_key(slot)
-                .clone();
-            trace!(
-                self,
-                "dynamic_value",
-                _actor,
-                Some(recipient),
-                Some(key.as_str()),
-                Some(amount),
-                None
-            );
-        }
+        self.trace_value_write(_actor, recipient, amount, |v| v.slot_key(slot));
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn trace_value_write(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        amount: f64,
+        key: impl FnOnce(&super::DynamicValues) -> &ValueKey,
+    ) {
+        trace!(
+            self,
+            "dynamic_value",
+            actor,
+            recipient,
+            key(&self.units[recipient].dynamic_values).clone().as_str(),
+            amount
+        );
     }
 
     /// 付款、角色事件和场景效果共用的写入顺序。仅诊断和奖励动作需要资源名称。
@@ -77,8 +76,7 @@ impl<F: DamageFormula> State<'_, F> {
         id: ResourceId,
         amount: f64,
     ) -> Result<(), String> {
-        let (old, amount, rule) = self.store_resource(_actor, recipient, id, amount);
-        let Some(rule) = rule else {
+        let (old, amount, Some(rule)) = self.store_resource(_actor, recipient, id, amount) else {
             return Ok(());
         };
         if rule
@@ -87,21 +85,17 @@ impl<F: DamageFormula> State<'_, F> {
         {
             self.extend_buffs(recipient);
         }
-        if let Some(on_gain) = rule.on_gain {
-            let unit = &self.units[recipient.index()];
-            if amount > old && unit.alive() {
-                let values = self.performer_values(recipient);
-                let effects = on_gain(&values, old, amount);
-                let key = unit.dynamic_values.resource_key(id).clone();
-                let action = EffectOrigin::Variable(&key);
-                self.apply_effects(recipient, action, &effects)?;
-            }
+        let unit = &self.units[recipient];
+        if let Some(on_gain) = rule.on_gain.filter(|_| amount > old && unit.alive()) {
+            let effects = on_gain(unit, old, amount);
+            let key = unit.dynamic_values.resource_key(id).clone();
+            self.apply_effects(recipient, EffectOrigin::Variable(&key), &effects)?;
         }
         Ok(())
     }
 
     pub(in crate::engine) fn extend_buffs(&mut self, i: UnitId) {
-        for m in &mut self.units[i.index()].modifiers.instances {
+        for m in &mut self.units[i].modifiers.instances {
             if m.dot.is_some()
                 || m.break_tick.is_some()
                 || self.modifier_index[m.state.id]
@@ -124,11 +118,11 @@ impl<F: DamageFormula> State<'_, F> {
         key: &ValueKey,
         amount: f64,
     ) -> Result<(), String> {
-        if let Some(id) = self.units[recipient.index()].dynamic_values.resolve(key) {
+        if let Some(id) = self.units[recipient].dynamic_values.resolve(key) {
             self.store_resource(actor, recipient, id, amount);
             return Ok(());
         }
-        let slot = self.units[recipient.index()].dynamic_values.reserve(key);
+        let slot = self.units[recipient].dynamic_values.reserve(key);
         self.write_slot(actor, recipient, slot, amount)
     }
 
@@ -139,7 +133,7 @@ impl<F: DamageFormula> State<'_, F> {
         id: ResourceId,
         amount: f64,
     ) -> (f64, f64, Option<DynamicValueRule>) {
-        let unit = &self.units[recipient.index()];
+        let unit = &self.units[recipient];
         let rule = unit.value_rules.iter().find(|rule| rule.id == id).copied();
         let amount = match unit.ultimate_resource {
             Some(balance) if matches!(balance.storage, state::BalanceStorage::Bound(resource) if resource == id) => {
@@ -147,30 +141,15 @@ impl<F: DamageFormula> State<'_, F> {
             }
             _ => amount,
         };
-        let values = &mut self.units[recipient.index()].dynamic_values;
+        let values = &mut self.units[recipient].dynamic_values;
         let old = values.replace(id, amount);
-        trace!(
-            self,
-            "dynamic_value",
-            _actor,
-            Some(recipient),
-            Some(
-                self.units[recipient.index()]
-                    .dynamic_values
-                    .resource_key(id)
-                    .clone()
-                    .as_str()
-            ),
-            Some(amount),
-            None
-        );
+        #[cfg(feature = "diagnostics")]
+        self.trace_value_write(_actor, recipient, amount, |v| v.resource_key(id));
 
         // 奖励可再次写入变量或造成伤害，先让嵌套效果看到本次写入和新面板。
         let rule = rule.filter(|_| old != amount);
         if rule.is_some_and(|r| r.damage_bonus) {
-            self.units[recipient.index()]
-                .modifiers
-                .currency_wars_revision += 1;
+            self.units[recipient].modifiers.currency_wars_revision += 1;
         }
         (old, amount, rule)
     }
@@ -181,23 +160,20 @@ impl<F: DamageFormula> State<'_, F> {
         owner: UnitId,
         key: &ValueKey,
     ) -> Result<(), String> {
-        let unit = &self.units[owner.index()];
+        let unit = &self.units[owner];
         if unit.dynamic_values.resolve(key).is_some() {
             return Err(format!("cannot clear bound resource {key:?}"));
         }
         let Some(slot) = unit.dynamic_values.slot(key) else {
             return Ok(());
         };
-        if unit
-            .ultimate_resource
-            .is_some_and(|b| b.dynamic_slot() == Some(slot))
-        {
+        if unit.slot_balance(slot).is_some() {
             return Err(format!("cannot clear ultimate balance {key:?}"));
         }
         if self.timer_owns_slot(owner, slot) {
             return Err(format!("use SetTimer to clear active timer {key:?}"));
         }
-        self.units[owner.index()].dynamic_values.clear_slot(slot);
+        self.units[owner].dynamic_values.clear_slot(slot);
         Ok(())
     }
 

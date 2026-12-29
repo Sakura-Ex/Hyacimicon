@@ -305,12 +305,6 @@ pub enum HitValue {
     WeaknessByAttacker,
 }
 
-pub(crate) enum ContextRead<'a> {
-    Event(crate::model::EventValue),
-    Hit(HitValue),
-    Condition(&'a crate::model::Condition),
-}
-
 /// 按求值者所属阵营统计。基础属性来自入场面板，缺失时报错。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
@@ -392,32 +386,6 @@ pub(crate) enum VariableRef<'a> {
     Key(&'a ValueKey),
     /// 按临时作用域和帧内槽号读取。
     Scoped(DynamicScope, VariableId),
-}
-
-pub(crate) enum TargetValue<'a> {
-    Variable(Target, &'a ValueKey, f64),
-    Attribute(Target, Attribute, Read),
-    Health(Target, TargetHealthField),
-    UltimateResource(Target),
-    TargetBanger(Target),
-    MaxUltimateResource(Target),
-    Energy(Target),
-    MaxEnergy(Target),
-    Instance(Target),
-    Field(FieldValue),
-    LuckyHitRate,
-    TeamCount(bool),
-    ModifierGroupCount(u32, TargetSide, BattleRow),
-    ShieldedAllyCount {
-        exclude_self: bool,
-        front_only: bool,
-    },
-    ModifierStacks(Target, &'a str),
-    Toughness(Target, bool),
-    WeaknessCount(Target),
-    MaxToughness(Target),
-    ToughnessBars(Target),
-    Context(TargetContextField),
 }
 
 #[derive(Clone, Copy)]
@@ -583,124 +551,41 @@ impl Expression {
                     id.index()
                 )),
             },
-            &|_, _, _| Err("attribute requires combat context".into()),
             None,
-            &|_, _| Err("event value requires damage context".into()),
-            &|_, _| Err("target expression requires combat context".into()),
+            &|_, node| {
+                Err(match node {
+                    Self::Attribute { .. } => "attribute requires combat context",
+                    Self::Event { .. } => "event value requires damage context",
+                    Self::Hit { .. } | Self::When { .. } => "hit expression requires hit context",
+                    _ => "target expression requires combat context",
+                }
+                .into())
+            },
         )
     }
 
     /// 子表达式沿用同一持有者。查询失败直接返回错误，只有成功查询到空值时才允许取默认值。
+    /// 递归时逐节点借用同一上下文。目标读取可以完成本次动作的首次绑定。
     pub(crate) fn evaluate_in<C>(
         &self,
         state: &mut C,
         lookup: &impl Fn(&C, VariableRef<'_>) -> Result<Option<f64>, String>,
-        attribute: &impl Fn(&C, Attribute, Read) -> Result<f64, String>,
         health: Option<HealthValues>,
-        event: &impl Fn(&C, crate::model::EventValue) -> Result<f64, String>,
-        target_value: &impl Fn(&mut C, TargetValue<'_>) -> Result<f64, String>,
+        read: &impl Fn(&mut C, &Self) -> Result<f64, String>,
     ) -> Result<f64, String> {
-        self.evaluate_bound(
-            state,
-            lookup,
-            attribute,
-            health,
-            &|state, read| match read {
-                ContextRead::Event(field) => event(state, field),
-                ContextRead::Hit(_) | ContextRead::Condition(_) => {
-                    Err("hit expression requires hit context".into())
-                }
-            },
-            target_value,
-        )
-    }
-
-    /// 递归时逐节点借用同一上下文。目标读取可以完成本次动作的首次绑定。
-    pub(crate) fn evaluate_bound<C>(
-        &self,
-        state: &mut C,
-        lookup: &impl Fn(&C, VariableRef<'_>) -> Result<Option<f64>, String>,
-        attribute: &impl Fn(&C, Attribute, Read) -> Result<f64, String>,
-        health: Option<HealthValues>,
-        context: &impl Fn(&C, ContextRead<'_>) -> Result<f64, String>,
-        target_value: &impl Fn(&mut C, TargetValue<'_>) -> Result<f64, String>,
-    ) -> Result<f64, String> {
-        let eval = |state: &mut C, child: &Self| {
-            child.evaluate_bound(state, lookup, attribute, health, context, target_value)
-        };
-        let mut target_value = |read| target_value(state, read);
+        let eval = |state: &mut C, child: &Self| child.evaluate_in(state, lookup, health, read);
         let hp = || health.ok_or("health value requires combat context");
         let value = match self {
             Self::Constant { value } => *value,
-            Self::Attribute { stat, read } => attribute(state, *stat, *read)?,
-            Self::TargetAttribute { target, stat, read } => {
-                target_value(TargetValue::Attribute(*target, *stat, *read))?
-            }
-            Self::TargetHealth { target, field } => {
-                target_value(TargetValue::Health(*target, *field))?
-            }
             Self::Test {
                 left,
                 comparison,
                 right,
             } => f64::from(comparison.test(eval(state, left)?, eval(state, right)?)),
-            Self::Instance { target } => target_value(TargetValue::Instance(*target))?,
-            Self::Field { field } => target_value(TargetValue::Field(*field))?,
-            Self::LuckyHitRate => target_value(TargetValue::LuckyHitRate)?,
-            Self::ModifierGroupCount { group, side, row } => {
-                target_value(TargetValue::ModifierGroupCount(*group, *side, *row))?
-            }
-            Self::TeamCount { summons_only } => {
-                target_value(TargetValue::TeamCount(*summons_only))?
-            }
-            Self::ShieldedAllyCount {
-                exclude_self,
-                front_only,
-            } => target_value(TargetValue::ShieldedAllyCount {
-                exclude_self: *exclude_self,
-                front_only: *front_only,
-            })?,
-            Self::TargetMaxUltimateResource { target } => {
-                target_value(TargetValue::MaxUltimateResource(*target))?
-            }
-            Self::TargetUltimateResource { target } => {
-                target_value(TargetValue::UltimateResource(*target))?
-            }
-            Self::TargetBanger { target } => target_value(TargetValue::TargetBanger(*target))?,
-            Self::TargetEnergy { target } => target_value(TargetValue::Energy(*target))?,
-            Self::TargetMaxEnergy { target } => target_value(TargetValue::MaxEnergy(*target))?,
-            Self::ModifierStacks { id, target } => {
-                target_value(TargetValue::ModifierStacks(*target, id))?
-            }
-            Self::WeaknessCount { target } => target_value(TargetValue::WeaknessCount(*target))?,
-            Self::TargetToughnessBars { target } => {
-                target_value(TargetValue::ToughnessBars(*target))?
-            }
-            Self::TargetMaxToughness { target } => {
-                target_value(TargetValue::MaxToughness(*target))?
-            }
-            Self::TargetToughness { target, ratio } => {
-                target_value(TargetValue::Toughness(*target, *ratio))?
-            }
-            Self::TargetContext { field } => target_value(TargetValue::Context(*field))?,
-            Self::TargetVariable {
-                target,
-                key,
-                default,
-            } => target_value(TargetValue::Variable(*target, key, *default))?,
             Self::InitialMaxHp => hp()?.initial_max_hp,
             Self::MaxHp => hp()?.max_hp,
             Self::RecoverableHpCap => hp()?.recoverable_hp_cap,
             Self::AccumulatedHpLoss => hp()?.accumulated_hp_loss,
-            Self::Event { field } => context(state, ContextRead::Event(*field))?,
-            Self::Hit { field } => context(state, ContextRead::Hit(*field))?,
-            Self::When { condition, value } => {
-                if context(state, ContextRead::Condition(condition))? != 0. {
-                    eval(state, value)?
-                } else {
-                    0.
-                }
-            }
             Self::LocalVariable { id } => lookup(state, VariableRef::Local(*id))?
                 .ok_or_else(|| format!("unresolved local variable {}", id.index()))?,
             Self::LocalVariableOrDefault { id, default } => {
@@ -727,6 +612,7 @@ impl Expression {
             Self::Floor { value } => eval(state, value)?.floor(),
             Self::Minimum { left, right } => eval(state, left)?.min(eval(state, right)?),
             Self::Maximum { left, right } => eval(state, left)?.max(eval(state, right)?),
+            _ => read(state, self)?,
         };
         if !value.is_finite() {
             return Err("nonfinite dynamic expression result".into());

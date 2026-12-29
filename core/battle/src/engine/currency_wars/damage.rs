@@ -54,8 +54,8 @@ struct Factors {
     lucky_multiplier: f64,
 }
 
-impl Factors {
-    fn effective(
+impl CurrencyWarsDamage<'_> {
+    pub(in crate::engine) fn effective_panel(
         base: &CurrencyWarsPanel,
         book: &ModifierBook<'_>,
     ) -> Result<CurrencyWarsPanel, String> {
@@ -94,45 +94,42 @@ impl Factors {
         }
         Ok(panel)
     }
+}
 
-    fn new(panel: &CurrencyWarsPanel) -> Result<Self, String> {
-        Self::with_conversion(panel, 0.)
-    }
-
-    fn with_conversion(panel: &CurrencyWarsPanel, converted: f64) -> Result<Self, String> {
+impl Factors {
+    fn new(panel: &CurrencyWarsPanel, converted: f64) -> Result<Self, String> {
         let correction =
             1.0 + panel.base_correction + f64::from(panel.eidolons) * panel.correction_per_eidolon;
         let strength = (panel.strength() + converted) / 100.0;
         let bonus = 1.0 + panel.damage_bonus;
         let direct = correction * strength * bonus * panel.independent_multiplier;
-        let basic = direct * (1.0 + panel.basic_bonus);
-        let skill = direct * (1.0 + panel.skill_bonus);
-        let dot = direct * (1.0 + panel.dot_bonus);
-        let break_damage = direct * (1.0 + panel.break_bonus);
-        let lucky_multiplier = 1.0 + panel.lucky_hit_damage;
-        if [
+        let bonuses = [
+            panel.basic_bonus,
+            panel.skill_bonus,
+            panel.dot_bonus,
+            panel.break_bonus,
+        ];
+        let scaled = bonuses.map(|bonus| direct * (1. + bonus));
+        let lucky_multiplier = 1. + panel.lucky_hit_damage;
+        let common = [
             correction,
             strength,
             bonus,
-            1.0 + panel.basic_bonus,
-            1.0 + panel.skill_bonus,
-            1.0 + panel.dot_bonus,
-            1.0 + panel.break_bonus,
             panel.independent_multiplier,
             direct,
-            basic,
-            skill,
-            dot,
-            break_damage,
             panel.lucky_hit_damage,
             panel.lucky_hit_rate,
-        ]
-        .into_iter()
-        .any(|v| !v.is_finite() || v < 0.0)
+        ];
+        if common
+            .into_iter()
+            .chain(bonuses.map(|b| 1. + b))
+            .chain(scaled)
+            .any(|v| !v.is_finite() || v < 0.)
             || panel.reductions.iter().any(|r| !(0.0..=1.0).contains(r))
         {
             return Err("invalid currency_wars multiplier, lucky hit or reduction".into());
         }
+        let [basic, skill, dot, break_damage] = scaled;
         Ok(Self {
             revision: 0,
             direct,
@@ -165,11 +162,28 @@ struct Entry<'a> {
     conversion_revisions: Vec<(UnitId, u64)>,
 }
 
+impl<'a> Entry<'a> {
+    fn new(base: &'a CurrencyWarsPanel) -> Result<Self, String> {
+        Ok(Self {
+            base,
+            factors: Factors::new(base, 0.)?,
+            inherited: None,
+            conversion_revisions: Vec::new(),
+        })
+    }
+
+    fn dynamic_inheritance(&self) -> Option<&Inheritance<'a>> {
+        self.inherited
+            .as_deref()
+            .filter(|link| !link.dynamic.is_empty())
+    }
+}
+
 /// 按运行时下标缓存专属乘区。模板基准值在入场时复制，活动状态各自更新。
 #[derive(Clone)]
 pub(in crate::engine) struct CurrencyWarsDamage<'a> {
     factors: Vec<Option<Entry<'a>>>,
-    sprites: Vec<(&'a CurrencyWarsPanel, Factors)>,
+    sprites: Vec<Entry<'a>>,
 }
 
 impl<'a> CurrencyWarsDamage<'a> {
@@ -180,16 +194,7 @@ impl<'a> CurrencyWarsDamage<'a> {
         }
         let factors = panels
             .iter()
-            .map(|p| {
-                Factors::new(p).map(|factors| {
-                    Some(Entry {
-                        base: p,
-                        factors,
-                        inherited: None,
-                        conversion_revisions: Vec::new(),
-                    })
-                })
-            })
+            .map(|p| Entry::new(p).map(Some))
             .collect::<Result<_, _>>()?;
         let sprites = input
             .mechanics
@@ -200,19 +205,17 @@ impl<'a> CurrencyWarsDamage<'a> {
                     .currency_wars
                     .as_ref()
                     .ok_or("missing memosprite currency_wars panel")?;
-                Ok::<_, String>((p, Factors::new(p)?))
+                Entry::new(p)
             })
             .collect::<Result<_, _>>()?;
         Ok(Self { factors, sprites })
     }
-}
 
-impl CurrencyWarsDamage<'_> {
-    pub(in crate::engine) fn effective_panel(
-        base: &CurrencyWarsPanel,
-        book: &ModifierBook<'_>,
-    ) -> Result<CurrencyWarsPanel, String> {
-        Factors::effective(base, book)
+    fn slot(&mut self, actor: UnitId) -> &mut Option<Entry<'a>> {
+        let index = actor.index();
+        self.factors
+            .resize_with(self.factors.len().max(index + 1), || None);
+        &mut self.factors[index]
     }
 
     fn unconverted_panel(
@@ -220,31 +223,24 @@ impl CurrencyWarsDamage<'_> {
         actor: UnitId,
         units: &[CombatUnit<'_>],
     ) -> Result<CurrencyWarsPanel, String> {
-        let book = &units[actor.index()].modifiers;
-        let mut panel = if let Some(link) = &entry.inherited {
-            let owner = &units[link.owner.index()].modifiers;
-            let mut panel = Factors::effective(&link.snapshot, book)?;
-            if !link.dynamic.is_empty() {
-                let source = Factors::effective(link.owner_base, owner)?;
-                for &(stat, ratio) in &link.dynamic {
-                    inherit(&mut panel, &source, stat, ratio)?;
-                }
-            }
-            panel
-        } else {
-            Factors::effective(entry.base, book)?
-        };
-        if let Some(rule_bonus) = units[actor.index()].amplification {
-            for rule in units[actor.index()]
-                .value_rules
-                .iter()
-                .filter(|r| r.damage_bonus)
-            {
-                let value = units[actor.index()].dynamic_values[rule.id];
-                panel.damage_bonus += rule_bonus.damage_bonus(value);
+        let unit = &units[actor];
+        let base = entry
+            .inherited
+            .as_ref()
+            .map_or(entry.base, |link| &link.snapshot);
+        let mut panel = Self::effective_panel(base, &unit.modifiers)?;
+        if let Some(link) = entry.dynamic_inheritance() {
+            let source = Self::effective_panel(link.owner_base, &units[link.owner].modifiers)?;
+            for &(stat, ratio) in &link.dynamic {
+                inherit(&mut panel, &source, stat, ratio)?;
             }
         }
-        if let Some(b) = &units[actor.index()].borrowed {
+        if let Some(amplification) = unit.amplification {
+            for rule in unit.value_rules.iter().filter(|r| r.damage_bonus) {
+                panel.damage_bonus += amplification.damage_bonus(unit.dynamic_values[rule.id]);
+            }
+        }
+        if let Some(b) = &unit.borrowed {
             panel.front.bonus += b.front_strength;
             panel.back.bonus += b.back_strength;
             panel.damage_bonus += b.damage_bonus;
@@ -263,11 +259,11 @@ impl CurrencyWarsDamage<'_> {
         let Some(Some(entry)) = self.factors.get(actor.index()) else {
             return Ok(None);
         };
-        let revision = |id: UnitId| units[id.index()].modifiers.currency_wars_revision;
+        let revision = |id: UnitId| units[id].modifiers.currency_wars_revision;
         let current = entry.factors.revision == revision(actor)
-            && entry.inherited.as_ref().is_none_or(|link| {
-                link.dynamic.is_empty() || link.revision == revision(link.owner)
-            })
+            && entry
+                .dynamic_inheritance()
+                .is_none_or(|link| link.revision == revision(link.owner))
             && entry
                 .conversion_revisions
                 .iter()
@@ -279,7 +275,7 @@ impl CurrencyWarsDamage<'_> {
         let mut converted = 0.;
         let mut sources = Vec::new();
         if panel.row == BattleRow::Front {
-            for instance in &units[actor.index()].modifiers.instances {
+            for instance in &units[actor].modifiers.instances {
                 for &(property, ratio) in &instance.values {
                     if property != Property::CurrencyWars(FrontStrengthFromSource) {
                         continue;
@@ -293,10 +289,8 @@ impl CurrencyWarsDamage<'_> {
                     let strength = Self::unconverted_panel(source, id, units)?.strength();
                     converted += strength * ratio * f64::from(instance.state.stacks);
                     sources.push((id, revision(id)));
-                    if let Some(link) = &source.inherited {
-                        if !link.dynamic.is_empty() {
-                            sources.push((link.owner, revision(link.owner)));
-                        }
+                    if let Some(link) = source.dynamic_inheritance() {
+                        sources.push((link.owner, revision(link.owner)));
                     }
                 }
             }
@@ -307,11 +301,11 @@ impl CurrencyWarsDamage<'_> {
         entry.factors = Factors {
             revision: revision(actor),
             retention: entry.factors.retention,
-            ..Factors::with_conversion(&panel, converted)?
+            ..Factors::new(&panel, converted)?
         };
         entry.conversion_revisions = sources;
         if let Some(link) = &mut entry.inherited {
-            link.revision = units[link.owner.index()].modifiers.currency_wars_revision;
+            link.revision = revision(link.owner);
         }
         Ok(Some(&entry.factors))
     }
@@ -334,14 +328,8 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
             .as_ref()
             .ok_or("missing form owner panel")?
             .base;
-        self.factors
-            .resize_with(self.factors.len().max(entity.index() + 1), || None);
-        self.factors[entity.index()] = Some(Entry {
-            base,
-            factors: Factors::new(base)?,
-            inherited: None,
-            conversion_revisions: Vec::new(),
-        });
+        let slot = self.slot(entity);
+        *slot = Some(Entry::new(base)?);
         Ok(())
     }
 
@@ -353,13 +341,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
         units: &[CombatUnit<'_>],
         rules: &[MemospriteInheritance],
     ) -> Result<(), String> {
-        let (base, factors) = self.sprites[template].clone();
-        let mut entry = Entry {
-            base,
-            factors,
-            inherited: None,
-            conversion_revisions: Vec::new(),
-        };
+        let mut entry = self.sprites[template].clone();
         let mut rules = rules
             .iter()
             .filter_map(|r| match r.stat {
@@ -372,9 +354,9 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
                 .as_ref()
                 .ok_or("missing owner currency_wars panel")?
                 .base;
-            let book = &units[owner.index()].modifiers;
-            let source = Factors::effective(owner_base, book)?;
-            let mut snapshot = base.clone();
+            let book = &units[owner].modifiers;
+            let source = Self::effective_panel(owner_base, book)?;
+            let mut snapshot = entry.base.clone();
             let mut dynamic = Vec::new();
             for (stat, mode, ratio) in rules {
                 // 专属减伤只来自固定面板，战斗中的减伤状态由常规属性计算。
@@ -390,7 +372,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
             for &(stat, ratio) in &dynamic {
                 inherit(&mut initial, &source, stat, ratio)?;
             }
-            entry.factors = Factors::new(&initial)?;
+            entry.factors = Factors::new(&initial, 0.)?;
             entry.inherited = Some(Box::new(Inheritance {
                 snapshot,
                 owner,
@@ -399,9 +381,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
                 dynamic,
             }));
         }
-        self.factors
-            .resize_with(self.factors.len().max(actor.index() + 1), || None);
-        self.factors[actor.index()] = Some(entry);
+        *self.slot(actor) = Some(entry);
         Ok(())
     }
 
@@ -458,7 +438,7 @@ impl DamageFormula for CurrencyWarsDamage<'_> {
                 _ => panel.direct,
             };
         }
-        if !units[hit.victim.index()].modifiers.reduction_disabled() {
+        if !units[hit.victim].modifiers.reduction_disabled() {
             result.amount *= self.retention(hit.victim);
         }
         finite(result.amount, "currency wars damage")?;

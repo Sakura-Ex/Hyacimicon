@@ -19,6 +19,9 @@
 //! assert_eq!(basic.effects.len(), 1);
 //! ```
 use super::*;
+use crate::elements::{DamageElement, Element};
+use crate::expression::Expression;
+use crate::variables::ValueKey;
 
 /// 仅在对应盾层有效时提供。控制抵抗按持盾者的自然回合计时。
 #[derive(Clone, Copy, Debug, Default)]
@@ -189,9 +192,7 @@ pub enum HpCost {
     /// 按受影响者当前生命上限计算，`1.0` 表示全部生命上限。
     Max { ratio: f64 },
     /// 在执行者的环境中求值一次，所有目标使用相同的请求点数。
-    Amount {
-        value: crate::expression::Expression,
-    },
+    Amount { value: Expression },
 }
 
 /// 弹射每段选取中心的规则。重复次数按本轮已选中的单位实例统计。
@@ -325,9 +326,7 @@ pub enum Effect {
     /// 在 BeforeFrontCharacterDamage 中抵挡本次攻击对事件目标的伤害。
     GuardAttackTarget,
     /// 按本次伤害的来源与目标结算派生真实伤害。
-    EventSourceTrueDamage {
-        amount: crate::expression::Expression,
-    },
+    EventSourceTrueDamage { amount: Expression },
     /// 将本人施加在退场目标上的状态转移给单个存活目标。
     TransferModifier { id: String, target: Target },
     /// 按敌人强度、当前生命降序重排本人施加的层数。退场时将事件目标
@@ -340,10 +339,7 @@ pub enum Effect {
     /// 濒死时先按自身生命上限治疗自己，再清除可驱散负面。治疗读取驱散前的受疗修正。
     PreventDeathHealBeforeDispel { fraction: f64 },
     /// 按施放者表达式结算已确定数值的追加真实伤害。
-    TrueDamage {
-        amount: crate::expression::Expression,
-        target: Target,
-    },
+    TrueDamage { amount: Expression, target: Target },
     /// 按结算前当前生命值造成真实伤害。
     FixedDamage { target: Target },
     /// 对目标造成按其当前生命上限计算的真实伤害。
@@ -372,14 +368,14 @@ pub enum Effect {
     /// 在执行者的变量环境计算增加量，沿用共享余额与笑点获得事件。
     GainDynamicPunchlines {
         /// 有限非负的笑点增加量。
-        amount: crate::expression::Expression,
+        amount: Expression,
     },
     /// 从共享余额扣除至多指定数量的整点笑点，小数余额保留。
     SpendPunchlines {
         /// 希望扣除的点数。
         amount: u32,
         /// 将实际扣除量写入执行者的持久变量，未扣到时写入零。
-        result: crate::variables::ValueKey,
+        result: ValueKey,
     },
     /// 当前动作结束后以指定笑点发动额外时刻，保留共享余额和常规轴进度。
     /// 换波时撤销尚未开始的额外时刻。已经开始的时刻在新波次继续施放。
@@ -400,16 +396,13 @@ pub enum Effect {
     CopyAction,
     /// 按自身或存活队友中最高的好活当赏结算欢愉附加伤害。
     ElationAdditionalDamage {
-        element: crate::elements::Element,
+        element: Element,
         ratio: f64,
         target: Target,
         highest_banger: bool,
     },
     /// 将一段欢愉伤害的总倍率均分给当前可选敌人。
-    SplitElationDamage {
-        element: crate::elements::Element,
-        ratio: f64,
-    },
+    SplitElationDamage { element: Element, ratio: f64 },
     /// 将好活当赏发给执行者自身。
     GainBanger { amount: f64 },
     /// 增加常规时刻行动轴的速度。
@@ -420,7 +413,7 @@ pub enum Effect {
     EmanatorDamage { ratio: f64 },
     /// 按时刻基础量、倍率和实时欢愉度结算。
     ElationDamage {
-        element: crate::elements::Element,
+        element: Element,
         ratio: f64,
         target: Target,
     },
@@ -432,7 +425,7 @@ pub enum Effect {
         /// 已绑定的面板提供者。退场后跳过本次效果。
         source: Target,
         /// 本段伤害的属性。
-        element: crate::elements::Element,
+        element: Element,
         /// 相对于欢愉基础伤害的倍率。
         ratio: f64,
         /// 承受伤害的单位。
@@ -482,14 +475,10 @@ pub enum Effect {
     /// 主人收回忆灵，或忆灵自行离场。
     DismissMemosprite { id: UnitId },
     /// 从闭区间等概率抽取一个整数，写入施放者的持久变量。
-    RandomInteger {
-        key: crate::variables::ValueKey,
-        min: u32,
-        max: u32,
-    },
+    RandomInteger { key: ValueKey, min: u32, max: u32 },
     /// 按施放者实时表达式进行一次固定概率判定，保留当前目标上下文。
     DynamicChance {
-        probability: crate::expression::Expression,
+        probability: Expression,
         effects: Vec<Effect>,
     },
     /// 对每个目标独立判定，成功时绑定 ContextTarget。
@@ -538,18 +527,18 @@ pub enum Effect {
         /// 本帧内显式分配的槽号。不同帧可从零开始独立编号。
         id: crate::variables::VariableId,
         /// 先求值，再写入指定槽。重复写入会覆盖原值。
-        value: crate::expression::Expression,
+        value: Expression,
     },
     /// 依指定公式结算单段元素攻击。基础量为来源属性乘倍率加固定值。
     FormulaDamage {
         /// 计算基础量时读取的来源属性。
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
-        ratio: crate::expression::Expression,
+        ratio: Expression,
         /// 基础量的固定加值。
-        flat: crate::expression::Expression,
+        flat: Expression,
         /// 本次伤害的固定或随机元素规则。
-        element: crate::elements::DamageElement,
+        element: DamageElement,
         /// 本次命中类别。
         attack_type: AttackType,
         /// 基础量求值后的结算方式。
@@ -561,7 +550,7 @@ pub enum Effect {
     },
     /// 按关卡基础伤害结算的羁绊攻击。amount 已包含段权重和羁绊倍率。
     TraitDamage {
-        element: crate::elements::Element,
+        element: Element,
         amount: f64,
         target: Target,
     },
@@ -570,11 +559,11 @@ pub enum Effect {
         /// 计算基础量时读取的来源属性。
         scale: Scale,
         /// 基础属性的倍率，动态版本按执行者变量求值。
-        ratio: crate::expression::Expression,
+        ratio: Expression,
         /// 基础量的固定加值。
-        flat: crate::expression::Expression,
+        flat: Expression,
         /// 本次伤害的固定或随机元素规则。
-        element: crate::elements::DamageElement,
+        element: DamageElement,
         /// 本次命中类别。
         attack_type: AttackType,
         /// 本次伤害是否抽取暴击。
@@ -585,7 +574,7 @@ pub enum Effect {
     /// 对当前选中的目标结算必暴的攻击力附伤。固定暴伤取代攻击者面板，保留目标的暴伤易伤。
     CriticalAdditionalDamage {
         /// 伤害属性。
-        element: crate::elements::Element,
+        element: Element,
         /// 施加者当前攻击力的倍率。
         ratio: f64,
         /// 本次暴击的额外伤害比例。
@@ -597,7 +586,7 @@ pub enum Effect {
         /// 存活的单一来源。未选中来源时跳过，不消耗随机数。
         source: Target,
         /// 在监听者与原目标上下文中求值的基础量。
-        amount: crate::expression::Expression,
+        amount: Expression,
         /// 结算时使用的乘区组合。
         final_formula: FinalFormulaType,
         /// 按伤害来源的阵营选取接收者。
@@ -611,11 +600,11 @@ pub enum Effect {
         /// 伤害基数使用的属性。
         scale: Scale,
         /// 基础属性的倍率。
-        ratio: crate::expression::Expression,
+        ratio: Expression,
         /// 基础量的固定加值。
-        flat: crate::expression::Expression,
+        flat: Expression,
         /// 本次伤害的固定或随机元素规则。
-        element: crate::elements::DamageElement,
+        element: DamageElement,
         /// 用于伤害计算和监听器过滤的类别。
         attack_type: AttackType,
         /// 本次伤害是否抽取暴击。
@@ -661,7 +650,7 @@ pub enum Effect {
     },
     /// 按敌方动态值最高者绑定 ContextTarget。终结技顶层 manual 段在执行前独占选敌。
     WithScoredEnemy {
-        key: crate::variables::ValueKey,
+        key: ValueKey,
         manual: bool,
         effects: Vec<Effect>,
     },
@@ -676,7 +665,7 @@ pub enum Effect {
     /// 已失效的落点跳过，所有段与起手共用一次攻击。
     PreselectedVolley {
         /// 在起手前求值一次，允许 0 至 255 发。
-        count: crate::expression::Expression,
+        count: Expression,
         /// 即使发数为零也执行一次的起手效果。
         opening: Vec<Effect>,
         /// 每发以 ContextTarget 绑定原目标。
@@ -684,7 +673,7 @@ pub enum Effect {
     },
     /// 弹射在入口求值一次，段数须为 1 至 255 的整数。固定段数使用常量表达式。
     DynamicBounce {
-        hits: crate::expression::Expression,
+        hits: Expression,
         selection: BounceSelection,
         /// 每次重复命中的系数，取值为 0 至 1。子效果通过
         /// [`Expression::TargetContext`](crate::expression::Expression::TargetContext)
@@ -728,7 +717,7 @@ pub enum Effect {
         /// 所属对象的稳定标识。
         id: String,
         /// 本次施加或当前持有的状态层数。
-        stacks: crate::expression::Expression,
+        stacks: Expression,
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
@@ -770,7 +759,7 @@ pub enum Effect {
     /// 在入口求值一次，次数须为 0 至 10 000 的整数。零次跳过循环体，越界或含小数时返回错误。
     Repeat {
         /// 循环入口求值一次的执行次数。
-        count: crate::expression::Expression,
+        count: Expression,
         /// 依次执行的子效果。
         effects: Vec<Effect>,
     },
@@ -807,19 +796,19 @@ pub enum Effect {
     /// 用 `action` 匹配键名。此效果创建的计时条静默到期，保留已回答的插入窗口。
     SetTimer {
         /// 专用动态变量键，计时期间可读取剩余 AV。
-        key: crate::variables::ValueKey,
+        key: ValueKey,
         /// 在行动条上显示的固定速度。
         speed: f64,
         /// 每次从当前时刻重新计时，零表示取消。
-        remaining_av: crate::expression::Expression,
+        remaining_av: Expression,
     },
     /// 保留剩余路程，按新速度更新执行者的关联计时条及同名剩余行动值。
     /// 已取消或到期的计时条保持原状。
     SetTimerSpeed {
         /// 与 [Self::SetTimer] 使用同一键。
-        key: crate::variables::ValueKey,
+        key: ValueKey,
         /// 在执行者的变量环境中计算的正数，包含当前全部加速层数。
-        speed: crate::expression::Expression,
+        speed: Expression,
     },
     /// 将执行者本人的自然行动距离置零，包括先前累积的延后距离。
     /// 本次就绪排到先前就绪的单位之前，当前已开始的回合照常收尾。
@@ -843,28 +832,22 @@ pub enum Effect {
         /// 执行者装配时分配的局部编号。
         id: crate::variables::VariableId,
         /// 写入前计算的数值，可读取该槽位的旧值。
-        value: crate::expression::Expression,
+        value: Expression,
     },
     /// 按接收者的变量环境计算并按共享键写入持久变量。
     SetDynamicValue {
         /// 单位或临时作用域中的变量键。
-        key: crate::variables::ValueKey,
+        key: ValueKey,
         /// 要写入、计算或应用的数值。
-        value: crate::expression::Expression,
+        value: Expression,
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
     /// 常规回能，基础量乘目标当前能量恢复效率。
-    RegenerateEnergy {
-        amount: crate::expression::Expression,
-        target: Target,
-    },
+    RegenerateEnergy { amount: Expression, target: Target },
     /// 按点数增减每个存活目标的专属余额，结果限制在零至当前上限之间。
     /// 每个存活目标都须配置资源。绑定动态变量时，按限幅后的实际变化更新面板并触发奖励。
-    UltimateResource {
-        amount: crate::expression::Expression,
-        target: Target,
-    },
+    UltimateResource { amount: Expression, target: Target },
     /// 有专属资源时补至当前施放门槛，其余目标补满普通能量。
     /// 保留超额余额，施放仍须满足角色形态和状态限制。
     ActivateUltimate { target: Target },
@@ -873,48 +856,43 @@ pub enum Effect {
     /// 敌人本人暂离阵列或按原下标返回。保留生命、状态与行动轴，满员时返回报错。
     SetEnemyFormation { present: bool },
     /// 按执行者阵营增减共享战技点，表达式给出带符号的整数。
-    SkillPoints {
-        amount: crate::expression::Expression,
-    },
+    SkillPoints { amount: Expression },
     /// 指定战技点余额所属的阵营。按该侧上限和余额截断，事件主体和来源仍为执行者。
     /// 修改对方余额时，扣点不计入参战角色的回合消费。
     TeamSkillPoints {
         /// 相对于执行者的阵营。`Friendly` 与 [`Self::SkillPoints`] 相同。
         side: TargetSide,
         /// 在执行者上下文中求值，正整数恢复，负整数扣除，零跳过。
-        amount: crate::expression::Expression,
+        amount: Expression,
     },
     /// 设置来源对共享战技点上限的非负整数加值。零表示撤销，同组只取最大值。
-    SkillPointCapacity {
-        group: u32,
-        amount: crate::expression::Expression,
-    },
+    SkillPointCapacity { group: u32, amount: Expression },
     /// 恢复共享战技点，将超出当前上限的部分累加至施放者的储备。
     RecoverSkillPoints {
         /// 本次尝试恢复的点数。
         amount: u8,
         /// 角色组装时登记的储备变量键。
-        reserve: crate::variables::ValueKey,
+        reserve: ValueKey,
         /// 多次溢出合计可保留的点数。
         cap: u8,
     },
     /// 在同阵营参战角色的回合结束事件中逐点消耗储备，直至补满或用尽。
     RefillSkillPoints {
         /// 扣减监听者名下的储备变量。
-        reserve: crate::variables::ValueKey,
+        reserve: ValueKey,
     },
     /// 按执行者表达式计算固定能量变化。
     DynamicEnergy {
         /// 按所属效果解释的数值或变化量。
-        amount: crate::expression::Expression,
+        amount: Expression,
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
     /// 每段按目标重读来源属性、倍率和固定加值。
     DynamicDamage {
         scale: Scale,
-        ratio: crate::expression::Expression,
-        flat: crate::expression::Expression,
+        ratio: Expression,
+        flat: Expression,
         hits: u8,
         can_crit: bool,
         target: Target,
@@ -922,10 +900,10 @@ pub enum Effect {
     /// 每段确定一次元素，再按各个目标计算该段伤害。
     DynamicElementalDamage {
         scale: Scale,
-        ratio: crate::expression::Expression,
-        flat: crate::expression::Expression,
+        ratio: Expression,
+        flat: Expression,
         hits: u8,
-        element: crate::elements::DamageElement,
+        element: DamageElement,
         attack_type: AttackType,
         can_crit: bool,
         target: Target,
@@ -964,26 +942,17 @@ pub enum Effect {
         target: Target,
     },
     /// 将在场忆灵的生命同步为指定正值。按可恢复上限截断，跳过耗血与治疗结算。
-    SetMemospriteHp {
-        amount: crate::expression::Expression,
-        target: Target,
-    },
+    SetMemospriteHp { amount: Expression, target: Target },
     /// 按点数为在场的补给型忆灵恢复生命，仅触发生命变化，跳过治疗加成和治疗事件。
-    SupplyMemospriteHp {
-        amount: crate::expression::Expression,
-        target: Target,
-    },
+    SupplyMemospriteHp { amount: Expression, target: Target },
     /// 以表达式计算基础治疗量，沿用常规治疗加成与溢出结算。
-    DynamicHeal {
-        amount: crate::expression::Expression,
-        target: Target,
-    },
+    DynamicHeal { amount: Expression, target: Target },
     /// 指定治疗者的动态治疗。基础量与受疗目标仍由执行者解析。
     HealBy {
         /// 用于治疗加成和治疗事件的单一绑定单位。
         healer: Target,
         /// 加成前的治疗量。
-        amount: crate::expression::Expression,
+        amount: Expression,
         /// 接受治疗的单位。
         target: Target,
     },
@@ -1027,7 +996,7 @@ pub enum Effect {
         /// 同一施加者名下的盾层编号。
         key: u32,
         /// 护盾量加成前的非负盾量，施加时求值。
-        amount: crate::expression::Expression,
+        amount: Expression,
     },
     /// 按施加者与编号独立计时和封顶，表达式给出加成前的盾量。
     LayeredShield {
@@ -1035,9 +1004,9 @@ pub enum Effect {
         key: u32,
         /// 同一持有者再次获得该层时的合并规则。
         mode: ShieldMode,
-        amount: crate::expression::Expression,
+        amount: Expression,
         /// 施加时求值的最终上限，含护盾量加成。
-        max_total: crate::expression::Expression,
+        max_total: Expression,
         duration_turns: u16,
         target: Target,
     },
@@ -1070,32 +1039,32 @@ pub enum Effect {
     },
     /// 主动攻击造成持续伤害，记录攻击目标，保留持续伤害的事件分类。
     DotAttack {
-        element: crate::elements::Element,
+        element: Element,
         ratio: f64,
         target: Target,
     },
     /// 立即结算一次攻击力倍率的持续伤害。
     InstantDot {
-        element: crate::elements::Element,
+        element: Element,
         ratio: f64,
         target: Target,
     },
     /// 每次执行时重新读取施加者的攻击力倍率，随后对选中目标结算即时持续伤害。
     DynamicInstantDot {
-        element: crate::elements::Element,
-        ratio: crate::expression::Expression,
+        element: Element,
+        ratio: Expression,
         target: Target,
     },
     /// 延长目标身上所有同属性技能和击破持续伤害的剩余回合。
     ExtendDot {
-        element: crate::elements::Element,
+        element: Element,
         turns: u32,
         target: Target,
     },
     /// 按倍率提前结算已有持续伤害，可限定属性。
     Detonate {
         ratio: f64,
-        element: Option<crate::elements::Element>,
+        element: Option<Element>,
         target: Target,
     },
     /// 从目标的技能与击破持续伤害中等概率、不放回抽取至多 count 个状态，各结算一次。
@@ -1105,7 +1074,7 @@ pub enum Effect {
     /// 为目标设置一个隐藏弱点。首次同属性命中时公开，传入 None 清除。
     SetHiddenWeakness {
         target: Target,
-        element: Option<crate::elements::Element>,
+        element: Option<Element>,
     },
     /// 只重置主韧性数值。每次接受重置后通知 ToughnessRecovered。
     ResetToughness {
@@ -1117,10 +1086,7 @@ pub enum Effect {
         skip_team_lock: bool,
     },
     /// 按单条韧性上限的比例扣减当前值，供重置监听使用，不触发攻击或击破。
-    ReduceToughnessRatio {
-        target: Target,
-        ratio: crate::expression::Expression,
-    },
+    ReduceToughnessRatio { target: Target, ratio: Expression },
     /// 将剩余主韧性条数恢复到装配值，保留当前韧性数值。
     ResetToughnessBars { target: Target },
     /// 直接进入击破，跳过剩余主韧性条，不附加属性伤害。可显式忽略锁韧。
@@ -1133,22 +1099,19 @@ pub enum Effect {
         target: Target,
     },
     /// 按目标计算本段基础削韧量。
-    DynamicToughness {
-        amount: crate::expression::Expression,
-        target: Target,
-    },
+    DynamicToughness { amount: Expression, target: Target },
     /// 逐目标按当前韧性状态结算指定倍率的击破伤害，削韧由单独的效果决定。
     AdditionalBreakDamage {
-        element: crate::elements::Element,
-        ratio: crate::expression::Expression,
+        element: Element,
+        ratio: Expression,
         break_damage: BreakDamage,
         target: Target,
     },
     /// 每段按目标计算基础削韧量，再结算弱点、效率及击破。
     DynamicElementalToughness {
-        amount: crate::expression::Expression,
+        amount: Expression,
         hits: u8,
-        element: crate::elements::Element,
+        element: Element,
         #[cfg_attr(feature = "diagnostics", serde(default))]
         ignore_weakness: f64,
         #[cfg_attr(feature = "diagnostics", serde(default))]
@@ -1166,8 +1129,8 @@ pub enum Effect {
     /// amount 使用与目标韧性相同的单位，ContextTarget 绑定本次接收者。
     FixedElementalToughness {
         source: Target,
-        amount: crate::expression::Expression,
-        element: crate::elements::Element,
+        amount: Expression,
+        element: Element,
         /// 非对应弱点时保留的削韧比例，1 表示强制全额削韧。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         ignore_weakness: f64,
@@ -1177,7 +1140,7 @@ pub enum Effect {
     /// 逐目标检查弱点，按基础削韧量和当前效率结算。
     ElementalToughness {
         amount: f64,
-        element: crate::elements::Element,
+        element: Element,
         /// 仅在弱点不匹配时使用，0 表示要求匹配，1 表示全额。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         ignore_weakness: f64,
@@ -1439,10 +1402,7 @@ pub enum Condition {
     /// 登记的开战者。
     IsOpener { target: Target },
     /// 当前来源的战斗属性。
-    CombatElement {
-        target: Target,
-        element: crate::elements::Element,
-    },
+    CombatElement { target: Target, element: Element },
     /// 目标持有与效果来源战斗属性相同的弱点。
     MatchesSourceWeakness { target: Target },
     /// 当前动作的主要施放对象类型。
@@ -1558,14 +1518,11 @@ pub enum Condition {
     /// 当前收尾的攻击由其他单位发起。传统召唤物按本次攻击记录的主人判断。
     AttackFromOtherUnit,
     /// 检查本次结算的持续伤害属性，含引爆和击破持续伤害。
-    DotElement { element: crate::elements::Element },
+    DotElement { element: Element },
     /// 与 HasModifier 使用相同的目标范围，匹配任意来源的技能或击破持续伤害。
-    HasDot {
-        element: crate::elements::Element,
-        target: Target,
-    },
+    HasDot { element: Element, target: Target },
     /// 直接检查事件目标携带的持续伤害，允许查询刚退场的目标。
-    EventTargetHasDot { element: crate::elements::Element },
+    EventTargetHasDot { element: Element },
     /// 当前波次为第二波或之后。首领转阶段与敌人补位不会改变波次。
     AfterFirstWave,
     /// 当前至少有一个可选敌人，排除等待转阶段和尚未补位的单位。
@@ -1593,7 +1550,7 @@ pub enum Condition {
     /// 当前累计量足以支付同名在队追击和下一次追击。取消排队会释放对应额度。
     CanFundFollowUp {
         action: String,
-        available: crate::expression::Expression,
+        available: Expression,
         cost: u32,
     },
     /// 当前目标持有监听者施加的指定护盾。
@@ -1617,12 +1574,12 @@ pub enum Condition {
     /// 检查绑定主目标当前的天然弱点与附加弱点。
     AbilityTargetHasWeakness {
         /// 判断时目标须具备的弱点属性。
-        element: crate::elements::Element,
+        element: Element,
     },
     /// 检查逐目标作用域中当前目标的有效弱点。命中加成始终检查本击受击者。
     ContextTargetHasWeakness {
         /// 判断时目标须具备的弱点属性。
-        element: crate::elements::Element,
+        element: Element,
     },
     /// 读取自身、主目标、当前目标或事件双方的实时弱点击破状态。
     ToughnessBroken { target: Target },
@@ -1665,11 +1622,11 @@ pub enum Condition {
     /// 对两侧表达式求值后按指定运算比较。
     Compare {
         /// 左侧表达式。
-        left: crate::expression::Expression,
+        left: Expression,
         /// 两侧数值使用的比较运算。
         comparison: Comparison,
         /// 右侧表达式。
-        right: crate::expression::Expression,
+        right: Expression,
     },
     /// 检查当前完整动作类别。
     ActionKind {
@@ -1826,14 +1783,17 @@ impl Action {
         }
     }
 
-    /// 纯插入效果使用专用动作类型，能量与战技点收支均为零。
-    pub(crate) fn valid_insert_effects(&self) -> bool {
-        !self.id.trim().is_empty()
-            && self.kind == ActionKind::InsertEffects
+    /// 检查动作类型，且施放时没有战技点或能量收支。
+    pub(crate) fn resource_free_as(&self, kind: ActionKind) -> bool {
+        self.kind == kind
             && self.sp_cost == 0
             && self.sp_gain == 0
             && self.energy_cost == 0.
             && self.energy_gain == 0.
+    }
+    /// 纯插入效果使用具名的专用动作。
+    pub(crate) fn valid_insert_effects(&self) -> bool {
+        !self.id.trim().is_empty() && self.resource_free_as(ActionKind::InsertEffects)
     }
 
     pub(crate) fn next_target_segment(&self, from: usize) -> Option<usize> {
@@ -1979,7 +1939,7 @@ pub enum ToughnessReset {
     /// 恢复到单条上限。
     Full,
     /// 直接写入指定值。
-    Set(crate::expression::Expression),
+    Set(Expression),
     /// 在当前值上增加指定量。
-    Add(crate::expression::Expression),
+    Add(Expression),
 }

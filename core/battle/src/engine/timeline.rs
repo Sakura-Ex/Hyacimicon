@@ -16,7 +16,7 @@ pub struct Timeline {
     /// 当前倒计时轮次的内部索引，从零开始。
     pub cycle: usize,
     /// 各倒计时轮次的初始额度。
-    budgets: Vec<f64>,
+    budgets: std::sync::Arc<[f64]>,
     /// Sum of the later allowances in battle order, validated on cycle entry.
     later_allowances: f64,
 }
@@ -31,11 +31,10 @@ impl Timeline {
         } else {
             cycles
         };
-        if allowances.iter().any(|av| !av.is_finite() || *av < 0.0) {
+        if cycles.iter().any(|av| !av.is_finite() || *av < 0.0) {
             return Err("mechanics.cycles must contain finite, non-negative AV".into());
         }
-        let remaining = allowances[0];
-        let (later_allowances, total) = checked_cycle_total(remaining, &allowances[1..])?;
+        let (later_allowances, total) = checked_cycle_total(allowances[0], &allowances[1..])?;
         // Allow rounding when adding finite non-negative floating-point allowances.
         let tolerance = f64::EPSILON * max_av.max(total) * allowances.len() as f64;
         if (total - max_av).abs() > tolerance {
@@ -46,7 +45,7 @@ impl Timeline {
         Ok(Self {
             now: 0.0,
             cycle: 0,
-            budgets: allowances.to_vec(),
+            budgets: allowances.into(),
             later_allowances,
         })
     }
@@ -68,7 +67,6 @@ impl Timeline {
             return Err("AV advance must be non-negative".into());
         }
         self.now = finite(self.now + delta, "elapsed AV")?;
-
         Ok(())
     }
     /// 存在下一轮时装载其额度并返回 true。
@@ -77,15 +75,11 @@ impl Timeline {
         let Some((&remaining, later)) = self.budgets[next..].split_first() else {
             return Ok(false);
         };
-        let later_allowances = if remaining == 0.0 {
-            // The previous tail starts with zero, so its sum already covers this tail.
-            self.later_allowances
-        } else {
-            checked_cycle_total(remaining, later)?.0
-        };
+        // When the previous tail starts with zero, its sum already covers this tail.
+        if remaining != 0.0 {
+            self.later_allowances = checked_cycle_total(remaining, later)?.0;
+        }
         self.cycle = next;
-
-        self.later_allowances = later_allowances;
         Ok(true)
     }
 }

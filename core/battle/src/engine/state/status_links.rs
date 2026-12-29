@@ -51,7 +51,7 @@ impl<'a> ActiveLink<'a> {
         // 免控消耗保护时，回调可能撤销、重施或刷新后续原件。固定序号，轮到时再读快照。
         let pending = match serial {
             Some(id) => Entries::One(id),
-            None => state.units[from.index()]
+            None => state.units[from]
                 .modifiers
                 .instances
                 .iter()
@@ -60,10 +60,10 @@ impl<'a> ActiveLink<'a> {
                 .collect(),
         };
         for &serial in &pending {
-            if state.units[self.sprite.index()].position.is_none() {
+            if state.units[self.sprite].position.is_none() {
                 break;
             }
-            let Some(instance) = state.units[from.index()]
+            let Some(instance) = state.units[from]
                 .modifiers
                 .instances
                 .iter()
@@ -108,15 +108,13 @@ impl<'a> ActiveLink<'a> {
                 }
             }
             // 只有 ReplaceGlobal 会换掉独立副本，每条链接至多有一个这样的原件。
-            displaced = state.units[target.index()]
-                .modifiers
-                .receive(self.rule, &instance);
+            displaced = state.units[target].modifiers.receive(self.rule, &instance);
             changed = true;
         }
         if !changed {
             return Ok(false);
         }
-        if self.definition.tracks_speed() && state.units[self.sprite.index()].position.is_some() {
+        if self.definition.tracks_speed() && state.units[self.sprite].position.is_some() {
             state.prepare_speed(target, self.definition.uses_base_speed())?;
         }
         if self.definition.tracks_hp() {
@@ -141,7 +139,7 @@ impl<'a> ActiveLink<'a> {
     fn withdraw_stale_mirror(self, units: &mut [CombatUnit<'a>]) -> bool {
         if self.rule.mode != StatusLinkMode::Shared
             || !self.definition.stack_mode.global()
-            || units[self.sprite.index()].position.is_none()
+            || units[self.sprite].position.is_none()
         {
             return false;
         }
@@ -160,9 +158,13 @@ impl<'a> ActiveLink<'a> {
     }
 
     /// 只更新或移除已接收的共享实例，免疫期间拒绝的实例不会随时钟补发。
-    fn sync(self, units: &mut [CombatUnit<'a>], gains: &[StackGain]) -> bool {
+    /// 返回本次同步是否需要刷新接收者的生命上限。
+    fn sync_and_check_hp(self, units: &mut [CombatUnit<'a>], gains: &[StackGain]) -> bool {
+        if self.rule.mode != StatusLinkMode::Shared {
+            return false;
+        }
         let (original, recipient) = self.books(units);
-        recipient.sync_shared(self.rule, Some(original), gains)
+        recipient.sync_shared(self.rule, Some(original), gains) && self.definition.tracks_hp()
     }
 }
 
@@ -175,49 +177,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn awaiting_mirror(&self, target: UnitId) -> bool {
         self.pending_mirrors.iter().any(|&(holder, serial, next)| {
             next == target
-                && self.units[holder.index()]
-                    .modifiers
-                    .instances
-                    .iter()
-                    .any(|m| {
-                        m.serial == serial
-                            && !self.resisted_controls.contains(&(m.state.source, target))
-                    })
+                && self.units[holder].modifiers.instances.iter().any(|m| {
+                    m.serial == serial
+                        && !self.resisted_controls.contains(&(m.state.source, target))
+                })
         })
     }
 
     pub(super) fn validate_status_links(m: &Mechanics) -> Result<(), String> {
         for (i, link) in m.memosprite_status_links.iter().enumerate() {
-            if !m
-                .memosprites
-                .iter()
-                .any(|sprite| sprite.unit.id == link.memosprite)
-            {
-                return Err(format!(
-                    "unknown memosprite {:?} in status link",
-                    link.memosprite
-                ));
+            let id = link.memosprite;
+            let name = &link.modifier;
+            if memosprites::template(m, id).is_none() {
+                return Err(format!("unknown memosprite {id:?} in status link"));
             }
-            let definition = m.modifier_definitions.get(&link.modifier).ok_or_else(|| {
-                format!(
-                    "unknown modifier {:?} in memosprite status link",
-                    link.modifier
-                )
-            })?;
-            if definition.dot_spec(&link.modifier)?.is_some() {
+            let definition = m
+                .modifier_definitions
+                .get(name)
+                .ok_or_else(|| format!("unknown modifier {name:?} in memosprite status link"))?;
+            if definition.dot_spec(name)?.is_some() {
                 return Err(format!(
-                    "memosprite status link cannot transfer DOT {:?}",
-                    link.modifier
+                    "memosprite status link cannot transfer DOT {name:?}"
                 ));
             }
             if m.memosprite_status_links[..i].iter().any(|other| {
-                other.memosprite == link.memosprite
-                    && other.modifier == link.modifier
+                other.memosprite == id
+                    && other.modifier == *name
                     && other.direction == link.direction
             }) {
                 return Err(format!(
-                    "duplicate memosprite status link for {} and {}",
-                    link.memosprite, link.modifier
+                    "duplicate memosprite status link for {id} and {name}"
                 ));
             }
         }
@@ -230,13 +219,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         sprite: UnitId,
         owner: UnitId,
     ) -> Result<(), String> {
-        let m = &self.input.mechanics;
-        let id = self.units[sprite.index()].spec.rule_id;
+        let m = self.rules();
+        let id = self.rule_id(sprite);
         let mut hp = false;
-        for rule in &m.memosprite_status_links {
-            if rule.memosprite != id {
-                continue;
-            }
+        for rule in m
+            .memosprite_status_links
+            .iter()
+            .filter(|r| r.memosprite == id)
+        {
             let key = self.modifier_index.known(&rule.modifier);
             let definition = &m.modifier_definitions[&rule.modifier];
             let link = ActiveLink {
@@ -252,7 +242,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let changed = link.transfer(self, None, None, &[])?;
             hp |= changed && definition.tracks_hp();
-            if self.units[sprite.index()].position.is_none() {
+            if self.units[sprite].position.is_none() {
                 break;
             }
         }
@@ -273,7 +263,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let (_, target) = link.endpoints();
             if link.rule.mode == StatusLinkMode::Shared
-                && self.units[target.index()]
+                && self.units[target]
                     .modifiers
                     .sync_shared(link.rule, None, &[])
                 && target != sprite
@@ -314,9 +304,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(|link| link.key == id && link.endpoints().0 == holder)
             .collect();
         for (index, &link) in links.iter().enumerate() {
-            if self.units[link.sprite.index()].position.is_none() {
-                continue;
-            }
             let remaining = &links.as_slice()[index + 1..];
             link.transfer(self, Some(serial), deferred_hp.as_deref_mut(), remaining)?;
         }
@@ -349,13 +336,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for &link in &self.status_links {
             if link.key == id
                 && link.endpoints().0 == holder
-                && link.rule.mode == StatusLinkMode::Shared
-                && self.units[link.sprite.index()].position.is_some()
-                && link.sync(&mut self.units, gains)
-                && link.definition.tracks_hp()
-                && !hp.as_slice().contains(&link.endpoints().1)
+                && self.units[link.sprite].position.is_some()
+                && link.sync_and_check_hp(&mut self.units, gains)
             {
-                hp.push(link.endpoints().1);
+                let target = link.endpoints().1;
+                if !hp.as_slice().contains(&target) {
+                    hp.push(target);
+                }
             }
         }
     }
@@ -366,14 +353,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         deferred_hp: &mut Vec<UnitId>,
     ) {
         for link in &self.status_links {
-            if link.rule.mode == StatusLinkMode::Shared
-                && link
-                    .definition
-                    .lifetime
-                    .as_ref()
-                    .is_some_and(|life| life.event == event)
-                && link.sync(&mut self.units, &[])
-                && link.definition.tracks_hp()
+            if link
+                .definition
+                .lifetime
+                .as_ref()
+                .is_some_and(|life| life.event == event)
+                && link.sync_and_check_hp(&mut self.units, &[])
             {
                 let target = link.endpoints().1;
                 if !deferred_hp.contains(&target) {

@@ -11,7 +11,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn sync_banger_caps(&mut self) {
-        for (&owner, guard) in &self.input.mechanics.banger_guards {
+        for (&owner, guard) in &self.rules().banger_guards {
             let excess = self.banger(owner) - self.banger_cap(owner, guard);
             if excess > 0. {
                 self.spend_banger(owner, excess);
@@ -40,13 +40,13 @@ impl<F: DamageFormula> State<'_, F> {
         _action: EffectOrigin<'_>,
         mut damage: f64,
     ) -> Result<f64, String> {
-        let target = &self.units[victim.index()];
+        let target = &self.units[victim];
         if !target.ally || !target.alive() {
             return Ok(damage);
         }
         let front = target.on_row(BattleRow::Front);
-        for (&owner, guard) in &self.input.mechanics.banger_guards {
-            let provider = &self.units[owner.index()];
+        for (&owner, guard) in &self.rules().banger_guards {
+            let provider = &self.units[owner];
             if (guard.front_only && !front)
                 || !(provider.alive() || provider.pending_zero_on_field())
             {
@@ -80,10 +80,9 @@ impl<F: DamageFormula> State<'_, F> {
                 self,
                 "banger_absorbed",
                 owner,
-                Some(victim),
-                Some(_action.label()),
-                Some(absorbed),
-                None
+                victim,
+                _action.label(),
+                absorbed
             );
             if damage == 0. {
                 break;

@@ -6,17 +6,14 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn performer_attack_completed(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        if !self.units[actor.index()].ally
-            || !self.units[actor.index()].alive()
-            || self.is_opening_event(actor)
-        {
+        if !self.units[actor].ally || !self.units[actor].alive() || self.is_opening_event(actor) {
             return Ok(());
         }
         for index in 0..self.listeners.performers.attacks.len() {
             let (owner, bonus) = self.listeners.performers.attacks[index];
-            if self.units[owner.index()].alive() {
+            if self.units[owner].alive() {
                 self.apply_attack_bonus(actor, action, owner, bonus)?;
             }
         }
@@ -26,7 +23,7 @@ impl<F: DamageFormula> State<'_, F> {
     fn apply_attack_bonus(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         owner: UnitId,
         bonus: &dyn AttackBonus,
     ) -> Result<(), String> {
@@ -39,8 +36,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         };
         let level = self
-            .input
-            .mechanics
+            .rules()
             .aha_moment
             .as_ref()
             .ok_or("missing elation base")?
@@ -52,7 +48,7 @@ impl<F: DamageFormula> State<'_, F> {
             let mut live = 0;
             for i in 0..targets.len() {
                 let victim = targets[i];
-                if !self.units[victim.index()].ally && self.units[victim.index()].alive() {
+                if !self.units[victim].ally && self.units[victim].alive() {
                     targets[live] = victim;
                     live += 1;
                 }
@@ -80,7 +76,7 @@ impl<F: DamageFormula> State<'_, F> {
                 "additional elation damage",
             )?;
             for (index, &victim) in victims.iter().enumerate() {
-                if !self.units[victim.index()].alive() {
+                if !self.units[victim].alive() {
                     continue;
                 }
                 let frame = self.target_scope(self.bound_target, index + 1);
@@ -88,20 +84,18 @@ impl<F: DamageFormula> State<'_, F> {
                     state.with_damage_element(
                         actor,
                         hit.action.into(),
-                        DamageElement::Fixed {
-                            element: hit.element,
-                        },
+                        hit.element,
                         AttackType::Elation,
                         |state| {
                             state.damage_hits(
                                 actor,
                                 hit.action.into(),
                                 base,
+                                DamageRoll::Normal { can_crit: true },
                                 DamageSequence::Additional {
+                                    target: Target::ContextTarget,
                                     counts_as_hit: false,
                                 },
-                                true,
-                                Target::ContextTarget,
                             )
                         },
                     )

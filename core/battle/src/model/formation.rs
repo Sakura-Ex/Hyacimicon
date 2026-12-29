@@ -1,5 +1,26 @@
 //! 编队格与战斗中的选中规则。格号从零开始，前后台各自编号。
 use super::*;
+use std::collections::BTreeMap;
+
+/// 场景校验和运行时绑定使用同一个角色实例及动作名查找规则。
+pub(crate) fn action_rule<'a, T>(
+    owner: UnitId,
+    id: &str,
+    rules: &'a BTreeMap<UnitId, BTreeMap<String, T>>,
+) -> Option<&'a T> {
+    rules.get(&owner)?.get(id)
+}
+
+pub(super) fn unique_action<'a>(actions: &'a [Action], id: &str) -> Option<&'a Action> {
+    let mut named = actions.iter().filter(|action| action.id == id);
+    let action = named.next()?;
+    named.next().is_none().then_some(action)
+}
+
+fn basic_or_skill(actions: &[Action], id: &str) -> bool {
+    unique_action(actions, id)
+        .is_some_and(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+}
 
 mod automatic;
 pub use automatic::*;
@@ -412,6 +433,12 @@ impl Mechanics {
         }
     }
 
+    pub(super) fn targets_ally(&self, owner: UnitId, id: &str) -> bool {
+        self.ally_target_actions
+            .get(&owner)
+            .is_some_and(|keys| keys.contains(id))
+    }
+
     /// 选敌与选友动作均须唯一归属于一名队员或忆灵。
     fn target_owner<'a>(&'a self, allies: &'a [Unit], owner: UnitId) -> Result<&'a Unit, String> {
         allies
@@ -433,19 +460,14 @@ impl Mechanics {
         modifier: &str,
     ) -> Result<&'a Action, String> {
         let owner = unit.id;
-        let mut actions = unit.actions.iter().filter(|a| a.id == id);
         let invalid = || format!("invalid enemy target action {owner:?}/{id:?}");
-        let action = actions.next().ok_or_else(invalid)?;
+        let action = unique_action(&unit.actions, id).ok_or_else(invalid)?;
         if id.is_empty()
-            || actions.next().is_some()
             || self
                 .self_target_actions
                 .get(&owner)
                 .is_some_and(|ids| ids.contains(id))
-            || self
-                .ally_target_actions
-                .get(&owner)
-                .is_some_and(|ids| ids.contains(id))
+            || self.targets_ally(owner, id)
         {
             return Err(invalid());
         }
@@ -463,16 +485,9 @@ impl Mechanics {
                 None => &self.target_owner(allies, owner)?.actions,
             };
             for id in ids {
-                let mut matching = actions.iter().filter(|a| a.id == *id);
                 if id.trim().is_empty()
-                    || !matching
-                        .next()
-                        .is_some_and(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
-                    || matching.next().is_some()
-                    || self
-                        .ally_target_actions
-                        .get(&owner)
-                        .is_some_and(|names| names.contains(id))
+                    || !basic_or_skill(actions, id)
+                    || self.targets_ally(owner, id)
                 {
                     return Err(format!("invalid self target action {owner:?}/{id:?}"));
                 }
@@ -499,22 +514,10 @@ impl Mechanics {
                     return Err(format!("invalid marked enemy action {owner:?}/{id:?}"));
                 }
                 // 强制标记动作直接绑定目标，独立的自动选敌配置会被跳过。
-                if self
-                    .enemy_scores
-                    .get(owner)
-                    .is_some_and(|m| m.contains_key(id))
-                    || self
-                        .break_blast_targets
-                        .get(owner)
-                        .is_some_and(|m| m.contains_key(id))
-                    || self
-                        .enemy_target_modifiers
-                        .get(owner)
-                        .is_some_and(|m| m.contains_key(id))
-                    || self
-                        .strong_enemy_targets
-                        .get(owner)
-                        .is_some_and(|m| m.contains_key(id))
+                if action_rule(*owner, id, &self.enemy_scores).is_some()
+                    || action_rule(*owner, id, &self.break_blast_targets).is_some()
+                    || action_rule(*owner, id, &self.enemy_target_modifiers).is_some()
+                    || action_rule(*owner, id, &self.strong_enemy_targets).is_some()
                 {
                     return Err(format!("conflicting enemy selection {owner:?}/{id:?}"));
                 }
@@ -524,10 +527,7 @@ impl Mechanics {
             let unit = self.target_owner(allies, *owner)?;
             for (id, rule) in actions {
                 self.validate_enemy_binding(unit, id, &rule.modifier)?;
-                let unmarked = self
-                    .automatic_actions
-                    .get(owner)
-                    .and_then(|m| m.get(id))
+                let unmarked = action_rule(*owner, id, &self.automatic_actions)
                     .and_then(|r| r.unmarked_percent);
                 rule.validate_scores(unmarked)
                     .map_err(|error| format!("{error} for {owner:?}/{id:?}"))?;
@@ -550,10 +550,9 @@ impl Mechanics {
         }
         for (owner, rule) in &self.assist_skills {
             let unit = resolve(*owner)?;
-            let mut actions = unit.actions.iter().filter(|a| a.id == rule.action);
             if rule.action.is_empty()
-                || !actions.next().is_some_and(|a| a.kind == ActionKind::Skill)
-                || actions.next().is_some()
+                || !unique_action(&unit.actions, &rule.action)
+                    .is_some_and(|a| a.kind == ActionKind::Skill)
                 || !rule.user_energy.is_finite()
                 || rule.user_energy < 0.
             {
@@ -574,12 +573,7 @@ impl Mechanics {
         for (owner, ids) in &self.request_only_actions {
             let unit = resolve(*owner)?;
             for id in ids {
-                let mut actions = unit.actions.iter().filter(|a| a.id == *id);
-                if !actions
-                    .next()
-                    .is_some_and(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
-                    || actions.next().is_some()
-                {
+                if !basic_or_skill(&unit.actions, id) {
                     return Err(format!("invalid request-only action {owner:?}/{id:?}"));
                 }
             }
@@ -602,10 +596,7 @@ impl Mechanics {
         }
         for (owner, actions) in &self.ally_preferences {
             for (id, p) in actions {
-                if !self
-                    .ally_target_actions
-                    .get(owner)
-                    .is_some_and(|ids| ids.contains(id))
+                if !self.targets_ally(*owner, id)
                     || p.random_bonus
                         .is_some_and(|bonus| !bonus.is_finite() || p.promoted.is_some())
                     || p.weights
@@ -621,12 +612,7 @@ impl Mechanics {
         }
         for (owner, actions) in &self.ally_target_weights {
             for (id, weights) in actions {
-                if !self
-                    .ally_target_actions
-                    .get(owner)
-                    .is_some_and(|ids| ids.contains(id))
-                    || weights.values().any(|w| !w.is_finite())
-                {
+                if !self.targets_ally(*owner, id) || weights.values().any(|w| !w.is_finite()) {
                     return Err(format!("invalid ally target weights {owner:?}/{id:?}"));
                 }
             }
@@ -634,11 +620,8 @@ impl Mechanics {
         for (owner, thresholds) in &self.auto_skip_below_sp {
             let unit = resolve(*owner)?;
             for id in thresholds.keys() {
-                let modifier = self
-                    .auto_skip_with_modifier
-                    .get(owner)
-                    .and_then(|m| m.get(id));
-                if unit.actions.iter().filter(|a| a.id == *id).count() != 1
+                let modifier = action_rule(*owner, id, &self.auto_skip_with_modifier);
+                if unique_action(&unit.actions, id).is_none()
                     || !modifier.is_some_and(|key| self.modifier_definitions.contains_key(key))
                 {
                     return Err(format!("invalid automatic skip threshold {owner:?}/{id:?}"));
@@ -648,11 +631,8 @@ impl Mechanics {
         let validate_blast = |owner: UnitId, id: &str| -> Result<(), String> {
             let unit = resolve(owner)?;
             if id.is_empty()
-                || unit.actions.iter().filter(|a| a.id == id).count() != 1
-                || self
-                    .ally_target_actions
-                    .get(&owner)
-                    .is_some_and(|ids| ids.contains(id))
+                || unique_action(&unit.actions, id).is_none()
+                || self.targets_ally(owner, id)
             {
                 return Err(format!("invalid break blast action {owner:?}/{id:?}"));
             }
@@ -663,10 +643,7 @@ impl Mechanics {
                 validate_blast(*owner, id)?;
                 // 独立加分项可以令扩散战技总权重超过一百，此时固定分为零。
                 if rule.weights.into_iter().map(u16::from).sum::<u16>() > 100
-                    && !self
-                        .auto_blast_attacks
-                        .get(owner)
-                        .is_some_and(|m| m.contains_key(id))
+                    && action_rule(*owner, id, &self.auto_blast_attacks).is_none()
                 {
                     return Err(format!("invalid blast weights {owner:?}/{id:?}"));
                 }

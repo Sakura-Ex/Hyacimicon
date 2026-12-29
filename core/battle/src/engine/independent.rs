@@ -9,6 +9,14 @@ impl IndependentId {
     pub(super) fn is_enemy(self) -> bool {
         self.1
     }
+
+    fn axis(self, name: &str, speed: f64) -> Axis {
+        Axis::new(
+            EventId::Axis(name.to_owned()),
+            speed,
+            AxisKind::Independent(self),
+        )
+    }
 }
 
 /// 独立实体拥有自己的机制状态，由轴位或战斗事件驱动。
@@ -44,6 +52,12 @@ pub(super) struct Independents {
     pub(super) extra_points: Option<f64>,
 }
 
+impl Axis {
+    pub(super) fn named(&self, name: &str) -> bool {
+        matches!(&self.id, EventId::Axis(id) if id == name)
+    }
+}
+
 impl Independents {
     pub(super) fn capacity_for(input: &Scenario) -> usize {
         input.mechanics.scheduled_events.len()
@@ -76,7 +90,7 @@ impl Independents {
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 在开场扣血等效果派发事件前，登记可排期的独立事件。
     pub(super) fn prepare_scheduled_events(&mut self) -> Result<(), String> {
-        for (i, e) in self.input.mechanics.scheduled_events.iter().enumerate() {
+        for (i, e) in self.rules().scheduled_events.iter().enumerate() {
             if e.id.is_empty()
                 || e.speed <= 0.
                 || !e.speed.is_finite()
@@ -84,14 +98,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             {
                 return Err(format!("invalid independent event {}", e.id));
             }
-            let id = self
-                .independents
-                .register(IndependentAction::Scheduled(i, e.enemy, None));
-            let mut axis = Axis::new(
-                EventId::Axis(e.id.clone()),
-                e.speed,
-                AxisKind::Independent(id),
-            );
+            let action = IndependentAction::Scheduled(i, e.enemy, None);
+            let id = self.independents.register(action);
+            let mut axis = id.axis(&e.id, e.speed);
             axis.dormant = true;
             self.independents.opening_axes.push(axis);
         }
@@ -121,14 +130,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: IndependentAction,
     ) -> (IndependentId, usize) {
         let id = self.independents.register(action);
-        (
-            id,
-            self.append_axis(Axis::new(
-                EventId::Axis(name.to_owned()),
-                speed,
-                AxisKind::Independent(id),
-            )),
-        )
+        (id, self.append_axis(id.axis(name, speed)))
+    }
+
+    pub(super) fn begin_independent_action(&mut self, name: &'a str) -> Result<(), String> {
+        self.record_resolution(None, name)?;
+        self.actions += 1;
+        Ok(())
     }
 
     pub(super) fn schedule_event(
@@ -141,7 +149,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .axes
             .iter_mut()
             .chain(&mut self.independents.opening_axes)
-            .find(|a| matches!(&a.id, EventId::Axis(n) if n == name))
+            .find(|a| a.named(name))
             .ok_or_else(|| format!("unknown event {name}"))?;
         let AxisKind::Independent(id) = axis.kind else {
             return Err("expected independent axis".into());
@@ -169,21 +177,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             IndependentAction::Scheduled(i, _, actor) => {
                 // 先消费本次排期。开始、效果和结束回调写入的都是下一次排期。
                 self.axes[axis].dormant = true;
-                let Some(actor) = actor.take() else {
-                    return Err("event has no source".into());
-                };
-                if !self.units[actor.index()].alive() {
+                let actor = actor.take().ok_or("event has no source")?;
+                if !self.units[actor].alive() {
                     return Ok(());
                 }
-                let event = &self.input.mechanics.scheduled_events[*i];
+                let index = *i;
+                let event = &self.rules().scheduled_events[index];
                 let source = Source::Axis(axis);
-                let name = event.id.as_str();
-                self.record_resolution(None, name)?;
-                self.actions += 1;
-                self.dispatch_source(BattleEvent::ActionStart, source, name.into())?;
-                self.dispatch_source(BattleEvent::BeforeSkillUse, source, name.into())?;
-                self.apply_effects(actor, name.into(), &event.effects)?;
-                return self.dispatch_source(BattleEvent::ActionEnd, source, name.into());
+                self.begin_independent_action(&event.id)?;
+                let action = (&event.id).into();
+                self.dispatch_source(BattleEvent::ActionStart, source, action)?;
+                self.dispatch_source(BattleEvent::BeforeSkillUse, source, action)?;
+                self.apply_effects(actor, action, &event.effects)?;
+                return self.dispatch_source(BattleEvent::ActionEnd, source, action);
             }
             IndependentAction::Moment => return self.act_moment(axis),
             IndependentAction::RevivalCountdown(_) => unreachable!("cycle boundary"),

@@ -1,4 +1,4 @@
-//! 绑定场景中不可变的名称引用。名称仅在装配时按内容解析。
+//! 建场时解析状态引用，校验本地追击名称，收集命中记录所需的声明。
 use super::*;
 use crate::expression::Expression;
 use std::hash::{Hash, Hasher};
@@ -19,14 +19,10 @@ impl Hash for Declaration<'_> {
     }
 }
 
-/// 相同请求名可在不同动作表中对应不同槽位。
-pub(super) type Requests<'a> = std::collections::HashMap<&'a str, Vec<Declaration<'a>>>;
-
 pub(super) struct References<'a, 'i> {
     index: &'i modifier_index::ModifierIndex<'a>,
     pub target_attack_damage: bool,
     pub group_marks: Vec<ModifierId>,
-    pub requests: Requests<'a>,
     local: Vec<&'a str>,
     pub modifiers: Vec<(&'a str, bool)>,
     pub implants: Vec<(&'a [String], u32, u32)>,
@@ -42,7 +38,6 @@ impl<'a, 'i> References<'a, 'i> {
             modifiers: vec![],
             implants: vec![],
             group_marks: vec![],
-            requests: Requests::new(),
             local: vec![],
         };
         let m = &s.mechanics;
@@ -164,12 +159,6 @@ impl<'a, 'i> References<'a, 'i> {
         }
         Ok(())
     }
-    fn request(&mut self, name: &'a str) {
-        self.requests
-            .entry(name)
-            .or_default()
-            .push(Declaration(name));
-    }
     fn expression(&mut self, e: &'a Expression) {
         use Expression::*;
         match e {
@@ -195,12 +184,7 @@ impl<'a, 'i> References<'a, 'i> {
     fn condition(&mut self, c: &'a Condition) {
         use Condition::*;
         match c {
-            CanFundFollowUp {
-                action, available, ..
-            } => {
-                self.request(action);
-                self.expression(available);
-            }
+            CanFundFollowUp { available, .. } => self.expression(available),
             Compare { left, right, .. } => {
                 self.expression(left);
                 self.expression(right);
@@ -295,27 +279,9 @@ impl<'a, 'i> References<'a, 'i> {
             match e {
                 Request {
                     action: Some(action),
-                    target,
-                    kind,
-                } => {
-                    self.request(action);
-                    if *target == Target::SelfUnit && *kind == RequestKind::FollowUp {
-                        self.local.push(action);
-                    }
-                }
-                RequestOrdered { action, .. }
-                | CancelOrdered { action }
-                | RequestAreaSkill { action }
-                | RequestUniqueFollowUp { action, .. }
-                | RequestLinkedFollowUp { action, .. }
-                | RequestFollowUpOnAllyAttack { action }
-                | RequestFollowUpOnOwnAttack { action }
-                | RequestReactiveFollowUp { action, .. }
-                | RequestCounter { action }
-                | RequestDeathRattle { action }
-                | RequestUntargetedDeathRattle { action }
-                | RequestCounterOnAllyAttacked { action, .. }
-                | RequestFrontCounterOnAllyAttacked { action, .. } => self.request(action),
+                    target: Target::SelfUnit,
+                    kind: RequestKind::FollowUp,
+                } => self.local.push(action),
                 ImplantRandomWeakness {
                     modifiers,
                     missing_weight,

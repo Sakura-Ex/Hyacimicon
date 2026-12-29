@@ -75,7 +75,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn exit_break_state(&mut self, id: UnitId) -> Result<(), String> {
-        let unit = &mut self.units[id.index()];
+        let unit = &mut self.units[id];
         if !unit.toughness_broken {
             return Ok(());
         }
@@ -85,42 +85,25 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn reset_toughness_bars(&mut self, id: UnitId) -> Result<(), String> {
-        let u = &mut self.units[id.index()];
-        u.gauge_limit()?;
-        u.toughness_bars = self
-            .input
-            .mechanics
-            .toughness_bars
-            .get(&u.spec.rule_id)
-            .copied()
-            .unwrap_or(1);
+        self.units[id].gauge_limit()?;
+        self.units[id].toughness_bars = state::toughness_bars(self.rules(), self.rule_id(id));
         Ok(())
     }
 
     pub(in crate::engine) fn reset_toughness(
         &mut self,
         actor: UnitId,
-        action: Option<EffectOrigin<'_>>,
+        action: EffectOrigin<'_>,
         id: UnitId,
         value: &ToughnessReset,
-        forbid_when_empty: bool,
-        skip_team_lock: bool,
     ) -> Result<(), String> {
-        let unit = &self.units[id.index()];
-        if (forbid_when_empty && unit.toughness == 0.)
-            || (!skip_team_lock && unit.team_toughness_locked()?)
-        {
-            return Ok(());
-        }
+        let unit = &self.units[id];
         let max = unit.gauge_limit()?;
         let amount = match value {
             ToughnessReset::Full => max,
             ToughnessReset::Set(v) | ToughnessReset::Add(v) => {
                 let current = unit.toughness;
-                let amount = match action {
-                    Some(action) => self.effect_value(actor, action, v)?,
-                    None => self.evaluate(actor, v)?,
-                };
+                let amount = self.effect_value(actor, action, v)?;
                 if !amount.is_finite() || amount < 0. {
                     return Err("invalid toughness reset amount".into());
                 }
@@ -132,7 +115,11 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         .min(max);
-        let unit = &mut self.units[id.index()];
+        self.restore_toughness(id, amount)
+    }
+
+    fn restore_toughness(&mut self, id: UnitId, amount: f64) -> Result<(), String> {
+        let unit = &mut self.units[id];
         unit.toughness = amount;
         if amount > 0. {
             unit.toughness_bars = unit.toughness_bars.max(1);
@@ -145,10 +132,9 @@ impl<F: DamageFormula> State<'_, F> {
             self,
             "toughness_recovered",
             id,
-            Some(id),
+            id,
             None,
-            Some(self.units[id.index()].toughness),
-            None
+            self.units[id].toughness
         );
         self.dispatch(BattleEvent::ToughnessRecovered, Some(id), None)
     }
@@ -161,31 +147,28 @@ impl<F: DamageFormula> State<'_, F> {
         if !(0.0..=1.).contains(&ratio) {
             return Err("invalid toughness reduction ratio".into());
         }
-        let unit = &mut self.units[id.index()];
+        let unit = &mut self.units[id];
         unit.toughness = (unit.toughness - unit.gauge_limit()? * ratio).max(0.);
         Ok(())
     }
 
     /// 回合开始阶段结束后才恢复。退出通知中的转阶段、复活或重新击破会中止旧回合的回填。
     pub(in crate::engine) fn recover_toughness(&mut self, actor: UnitId) -> Result<(), String> {
-        let unit = &self.units[actor.index()];
+        let unit = &self.units[actor];
         if unit.ally
             || !unit.toughness_broken
-            || !self
-                .input
-                .mechanics
-                .toughness_recovery
-                .contains(&unit.spec.rule_id)
+            || !self.rules().toughness_recovery.contains(&unit.spec.rule_id)
             || unit.team_toughness_locked()?
         {
             return Ok(());
         }
         let life = self.damage_life(actor);
         self.exit_break_state(actor)?;
-        if !life.is_current(self) || self.units[actor.index()].toughness_broken {
+        if !life.is_current(self) || self.units[actor].toughness_broken {
             return Ok(());
         }
         self.reset_toughness_bars(actor)?;
-        self.reset_toughness(actor, None, actor, &ToughnessReset::Full, false, true)
+        let max = self.units[actor].gauge_limit()?;
+        self.restore_toughness(actor, max)
     }
 }

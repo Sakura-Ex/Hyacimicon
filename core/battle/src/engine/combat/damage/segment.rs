@@ -2,13 +2,11 @@
 use super::{DamageOrigin, *};
 use crate::model::UnitId;
 
-struct PlannedHit {
-    actor: Source,
-    victim: UnitId,
+pub(super) struct PlannedHit {
+    actor: UnitId,
     hit: DamageResult,
     origin: DamageOrigin,
     life: DamageLife,
-    original: Option<DamageLife>,
     registration: Option<HitRegistration>,
     scope: state::TargetContext,
     damage: state::DamageContext,
@@ -25,10 +23,15 @@ struct HitRegistration {
 impl PlannedHit {
     /// 分摊同时依赖原命中和承接者。护卫是否可在零血窗口承伤由分摊规则决定。
     fn is_current<F: DamageFormula>(&self, state: &State<'_, F>) -> bool {
-        if let DamageOrigin::Shared { recipient, .. } = self.origin {
-            self.original.is_some_and(|life| life.is_current(state))
-                && self.life == state.damage_life(self.victim)
-                && state.units[self.victim.index()].can_receive_share(recipient)
+        if let DamageOrigin::Shared {
+            original,
+            recipient,
+            ..
+        } = self.origin
+        {
+            original.is_current(state)
+                && self.life == state.damage_life(self.life.victim)
+                && state.units[self.life.victim].can_receive_share(recipient)
         } else {
             self.life.is_current(state)
         }
@@ -85,13 +88,13 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 连分摊者本人也可能排在首位，选定整段名单时就检查所有目标。
     pub(in crate::engine) fn damage_batch(&self, victims: &[UnitId]) -> DamageBatch {
-        let rules = &self.input.mechanics;
+        let rules = self.rules();
         if rules.damage_shares.is_empty() && rules.team_damage_shares.is_empty() {
             return DamageBatch::default();
         }
         let shared = victims.iter().any(|&i| {
-            self.units[i.index()].modifiers.instances.iter().any(|m| {
-                self.units[m.state.source.index()].alive()
+            self.units[i].modifiers.instances.iter().any(|m| {
+                self.units[m.state.source].alive()
                     && (self.modifier_index[m.state.id].share.is_some()
                         || self.modifier_index[m.state.id].team_share.is_some())
             })
@@ -103,59 +106,102 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    pub(in crate::engine) fn stage_hit(
-        &mut self,
-        batch: &mut DamageBatch,
-        actor: Source,
+    /// 同一命中的分摊份额和原伤害沿用相同的攻击与目标上下文。
+    pub(super) fn plan_hit(
+        &self,
+        actor: UnitId,
         victim: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
         hit: DamageResult,
         origin: DamageOrigin,
-    ) -> Result<(), String> {
-        // 受击前回调也可能刚刚安装分摊。
-        if matches!(origin, DamageOrigin::Shared { .. }) {
-            batch.shared = true;
+    ) -> PlannedHit {
+        PlannedHit {
+            actor,
+            hit,
+            origin,
+            life: self.damage_life(victim),
+            registration: None,
+            scope: self.target_context,
+            damage: self.damage_context,
+            attack: self.attack_snapshot(),
         }
+    }
+    /// 分摊先登记，原命中最后登记。所有承接者共用原命中的类别和暴击结果。
+    pub(super) fn split_hit(
+        &mut self,
+        batch: &mut DamageBatch,
+        action: EffectOrigin<'_>,
+        mut plan: PlannedHit,
+        mut recalculate: impl FnMut(&mut Self, UnitId, &DamageResult) -> Result<f64, String>,
+    ) -> Result<(), String> {
+        let source = plan.actor;
+        let victim = plan.life.victim;
+        let additional = matches!(plan.origin, DamageOrigin::Additional { .. });
+        let hit = &mut plan.hit;
+        // 后续目标的回调可能改变攻击者的别名。分配第一份伤害前固定整次命中的分类。
+        let kind = self.hit_attack_type(source);
+        hit.attack_type = Some(self.classify_hit(source.into(), kind));
+        if !self.attack_guards(source.into(), victim, additional)
+            && !self.barrier_blocks(victim, HitKind::Attack(kind))?
+        {
+            let mut shares = self.damage_distribution(source, victim, additional);
+            let mut remaining = 1.0_f64;
+            for (target, ratio, _) in &mut shares {
+                remaining -= *ratio;
+                *ratio *= recalculate(self, *target, hit)?;
+            }
+            hit.amount *= remaining.max(0.);
+            for (target, amount, recipient) in shares {
+                if amount > 0. && self.units[target].can_receive_share(recipient) {
+                    let share = PlannedHit {
+                        life: self.damage_life(target),
+                        hit: DamageResult { amount, ..*hit },
+                        origin: DamageOrigin::Shared {
+                            original: plan.life,
+                            recipient,
+                            from_additional: additional,
+                        },
+                        registration: None,
+                        ..plan
+                    };
+                    self.stage_hit(batch, action, share)?;
+                }
+            }
+        }
+        self.stage_hit(batch, action, plan)
+    }
+
+    fn stage_hit(
+        &mut self,
+        batch: &mut DamageBatch,
+        action: EffectOrigin<'_>,
+        mut plan: PlannedHit,
+    ) -> Result<(), String> {
+        let victim = plan.life.victim;
+        // 受击前回调也可能刚刚安装分摊。
+        batch.shared |= matches!(plan.origin, DamageOrigin::Shared { .. });
         if !batch.shared {
-            self.resolve_damage(actor, victim, action, hit, origin)?;
+            self.resolve_damage(plan.actor.into(), victim, action, plan.hit, plan.origin)?;
             // 后续回调才开始分摊时，此前立即结算的命中也属于已完成的前缀。
             if batch.prefix.is_some() {
                 batch.prefix = self.hit_prefix();
             }
             return Ok(());
         }
-        let original = match origin {
-            DamageOrigin::Shared { original, .. } => Some(self.damage_life(original)),
-            _ => None,
-        };
-        let attack = self.attack_snapshot();
-        let registration = batch
-            .prefix
-            .as_ref()
-            .filter(|prefix| {
-                matches!(origin, DamageOrigin::Attack(_))
-                    && attack.is_some_and(|a| a.hit_index > prefix.hit_index)
-            })
-            .map(|prefix| self.hit_registration(prefix, victim));
-        batch.hits.push(PlannedHit {
-            life: self.damage_life(victim),
-            original,
-            registration,
-            actor,
-            victim,
-            hit,
-            origin,
-            scope: self.target_context,
-            damage: self.damage_context,
-            attack,
-        });
+        if matches!(plan.origin, DamageOrigin::Attack(_)) {
+            plan.registration = batch
+                .prefix
+                .as_ref()
+                .filter(|prefix| plan.attack.is_some_and(|a| a.hit_index > prefix.hit_index))
+                .map(|prefix| self.hit_registration(prefix, victim));
+        }
+        batch.hits.push(plan);
         Ok(())
     }
 
     fn hit_registration(&self, prefix: &HitPrefix, victim: UnitId) -> HitRegistration {
         // 同名标记可能由多个目标共同贡献。后续回调可以移除它，也可以重新施加。
         let modifiers = if self.attack.hit_modifiers.len() > prefix.hit_modifiers {
-            self.units[victim.index()]
+            self.units[victim]
                 .modifiers
                 .instances
                 .iter()
@@ -205,7 +251,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn finish_damage_batch(
         &mut self,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         mut batch: DamageBatch,
     ) -> Result<(), String> {
         // 整段扣血前统一复查，避免本段前一份伤害影响同段其他已确定的份额。
@@ -241,7 +287,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let received = |id| {
             hits.iter()
-                .any(|hit| hit.registration.is_some() && hit.victim == id)
+                .any(|hit| hit.registration.is_some() && hit.life.victim == id)
         };
         if let Some(group) = &mut self.attack.segment_targets {
             retain_appended(group, prefix.group_targets, |&(id, _)| received(id));
@@ -263,8 +309,8 @@ impl<F: DamageFormula> State<'_, F> {
         self.attack.targets.truncate(prefix.targets);
         for plan in hits {
             let original = match plan.origin {
-                DamageOrigin::Shared { original, .. } => original,
-                _ => plan.victim,
+                DamageOrigin::Shared { original, .. } => original.victim,
+                _ => plan.life.victim,
             };
             self.attack.insert_target(original);
             snapshot.target_count = self.attack.targets.len();
@@ -283,21 +329,17 @@ impl<F: DamageFormula> State<'_, F> {
     /// 直接命中与己方承伤沿用整段名单，下一段按新的存活名单重新计算比例。
     fn apply_planned_hits(
         &mut self,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         hits: Vec<PlannedHit>,
     ) -> Result<(), String> {
         let mut applied = Vec::with_capacity(hits.len());
         for plan in hits {
+            let victim = plan.life.victim;
             // 前一份伤害可能已将敌人扣至零，退场和转阶段都要等到整段扣血之后。
             if let DamageOrigin::Shared { recipient, .. } = plan.origin {
-                let guard = &self.units[plan.victim.index()];
+                let guard = &self.units[victim];
                 // 普通分摊沿用原有的己方整段名单；显式攻击分摊在双方都按登记资格复查。
-                let recheck = recipient.is_some()
-                    || (!guard.ally
-                        && plan
-                            .actor
-                            .unit()
-                            .is_some_and(|i| self.units[i.index()].ally));
+                let recheck = recipient.is_some() || (!guard.ally && self.units[plan.actor].ally);
                 if recheck && !guard.can_receive_share(recipient) {
                     continue;
                 }
@@ -305,7 +347,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.target_context = plan.scope;
             self.damage_context = plan.damage;
             let (mut context, broken) =
-                self.apply_hit(plan.actor, plan.victim, action, plan.hit, plan.origin)?;
+                self.apply_hit(plan.actor.into(), victim, action, plan.hit, plan.origin)?;
             // 总伤害取实际扣血时的累计值，命中序号取选中该目标时的值。
             if let (Some(snapshot), EventResult::Damage(report)) =
                 (plan.attack, &mut context.change)
@@ -315,7 +357,7 @@ impl<F: DamageFormula> State<'_, F> {
                     current.target_count = snapshot.target_count;
                 }
             }
-            let pool = self.hp_recipient(plan.victim);
+            let pool = self.hp_recipient(victim);
             let zero = self.prepare_loss(pool, context)?;
             applied.push(AppliedHit {
                 victim: pool,
@@ -327,22 +369,17 @@ impl<F: DamageFormula> State<'_, F> {
         }
 
         self.damage_context = Default::default();
-        for hit in &applied {
+        for hit in &mut applied {
             self.target_context = hit.scope;
             self.notify_loss(hit.victim, hit.context, action, &hit.broken, hit.zero)?;
+            // 损血通知保留受击部位，后续救援和退场统一指向生命池主体。
+            hit.context.target = Some(hit.victim);
         }
         // 同段已扣至零的目标仍可收到后续直接命中的 Hit，但只判一次濒死。
         let lethal = || applied.iter().filter(|hit| hit.zero);
         for hit in lethal() {
             self.target_context = hit.scope;
-            self.intercept_loss(
-                hit.victim,
-                EventContext {
-                    target: Some(hit.victim),
-                    ..hit.context
-                },
-                action,
-            )?;
+            self.intercept_loss(hit.victim, hit.context, action)?;
         }
         for hit in lethal() {
             self.target_context = hit.scope;
@@ -351,14 +388,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.finish_guard_window();
         for hit in lethal() {
             self.target_context = hit.scope;
-            self.finish_loss(
-                hit.victim,
-                EventContext {
-                    target: Some(hit.victim),
-                    ..hit.context
-                },
-                action,
-            )?;
+            self.finish_loss(hit.victim, hit.context, action)?;
         }
         Ok(())
     }

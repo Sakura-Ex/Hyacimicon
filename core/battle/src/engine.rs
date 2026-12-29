@@ -44,12 +44,26 @@ impl<'a> From<&'a String> for EffectOrigin<'a> {
 
 // 编译时排除回放及其参数构造，正式执行保留同一套规则分派。
 macro_rules! trace {
-    ($state:expr, $kind:expr, $actor:expr, $target:expr, $($argument:expr),* $(,)?) => {
+    ($state:expr, $kind:expr, $actor:expr, $target:expr, $action:expr, $amount:expr $(,)?) => {
         #[cfg(feature = "diagnostics")]
         if $state.trace {
-            $state.emit($kind,$actor,$target.map(Source::Unit),$($argument),*);
+            $state.emit(
+                $kind,
+                $actor,
+                Option::<UnitId>::from($target).map(Source::Unit),
+                Option::<&str>::from($action),
+                TraceData::Value(Option::<f64>::from($amount)),
+            );
         }
     };
+}
+
+/// 动作声明归属和类型，伤害携带命中结果，其余日志按需记录数值。
+#[cfg(feature = "diagnostics")]
+enum TraceData<'a> {
+    Action(UnitId, ActionKind),
+    Damage(f64, &'a DamageResult),
+    Value(Option<f64>),
 }
 
 use crate::mechanics::attributes::{Attribute, Read};

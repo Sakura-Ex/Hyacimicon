@@ -2,7 +2,18 @@
 use crate::engine::*;
 use rng::TargetDraw;
 
-impl<F: DamageFormula> State<'_, F> {
+impl<'a, F: DamageFormula> State<'a, F> {
+    fn reporter_photo(&self, reporter: UnitId) -> Option<&'a str> {
+        let unit = &self.units[reporter];
+        if unit.ally {
+            return None;
+        }
+        self.rules()
+            .reporter_photos
+            .get(&unit.spec.rule_id)
+            .map(String::as_str)
+    }
+
     pub(in crate::engine) fn validate_reporter_photos(input: &Scenario) -> Result<(), String> {
         for (id, photo) in &input.mechanics.reporter_photos {
             let unit = input
@@ -26,15 +37,9 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: Source,
         reporter: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        let unit = &self.units[reporter.index()];
-        if unit.ally
-            || !self
-                .input
-                .mechanics
-                .reporter_photos
-                .contains_key(&unit.spec.rule_id)
+        if self.reporter_photo(reporter).is_none()
             || matches!(
                 self.source_attack_type(actor),
                 AttackType::Pursued | AttackType::TrueDamage
@@ -43,20 +48,15 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
 
-        let mark = if let Some(unit) = actor.unit().filter(|&i| self.is_primary_enemy(reporter, i))
-        {
-            Some(unit)
-        } else {
-            self.draw_reporter_target(reporter, action, TargetDraw::ReporterMark)?
-        };
-        self.units[reporter.index()].reporter_killer = mark;
+        let mark =
+            self.reporter_target(reporter, action, actor.unit(), TargetDraw::ReporterMark)?;
+        self.units[reporter].reporter_killer = mark;
         trace!(
             self,
             "reporter_killer_mark",
             reporter,
             mark,
-            Some(action.label()),
-            None,
+            action.label(),
             None
         );
         Ok(())
@@ -67,60 +67,55 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         reporter: UnitId,
     ) -> Result<(), String> {
-        let unit = &self.units[reporter.index()];
-        if unit.ally {
-            return Ok(());
-        }
-        let Some(action) = self.input.mechanics.reporter_photos.get(&unit.spec.rule_id) else {
+        let Some(action) = self.reporter_photo(reporter) else {
             return Ok(());
         };
-        let mark = unit
+        let mark = self.units[reporter]
             .reporter_killer
-            .filter(|&target| self.is_primary_enemy(reporter, target));
-        let target = if self.opening_turn == Some(reporter) || mark.is_none() {
-            let target = self.draw_reporter_target(
-                reporter,
-                action.into(),
-                TargetDraw::ReporterDeathTarget,
-            )?;
-            trace!(
-                self,
-                "reporter_death_target_fallback",
-                reporter,
-                target,
-                Some(action),
-                None,
-                None
-            );
-            target
-        } else {
-            mark
-        };
+            .filter(|_| self.opening_turn != Some(reporter));
+        let target = self.reporter_target(
+            reporter,
+            action.into(),
+            mark,
+            TargetDraw::ReporterDeathTarget,
+        )?;
         // Marks belong to this reporter instance and do not survive its permanent death.
-        self.units[reporter.index()].reporter_killer = None;
+        self.units[reporter].reporter_killer = None;
         if let Some(target) = target {
             self.enqueue_death_rattle(reporter, Some(target), action)?;
         }
         Ok(())
     }
 
-    fn draw_reporter_target(
+    fn reporter_target(
         &mut self,
         reporter: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
+        preferred: Option<UnitId>,
         draw: TargetDraw,
     ) -> Result<Option<UnitId>, String> {
-        let candidates: Vec<_> = self
-            .field
-            .side(!self.units[reporter.index()].ally)
-            .iter()
-            .copied()
-            .filter(|&index| self.is_primary_enemy(reporter, index))
-            .collect();
-        if candidates.is_empty() {
-            return Ok(None);
+        if let Some(target) = preferred.filter(|&i| self.is_primary_enemy(reporter, i)) {
+            return Ok(Some(target));
         }
-        self.draw_target(reporter, action, &candidates, draw)
-            .map(Some)
+        let candidates: Vec<_> = self
+            .candidates(reporter, !self.units[reporter].ally)
+            .collect();
+        let target = if candidates.is_empty() {
+            None
+        } else {
+            Some(self.draw_target(reporter, action, &candidates, draw)?)
+        };
+        #[cfg(feature = "diagnostics")]
+        if draw == TargetDraw::ReporterDeathTarget {
+            trace!(
+                self,
+                "reporter_death_target_fallback",
+                reporter,
+                target,
+                action.label(),
+                None
+            );
+        }
+        Ok(target)
     }
 }

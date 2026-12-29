@@ -57,11 +57,11 @@ impl ScopeFrames {
     /// 从最内层匹配 owner 与 scope 的帧中读取变量。
     pub fn get(&self, owner: UnitId, scope: DynamicScope, id: VariableId) -> Option<f64> {
         // 先确定调用帧，再查槽。内层帧未写入的槽也会遮蔽外层同号槽。
-        self.0
+        let frame = self
+            .0
             .iter()
-            .rev()
-            .find(|f| f.owner == owner && f.scope == scope)
-            .and_then(|f| f.values.get(id.index()).copied().flatten())
+            .rfind(|f| f.owner == owner && f.scope == scope)?;
+        *frame.values.get(id.index())?
     }
     /// 写入最内层匹配帧，缺少活动调用时返回错误。
     pub fn set(
@@ -74,14 +74,9 @@ impl ScopeFrames {
         let frame = self
             .0
             .iter_mut()
-            .rev()
-            .find(|f| f.owner == owner && f.scope == scope)
+            .rfind(|f| f.owner == owner && f.scope == scope)
             .ok_or_else(|| format!("no active {scope:?} dynamic scope for owner"))?;
-        let index = id.index();
-        if index >= frame.values.len() {
-            frame.values.resize(index + 1, None);
-        }
-        frame.values[index] = Some(value);
+        id.write_slot(&mut frame.values, value);
         Ok(())
     }
 }

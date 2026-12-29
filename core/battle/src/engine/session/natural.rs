@@ -13,10 +13,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             AxisKind::Normal(unit) => (unit, None),
             AxisKind::Summon { owner, summon } => (owner, Some(summon)),
             AxisKind::Independent(_) => {
-                if self.pause_before_action(ResumeAction::Independent(axis), automatic)? {
-                    return Ok(());
-                }
-                return self.resume_action(ResumeAction::Independent(axis));
+                return self.start_action(ResumeAction::Independent(axis), automatic);
             }
             AxisKind::Timer { .. } | AxisKind::Countdown => {
                 unreachable!("time boundary cannot take a turn")
@@ -26,53 +23,55 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         self.state.turn = Some(NaturalTurn::Resolving(axis));
         self.state.natural_roster_spent = 0;
         self.state.natural_preparations.clear();
-        trace!(
-            self.state,
+        #[cfg(feature = "diagnostics")]
+        self.record_axis(
             "normal_turn_start",
-            TraceAxis(axis),
-            None,
-            None,
+            axis,
             Some(self.state.axes[axis].remaining),
-            None,
         );
         if summon.is_none() {
             self.state.tick_shields(actor)?;
             self.state.opening_turn = Some(actor);
         }
         self.state.dispatch_turn(BattleEvent::TurnStart, axis)?;
+        let mut frozen = false;
         if summon.is_none() {
             self.state.control_turn_start(actor)?;
+            if self.state.has_normal_turn_start_end {
+                self.state.tick_healing(actor)?;
+                self.state.resolve_dots(actor, None)?;
+                frozen = self.state.tick_breaks(actor)?;
+            }
         }
-        let frozen = if summon.is_none() && self.state.has_normal_turn_start_end {
-            self.state.tick_healing(actor)?;
-            self.state.resolve_dots(actor, None)?;
-            self.state.tick_breaks(actor)?
-        } else {
-            false
-        };
         self.state.opening_turn = None;
         if self.state.has_normal_turn_start_end {
             self.state
                 .dispatch_turn(BattleEvent::NormalTurnStartEnd, axis)?;
         }
 
-        if !self.settle_turn_start(actor, cancel)? {
-            return Ok(());
-        }
-        if frozen || !self.state.can_act(actor) {
+        if !self.settle_turn_start(actor, cancel)? || frozen || !self.state.can_act(actor) {
             return Ok(());
         }
         if let Some(i) = summon {
-            if self.pause_before_action(ResumeAction::Summon(i), automatic)? {
-                return Ok(());
-            }
-            return self.state.act_summon(i);
+            return self.start_action(ResumeAction::Summon(i), automatic);
         }
         self.state.recover_toughness(actor)?;
         self.state.normal_tier = 0;
         self.state.turn = Some(NaturalTurn::Selecting(axis));
         self.phase = Phase::AfterInsert(InsertWindow::Open);
         Ok(())
+    }
+
+    /// 插入动作可能改变存活单位、资源和队列。恢复选招时保留已完成的开始阶段。
+    pub(super) fn resume_natural_selection(&mut self) -> bool {
+        let Some(NaturalTurn::Selecting(axis)) = self.state.turn else {
+            return false;
+        };
+        if self.state.can_act(self.state.axes[axis].unit()) {
+            return true;
+        }
+        self.state.turn = Some(NaturalTurn::Resolving(axis));
+        false
     }
 
     /// 分派普通回合结束事件并重置距离、应用下次提前。
@@ -82,7 +81,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         // 已经开始的召唤物回合照常收尾，主人暂离时保留下次行动距离。
         if unit.summon().is_none()
             || unit.active(&self.state.units)
-            || (!unit.dormant && self.state.units[unit.unit().index()].absent)
+            || (!unit.dormant && self.state.units[unit.unit()].absent)
         {
             let distance = (DISTANCE - unit.next_shift).max(0.0);
             self.state
@@ -91,14 +90,11 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         self.state.axes[axis].next_shift = 0.0;
         self.state.turn = None;
-        trace!(
-            self.state,
+        #[cfg(feature = "diagnostics")]
+        self.record_axis(
             "normal_turn_end",
-            TraceAxis(axis),
-            None,
-            None,
+            axis,
             Some(self.state.axes[axis].remaining),
-            None,
         );
         Ok(())
     }

@@ -2,11 +2,14 @@
 use super::{modifier_index::ModifierIndex, ModifierId};
 use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Effect, Mechanics};
 use super::{AllyActionRule, AllyPreference, DesignationRules, EnemyScore};
+use crate::model::action_rule;
 use crate::model::{AutoBlastAttack, AutoHeal, AutoMarkedAttack, BlastScoring, Condition, UnitId};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
+};
 
-use super::declarations::{Declaration, Requests};
-use super::operations::EnemyTargets;
+use super::operations::{ActionProfile, EnemyTargets};
 use crate::entries::Entries;
 use crate::model::{InputPermission, SkillAudience};
 
@@ -49,14 +52,14 @@ pub(super) struct Preparation {
 pub(super) struct Selection<'a> {
     /// 动作执行期间可登记终结技的队员范围。
     pub input_permission: InputPermission,
-    pub profile: super::operations::ActionProfile,
+    pub profile: ActionProfile,
     pub automatic: Option<&'a crate::model::AutoActionRule>,
     pub ally: Option<&'a AllyActionRule>,
     pub designation: Option<&'a DesignationRules>,
     pub friendly: bool,
     pub targets: EnemyTargets,
     pub preparation: Option<Preparation>,
-    pub weights: Option<&'a std::collections::BTreeMap<UnitId, f64>>,
+    pub weights: Option<&'a BTreeMap<UnitId, f64>>,
     pub preference: Option<&'a AllyPreference>,
     pub bonuses: Vec<(ModifierId, f64, f64)>,
     pub enemy: Option<&'a EnemyScore>,
@@ -83,7 +86,6 @@ pub(super) struct Selection<'a> {
 /// 规则跟随动作表一起替换。同名动作仅在当前表内解析。
 #[derive(Default)]
 pub(super) struct Choices<'a> {
-    requests: HashMap<Declaration<'a>, ActionId>,
     pub combo: Option<BoundCombo<'a>>,
     pub charge: Option<BoundCharge<'a>>,
     pub breath: Option<BoundBreath<'a>>,
@@ -129,7 +131,6 @@ impl<'a> ActionTable<'a> {
         m: &'a Mechanics,
         modifiers: &ModifierIndex<'a>,
         events: &EventNames<'a>,
-        requests: &Requests<'a>,
         ids: &mut std::ops::RangeFrom<u32>,
     ) -> Result<(), String> {
         let modifier = |id: &String| {
@@ -137,34 +138,16 @@ impl<'a> ActionTable<'a> {
                 .resolve(id)
                 .ok_or_else(|| format!("unknown modifier {id} for {owner:?}"))
         };
+        let optional_modifier = |name: Option<&String>| name.map(modifier).transpose();
         let mut choices = Choices {
             selections: Vec::with_capacity(self.definitions.len()),
-            free_skill: m
-                .free_skill_modifiers
-                .get(&owner)
-                .map(modifier)
-                .transpose()?,
-            substitute: m
-                .skill_point_substitutes
-                .get(&owner)
-                .map(modifier)
-                .transpose()?,
+            free_skill: optional_modifier(m.free_skill_modifiers.get(&owner))?,
+            substitute: optional_modifier(m.skill_point_substitutes.get(&owner))?,
             ..Choices::default()
         };
-        // 仅唯一匹配可以直接取槽位。同名候选保留按顺序筛选或报歧义的语义。
-        if let Some(names) = &self.names {
-            for (&name, ids) in names.iter() {
-                if let ([slot], Some(refs)) = (ids.as_slice(), requests.get(name)) {
-                    choices.requests.extend(refs.iter().map(|&r| (r, *slot)));
-                }
-            }
-        }
-        let unique = |name: &str, kind: ActionKind| {
-            let mut hits = self.named(name);
-            match (hits.next(), hits.next()) {
-                (Some((id, a)), None) if a.kind == kind => Ok(id),
-                _ => Err(format!("invalid sequence action {owner:?}/{name}")),
-            }
+        let unique = |name: &str, kind: ActionKind| match *self.named(name) {
+            [id] if self.get(id).kind == kind => Ok(id),
+            _ => Err(format!("invalid sequence action {owner:?}/{name}")),
         };
         if let Some(rule) = m.combo_sequences.get(&owner) {
             choices.combo = Some(BoundCombo {
@@ -198,21 +181,20 @@ impl<'a> ActionTable<'a> {
         }
         if let Some(rule) = m.assist_skills.get(&owner) {
             choices.assist = self.find(&rule.action, |a| a.kind == ActionKind::Skill);
-            choices.refresh = self.named(&rule.refresh_action).map(|(id, _)| id).collect();
+            choices.refresh = self.named(&rule.refresh_action).to_vec();
         }
 
-        if let Some(star) = m.finale.as_ref().filter(|s| s.owner == owner) {
-            choices.elation = self.find(&star.action, |a| a.kind == ActionKind::Elation);
+        let elation = |name: &str| self.find(name, |a| a.kind == ActionKind::Elation);
+        let finale = m.finale.as_ref().filter(|s| s.owner == owner);
+        if let Some(star) = finale {
+            choices.elation = elation(&star.action);
         } else if let Some(p) = m
             .aha_moment
             .as_ref()
             .and_then(|r| r.performers.iter().find(|p| p.owner == owner))
         {
-            choices.elation = self.find(&p.action, |a| a.kind == ActionKind::Elation);
-            choices.promoted = p
-                .promoted_action
-                .as_ref()
-                .and_then(|id| self.find(id, |a| a.kind == ActionKind::Elation));
+            choices.elation = elation(&p.action);
+            choices.promoted = p.promoted_action.as_deref().and_then(elation);
         }
         let form = m.transformations.values().find(|r| r.entity_id == owner);
         if let Some(form) = form {
@@ -230,81 +212,49 @@ impl<'a> ActionTable<'a> {
                     .flatten()
             })
         });
+        let priorities = m.insert_action_priorities.get(&owner);
+        let resource_form = m.resource_forms.get(&owner);
         let scores = m.break_blast_targets.get(&owner);
+        let score = |id: &str| scores?.get(id).copied();
+        let required_score =
+            |id: &str| score(id).ok_or_else(|| format!("missing blast score {owner:?}/{id}"));
         for (slot, a) in self.entries() {
-            let blast = m
-                .auto_blast_attacks
-                .get(&owner)
-                .and_then(|r| r.get(&a.id))
-                .map(|rule| {
-                    let score = |id: &str| {
-                        scores
-                            .and_then(|s| s.get(id))
-                            .copied()
-                            .ok_or_else(|| format!("missing blast score {owner:?}/{id}"))
-                    };
-                    Ok::<_, String>((rule, score(&rule.attack)?, score(&a.id)?))
-                })
+            let id = a.id.as_str();
+            let listed = |actions: &BTreeMap<UnitId, BTreeSet<String>>| {
+                actions.get(&owner).is_some_and(|set| set.contains(id))
+            };
+            let blast = match action_rule(owner, id, &m.auto_blast_attacks) {
+                Some(r) => Some((r, required_score(&r.attack)?, required_score(id)?)),
+                None => None,
+            };
+            let marked = action_rule(owner, id, &m.auto_marked_attacks)
+                .and_then(|r| score(&r.attack).map(|s| (r, s)))
+                .map(|(r, s)| modifier(&r.modifier).map(|key| (r, s, key)))
                 .transpose()?;
-            let marked = m
-                .auto_marked_attacks
-                .get(&owner)
-                .and_then(|r| r.get(&a.id))
-                .and_then(|rule| Some((rule, *scores?.get(&rule.attack)?)))
-                .map(|(rule, score)| modifier(&rule.modifier).map(|id| (rule, score, id)))
+            let requirement = action_rule(owner, id, &m.action_modifier_requirements)
+                .map(|(name, required)| modifier(name).map(|key| (key, *required)))
                 .transpose()?;
-            let requirement = m
-                .action_modifier_requirements
-                .get(&owner)
-                .and_then(|r| r.get(&a.id))
-                .map(|(name, required)| modifier(name).map(|id| (id, *required)))
-                .transpose()?;
-            let skip = m
-                .auto_skip_with_modifier
-                .get(&owner)
-                .and_then(|r| r.get(&a.id))
-                .map(|name| {
-                    modifier(name).map(|id| {
-                        (
-                            id,
-                            m.auto_skip_below_sp
-                                .get(&owner)
-                                .and_then(|r| r.get(&a.id))
-                                .copied(),
-                        )
-                    })
-                })
-                .transpose()?;
-            let ally = m.ally_action_rules.get(&owner).and_then(|r| r.get(&a.id));
+            let skip = optional_modifier(action_rule(owner, id, &m.auto_skip_with_modifier))?
+                .map(|key| (key, action_rule(owner, id, &m.auto_skip_below_sp).copied()));
+            let ally = action_rule(owner, id, &m.ally_action_rules);
             let ally_status = ally
                 .and_then(|r| r.required_status.as_ref())
                 .map(|(name, minimum)| modifier(name).map(|id| (id, *minimum)))
                 .transpose()?;
-            let auto_target_lock = ally
-                .and_then(|r| r.auto_target_lock.as_ref())
-                .map(modifier)
-                .transpose()?;
+            let auto_target_lock =
+                optional_modifier(ally.and_then(|r| r.auto_target_lock.as_ref()))?;
             let bonuses = ally
                 .into_iter()
                 .flat_map(|r| &r.score_modifiers)
                 .filter_map(|(key, add, mul)| Some((modifiers.resolve(key)?, *add, *mul)))
                 .collect();
-            let strong = m
-                .strong_enemy_targets
-                .get(&owner)
-                .and_then(|r| r.get(&a.id));
+            let strong = action_rule(owner, id, &m.strong_enemy_targets);
             let mark = strong
-                .or_else(|| m.enemy_target_modifiers.get(&owner)?.get(&a.id))
-                .and_then(|id| modifiers.resolve(id));
-            let heal = m.auto_healing.get(&owner).and_then(|r| r.get(&a.id));
-            let friendly = m
-                .ally_target_actions
-                .get(&owner)
-                .is_some_and(|r| r.contains(&a.id));
-            let request_only = m
-                .request_only_actions
-                .get(&owner)
-                .is_some_and(|ids| ids.contains(&a.id));
+                .or_else(|| action_rule(owner, id, &m.enemy_target_modifiers))
+                .and_then(|name| modifiers.resolve(name));
+            let heal = action_rule(owner, id, &m.auto_healing);
+            let friendly = listed(&m.ally_target_actions);
+            let request_only = listed(&m.request_only_actions);
             let mut targets = EnemyTargets::analyze(&a.effects, 0);
             let preparation = match a.effects.first() {
                 Some(Effect::PrepareSkill {
@@ -322,13 +272,8 @@ impl<'a> ActionTable<'a> {
                             .is_some_and(|r| r.breath == slot || r.finish == slot)
                         || request_only
                         || a.effects[1..].iter().any(|e| {
-                            matches!(
-                                e,
-                                Effect::PrepareSkill { .. }
-                                    | Effect::ContinueTurn
-                                    | Effect::SelectNextEnemy { .. }
-                                    | Effect::ChoosePartyMember { .. }
-                            )
+                            e.is_turn_selection()
+                                || matches!(e, Effect::PrepareSkill { .. } | Effect::ContinueTurn)
                         })
                     {
                         return Err(format!("invalid skill preparation {owner:?}/{}", a.id));
@@ -348,10 +293,7 @@ impl<'a> ActionTable<'a> {
                 }
                 _ => None,
             };
-            let self_target = m
-                .self_target_actions
-                .get(&owner)
-                .is_some_and(|actions| actions.contains(&a.id));
+            let self_target = listed(&m.self_target_actions);
             let audience = profile
                 .and_then(|p| p.audiences.get(&a.id))
                 .copied()
@@ -364,58 +306,39 @@ impl<'a> ActionTable<'a> {
             choices.selections.push(Selection {
                 targets,
                 preparation,
-                automatic: m
-                    .automatic_actions
-                    .get(&owner)
-                    .and_then(|rules| rules.get(&a.id)),
+                automatic: action_rule(owner, id, &m.automatic_actions),
                 input_permission: m.input_permission(owner, a),
-                profile: super::operations::ActionProfile::bind(
-                    a,
-                    profile,
-                    audience,
-                    ids.next().unwrap(),
-                ),
+                profile: ActionProfile::bind(a, profile, audience, ids.next().unwrap()),
                 ally,
                 bonuses,
                 mark,
-                required_enemy_mark: m
-                    .required_enemy_marks
-                    .get(&owner)
-                    .and_then(|r| r.get(&a.id))
-                    .map(modifier)
-                    .transpose()?,
+                required_enemy_mark: optional_modifier(action_rule(
+                    owner,
+                    id,
+                    &m.required_enemy_marks,
+                ))?,
                 strong: strong.is_some(),
                 friendly,
-                weights: m.ally_target_weights.get(&owner).and_then(|r| r.get(&a.id)),
-                preference: m.ally_preferences.get(&owner).and_then(|r| r.get(&a.id)),
-                enemy: m.enemy_scores.get(&owner).and_then(|r| r.get(&a.id)),
-                designation: m
-                    .finale
-                    .as_ref()
-                    .filter(|f| f.owner == owner)
+                weights: action_rule(owner, id, &m.ally_target_weights),
+                preference: action_rule(owner, id, &m.ally_preferences),
+                enemy: action_rule(owner, id, &m.enemy_scores),
+                designation: finale
                     .and_then(|f| f.designation.as_ref())
-                    .filter(|r| r.action == a.id),
-                scoring: scores.and_then(|r| r.get(&a.id)).copied(),
+                    .filter(|r| r.action == id),
+                scoring: score(id),
                 heal_attack: match heal {
-                    Some(AutoHeal::CompareAttack { attack, .. }) => {
-                        scores.and_then(|r| r.get(attack)).copied()
-                    }
+                    Some(AutoHeal::CompareAttack { attack, .. }) => score(attack),
                     _ => None,
                 },
-                event_name: events.lookup(&a.id),
+                event_name: events.lookup(id),
                 requirement,
                 skip,
                 ally_status,
                 auto_target_lock,
-                form_checks: form.and_then(|r| r.required.get(&a.id)).map(Vec::as_slice),
-                enhanced_form_basic: m
-                    .resource_forms
-                    .get(&owner)
-                    .is_some_and(|f| f.enhanced_basic == a.id),
-                ability: m.insert_ability(owner, &a.id),
-                priorities: m
-                    .insert_action_priorities
-                    .get(&owner)
+                form_checks: form.and_then(|r| r.required.get(id)).map(Vec::as_slice),
+                enhanced_form_basic: resource_form.is_some_and(|f| f.enhanced_basic == id),
+                ability: m.insert_ability(owner, id),
+                priorities: priorities
                     .into_iter()
                     .flatten()
                     .filter(|r| r.action == a.id)
@@ -453,23 +376,19 @@ impl<'a> ActionTable<'a> {
         self.iter().enumerate().map(|(i, a)| (ActionId(i), a))
     }
 
-    /// 按声明名枚举候选，供请求绑定和同名动作消歧。已绑定的声明优先取缓存槽位。
-    /// 已有当前表的 `ActionId` 时直接用 `get`，遍历动作并保留编号用 `entries`。
-    pub(super) fn named(&self, name: &str) -> impl Iterator<Item = (ActionId, &'a Action)> + '_ {
-        let slot = match self.definitions {
-            [only] => (only.id == name).then_some(ActionId(0)),
-            _ => self.choices.requests.get(&Declaration(name)).copied(),
-        };
-        let other = match slot {
-            Some(_) => None,
-            None => self.names.as_ref().and_then(|names| names.get(name)),
-        };
-        slot.into_iter()
-            .chain(other.into_iter().flatten().copied())
-            .map(|id| (id, self.get(id)))
+    /// 以当前动作表的声明顺序返回同名槽位。调用方可以匹配单元素切片来检查唯一性。
+    pub(super) fn named(&self, name: &str) -> &[ActionId] {
+        match self.definitions {
+            [only] if only.id == name => &[ActionId(0)],
+            _ => self
+                .names
+                .as_ref()
+                .and_then(|m| m.get(name))
+                .map_or(&[], Entries::as_slice),
+        }
     }
 
-    /// 从同名候选中选出首个满足条件的槽位。需要唯一动作时还要检查是否存在第二项。
+    /// 从同名候选中选出首个满足条件的槽位。
     /// 已有当前表的 `ActionId` 时用 `get`。转阶段换表后应从新表重新绑定。
     pub(super) fn find(
         &self,
@@ -477,7 +396,9 @@ impl<'a> ActionTable<'a> {
         mut accepts: impl FnMut(&Action) -> bool,
     ) -> Option<ActionId> {
         self.named(name)
-            .find_map(|(id, action)| accepts(action).then_some(id))
+            .iter()
+            .copied()
+            .find(|&i| accepts(self.get(i)))
     }
 }
 

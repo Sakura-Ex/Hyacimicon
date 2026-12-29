@@ -1,10 +1,10 @@
 //! 使用显式操作序列驱动会话，并将每一步和诊断事件关联。
 use super::{
-    replay_checks::{provided_object, ResultExpectation, StateExpectation},
+    replay_checks::{provided, provided_object, ResultExpectation, StateExpectation},
     BattleReport, Event, ScenarioFile,
 };
 use crate::{
-    decision::{Decision, DecisionPoint, Observation, Operation},
+    decision::{Decision, DecisionPoint, Observation},
     engine::{BattleSession, BattleStep, RecordedDraw},
     model::{EventId, UnitId},
 };
@@ -23,7 +23,7 @@ pub struct ReplayScript {
     steps: Vec<ScriptStep>,
     /// 严格回放按顺序消费记录，省略此字段时使用给定种子。
     /// 单位使用公开实例号，开场独立事件的执行者使用场景配置的事件名。
-    #[serde(default, deserialize_with = "deserialize_random_outcomes")]
+    #[serde(default, deserialize_with = "provided")]
     random_outcomes: Option<Vec<RecordedDraw>>,
     /// 首个决策点的状态，开场结束战斗时核对终局。
     #[serde(default, deserialize_with = "provided_object")]
@@ -31,12 +31,6 @@ pub struct ReplayScript {
     /// 战斗结果及终局状态，也适用于没有决策点的战斗。
     #[serde(default, deserialize_with = "provided_object")]
     expect_result: Option<ResultExpectation>,
-}
-
-fn deserialize_random_outcomes<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Vec<RecordedDraw>>, D::Error> {
-    Vec::deserialize(deserializer).map(Some)
 }
 
 /// 一个决策点及对应的选择与观察检查。
@@ -88,15 +82,9 @@ struct ExpectedEvent {
     /// 事件记录的技能 ID。
     action: Option<String>,
     /// 精确核对原始事件数值，单位与该事件的 `amount` 相同。
-    #[serde(default, deserialize_with = "deserialize_amount")]
+    /// 字段缺省时跳过数值核对，提供字段时必须是数值。
+    #[serde(default, deserialize_with = "provided")]
     amount: Option<f64>,
-}
-
-/// 字段缺省时跳过数值核对，提供字段时必须是数值。
-fn deserialize_amount<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<f64>, D::Error> {
-    f64::deserialize(deserializer).map(Some)
 }
 
 impl ExpectedEvent {
@@ -211,20 +199,14 @@ pub fn replay<'a>(
             script.schema_version
         ));
     }
-    let opening_error = |error| {
-        if script.random_outcomes.is_some() {
-            format!("opening: {error}")
-        } else {
-            error
-        }
+    let opening_error = |error| match &script.random_outcomes {
+        Some(_) => format!("opening: {error}"),
+        None => error,
     };
     let mut session =
         BattleSession::with_recorded_random(&file.battle, seed, script.random_outcomes.clone())
             .map_err(opening_error)?;
     let mut next = advance(&mut session).map_err(opening_error)?;
-    session
-        .check_random_interval(next.is_none())
-        .map_err(opening_error)?;
     if let Some(expected) = &script.expect_opening {
         verify_boundary(&session, next.as_ref(), expected)
             .map_err(|error| format!("opening state: {error}"))?;
@@ -239,32 +221,18 @@ pub fn replay<'a>(
                 entry.point, decision.point
             ));
         }
+        let step_error = |error| format!("{context}: {error}");
         let event_start = session.replay_trace()?.len();
         let wave = session.replay_wave();
-        let legal =
-            named_operations(&session, &decision).map_err(|error| format!("{context}: {error}"))?;
-        let choice = resolve_choice(&entry.choice, &decision.legal, &legal)
-            .map_err(|error| format!("{context}: {error}"))?;
-        session.set_random_step(index);
-        let target = match &entry.choice {
-            Choice::Action { target, .. } => *target,
-            Choice::Skip {} => None,
-        };
-        match (choice, target) {
-            (Some(op), Some(target)) => session.submit_targeted(decision.id, op, target),
-            (choice, _) => session.submit(decision.id, choice),
-        }
-        .map_err(|error| format!("{context}: {error}"))?;
+        let legal = entry
+            .choice
+            .submit(&mut session, index, &decision)
+            .map_err(step_error)?;
         let event_after_submit = session.replay_trace()?.len();
-        next = advance(&mut session).map_err(|error| format!("{context}: {error}"))?;
-        session
-            .check_random_interval(next.is_none())
-            .map_err(|error| format!("{context}: {error}"))?;
+        next = advance(&mut session).map_err(step_error)?;
         let trace = session.replay_trace()?;
         for check in &entry.expect {
-            check
-                .verify(&trace[event_start..])
-                .map_err(|error| format!("{context}: {error}"))?;
+            check.verify(&trace[event_start..]).map_err(step_error)?;
         }
         if let Some(expected) = &entry.expect_after {
             verify_boundary(&session, next.as_ref(), expected)
@@ -310,67 +278,77 @@ fn verify_boundary(
     next: Option<&Decision>,
     expected: &StateExpectation,
 ) -> Result<(), String> {
-    let wave = session.replay_wave();
-    if let Some(decision) = next {
-        expected.verify_observation(wave, &decision.observation)
-    } else {
-        let result = session
-            .replay_result()
-            .ok_or("battle has no terminal snapshot")?;
-        expected.verify_result(wave, result)
-    }
+    let step = match next {
+        Some(decision) => BattleStep::Decision(decision),
+        None => BattleStep::Finished(
+            session
+                .replay_result()
+                .ok_or("battle has no terminal snapshot")?,
+        ),
+    };
+    expected.verify(session.replay_wave(), step)
 }
 
 /// 推进到下一决策并取出快照，便于继续提交和读取事件。
 fn advance(session: &mut BattleSession<'_>) -> Result<Option<Decision>, String> {
-    match session.advance()? {
-        BattleStep::Decision(decision) => Ok(Some(decision.clone())),
-        BattleStep::Finished(_) => Ok(None),
-    }
+    let next = match session.advance()? {
+        BattleStep::Decision(decision) => Some(decision.clone()),
+        BattleStep::Finished(_) => None,
+    };
+    session.check_random_interval(next.is_none())?;
+    Ok(next)
 }
 
-/// 将公开操作位置转为战斗实例，保留合法列表顺序。
-fn named_operations(
-    session: &BattleSession<'_>,
-    decision: &Decision,
-) -> Result<Vec<NamedOperation>, String> {
-    decision
-        .legal
-        .iter()
-        .map(|op| {
+impl Choice {
+    /// 将公开操作位置转为战斗实例，保留合法列表顺序。
+    /// 用实例和技能标识匹配合法操作，提交时沿用原操作的公开位置。
+    fn submit(
+        &self,
+        session: &mut BattleSession<'_>,
+        index: usize,
+        decision: &Decision,
+    ) -> Result<Vec<NamedOperation>, String> {
+        let mut legal = Vec::with_capacity(decision.legal.len());
+        for op in &decision.legal {
             let (actor, action) = session.operation_names(op);
-            let primary_targets = if decision.point == DecisionPoint::SegmentTarget {
-                Some(session.legal_primary_targets(decision.id, op)?)
-            } else {
-                None
-            };
-            Ok(NamedOperation {
+            legal.push(NamedOperation {
                 actor,
                 action: action.into(),
-                primary_targets,
-            })
-        })
-        .collect()
-}
+                primary_targets: if decision.point == DecisionPoint::SegmentTarget {
+                    Some(session.legal_primary_targets(decision.id, op)?)
+                } else {
+                    None
+                },
+            });
+        }
 
-/// 用实例和技能标识匹配合法操作，提交时沿用原操作的公开位置。
-fn resolve_choice(
-    choice: &Choice,
-    operations: &[Operation],
-    names: &[NamedOperation],
-) -> Result<Option<Operation>, String> {
-    let Choice::Action { actor, action, .. } = choice else {
-        return Ok(None);
-    };
-    let mut matching = operations
-        .iter()
-        .zip(names)
-        .filter(|(_, name)| &name.actor == actor && &name.action == action);
-    let (selected, _) = matching
-        .next()
-        .ok_or_else(|| format!("illegal operation {actor}/{action:?}"))?;
-    if matching.next().is_some() {
-        return Err(format!("ambiguous operation {actor}/{action:?}"));
+        let Self::Action {
+            actor,
+            action,
+            target,
+        } = self
+        else {
+            session.set_random_step(index);
+            session.submit(decision.id, None)?;
+            return Ok(legal);
+        };
+        let mut matching = decision
+            .legal
+            .iter()
+            .zip(&legal)
+            .filter(|(_, name)| &name.actor == actor && &name.action == action);
+        let (selected, _) = matching
+            .next()
+            .ok_or_else(|| format!("illegal operation {actor}/{action:?}"))?;
+        if matching.next().is_some() {
+            return Err(format!("ambiguous operation {actor}/{action:?}"));
+        }
+        let operation = selected.clone();
+        session.set_random_step(index);
+        match target {
+            Some(id) => session.submit_targeted(decision.id, operation, *id)?,
+            None => session.submit(decision.id, Some(operation))?,
+        }
+        Ok(legal)
     }
-    Ok(Some(selected.clone()))
 }

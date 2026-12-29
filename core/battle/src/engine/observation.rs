@@ -3,7 +3,7 @@ use super::*;
 use std::sync::Arc;
 
 /// 独占上一次的决策时回收容器。另一个分支仍在观察时从空缓冲开始。
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct DecisionBuffers {
     pub(super) legal: Vec<Operation>,
     previous: Option<Arc<Decision>>,
@@ -59,14 +59,15 @@ impl<F: DamageFormula> State<'_, F> {
             .as_mut()
             .map(|o| (std::mem::take(&mut o.axis), std::mem::take(&mut o.units)))
             .unwrap_or_default();
+        let cycle_remaining_av = self.cycle_av();
         Ok(Observation {
             segment_index: self.segment.map(|s| s.index),
             now: self.timeline.now,
             cycle: self.timeline.cycle + 1,
-            cycle_remaining_av: self.cycle_av(),
+            cycle_remaining_av,
             enemy_timeline_suspension: self.enemy_timeline_suspension,
             cycle_suspension: self.cycle_suspension,
-            remaining_av: self.timeline.remaining_total(self.cycle_av()),
+            remaining_av: self.timeline.remaining_total(cycle_remaining_av),
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],
             axis: self.visible_axes(axis),
@@ -97,7 +98,7 @@ impl<F: DamageFormula> State<'_, F> {
         let extra: Vec<_> = old.collect();
         let mut names = inline.into_iter().flatten().chain(extra);
         axis.reserve(self.field.axes().len() - 1 + usize::from(visible_clock.is_some()));
-        let unit_first = self.input.mechanics.unit_before_cycle;
+        let unit_first = self.rules().unit_before_cycle;
         let ordered = visible_clock
             .filter(|_| !unit_first)
             .into_iter()
@@ -144,9 +145,9 @@ impl<F: DamageFormula> State<'_, F> {
                 display_av,
             });
         }
+        self.project_countdowns(&mut axis);
         // 稳定排序保留同一时刻可行动对象的原始顺序。
         axis.sort_by(|a, b| a.display_av.total_cmp(&b.display_av));
-        self.project_countdowns(&mut axis);
         axis
     }
 
@@ -155,27 +156,23 @@ impl<F: DamageFormula> State<'_, F> {
     fn unit_details(&self, mut details: Vec<UnitDetails>) -> Vec<UnitDetails> {
         details.reserve(self.public_order.len() - details.len());
         for (slot, &id) in self.public_order.iter().enumerate() {
-            let unit = &self.units[id.index()];
+            let unit = &self.units[id];
             let mut actions = details
                 .get_mut(slot)
                 .map(|old| std::mem::take(&mut old.actions))
                 .unwrap_or_default();
-            let current = unit.spec.actions.iter();
+            let mut current = unit.spec.actions.iter();
             actions.truncate(current.len());
-            actions.reserve(current.len() - actions.len());
-            for (index, action) in current.enumerate() {
-                if let Some(old) = actions.get_mut(index) {
-                    old.id.clone_from(&action.id);
-                    old.kind = action.kind;
-                    old.energy_cost = action.energy_cost;
-                } else {
-                    actions.push(ActionInfo {
-                        id: action.id.clone(),
-                        kind: action.kind,
-                        energy_cost: action.energy_cost,
-                    });
-                }
+            for (old, action) in actions.iter_mut().zip(&mut current) {
+                old.id.clone_from(&action.id);
+                old.kind = action.kind;
+                old.energy_cost = action.energy_cost;
             }
+            actions.extend(current.map(|action| ActionInfo {
+                id: action.id.clone(),
+                kind: action.kind,
+                energy_cost: action.energy_cost,
+            }));
             let detail = UnitDetails {
                 position: unit.position,
                 max_energy: unit.spec.max_energy,

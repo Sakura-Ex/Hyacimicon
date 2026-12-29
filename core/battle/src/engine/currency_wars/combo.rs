@@ -1,7 +1,9 @@
 //! 4.7 S2，TurnBasedGameData dfdfe3337。GridFight_00_Basic 4982–5046
 //! 以 ExtraComboRate 初始化层数。GridFight_Origin_200402_StageAbility
 //! 846–1177 的通用监听在普攻或战技施放后判定，成功时将层数还原至基础值。
-use crate::engine::{Action, ActionKind, DamageFormula, InsertActionPriority, State};
+use crate::engine::{
+    state::TargetPolicy, Action, ActionKind, DamageFormula, InsertActionPriority, State,
+};
 use crate::model::UnitId;
 
 impl<F: DamageFormula> State<'_, F> {
@@ -13,19 +15,19 @@ impl<F: DamageFormula> State<'_, F> {
         action: &Action,
     ) -> Result<(), String> {
         if !matches!(action.kind, ActionKind::Basic | ActionKind::Skill)
-            || !self.units[actor.index()].alive()
+            || !self.units[actor].alive()
         {
             return Ok(());
         }
         // 施放者的连携加成与耗点等来源的动态加成合并判定一次。
         let companion_rate = self.companions.combo_rate(actor);
-        let base_rate = self.units[actor.index()]
-            .dynamic_values
+        let values = &self.units[actor].dynamic_values;
+        let base_rate = values
             .get(&self.builtin_keys.base_combo)
             .copied()
             .unwrap_or_default();
         let key = &self.builtin_keys.combo;
-        let bonus = self.units[actor.index()].dynamic_values.get(key).copied();
+        let bonus = values.get(key).copied();
         let rate = (companion_rate + base_rate + bonus.unwrap_or_default()).min(1.);
         if rate > 0. && self.roll_effect(actor, (&action.id).into(), actor, rate)? {
             if bonus.is_some() {
@@ -33,7 +35,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.write_dynamic_value(actor, actor, &key, 0.)?;
             }
             // 插入时重新选招，按实际选择支付战技点。
-            self.request_extra_turn(actor, InsertActionPriority::Normal)?;
+            self.request_extra_turn(actor, InsertActionPriority::Normal, TargetPolicy::Normal)?;
         }
         Ok(())
     }

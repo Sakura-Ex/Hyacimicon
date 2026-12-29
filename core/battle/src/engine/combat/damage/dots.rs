@@ -1,38 +1,29 @@
 //! 技能持续伤害和提前结算共用来源快照及目标实时面板。
-use super::DamageBatch;
+use super::{hit::HitRuleInput, DamageBatch, DamageOrigin, DamagePreview};
 use crate::engine::*;
 use crate::modifiers::{DotBase, DotSnapshot};
 
-/// 单次结算的倍率和灼烧标记。伤害属性保留在持续伤害快照中。
-struct DotTick {
-    stacks: u32,
-    multiplier: f64,
-    burn: bool,
-    // 主动持续伤害在所有命中前回调通过后登记攻击目标。
-    attack_target: Option<Target>,
-}
-
-impl DotTick {
-    fn instant(dot: &DotSnapshot, attack_target: Option<Target>) -> Self {
-        Self {
-            stacks: 1,
-            multiplier: 1.,
-            burn: dot.element == Element::Fire,
-            attack_target,
-        }
-    }
+/// 来源面板保存在快照中。受控攻击可把实际命中归给另一个单位。
+#[derive(Clone, Copy)]
+pub(in crate::engine) enum DotTick {
+    Attack(Target),
+    Instant(UnitId),
+    Periodic {
+        stacks: u32,
+        multiplier: f64,
+        burn: bool,
+    },
 }
 
 impl<F: DamageFormula> State<'_, F> {
     /// 同阵营的独立增幅在每笔伤害时读取，覆盖光环生效前已经施加的状态。
     pub(super) fn team_dot_bonus(&self, actor: UnitId) -> Result<f64, String> {
-        self.field
-            .side(self.units[actor.index()].ally)
-            .iter()
-            .map(|id| &self.units[id.index()])
-            .filter(|unit| unit.alive())
-            .try_fold(0., |sum, unit| {
-                Ok(sum + unit.modifiers.delta(Property::IndependentDotBonus)?)
+        self.living_side(self.units[actor].ally)
+            .try_fold(0., |sum, id| {
+                Ok(sum
+                    + self.units[id]
+                        .modifiers
+                        .delta(Property::IndependentDotBonus)?)
             })
     }
 
@@ -43,12 +34,15 @@ impl<F: DamageFormula> State<'_, F> {
         ratio: f64,
         property: Property,
     ) -> Result<DotBase, String> {
-        if matches!(property, Property::FormulaDot(_)) {
-            let amount = finite(ratio, "base DOT damage per stack")?;
+        let per_stack = |amount| {
+            let amount = finite(amount, "base DOT damage per stack")?;
             if amount < 0. {
-                return Err("base DOT damage per stack must be non-negative".into());
+                return Err("base DOT damage per stack must be non-negative".to_owned());
             }
-            return Ok(DotBase::Fixed(amount));
+            Ok(amount)
+        };
+        if matches!(property, Property::FormulaDot(_)) {
+            return per_stack(ratio).map(DotBase::Fixed);
         }
         if !ratio.is_finite() || ratio < 0. {
             return Err(if element == Element::Fire {
@@ -70,10 +64,7 @@ impl<F: DamageFormula> State<'_, F> {
                 )?,
             });
         }
-        let base_per_stack = finite(source.attack * ratio, "base DOT damage per stack")?;
-        if base_per_stack < 0. {
-            return Err("base DOT damage per stack must be non-negative".into());
-        }
+        let base_per_stack = per_stack(source.attack * ratio)?;
         Ok(match property {
             Property::CappedBleed { max_hp_percent } => DotBase::Capped {
                 fraction: f64::from(max_hp_percent) / 100.,
@@ -105,7 +96,7 @@ impl<F: DamageFormula> State<'_, F> {
             attacker.max_hp = self.scale(actor, Scale::MaxHp)?;
         }
         let base = Self::dot_base(element, &attacker, ratio, property)?;
-        attacker.damage_bonus += self.units[actor.index()]
+        attacker.damage_bonus += self.units[actor]
             .modifiers
             .delta(Property::DotDamageBonus)?;
         attacker.crit_damage = 0.;
@@ -118,7 +109,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(super) fn dot_vulnerability(&self, victim: UnitId) -> Result<f64, String> {
-        let book = &self.units[victim.index()].modifiers;
+        let book = &self.units[victim].modifiers;
         let mut bonus = book.delta(Property::DotVulnerability)?;
         for mark in &book.instances {
             for &(property, ratio) in &mark.values {
@@ -141,105 +132,68 @@ impl<F: DamageFormula> State<'_, F> {
         attacker: &Stats,
         base: f64,
     ) -> Result<(math::DamageInput, f64), String> {
-        let (mut input, retention) = self.hit_input(
-            Some(dot.source.into()),
-            victim,
-            base,
-            attacker,
-            Some(dot.element),
-        )?;
+        let source = dot.source.into();
+        let element = Some(dot.element);
+        let (mut input, retention) =
+            self.hit_input(Some(source), victim, base, attacker, element)?;
         let extra = self.hit_bonuses(
-            dot.source.into(),
+            source,
             victim,
-            super::hit::HitRuleInput {
+            HitRuleInput {
                 kind: HitKind::Attack(AttackType::Dot),
                 action: None,
                 alias,
-                element: Some(dot.element),
+                element,
                 base_break_effect: 0.,
             },
         )?;
         input.damage_bonus += extra.damage;
         input.defense_ignore += extra.defense_ignore;
         input.independent_multiplier += self.team_dot_bonus(dot.source)?;
-        input.damage_bonus += self.units[dot.source.index()]
+        input.damage_bonus += self.units[dot.source]
             .modifiers
-            .bonus_against_dot(&self.units[victim.index()].modifiers)?;
+            .bonus_against_dot(&self.units[victim].modifiers)?;
         input.vulnerability += self.dot_vulnerability(victim)?;
         Ok((input, retention))
     }
 
-    pub(in crate::engine) fn instant_dot(
+    /// 周期结算在 BeforeDamage 之后重读实例。即时伤害在这里发出该事件。
+    pub(in crate::engine) fn stage_dot(
         &mut self,
         batch: &mut DamageBatch,
         victim: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-        dot: &DotSnapshot,
-        attack_target: Option<Target>,
-    ) -> Result<(), String> {
-        self.stage_instant_dot(batch, dot.source, victim, action, dot, attack_target)
-    }
-
-    /// 面板和玩法倍率取快照来源，扣血、事件和击杀归属取实际命中来源。
-    pub(in crate::engine) fn instant_dot_from(
-        &mut self,
-        source: UnitId,
-        victim: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
-        dot: &DotSnapshot,
-    ) -> Result<(), String> {
-        let mut batch = self.damage_batch(&[victim]);
-        self.stage_instant_dot(&mut batch, source, victim, action, dot, None)?;
-        self.finish_damage_batch(action, batch)
-    }
-
-    /// 主动持续伤害按联动出手的原实例复查行动权限，状态跳伤和引爆沿用来源快照。
-    fn linked_dot_interrupted(&self, source: UnitId, attack_target: Option<Target>) -> bool {
-        attack_target.is_some() && self.is_linked_actor(source) && !self.can_act(source)
-    }
-
-    fn stage_instant_dot(
-        &mut self,
-        batch: &mut DamageBatch,
-        source: UnitId,
-        victim: UnitId,
-        id: crate::engine::EffectOrigin<'_>,
-        dot: &DotSnapshot,
-        attack_target: Option<Target>,
-    ) -> Result<(), String> {
-        if !self.before_damage_event(
-            source,
-            victim,
-            id,
-            Some(AttackType::Dot),
-            false,
-            attack_target.is_some(),
-        )? || self.linked_dot_interrupted(source, attack_target)
-        {
-            return Ok(());
-        }
-        self.stage_dot(
-            batch,
-            source,
-            victim,
-            id,
-            dot,
-            DotTick::instant(dot, attack_target),
-        )
-    }
-
-    /// 调用方已派发 BeforeDamage，并取得回调结束后生效的层数和快照。
-    fn stage_dot(
-        &mut self,
-        batch: &mut DamageBatch,
-        source: UnitId,
-        victim: UnitId,
-        id: crate::engine::EffectOrigin<'_>,
+        id: EffectOrigin<'_>,
         dot: &DotSnapshot,
         tick: DotTick,
     ) -> Result<(), String> {
-        let stacks = f64::from(tick.stacks);
-        let factor = tick.multiplier * stacks;
+        let source = match tick {
+            DotTick::Instant(source) => source,
+            _ => dot.source,
+        };
+        let interrupted = |state: &Self| {
+            matches!(tick, DotTick::Attack(_))
+                && state.is_linked_actor(source)
+                && !state.can_act(source)
+        };
+        let (stacks, multiplier, burn) = match tick {
+            DotTick::Periodic {
+                stacks,
+                multiplier,
+                burn,
+            } => (f64::from(stacks), multiplier, burn),
+            _ => {
+                let preview = if matches!(tick, DotTick::Attack(_)) {
+                    DamagePreview::Attack(AttackType::Dot)
+                } else {
+                    DamagePreview::Periodic
+                };
+                if !self.before_damage_roll(source, victim, id, preview)? || interrupted(self) {
+                    return Ok(());
+                }
+                (1., 1., dot.element == Element::Fire)
+            }
+        };
+        let factor = multiplier * stacks;
         let base = match dot.base {
             DotBase::Fixed(amount) => amount * factor,
             DotBase::MaxHp(fraction) => self.scale(victim, Scale::MaxHp)? * fraction * factor,
@@ -247,7 +201,7 @@ impl<F: DamageFormula> State<'_, F> {
                 (self.scale(victim, Scale::MaxHp)? * fraction).min(cap) * factor
             }
             DotBase::TotalCapped { fraction, cap } => {
-                (self.scale(victim, Scale::MaxHp)? * fraction * stacks).min(cap) * tick.multiplier
+                (self.scale(victim, Scale::MaxHp)? * fraction * stacks).min(cap) * multiplier
             }
         };
         let base = finite(base, "stacked DOT damage")?;
@@ -273,10 +227,10 @@ impl<F: DamageFormula> State<'_, F> {
             })
         };
         let mut hit = calculate(self, victim)?;
-        hit.burn = tick.burn;
+        hit.burn = burn;
         // 登记命中和分摊前再次确认目标生命与联动出手者。
         if !self.before_dot_hit(source.into(), victim, id, Some(AttackType::Dot))?
-            || self.linked_dot_interrupted(source, tick.attack_target)
+            || interrupted(self)
         {
             return Ok(());
         }
@@ -284,22 +238,16 @@ impl<F: DamageFormula> State<'_, F> {
             state::DamageContext::new(Some(dot.element), AttackType::Dot),
             |state| {
                 // 分组标记按本次持续伤害的类别和别名登记，随后随原命中一起确认。
-                let origin = tick
-                    .attack_target
-                    .map_or(super::DamageOrigin::Direct, |target| {
-                        super::DamageOrigin::Attack(
-                            state.record_attack_recipient(source, victim, target),
-                        )
-                    });
-                state.split_hit::<false>(
-                    batch,
-                    source,
-                    victim,
-                    id,
-                    &mut hit,
-                    |state, target, _| Ok(calculate(state, target)?.amount),
-                )?;
-                state.stage_hit(batch, source.into(), victim, id, hit, origin)
+                let origin = match tick {
+                    DotTick::Attack(target) => {
+                        DamageOrigin::Attack(state.record_attack_recipient(source, victim, target))
+                    }
+                    _ => DamageOrigin::Direct,
+                };
+                let plan = state.plan_hit(source, victim, hit, origin);
+                state.split_hit(batch, id, plan, |state, target, _| {
+                    Ok(calculate(state, target)?.amount)
+                })
             },
         )
     }
@@ -308,7 +256,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn detonate_random(
         &mut self,
         actor: UnitId,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         victim: UnitId,
         count: u32,
     ) -> Result<(), String> {
@@ -331,23 +279,15 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         key: ModifierId,
     ) -> Result<(), String> {
+        let target = Some(victim);
+        let action = self.modifier_index[key].name.into();
         self.with_target_context(
             state::TargetContext {
-                target: Some(victim),
+                target,
                 frame: None,
             },
             |state| {
-                state.dispatch_event(
-                    event,
-                    Some(victim.into()),
-                    Some(state.modifier_index[key].name.into()),
-                    None,
-                    EventContext {
-                        source: Some(source.into()),
-                        target: Some(victim),
-                        change: EventResult::None,
-                    },
-                )
+                state.dispatch_unit_change(event, source, victim, Some(action), EventResult::None)
             },
         )
     }
@@ -356,13 +296,13 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         victim: UnitId,
         detonation: Option<(f64, Option<Element>)>,
-        sample: Option<(UnitId, crate::engine::EffectOrigin<'_>, u32)>,
+        sample: Option<(UnitId, EffectOrigin<'_>, u32)>,
     ) -> Result<(), String> {
         let life = self.damage_life(victim);
         let (ratio, filter) = detonation.unwrap_or((1., None));
         let mut scheduled = Vec::new();
         let mut breaks = Vec::new();
-        for m in &self.units[victim.index()].modifiers.instances {
+        for m in &self.units[victim].modifiers.instances {
             if !filter.map_or_else(|| m.dot_element().is_some(), |e| m.matches_dot(e)) {
                 continue;
             }
@@ -400,7 +340,7 @@ impl<F: DamageFormula> State<'_, F> {
                 if event == BattleEvent::BeforeDotDamage && detonation.is_some() {
                     continue;
                 }
-                let modifiers = &self.units[victim.index()].modifiers;
+                let modifiers = &self.units[victim].modifiers;
                 let Some((position, _, dot)) = modifiers.active_dot(serial) else {
                     break;
                 };
@@ -415,41 +355,32 @@ impl<F: DamageFormula> State<'_, F> {
                     return Ok(());
                 }
             }
-            let Some((_, _, dot)) = self.units[victim.index()].modifiers.active_dot(serial) else {
+            let Some((_, _, dot)) = self.units[victim].modifiers.active_dot(serial) else {
                 continue;
             };
             let source = dot.source;
             let mut batch = self.damage_batch(&[victim]);
-            if !self.before_damage_roll(source, victim, id.into(), Some(AttackType::Dot), false)? {
+            if !self.before_damage_roll(source, victim, id.into(), DamagePreview::Periodic)? {
                 return Ok(());
             }
             // 回调可给同一实例叠层或换成新实例。只结算原序号，按最新层数计算。
-            let Some((position, stacks, dot)) =
-                self.units[victim.index()].modifiers.active_dot(serial)
+            let Some((position, stacks, dot)) = self.units[victim].modifiers.active_dot(serial)
             else {
                 continue;
             };
             let dot = dot.clone();
+            let instance = &mut self.units[victim].modifiers.instances[position];
             if detonation.is_none() {
-                if let Some(dot) = &mut self.units[victim.index()].modifiers.instances[position].dot
-                {
+                if let Some(dot) = &mut instance.dot {
                     dot.ticked = true;
                 }
             }
-            self.stage_dot(
-                &mut batch,
-                dot.source,
-                victim,
-                id.into(),
-                &dot,
-                DotTick {
-                    stacks,
-                    multiplier: ratio,
-                    attack_target: None,
-                    burn: self.units[victim.index()].modifiers.instances[position]
-                        .matches_dot(Element::Fire),
-                },
-            )?;
+            let tick = DotTick::Periodic {
+                stacks,
+                multiplier: ratio,
+                burn: instance.matches_dot(Element::Fire),
+            };
+            self.stage_dot(&mut batch, victim, id.into(), &dot, tick)?;
             self.finish_damage_batch(id.into(), batch)?;
         }
         if !breaks.is_empty() && life.is_current(self) {

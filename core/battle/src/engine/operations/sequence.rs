@@ -2,10 +2,26 @@
 use super::*;
 use crate::engine::action::{BoundBreath, BoundCharge, BoundCombo};
 
+impl<'a> ActionTable<'a> {
+    /// 只在可重复的战技进入连续操作，首招选普攻或终演时按普通回合结算。
+    pub(super) fn breath_sequence(&self, id: ActionId) -> Option<BoundBreath<'a>> {
+        self.choices.breath.filter(|r| r.breath == id)
+    }
+
+    /// 返回当前终结技的定目标连击配置，普通动作与独立追击不进入子动作选择。
+    pub(super) fn combo(&self, id: ActionId) -> Option<BoundCombo<'a>> {
+        self.choices.combo.filter(|r| r.ultimate == id)
+    }
+
+    pub(super) fn charge_sequence(&self, id: ActionId) -> Option<BoundCharge<'a>> {
+        self.choices.charge.filter(|r| r.ultimate == id)
+    }
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 读取当前忆灵与主人共享的施放条件。主人资源优先于生命阈值。
     pub(super) fn breath_skill(&self, actor: UnitId, rule: BoundBreath<'a>) -> ActionId {
-        let unit = &self.units[actor.index()];
+        let unit = &self.units[actor];
         let charged = self.memosprite_owner(actor).is_some_and(|owner| {
             self.sequence_value(owner, rule.config.ardor)
                 .is_ok_and(|v| v > 0.)
@@ -27,7 +43,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 初次选招与连续施放使用相同的生命、替代资源和回合限制。
     pub(in crate::engine) fn breath_allows(&self, actor: UnitId, id: ActionId) -> bool {
-        let table = &self.units[actor.index()].spec.actions;
+        let table = self.action_table(actor);
         let Some(rule) = table.choices.breath else {
             return true;
         };
@@ -35,20 +51,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return self.can_end_breath(actor, rule);
         }
         table.get(id).kind != ActionKind::Skill || self.breath_skill(actor, rule) == id
-    }
-
-    /// 只在可重复的战技进入连续操作，首招选普攻或终演时按普通回合结算。
-    pub(super) fn breath_sequence(
-        &self,
-        actor: UnitId,
-        action: ActionId,
-    ) -> Option<BoundBreath<'a>> {
-        let unit = &self.units[actor.index()];
-        unit.spec
-            .actions
-            .choices
-            .breath
-            .filter(|rule| action == rule.breath)
     }
 
     /// 手动可用普攻结束，自动选择当前可用的战技。子动作复用外层吐息的攻击帧。
@@ -59,13 +61,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         choice: Option<ActionId>,
     ) -> Result<(), String> {
         let actor = segment.actor;
-        let skill = self.units[actor.index()].spec.actions.get(segment.action);
+        let table = self.action_table(actor);
+        let skill = table.get(segment.action);
         let selected = choice.unwrap_or_else(|| self.breath_skill(actor, rule));
-        let child = self.units[actor.index()].spec.actions.get(selected);
+        let child = table.get(selected);
         self.combo_segment(actor, &skill.id, &child.effects)?;
         if selected == segment.action
-            && self.units[actor.index()].alive()
-            && self.has_segment_target(actor)
+            && self.units[actor].alive()
+            && self.has_selectable_enemy(actor)
         {
             segment.index += 1;
             self.segment = Some(segment);
@@ -74,38 +77,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.finish_action(actor, skill, None)
     }
 
-    /// 返回当前终结技的定目标连击配置，普通动作与独立追击不进入子动作选择。
-    pub(in crate::engine) fn combo(
-        &self,
-        actor: UnitId,
-        action: ActionId,
-    ) -> Option<BoundCombo<'a>> {
-        let unit = &self.units[actor.index()];
-        unit.spec
-            .actions
-            .choices
-            .combo
-            .filter(|rule| action == rule.ultimate)
-    }
-
-    pub(in crate::engine) fn charge_sequence(
-        &self,
-        actor: UnitId,
-        action: ActionId,
-    ) -> Option<BoundCharge<'a>> {
-        self.units[actor.index()]
-            .spec
-            .actions
-            .choices
-            .charge
-            .filter(|rule| action == rule.ultimate)
-    }
-
     pub(in crate::engine) fn choosing_sequence(&self) -> bool {
         self.segment.is_some_and(|s| {
-            self.charge_sequence(s.actor, s.action).is_some()
-                || self.combo(s.actor, s.action).is_some()
-                || self.breath_sequence(s.actor, s.action).is_some()
+            let table = self.action_table(s.actor);
+            table.charge_sequence(s.action).is_some()
+                || table.combo(s.action).is_some()
+                || table.breath_sequence(s.action).is_some()
         })
     }
 
@@ -114,7 +91,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         id: crate::variables::VariableId,
     ) -> Result<f64, String> {
-        Ok(self.units[actor.index()]
+        Ok(self.units[actor]
             .dynamic_values
             .get_local(id)?
             .unwrap_or_default())
@@ -128,22 +105,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         primary: Option<UnitId>,
     ) -> Result<bool, String> {
-        let skill = self.units[actor.index()].spec.actions.get(action);
-        let combo = self.combo(actor, action);
-        let sequence = combo.is_some() || self.charge_sequence(actor, action).is_some();
-        let mut segment = Segment {
+        let table = self.action_table(actor);
+        let skill = table.get(action);
+        let combo = table.combo(action);
+        let sequence = combo.is_some() || table.charge_sequence(action).is_some();
+        let offset = if sequence {
+            0
+        } else if let Some(first) = skill.next_target_segment(0) {
+            first
+        } else {
+            return Ok(false);
+        };
+        let segment = Segment {
             actor,
             action,
-            offset: 0,
+            offset,
             index: 1,
             turn: None,
         };
-        if !sequence {
-            let Some(first) = skill.next_target_segment(0) else {
-                return Ok(false);
-            };
-            segment.offset = first;
-        }
         let target = if combo.is_some() { primary } else { None };
         if self.begin_action(actor, skill, CastSource::Slot(action), mode, target)? {
             if !sequence {
@@ -165,24 +144,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         choice: Option<ActionId>,
     ) -> Result<(), String> {
         let mut segment = self.segment.take().ok_or("missing sequence")?;
-        if let Some(rule) = self.breath_sequence(segment.actor, segment.action) {
+        let actor = segment.actor;
+        let table = self.action_table(actor);
+        if let Some(rule) = table.breath_sequence(segment.action) {
             return self.advance_breath(segment, rule, choice);
         }
-        if let Some(rule) = self.combo(segment.actor, segment.action) {
-            let actor = segment.actor;
-            let id = if let Some(id) = choice {
-                id
-            } else {
-                let broken = self
-                    .bound_target
-                    .is_some_and(|i| self.units[i.index()].toughness_broken);
-                if broken {
-                    rule.broken
-                } else {
-                    rule.intact
-                }
-            };
-            let child = self.units[actor.index()].spec.actions.get(id);
+        if let Some(rule) = table.combo(segment.action) {
+            let id = choice.unwrap_or_else(|| match self.bound_target {
+                Some(i) if self.units[i].toughness_broken => rule.broken,
+                _ => rule.intact,
+            });
+            let child = table.get(id);
             let before = self.sequence_value(actor, rule.config.remaining)?;
             self.combo_segment(actor, &rule.config.ultimate, &child.effects)?;
             if self.sequence_value(actor, rule.config.remaining)? >= before {
@@ -191,9 +163,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             segment.index += 1;
             return self.advance_combo(segment, rule);
         }
-        let actor = segment.actor;
-        let rule = self
-            .charge_sequence(actor, segment.action)
+        let rule = table
+            .charge_sequence(segment.action)
             .ok_or("missing sequence rule")?;
         self.apply_sequence_action(actor, rule, choice)?;
         segment.index += 1;
@@ -215,9 +186,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 rule.charge
             },
         );
-        let child = self.units[actor.index()].spec.actions.get(index);
+        let child = self.action_table(actor).get(index);
         self.apply_effects(actor, (&rule.config.ultimate).into(), &child.effects)?;
-        if !self.units[actor.index()].alive() {
+        if !self.units[actor].alive() {
             return Ok(());
         }
 
@@ -255,8 +226,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 主目标退场时保留原绑定，不把剩余攻击移给下一位敌人。
     fn advance_combo(&mut self, segment: Segment, rule: BoundCombo<'a>) -> Result<(), String> {
         let actor = segment.actor;
-        let skill = self.units[actor.index()].spec.actions.get(segment.action);
-        if self.units[actor.index()].alive()
+        let skill = self.action_table(actor).get(segment.action);
+        if self.units[actor].alive()
             && self
                 .bound_target
                 .is_some_and(|i| self.is_primary_enemy(actor, i))
@@ -272,18 +243,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn advance_sequence(&mut self, segment: Segment) -> Result<(), String> {
         let actor = segment.actor;
-        let rule = self
-            .charge_sequence(actor, segment.action)
+        let table = self.action_table(actor);
+        let rule = table
+            .charge_sequence(segment.action)
             .ok_or("missing sequence rule")?;
-        let skill = self.units[actor.index()].spec.actions.get(segment.action);
-        if self.units[actor.index()].alive() && self.has_segment_target(actor) {
+        let skill = table.get(segment.action);
+        if self.units[actor].alive() && self.has_selectable_enemy(actor) {
             if self.sequence_value(actor, rule.config.remaining)? > 0. {
                 self.segment = Some(segment);
                 return Ok(());
             }
             if self.sequence_value(actor, rule.config.resource)? > 0. {
-                let release = rule.release;
-                self.apply_sequence_action(actor, rule, Some(release))?;
+                self.apply_sequence_action(actor, rule, Some(rule.release))?;
             }
         }
         self.apply_attack_effects(actor, (&skill.id).into(), &rule.config.finish)?;

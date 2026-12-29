@@ -1,7 +1,9 @@
 //! 独立行动轴连续施放已登记的欢愉技。按一次轴行动计入场景预算，
 //! 每名施放者有独立动作。战场切换后从下一人续放，普通插队等整次时刻收尾。
+use super::performers::{Banger, BangerExpired, Punchlines};
 use crate::engine::*;
 use crate::model::moment;
+use resources::ResourceOrigin::RegularEffect;
 
 mod guard;
 mod turn;
@@ -19,7 +21,7 @@ pub(super) struct RequestedElation {
 }
 
 /// 已施放者保留在独立轴的 performers。暂停期间战场事件不计入压轴伤害。
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct PausedMoment {
     axis: usize,
     next: usize,
@@ -30,13 +32,23 @@ pub(super) struct PausedMoment {
     pub(super) registration_pending: bool,
 }
 
+impl AhaMoment {
+    /// 参演者按登记顺序结算，压轴持有者排在末尾。
+    fn owners(&self, star: Option<&FinaleRules>) -> impl Iterator<Item = UnitId> + '_ {
+        self.performers
+            .iter()
+            .map(|p| p.owner)
+            .chain(star.map(|s| s.owner))
+    }
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn spawn_moment(&mut self) -> Result<(), String> {
-        if let Some(config) = &self.input.mechanics.aha_moment {
+        let rules = self.rules();
+        if let Some(config) = &rules.aha_moment {
             config.validate(self.input, true)?;
             let mut speed = config.speed;
-            let star = self.input.mechanics.finale.as_ref().map(|s| s.owner);
-            for owner in config.performers.iter().map(|p| p.owner).chain(star) {
+            for owner in config.owners(rules.finale.as_ref()) {
                 speed = finite(
                     speed + self.elation_rules(owner).aha_speed_bonus,
                     "moment speed",
@@ -60,9 +72,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.prepare_speed(unit.id, false)?;
                 }
             }
-        } else if self.input.mechanics.finale.is_some()
-            || !self.input.mechanics.elation_skills.is_empty()
-            || !self.input.mechanics.banger_guards.is_empty()
+        } else if rules.finale.is_some()
+            || !rules.elation_skills.is_empty()
+            || !rules.banger_guards.is_empty()
         {
             return Err("missing moment for elation skills".into());
         }
@@ -71,17 +83,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     // 4.7 StageAbility_Elation 的 OnEnterBattle 和 OnListenElationTimeEnd。
     fn seed_punchlines(&mut self, config: &AhaMoment) -> Result<(), String> {
-        let star = self.input.mechanics.finale.as_ref().map(|s| s.owner);
-        let mut count = 0;
-        for owner in config.performers.iter().map(|p| p.owner).chain(star) {
-            if self.units[owner.index()].alive() {
-                count += 1;
-            }
-        }
-        if count != 0 {
-            self.gain_punchlines(None, MOMENT_AXIS.into(), f64::from(count))?;
-        }
-        Ok(())
+        let count = config
+            .owners(self.rules().finale.as_ref())
+            .filter(|owner| self.units[*owner].alive())
+            .count();
+        self.gain_punchlines(None, MOMENT_AXIS.into(), count as f64)
+    }
+
+    fn moment_axis(&self) -> Option<usize> {
+        self.axes.iter().position(|axis| axis.named(MOMENT_AXIS))
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn trace_moment(&mut self, kind: &str, axis: usize, amount: f64) {
+        self.emit(
+            kind,
+            Source::Axis(axis),
+            None,
+            None,
+            TraceData::Value(Some(amount)),
+        );
     }
 
     pub(in crate::engine) fn act_moment(&mut self, axis: usize) -> Result<(), String> {
@@ -89,11 +110,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn act_extra_moment(&mut self) -> Result<(), String> {
-        let axis = self
-            .axes
-            .iter()
-            .position(|a| matches!(&a.id, EventId::Axis(name) if name == MOMENT_AXIS))
-            .ok_or("missing moment axis")?;
+        let axis = self.moment_axis().ok_or("missing moment axis")?;
         let points = self
             .independents
             .extra_moments
@@ -103,88 +120,62 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn perform_moment(&mut self, axis: usize, extra: Option<f64>) -> Result<(), String> {
-        self.record_resolution(None, "aha_moment")?;
-        self.actions += 1;
-        trace!(
-            self,
-            "aha_moment_start",
-            Source::Axis(axis),
-            None,
-            None,
-            Some(extra.unwrap_or_else(|| self.punchlines())),
-            None
-        );
-        self.play_moment(axis, extra, 0, 0.)
+        self.begin_independent_action("aha_moment")?;
+        #[cfg(feature = "diagnostics")]
+        if self.trace {
+            self.trace_moment(
+                "aha_moment_start",
+                axis,
+                extra.unwrap_or_else(|| self.punchlines()),
+            );
+        }
+        self.resume_moment(PausedMoment {
+            axis,
+            extra,
+            ..Default::default()
+        })
     }
 
     /// 续放沿用原来的轴行动。已消耗的动作预算、开场通知和笑点覆盖值均不重置。
     pub(super) fn resume_moment(&mut self, paused: PausedMoment) -> Result<(), String> {
+        let axis = paused.axis;
+        let next = paused.next;
+        #[cfg(feature = "diagnostics")]
         if paused.field_update {
-            trace!(
-                self,
-                "aha_moment_resume",
-                Source::Axis(paused.axis),
-                None,
-                None,
-                Some(paused.next as f64),
-                None
-            );
+            self.trace_moment("aha_moment_resume", axis, next as f64);
         }
-        self.play_moment(paused.axis, paused.extra, paused.next, paused.damage)
-    }
-
-    fn play_moment(
-        &mut self,
-        axis: usize,
-        extra: Option<f64>,
-        next: usize,
-        damage: f64,
-    ) -> Result<(), String> {
-        let config = self
-            .input
-            .mechanics
+        let rules = self.rules();
+        let config = rules
             .aha_moment
             .as_ref()
             .ok_or("missing moment configuration")?;
-        self.independents.moment_damage = Some(damage);
-        self.independents.extra_points = extra;
-        let star = self.input.mechanics.finale.as_ref();
+        self.independents.moment_damage = Some(paused.damage);
+        self.independents.extra_points = paused.extra;
         let mut step = MomentStep {
             state: self,
-            cast: false,
+            progress: paused,
         };
-        let result = moment::perform(&mut step, config, star, next);
-        let cast = step.cast;
-        let total = self
+        let result = moment::perform(&mut step, config, rules.finale.as_ref(), next);
+        let mut progress = step.progress;
+        progress.damage = self
             .independents
             .moment_damage
             .take()
             .ok_or("missing moment damage")?;
         self.independents.extra_points = None;
         if let Some(next) = result? {
-            let field_update = self.moment_needs_field_update();
-            self.independents.paused_moment = Some(PausedMoment {
-                axis,
-                next,
-                damage: total,
-                extra,
-                field_update,
-                registration_pending: cast,
-            });
+            progress.next = next;
+            #[cfg(feature = "diagnostics")]
+            let field_update = progress.field_update;
+            self.independents.paused_moment = Some(progress);
+            #[cfg(feature = "diagnostics")]
             if field_update {
-                trace!(
-                    self,
-                    "aha_moment_pause",
-                    Source::Axis(axis),
-                    None,
-                    None,
-                    Some(next as f64),
-                    None
-                );
+                self.trace_moment("aha_moment_pause", axis, next as f64);
             }
             return Ok(());
         }
         self.settle_enemy_phases()?;
+        let extra = progress.extra;
         if extra.is_none() {
             self.axes[axis].speed = self.independents.moment_speed;
         }
@@ -197,33 +188,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.independents.performers.clear();
         for index in 0..self.listeners.performers.after.len() {
             let (owner, energy) = self.listeners.performers.after[index];
-            if self.units[owner.index()].alive() {
-                self.change_energy(
-                    owner,
-                    owner,
-                    MOMENT_AXIS.into(),
-                    energy,
-                    resources::ResourceOrigin::RegularEffect,
-                )?;
+            if self.units[owner].alive() {
+                self.change_energy(owner, owner, MOMENT_AXIS.into(), energy, RegularEffect)?;
             }
         }
         // 额外时刻保留奖励标记和原有余额。常规时刻先重置标记，再按本次消耗返还。
-        if let Some(star) = self
-            .input
-            .mechanics
-            .finale
-            .as_ref()
-            .filter(|_| extra.is_none())
-        {
+        if let Some(star) = rules.finale.as_ref().filter(|_| extra.is_none()) {
             let owner = star.owner;
-            if let Some(reward) = &star.reward {
-                if self.units[owner.index()]
-                    .dynamic_values
-                    .get(&reward.used_key)
-                    .is_some()
-                {
-                    self.write_dynamic_value(owner, owner, &reward.used_key, 0.)?;
-                }
+            let values = &self.units[owner].dynamic_values;
+            if let Some(reward) = star
+                .reward
+                .as_ref()
+                .filter(|r| values.get(&r.used_key).is_some())
+            {
+                self.write_dynamic_value(owner, owner, &reward.used_key, 0.)?;
             }
             if let Some(refund) = star
                 .promotion
@@ -233,15 +211,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map(|step| (consumed / step).floor())
                 .filter(|&n| n > 0.)
             {
-                trace!(
-                    self,
-                    "punchline_refund",
-                    owner,
-                    None,
-                    Some(MOMENT_AXIS),
-                    Some(refund),
-                    None
-                );
+                trace!(self, "punchline_refund", owner, None, MOMENT_AXIS, refund);
                 self.gain_punchlines(None, MOMENT_AXIS.into(), refund)?;
             }
         }
@@ -249,15 +219,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.listeners.observes(BattleEvent::AhaMomentEnd) {
             self.dispatch(BattleEvent::AhaMomentEnd, None, Some(MOMENT_AXIS.into()))?;
         }
-        trace!(
-            self,
-            "aha_moment_end",
-            Source::Axis(axis),
-            None,
-            None,
-            Some(total),
-            None
-        );
+        #[cfg(feature = "diagnostics")]
+        self.trace_moment("aha_moment_end", axis, progress.damage);
         if extra.is_none() {
             self.reset_independent_axis(axis);
         }
@@ -267,7 +230,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn gain_punchlines(
         &mut self,
         provider: Option<UnitId>,
-        action: crate::engine::EffectOrigin<'_>,
+        action: EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
         self.credit_punchlines(provider, action, amount, None)
@@ -295,7 +258,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.independents.punchlines += amount;
         }
-        self.unit_event(Some(action), super::performers::Punchlines(amount), None)?;
+        self.unit_event(Some(action), Punchlines(amount), None)?;
         if self.listeners.observes(BattleEvent::PunchlinesGained) {
             self.dispatch_event(
                 BattleEvent::PunchlinesGained,
@@ -309,54 +272,44 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 },
             )?;
         }
-        if let Some(config) = self.input.mechanics.finale.as_ref() {
+        let star = self.rules().finale.as_ref();
+        #[cfg(feature = "diagnostics")]
+        if self.trace {
+            let source = star
+                .map(|s| Source::Unit(s.owner))
+                .or_else(|| self.moment_axis().map(Source::Axis));
+            if let Some(source) = source {
+                self.emit(
+                    "punchlines",
+                    source,
+                    None,
+                    Some(action.label()),
+                    TraceData::Value(Some(total)),
+                );
+            }
+        }
+        if let Some(config) = star {
             let owner = config.owner;
-            trace!(
-                self,
-                "punchlines",
-                owner,
-                None,
-                Some(action.label()),
-                Some(total),
-                None
-            );
-            let unit = &mut self.units[owner.index()];
+            let unit = &self.units[owner];
             if let Some(reward) = config.reward.as_ref().filter(|rule| {
-                amount > 0.
-                    && total >= rule.threshold
+                total >= rule.threshold
                     && unit.alive()
-                    && !unit
+                    && unit
                         .dynamic_values
                         .get(&rule.used_key)
-                        .is_some_and(|&v| v != 0.)
+                        .is_none_or(|&v| v == 0.)
             }) {
                 self.write_dynamic_value(owner, owner, &reward.used_key, 1.)?;
                 self.apply_effects(owner, action, &reward.effects)?;
             }
-            return Ok(());
-        }
-        #[cfg(feature = "diagnostics")]
-        if let Some(axis) = self
-            .axes
-            .iter()
-            .position(|a| matches!(&a.id, EventId::Axis(name) if name == MOMENT_AXIS))
-        {
-            self.emit(
-                "punchlines",
-                Source::Axis(axis),
-                None,
-                Some(action.label()),
-                Some(total),
-                None,
-            );
         }
         Ok(())
     }
 
     /// 每次选取欢愉技或返还笑点前检查压轴持有者的状态和参演名单。
     pub(in crate::engine) fn elation_promoted(&self, actor: UnitId) -> bool {
-        let m = &self.input.mechanics;
-        let (Some(star), Some(moment), Some(unit)) = (
+        let m = self.rules();
+        let (Some(star), Some(_), Some(unit)) = (
             m.finale.as_ref(),
             &m.aha_moment,
             self.input.allies.get(actor.index()),
@@ -365,10 +318,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         star.promotion.as_ref().is_some_and(|rule| {
             (rule.include_back || m.ally_row(actor.index()) == BattleRow::Front)
-                && (unit.id == star.owner || moment.performers.iter().any(|p| p.owner == unit.id))
+                && (unit.id == star.owner
+                    || self.listeners.performers.personal(unit.id).number.is_some())
                 && self.modifier_index.promotion.is_some_and(|id| {
-                    self.units[star.owner.index()].alive()
-                        && self.units[star.owner.index()].modifiers.contains(id)
+                    let owner = &self.units[star.owner];
+                    owner.alive() && owner.modifiers.contains(id)
                 })
         })
     }
@@ -377,20 +331,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn designated_ally(&self) -> Option<UnitId> {
         let id = self.modifier_index.designation?;
         self.living_allies()
-            .find(|&i| self.units[i.index()].modifiers.contains(id))
+            .find(|&i| self.units[i].modifiers.contains(id))
     }
 
     /// 返回当前代行者、伤害属性和要额外计入的攻击类别。
     pub(in crate::engine) fn emanator_hit(
         &self,
     ) -> Result<Option<(UnitId, Element, AttackType)>, String> {
-        let Some(rule) = self
-            .input
-            .mechanics
-            .finale
-            .as_ref()
-            .and_then(|s| s.designation.as_ref())
-        else {
+        let star = self.rules().finale.as_ref();
+        let Some(rule) = star.and_then(|s| s.designation.as_ref()) else {
             return Ok(None);
         };
         let Some(source) = self.designated_ally() else {
@@ -398,7 +347,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let element = rule
             .elements
-            .get(&self.units[source.index()].spec.rule_id)
+            .get(&self.rule_id(source))
             .copied()
             .ok_or("missing emanator element")?;
         Ok(Some((source, element, rule.attack_alias)))
@@ -411,7 +360,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> impl Iterator<Item = f64> + 's {
         entries
             .iter()
-            .filter_map(|&(owner, value)| self.units[owner.index()].alive().then_some(value))
+            .filter_map(|&(owner, value)| self.units[owner].alive().then_some(value))
     }
     /// 每次命中单独读取，保留视为追加攻击取得的暴伤。
     pub(super) fn elation_hit_stats(&self, attacker: &mut Stats) {
@@ -421,25 +370,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
+    fn caster_action(&self, actor: UnitId) -> Option<operations::ActiveAction<'a>> {
+        self.current_action
+            .filter(|_| self.action_caster() == Some(actor))
+    }
+
     /// 额外时刻中只修正施放者欢愉技的直接伤害。
-    pub(super) fn extra_moment_multiplier(
-        &self,
-        actor: UnitId,
-        sequence: combat::DamageSequence,
-    ) -> f64 {
+    pub(super) fn extra_moment_multiplier(&self, actor: UnitId, direct: bool) -> f64 {
+        if !direct {
+            return 1.;
+        }
         if let Some(cast) = self
             .independents
             .active_elation
-            .filter(|c| c.actor == actor && matches!(sequence, combat::DamageSequence::Attack(_)))
+            .filter(|c| c.actor == actor)
         {
             return cast.multiplier;
         }
         if self.independents.extra_points.is_none()
-            || self.action_caster() != Some(actor)
-            || !self
-                .current_action
-                .is_some_and(|a| a.kind == ActionKind::Elation)
-            || !matches!(sequence, combat::DamageSequence::Attack(_))
+            || self
+                .caster_action(actor)
+                .is_none_or(|a| a.kind != ActionKind::Elation)
         {
             return 1.;
         }
@@ -448,8 +399,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn tracks_elation_speed(&self, actor: UnitId) -> bool {
-        let mechanics = &self.input.mechanics;
-        let unit = &self.units[actor.index()];
+        let mechanics = self.rules();
+        let unit = &self.units[actor];
         // 按安装时的星魂登记，结界到期或来源退场时仍需撤销速度加成。
         let team_speed = self.listeners.performers.team_speed;
         unit.ally
@@ -460,10 +411,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn elation_rules(&self, actor: UnitId) -> ElationSkillRules {
-        self.input
-            .mechanics
+        self.rules()
             .elation_skills
-            .get(&self.units[actor.index()].spec.rule_id)
+            .get(&self.rule_id(actor))
             .copied()
             .unwrap_or_default()
     }
@@ -475,10 +425,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let axis = self
             .axes
             .iter_mut()
-            .find(|a| {
-                matches!(&a.id, EventId::Axis(name) if name == MOMENT_AXIS)
-                    && matches!(a.kind, AxisKind::Independent(_))
-            })
+            .find(|a| a.named(MOMENT_AXIS) && matches!(a.kind, AxisKind::Independent(_)))
             .ok_or("missing moment axis")?;
         axis.speed = finite(axis.speed + amount, "moment speed")?;
         Ok(())
@@ -514,7 +461,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         amount: f64,
         retention: Option<f64>,
     ) -> Result<(), String> {
-        if !amount.is_finite() || amount < 0. || self.input.mechanics.aha_moment.is_none() {
+        let rules = self.rules();
+        if !amount.is_finite() || amount < 0. || rules.aha_moment.is_none() {
             return Err("invalid banger gain or missing moment".into());
         }
         if amount == 0. {
@@ -522,35 +470,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 转入方向严格按参演编号递增。同一批好活仅对留在持有者身上的份额触发获得事件。
         let mut amount = amount;
-        for i in 0..self.listeners.performers.transfers.len() {
-            let (owner, fraction, bonus) = self.listeners.performers.transfers[i];
-            if owner == actor || !self.units[owner.index()].alive() {
-                continue;
-            }
-            let number = |id: UnitId| {
-                self.input
-                    .mechanics
-                    .aha_moment
-                    .as_ref()?
-                    .performers
-                    .iter()
-                    .find(|p| p.owner == id)
-                    .map(|p| p.number)
-            };
-            if let (Some(from), Some(to)) = (number(actor), number(owner)) {
-                if from < to {
-                    let moved = amount * fraction;
-                    amount -= moved;
-                    self.gain_banger(owner, moved)?;
-                    if bonus > 0. {
-                        self.gain_banger(owner, moved * bonus)?;
-                    }
+        let performers = &self.listeners.performers;
+        if let Some(from) = performers.personal(actor).number {
+            for i in 0..performers.transfers.len() {
+                let (owner, fraction, bonus) = self.listeners.performers.transfers[i];
+                let to = self.listeners.performers.personal(owner).number;
+                if to.is_none_or(|n| n <= from) || !self.units[owner].alive() {
+                    continue;
+                }
+                let moved = amount * fraction;
+                amount -= moved;
+                self.gain_banger(owner, moved)?;
+                if bonus > 0. {
+                    self.gain_banger(owner, moved * bonus)?;
                 }
             }
         }
         let before = self.banger(actor);
-        let guard = self.input.mechanics.banger_guards.get(&actor);
-        if let Some(guard) = guard {
+        if let Some(guard) = rules.banger_guards.get(&actor) {
             amount = amount.min((self.banger_cap(actor, guard) - before).max(0.));
         }
         if amount == 0. {
@@ -565,13 +502,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.store_banger(actor, amount);
         }
-        trace!(self, "banger", actor, None, None, Some(_total), None);
-        self.unit_event(None, super::performers::Banger(amount), Some(actor))?;
-        Ok(())
+        trace!(self, "banger", actor, None, None, _total);
+        self.unit_event(None, Banger(amount), Some(actor))
     }
 
     fn store_banger(&mut self, actor: UnitId, amount: f64) {
-        let turns = (!self.input.mechanics.banger_guards.contains_key(&actor))
+        let turns = (!self.rules().banger_guards.contains_key(&actor))
             .then(|| self.elation_rules(actor).banger_turns());
         // 同一角色、相同剩余寿命的点数可以合并。其他批次照常独立到期。
         if let Some((_, points, _)) = self
@@ -591,7 +527,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         _: IndependentId,
         hit: listeners::CalculatedDamage<'_>,
     ) -> Result<(), String> {
-        if !hit.real && self.units[hit.actor.index()].ally && !self.units[hit.victim.index()].ally {
+        if !hit.real && self.units[hit.actor].ally && !self.units[hit.victim].ally {
             if let Some(cast) = self.independents.active_elation.as_mut().filter(|c| {
                 c.finale.is_some()
                     && c.actor == hit.actor
@@ -621,7 +557,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             *left > 0
         });
         if expired > 0. {
-            self.unit_event(None, super::performers::BangerExpired(expired), Some(actor))?;
+            self.unit_event(None, BangerExpired(expired), Some(actor))?;
         }
         Ok(())
     }
@@ -634,17 +570,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn elation_points(&self, actor: UnitId) -> f64 {
-        let own_moment = || {
-            self.action_caster() == Some(actor)
-                && self
-                    .current_action
-                    .is_some_and(|a| a.mode == CastMode::Moment)
-        };
+        let own_moment = self
+            .caster_action(actor)
+            .is_some_and(|a| a.mode == CastMode::Moment);
         let points = if self.independents.moment_damage.is_some() {
             self.independents
                 .extra_points
                 .unwrap_or_else(|| self.punchlines())
-        } else if own_moment() {
+        } else if own_moment {
             self.independents
                 .active_elation
                 .filter(|c| c.actor == actor)
@@ -652,58 +585,44 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             self.banger(actor)
         };
-        self.listeners
-            .performers
-            .points
-            .get(&actor)
-            .map_or(points, |rule| {
-                rule.points(points, own_moment(), &self.performer_values(actor))
-            })
+        let personal = self.listeners.performers.personal(actor);
+        personal.points.map_or(points, |rule| {
+            rule.points(points, own_moment, &self.units[actor])
+        })
     }
 
     pub(super) fn elation_multiplier(&self, actor: UnitId, points: f64) -> f64 {
-        let (merry, echo) = self
-            .input
-            .mechanics
+        let unit = &self.units[actor];
+        let star = self
+            .rules()
             .finale
             .as_ref()
-            .filter(|s| self.units[actor.index()].ally && self.units[s.owner.index()].alive())
-            .map_or((0., 0.), |s| {
-                let echo = if s.ally_banger_ratio > 0.
-                    && s.owner == self.units[actor.index()].spec.rule_id
-                {
-                    self.banger_balances()
-                        .filter(|(i, _)| *i != actor && self.units[i.index()].alive())
-                        .map(|(_, amount)| amount)
-                        .sum::<f64>()
-                        * s.ally_banger_ratio
-                } else {
-                    0.
-                };
-                (s.team_merrymaking, echo)
-            });
-        let extra = self
-            .listeners
-            .performers
+            .filter(|s| unit.ally && self.units[s.owner].alive());
+        let merry = star.map_or(0., |s| s.team_merrymaking);
+        let echo = match star {
+            Some(s) if s.ally_banger_ratio > 0. && s.owner == unit.spec.rule_id => {
+                self.banger_balances()
+                    .filter_map(|(i, amount)| {
+                        (i != actor && self.units[i].alive()).then_some(amount)
+                    })
+                    .sum::<f64>()
+                    * s.ally_banger_ratio
+            }
+            _ => 0.,
+        };
+        let performers = &self.listeners.performers;
+        let extra = performers
             .extra
             .iter()
             .filter(|&&(owner, scope, _)| match scope {
                 Some(scope) => self.performer_applies(actor, owner, scope),
-                None => self.units[owner.index()].alive(),
+                None => self.units[owner].alive(),
             })
             .fold(0., |sum, &(_, _, value)| sum + value);
-        let personal = self
-            .listeners
-            .performers
-            .merry
-            .get(&actor)
-            .map_or(0., |rule| {
-                let kind = self
-                    .current_action
-                    .filter(|_| self.action_caster() == Some(actor))
-                    .map(|a| a.kind);
-                rule.merrymaking(kind, &self.performer_values(actor))
-            });
+        let personal = performers.personal(actor).merry.map_or(0., |rule| {
+            let kind = self.caster_action(actor).map(|a| a.kind);
+            rule.merrymaking(kind, &self.units[actor])
+        });
         self.elation_rules(actor)
             .damage_multiplier(points + echo, extra + merry, personal)
     }
@@ -715,20 +634,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mode: CastMode,
         kind: ActionKind,
     ) -> Result<(), String> {
-        let m = &self.input.mechanics;
+        let m = self.rules();
         let ratio = if kind == ActionKind::Basic {
-            self.listeners
-                .performers
-                .borrow
-                .get(&actor)
-                .copied()
-                .unwrap_or(0.)
+            self.listeners.performers.personal(actor).borrow
         } else if mode != CastMode::Moment {
             return Ok(());
         } else {
             m.finale
                 .as_ref()
-                .filter(|s| s.owner == self.units[actor.index()].spec.rule_id)
+                .filter(|s| s.owner == self.rule_id(actor))
                 .and_then(|s| s.borrow)
                 .unwrap_or_else(|| self.elation_rules(actor).borrow)
         };
@@ -736,11 +650,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         let moment = m.aha_moment.as_ref().ok_or("missing moment")?;
-        let b = if let Some(id) = &moment.bonus_source {
-            let source = *id;
+        let b = if let Some(source) = moment.bonus_source {
             let panel = CurrencyWarsDamage::effective_panel(
                 &m.currency_wars[source.index()],
-                &self.units[source.index()].modifiers,
+                &self.units[source].modifiers,
             )?;
             AhaBonuses {
                 front_strength: panel.front.bonus,
@@ -754,20 +667,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             moment.bonuses.clone()
         };
-        self.units[actor.index()].borrowed = Some(Box::new(b.scaled(ratio)));
-        self.units[actor.index()].modifiers.currency_wars_revision += 1;
+        let unit = &mut self.units[actor];
+        unit.borrowed = Some(Box::new(b.scaled(ratio)));
+        unit.modifiers.currency_wars_revision += 1;
         Ok(())
     }
 
     pub(super) fn end_elation_borrow(&mut self, actor: UnitId) {
-        if self.units[actor.index()].borrowed.take().is_some() {
-            self.units[actor.index()].modifiers.currency_wars_revision += 1;
+        let unit = &mut self.units[actor];
+        if unit.borrowed.take().is_some() {
+            unit.modifiers.currency_wars_revision += 1;
         }
     }
 
     /// 按实际施放时的升格状态选择欢愉技，星神使用压轴动作。
     pub(super) fn elation_skill(&self, owner: UnitId) -> Option<ActionId> {
-        let choices = &self.units[owner.index()].spec.actions.choices;
+        let choices = &self.units[owner].spec.actions.choices;
         choices
             .promoted
             .filter(|_| self.elation_promoted(owner))
@@ -788,18 +703,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Err("invalid requested elation parameters".into());
         }
-        let owner = self.units[target.index()].spec.rule_id;
+        let owner = self.rule_id(target);
         if self.elation_skill(owner).is_none() {
             return Err("missing requested elation skill".into());
         }
+        let star = self.rules().finale.as_ref();
         let pair = actor != target
             && self.elation_promoted(actor)
-            && self
-                .input
-                .mechanics
-                .finale
-                .as_ref()
-                .is_some_and(|s| s.owner == owner);
+            && star.is_some_and(|s| s.owner == owner);
         self.independents
             .requested_elation
             .push_back(RequestedElation {
@@ -814,7 +725,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn act_requested_elation(&mut self) -> Result<(), String> {
-        let request = self
+        let mut request = self
             .independents
             .paused_finale
             .take()
@@ -830,7 +741,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         // 升格的前置欢愉技在出手时锁定全队最高值，后续压轴沿用原指定笑点。
         let fixed_points = request.points;
-        let mut request = request;
         if request.finale.is_some() {
             request.points = self.highest_banger();
         }
@@ -855,48 +765,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    fn perform_skill(&mut self, actor: UnitId) -> Result<(), String> {
-        if !self.can_act(actor)
-            || !self
-                .field
-                .side(false)
-                .iter()
-                .any(|&i| self.units[i.index()].alive())
-        {
-            return Ok(());
-        }
-        let action = self.elation_skill(actor).ok_or("missing elation skill")?;
-        if let Some(index) = self.moment_action(actor, action)? {
-            self.act(actor, index, CastMode::Moment, None)?;
-            self.independents.performers.push(actor);
-        }
-        Ok(())
-    }
-
     pub(in crate::engine) fn emanator_bonus(&self, actor: UnitId, stat: Attribute) -> f64 {
-        let Some(moment) = &self.input.mechanics.aha_moment else {
+        let rules = self.rules();
+        let Some(moment) = &rules.aha_moment else {
             return 0.;
         };
-        let unit = &self.units[actor.index()];
+        let unit = &self.units[actor];
         if !unit.ally {
             return 0.;
         }
+        let id = unit.spec.rule_id;
         let base = if stat == Attribute::Elation {
-            moment
-                .elation
-                .get(&unit.spec.rule_id)
-                .copied()
-                .unwrap_or_default()
+            moment.elation.get(&id).copied().unwrap_or_default()
         } else {
             0.
         };
-        let Some(star) = self.input.mechanics.finale.as_ref() else {
+        let Some(star) = rules.finale.as_ref() else {
             return base;
         };
-        let speed_bonus = if stat == Attribute::Elation && unit.spec.rule_id == star.owner {
-            let speed = unit
-                .axis
-                .map_or(unit.unmodified_speed, |i| self.axes[i].speed);
+        let speed_bonus = if stat == Attribute::Elation && id == star.owner {
+            let speed = self.panel_speed(actor);
             star.speed_tiers
                 .iter()
                 .rev()
@@ -912,7 +800,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.modifier_index
                     .emanator
                     .is_some_and(|id| unit.modifiers.contains(id))
-                    && self.units[star.owner.index()].alive()
+                    && self.units[star.owner].alive()
             })
             .map_or(0., |d| match stat {
                 Attribute::Elation => d.elation,
@@ -923,33 +811,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 }
 
-impl<F: DamageFormula> State<'_, F> {
-    fn moment_needs_field_update(&self) -> bool {
-        !self.pending_phases.is_empty()
-            || (!self
-                .field
-                .side(false)
-                .iter()
-                .any(|&i| self.units[i.index()].alive())
-                && (self.wave + 1 < self.input.waves.len() || self.enemies_present()))
-    }
-}
-
 struct MomentStep<'s, 'a, F: DamageFormula> {
     state: &'s mut State<'a, F>,
-    cast: bool,
+    progress: PausedMoment,
 }
 
 impl<F: DamageFormula> moment::MomentTurn for MomentStep<'_, '_, F> {
     fn cast(&mut self, owner: UnitId) -> Result<(), String> {
-        let before = self.state.independents.performers.len();
-        self.state.perform_skill(owner)?;
-        self.cast = self.state.independents.performers.len() > before;
+        let state = &mut *self.state;
+        self.progress.registration_pending = false;
+        if state.can_act(owner) && state.has_living_enemy(owner) {
+            let action = state.elation_skill(owner).ok_or("missing elation skill")?;
+            if let Some(index) = state.moment_action(owner, action)? {
+                state.act(owner, index, CastMode::Moment, None)?;
+                state.independents.performers.push(owner);
+                self.progress.registration_pending = true;
+            }
+        }
+        self.progress.field_update = !state.pending_phases.is_empty()
+            || (!state.has_living_enemy(owner)
+                && (state.wave + 1 < state.input.waves.len() || state.enemies_present()));
         Ok(())
     }
 
     fn needs_field_update(&self) -> bool {
-        self.state.moment_needs_field_update()
-            || (self.cast && self.state.player_control() && self.state.enemies_present())
+        self.progress.field_update
+            || (self.progress.registration_pending
+                && self.state.player_control()
+                && self.state.enemies_present())
     }
 }

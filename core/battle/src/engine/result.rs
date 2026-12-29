@@ -37,10 +37,9 @@ impl<F: DamageFormula> State<'_, F> {
         summary: BattleSummary,
         units: Vec<UnitResult>,
     ) -> Result<BattleResult, String> {
-        let queue = self.queue_result();
-        let summon_axes = self.summon_snapshots();
         Ok(BattleResult {
-            queue,
+            queue: self.queue_result(),
+            summon_axes: self.summon_snapshots(),
             cycle: self.timeline.cycle + 1,
             cycle_remaining_av: self.cycle_av(),
             enemy_timeline_suspension: self.enemy_timeline_suspension,
@@ -55,7 +54,6 @@ impl<F: DamageFormula> State<'_, F> {
             ally_skill_points: self.sp[0],
             enemy_skill_points: self.sp[1],
             units: self.take_unit_snapshots(units)?,
-            summon_axes,
             #[cfg(feature = "diagnostics")]
             // 分段记录留在会话中，终局仍可读取最后一段。
             events: if self.interval_trace { Vec::new() } else { std::mem::take(&mut self.events) },
