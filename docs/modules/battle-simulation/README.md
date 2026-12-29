@@ -149,6 +149,16 @@ let effect = fields.stacks.set(fields.limit.read());
 
 `ValueKey` 从完整声明名生成。开启 `diagnostics` 后保留原名，供追踪和回放使用。持有者内部追加的运行时槽按各自的写入顺序分配，清除只移除数值，分支各自追加字段。外部禁止猜测运行时槽号。
 
+### 状态实例变量
+
+用 `ModifierVariable { source, holder, id, key }` 指定施加者、持有者、状态名和 `ValueKey`。来源和持有者分别绑定到单个单位，可以是同一人。读写要求变量键非空，且持有者身上恰有一个匹配的非共享实例。缺少实例或匹配多个实例时返回错误。独立召唤轴和共享镜像不参与查找。
+
+`set(expr)` 在效果执行者的上下文中求值，`read()` 读取当前值。可以用 `dst.set(src.read())` 复制，或把 `read_or(0.)` 和增量组成 `Expression::Add` 再写回。未赋值时 `read()` 报错，`read_or` 使用给定初值，已有的零值照常返回。单位同名变量独立存储。
+
+同源累加、满层刷新和续期沿用实例序号，保留原值。`ReplaceBySource` 等替换、换源和移除后重施会创建新实例，变量从空值开始。`TransferModifier` 随快照转移变量，忆灵的 `Copy` 副本独立存值。战斗分叉后各自修改。
+
+以上按 TurnBasedGameData 4.8.0（`dde48a738`）中的 `SetModifierDynamicValue` 和 `SetDynamicValueByCopying` 设计，见[合成测试](../../../core/battle/tests/effects/modifier_variables.rs)。初始化可在施加成功后显式赋值。施加回调内的初值、刷新和多实例选择规则仍待实测。
+
 ### 接收者和字段检查
 
 `SetDynamicValue` 在每个接收者身上求值。例如甲给乙写入标记时，右侧的本地读取使用乙的布局。若需要甲的充能，应显式指定读取目标，或先在甲的求值环境中保存快照。

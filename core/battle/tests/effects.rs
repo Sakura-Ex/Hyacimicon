@@ -25,6 +25,7 @@ mod healer;
 #[cfg(feature = "diagnostics")]
 mod lifecycle;
 mod modifier_triggers;
+mod modifier_variables;
 mod nonlethal;
 mod pending_hits;
 mod primary_target;

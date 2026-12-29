@@ -760,6 +760,8 @@ pub(crate) struct ModifierInstance<'a> {
     groups: u32,
     /// 施加或刷新时求值的每层属性贡献快照。
     pub values: ModifierValues,
+    /// 脚本变量随实例复制和移除，独立于属性快照及单位持久变量。
+    pub(crate) dynamic_values: std::collections::BTreeMap<crate::variables::ValueKey, f64>,
     /// 持续伤害首次施加时保存的来源面板和计时状态。
     pub dot: Option<Box<ActiveDot>>,
     /// 持续治疗保留施放时的来源面板，受治疗者属性在每跳读取。
@@ -784,6 +786,7 @@ impl<'a> ModifierInstance<'a> {
             attributes: 0,
             groups: 0,
             values,
+            dynamic_values: Default::default(),
             dot: None,
             healing: None,
             damage_snapshot: None,
@@ -1303,6 +1306,9 @@ impl<'a> ModifierBook<'a> {
         self.currency_wars_revision += u64::from(instance.tracks(PropertyGroup::CurrencyWars));
         let serial = instance.serial;
         if let Some(i) = position {
+            if self.instances[i].serial == serial {
+                instance.dynamic_values = std::mem::take(&mut self.instances[i].dynamic_values);
+            }
             self.instances[i] = instance;
         } else {
             self.instances.push(instance);

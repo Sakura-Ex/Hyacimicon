@@ -433,6 +433,23 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                 let id = self.expression_target(owner, target)?;
                 self.expression_attribute(id, stat, read, path)?
             }
+            ModifierDynamicValue {
+                ref variable,
+                default,
+            } => {
+                let (holder, index) = self.modifier_position(owner, variable)?;
+                self.units[holder].modifiers.instances[index]
+                    .dynamic_values
+                    .get(&variable.key)
+                    .copied()
+                    .or(default)
+                    .ok_or_else(|| {
+                        format!(
+                            "missing modifier variable {} on {}",
+                            variable.key, variable.id
+                        )
+                    })?
+            }
             ModifierStacks { target, ref id } => {
                 let recipient = self.expression_target(owner, target)?;
                 self.modifier_index
@@ -477,6 +494,34 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
             TargetContext { field } => self.target_context_value(field)?,
             _ => return Err("hit expression requires hit context".into()),
         })
+    }
+
+    /// 按来源和持有者定位唯一非共享实例。返回的位置仅在本次访问期间有效。
+    pub(super) fn modifier_position(
+        &mut self,
+        owner: UnitId,
+        variable: &ModifierVariable,
+    ) -> Result<(UnitId, usize), String> {
+        let id = &variable.id;
+        if variable.key.is_empty() {
+            return Err(format!("empty modifier variable key on {id}"));
+        }
+        let kind = self.modifier_index.required(id)?;
+        let source = self.expression_target(owner, variable.source)?;
+        let holder = self.expression_target(owner, variable.holder)?;
+        let mut matches = self.units[holder]
+            .modifiers
+            .instances
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.is_from(kind, source) && !m.shared());
+        let (index, _) = matches
+            .next()
+            .ok_or_else(|| format!("missing modifier {id} from {source} on {holder}"))?;
+        if matches.next().is_some() {
+            return Err(format!("ambiguous modifier {id} from {source} on {holder}"));
+        }
+        Ok((holder, index))
     }
 
     /// 按表达式所属单位解析单个绑定目标，缺失或传入群体选择器时报错。

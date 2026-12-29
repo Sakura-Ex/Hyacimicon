@@ -364,6 +364,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::Speed { .. }
                 | Effect::SetLocalVariable { .. }
                 | Effect::SetDynamicValue { .. }
+                | Effect::SetModifierDynamicValue { .. }
                 | Effect::SpendPunchlines { .. }
                 | Effect::RandomInteger { .. }
                 | Effect::SetScopedDynamicValue { .. }
@@ -1488,6 +1489,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             TrackAttributePeak { stat } => self.track_attribute_peak(actor, stat)?,
             SetLocalVariable { id, ref value } => {
                 self.set_local_variable(actor, action, id, value)?
+            }
+            SetModifierDynamicValue {
+                ref variable,
+                ref value,
+            } => {
+                let mut context = self.effect_values(actor, action);
+                let amount = context.evaluate(actor, value)?;
+                let (holder, index) = context.modifier_position(actor, variable)?;
+                self.units[holder].modifiers.instances[index]
+                    .dynamic_values
+                    .insert(variable.key.clone(), amount);
             }
             SetDynamicValue {
                 ref key,
