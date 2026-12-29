@@ -537,7 +537,7 @@ impl<F: DamageFormula> State<'_, F> {
             let Some(heal) = &mut m.healing else { continue };
             let mut snapshot = heal.snapshot;
             if !on_hit {
-                snapshot.base *= f64::from(m.state.stacks);
+                snapshot = snapshot.stacked(m.state.stacks);
             } else if let LimitedHit { remaining, .. } = &mut heal.trigger {
                 let Some(left) = remaining.checked_sub(1) else {
                     continue;
@@ -586,7 +586,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 直接治疗和持续治疗共用锁血、溢出、有效治疗与事件通知。
-    fn apply_healing(
+    pub(super) fn apply_healing(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,

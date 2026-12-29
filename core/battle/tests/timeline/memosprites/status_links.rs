@@ -422,3 +422,43 @@ fn adding_stacks_updates_speed_and_only_shared_links() {
         close(sprite.speed, if mode == Shared { 260. } else { 230. });
     }
 }
+
+#[test]
+fn application_step_updates_the_shared_clock_and_preserves_an_independent_copy() {
+    for mode in [Shared, Copy] {
+        let (mut s, _) = linked(mode);
+        s.max_actions = 1;
+        let definition = s.mechanics.modifier_definitions.get_mut("power").unwrap();
+        definition.stack_mode = StackMode::Independent;
+        definition.lifetime = Some(Lifetime {
+            event: BattleEvent::TurnStart,
+            unit: TickUnit::Owner,
+            ticks: 2,
+        });
+        let step = |value| Effect::ApplyModifier {
+            id: "power".into(),
+            stacks: Expression::Constant { value: 1. },
+            target: Target::SelfUnit,
+            options: Box::new(ModifierOptions {
+                lifetime_step: Some(LifetimeStep::ClockOnly),
+                duration_ticks: Some(Expression::Constant { value }),
+                ..Default::default()
+            }),
+        };
+        s.allies[0].actions[0].effects = vec![summon(), step(3.), step(1.)];
+        let result = simulate(&s, 1).unwrap();
+        let clocks = |id| {
+            state(&result, id)
+                .modifiers
+                .iter()
+                .map(|m| m.remaining_ticks)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(clocks(UnitId(0)), [Some(2)]);
+        if mode == Shared {
+            assert_eq!(clocks(UnitId(2)), [Some(2)]);
+        } else {
+            assert_eq!(clocks(UnitId(2)), [Some(3), Some(1)]);
+        }
+    }
+}

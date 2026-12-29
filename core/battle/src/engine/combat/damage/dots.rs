@@ -18,9 +18,11 @@ pub(in crate::engine) enum DotTick {
     },
 }
 
-/// 自然回合结算、按属性引爆和随机引爆互斥。仅随机引爆需要抽取来源。
+/// 选择本次要结算的持续伤害。仅随机引爆需要抽取来源。
 pub(in crate::engine) enum DotTrigger<'a> {
     TurnStart,
+    /// 按持有者内的安装序号结算本次施加，由施加方扣次，保留自然回合的计时标记。
+    LifetimeStep(u64),
     Detonate(f64, Option<Element>),
     Random(UnitId, EffectOrigin<'a>, u32),
 }
@@ -330,19 +332,24 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let life = self.damage_life(victim);
         let natural = matches!(trigger, DotTrigger::TurnStart);
-        let (ratio, filter) = match trigger {
-            DotTrigger::Detonate(ratio, element) => (ratio, element),
-            _ => (1., None),
+        let (ratio, filter, applied) = match trigger {
+            DotTrigger::Detonate(ratio, element) => (ratio, element, None),
+            DotTrigger::LifetimeStep(serial) => (1., None, Some(serial)),
+            _ => (1., None, None),
         };
+        let periodic = natural || applied.is_some();
         let mut scheduled = Vec::new();
         let mut breaks = Vec::new();
         for m in &self.units[victim].modifiers.instances {
+            if applied.is_some_and(|id| id != m.serial) {
+                continue;
+            }
             if !filter.map_or_else(|| m.dot_element().is_some(), |e| m.matches_dot(e)) {
                 continue;
             }
             if let Some(dot) = &m.dot {
                 scheduled.push((m.state.id, dot.serial));
-            } else if let (false, Some(tick)) = (natural, &m.break_tick) {
+            } else if let (false, Some(tick)) = (periodic, &m.break_tick) {
                 breaks.push(tick.serial);
             }
         }
@@ -371,11 +378,11 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(());
             }
             for event in [BattleEvent::BeforeDotDamage, BattleEvent::BeforeBurnDamage] {
-                if event == BattleEvent::BeforeDotDamage && !natural {
+                if event == BattleEvent::BeforeDotDamage && !periodic {
                     continue;
                 }
                 let modifiers = &self.units[victim].modifiers;
-                let Some((position, _, dot)) = modifiers.active_dot(serial) else {
+                let Some((position, _, dot)) = modifiers.active_dot(serial, applied) else {
                     break;
                 };
                 if event == BattleEvent::BeforeBurnDamage
@@ -389,7 +396,7 @@ impl<F: DamageFormula> State<'_, F> {
                     return Ok(());
                 }
             }
-            let Some((_, _, dot)) = self.units[victim].modifiers.active_dot(serial) else {
+            let Some((_, _, dot)) = self.units[victim].modifiers.active_dot(serial, applied) else {
                 continue;
             };
             let source = dot.source;
@@ -398,7 +405,8 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(());
             }
             // 回调可给同一实例叠层或换成新实例。只结算原序号，按最新层数计算。
-            let Some((position, stacks, dot)) = self.units[victim].modifiers.active_dot(serial)
+            let Some((position, stacks, dot)) =
+                self.units[victim].modifiers.active_dot(serial, applied)
             else {
                 continue;
             };
