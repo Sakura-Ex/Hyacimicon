@@ -170,13 +170,12 @@ impl Effect {
 impl Action {
     /// 强制标记只约束施放时绑定的敌方主目标。分段重选由各自的窗口处理。
     pub(crate) fn binds_enemy_at_cast(&self) -> bool {
-        matches!(
-            self.kind,
-            ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
-        ) && !self.effects.iter().any(|effect| {
-            effect.is_turn_selection()
-                || matches!(effect, Effect::WithScoredEnemy { manual: true, .. })
-        }) && targets::has_bound_enemy_hit(&self.effects, 0)
+        self.kind.is_active()
+            && !self.effects.iter().any(|effect| {
+                effect.is_turn_selection()
+                    || matches!(effect, Effect::WithScoredEnemy { manual: true, .. })
+            })
+            && targets::has_bound_enemy_hit(&self.effects, 0)
     }
 }
 
@@ -528,7 +527,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if !self
                 .caster_action(actor)
-                .is_some_and(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+                .is_some_and(|a| a.kind.is_turn_action())
             {
                 return Err("extra_skill requires the caster's own basic attack or skill".into());
             }
@@ -1035,8 +1034,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     Some([_, cancel]) if action == cancel => tier > 0,
                     Some(_) if a.kind == ActionKind::Basic && a.sp_cost != tier => false,
                     _ => {
-                        matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
-                            && self.affordable(actor, action, CastMode::Normal)
+                        a.kind.is_turn_action() && self.affordable(actor, action, CastMode::Normal)
                     }
                 };
                 legal.then_some(BoundOperation { actor, action })
@@ -1367,7 +1365,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let action = self.action_table(actor).get(id);
         let selection = self.selection(actor, id);
         let target = if preparation.needs_enemy || selection.friendly {
-            let selected = self.forced_action_primary(actor, id).or(primary);
+            let selected = self.action_targets(actor, id).forced_primary().or(primary);
             self.bind_primary(actor, id, selected)?
         } else {
             None
@@ -1575,7 +1573,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && !self.is_opening_event(actor)
             && !self.mutual_controlled(actor)
             && self.assist_rule(actor, id).is_none()
-            && self.action_opponents(actor, id).next().is_some()
+            && self.action_targets(actor, id).opponents().next().is_some()
     }
 
     fn revalidate_enemy_cast(
@@ -1591,7 +1589,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.can_start_action()
             || !self.can_act(actor)
             || !self.action_table(actor).still_binds(id, action)
-            || self.action_opponents(actor, id).next().is_none()
+            || self.action_targets(actor, id).opponents().next().is_none()
             || !self.affordable(actor, id, active.payment_mode())
         {
             return Ok(false);
@@ -1601,7 +1599,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some(target) = locked else {
             return Ok(true);
         };
-        self.bound_target = if let Some(forced) = self.forced_action_primary(actor, id) {
+        self.bound_target = if let Some(forced) = self.action_targets(actor, id).forced_primary() {
             Some(forced)
         } else if self.is_primary_enemy(actor, target) && self.accepts_primary(actor, id, target) {
             Some(target)
@@ -1662,7 +1660,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let primary_target = if defer_primary {
             None
         } else if !matches!(mode, CastMode::Controlled(_)) {
-            slot.and_then(|id| self.forced_action_primary(actor, id))
+            slot.and_then(|id| self.action_targets(actor, id).forced_primary())
                 .or(primary_target)
         } else {
             primary_target

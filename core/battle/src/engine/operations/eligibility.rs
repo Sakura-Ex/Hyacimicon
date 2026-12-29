@@ -1,16 +1,10 @@
 //! 一次只读选人共用施放者与对方阵列。借用结束后才能结算效果、改变阵列或推进时间。
 use super::*;
 
-fn chooses_primary(kind: ActionKind) -> bool {
-    matches!(
-        kind,
-        ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
-    )
-}
-
 pub(in crate::engine) struct TargetQuery<'s, 'a, F> {
-    state: &'s State<'a, F>,
-    actor: UnitId,
+    pub(super) state: &'s State<'a, F>,
+    pub(super) actor: UnitId,
+    pub(super) action: Option<ActionId>,
     /// 主阵列为 None，副阵列使用所属敌人的规则编号。
     formation: Option<UnitId>,
 }
@@ -82,13 +76,13 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
     }
 
     /// 群攻命中当前技能阵列的所有可选敌人。主目标的来源标记和嘲讽不限制群攻范围。
-    pub(super) fn opponents(self) -> impl Iterator<Item = UnitId> + 's {
+    pub(in crate::engine) fn opponents(self) -> impl Iterator<Item = UnitId> + 's {
         let side = !self.state.units[self.actor].ally;
         self.candidates(side)
     }
 
     /// 扩散评分只读取有阵位的敌人，按与全体效果相同的顺序裁决同分。
-    pub(in crate::engine) fn opposing_formation(self) -> Targets {
+    pub(super) fn opposing_formation(self) -> Targets {
         let state = self.state;
         state.by_formation(
             self.opponents()
@@ -102,7 +96,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
             || self.state.current_summon.is_some()
             || active.actor != self.actor
             || matches!(active.mode, CastMode::Controlled(_))
-            || !chooses_primary(active.kind)
+            || !active.kind.is_active()
         {
             return None;
         }
@@ -124,12 +118,13 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         })
     }
 
-    pub(in crate::engine) fn forced_primary(&self, id: ActionId) -> Option<UnitId> {
+    pub(in crate::engine) fn forced_primary(&self) -> Option<UnitId> {
+        let id = self.action?;
         let state = self.state;
         let selection = state.selection(self.actor, id);
         if !selection.targets.taunt
             || state.targets_allies(self.actor, id)
-            || !chooses_primary(state.action_table(self.actor).get(id).kind)
+            || !state.action_table(self.actor).get(id).kind.is_active()
         {
             return None;
         }
@@ -160,6 +155,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         TargetQuery {
             state: self,
             actor,
+            action: None,
             formation: self.formation_of(actor, kind),
         }
     }
@@ -169,7 +165,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         id: ActionId,
     ) -> TargetQuery<'_, 'a, F> {
-        self.target_query(actor, Some(self.action_table(actor).get(id).kind))
+        TargetQuery {
+            action: Some(id),
+            ..self.target_query(actor, Some(self.action_table(actor).get(id).kind))
+        }
     }
 
     pub(in crate::engine) fn selectable(&self, actor: UnitId, i: UnitId) -> bool {
@@ -267,7 +266,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: UnitId,
     ) -> bool {
         self.units[actor].ally == self.units[target].ally
-            || !chooses_primary(self.action_table(actor).get(id).kind)
+            || !self.action_table(actor).get(id).kind.is_active()
             || !self.units[target]
                 .modifiers
                 .restricted(Permission::PrimaryTarget)

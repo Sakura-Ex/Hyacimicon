@@ -1985,7 +1985,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map_or(&self.natural_preparations, |turn| &turn.preparations);
             if uses.iter().any(|&(skill, used)| {
                 std::ptr::eq(skill, action) && used >= input.max_uses_per_turn
-            }) || (input.needs_enemy && self.action_opponents(actor, id).next().is_none())
+            }) || (input.needs_enemy
+                && self.action_targets(actor, id).opponents().next().is_none())
             {
                 return false;
             }

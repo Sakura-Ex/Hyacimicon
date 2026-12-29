@@ -162,23 +162,16 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<Option<f64>, String> {
         let selection = self.selection(actor, id);
         let query = self.action_targets(actor, id);
-        let forced = query.forced_primary(id);
+        let forced = query.forced_primary();
         let best = if let (None, Some(rule)) = (blast, selection.enemy) {
-            self.scored_primary(actor, id, rule, forced, query.opposing_formation())?
+            query.scored_primary(rule, forced)?
         } else if let Some(scoring) = blast.or(selection.scoring) {
             let preferred = if forced.is_none() && !independent {
                 self.preferred_enemy(actor, id)?
             } else {
                 None
             };
-            self.best_blast(
-                query.opposing_formation(),
-                scoring,
-                forced,
-                preferred,
-                Some(BoundOperation { actor, action: id }),
-                false,
-            )?
+            query.best_blast(scoring, forced, preferred, false)?
         } else {
             None
         };
@@ -279,7 +272,7 @@ impl<F: DamageFormula> State<'_, F> {
         let actor = op.actor;
         let mut marked = 0;
         let mut total = 0;
-        for i in self.action_opponents(actor, op.action) {
+        for i in self.action_targets(actor, op.action).opponents() {
             total += 1;
             marked += usize::from(self.units[i].modifiers.contains(key));
         }
@@ -377,10 +370,9 @@ impl<F: DamageFormula> State<'_, F> {
                 return Ok(preferred);
             }
             if let Some(rule) = selection.scoring {
-                let pool = self.action_targets(actor, id).opposing_formation();
-                let op = BoundOperation { actor, action: id };
                 return Ok(self
-                    .best_blast(pool, rule, None, None, Some(op), true)?
+                    .action_targets(actor, id)
+                    .best_blast(rule, None, None, true)?
                     .map(|(target, _)| target));
             }
         }
@@ -562,9 +554,9 @@ impl<F: DamageFormula> State<'_, F> {
     fn preferred_enemy(&self, actor: UnitId, action: ActionId) -> Result<Option<UnitId>, String> {
         let selection = self.selection(actor, action);
         if let Some(rule) = selection.enemy {
-            let pool = self.action_targets(actor, action).opposing_formation();
             return Ok(self
-                .scored_primary(actor, action, rule, None, pool)?
+                .action_targets(actor, action)
+                .scored_primary(rule, None)?
                 .map(|(i, _)| i));
         }
         // 登记加分时，标记是逐候选条件，不能在评分前锁定目标。

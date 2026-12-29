@@ -189,10 +189,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && !rules.mind_control_resistant.contains(&u.spec.rule_id)
                 && !self.status_immune(i, StatusKind::Control)
                 && !u.modifiers.restricted(Permission::Action)
-                && u.spec
-                    .actions
-                    .iter()
-                    .any(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+                && u.spec.actions.iter().any(|a| a.kind.is_turn_action())
         };
         let mut pool: Targets = eligible().filter(can_attack).collect();
         let mutual = !pool.as_mut_slice().is_empty();

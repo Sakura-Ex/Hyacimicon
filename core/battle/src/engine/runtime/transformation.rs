@@ -47,7 +47,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !rule
                     .entity_actions
                     .iter()
-                    .any(|a| a.id == *id && matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+                    .any(|a| a.id == *id && a.kind.is_turn_action())
                 {
                     return Err(format!("unknown transformation skill {owner:?}/{id:?}"));
                 }

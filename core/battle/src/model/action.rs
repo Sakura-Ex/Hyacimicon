@@ -1676,6 +1676,18 @@ pub enum ActionKind {
     Elation,
 }
 
+impl ActionKind {
+    /// 普通回合与额外回合可直接选择的动作。
+    pub(crate) fn is_turn_action(self) -> bool {
+        matches!(self, Self::Basic | Self::Skill)
+    }
+
+    /// 普攻、战技和终结技共用主动施放的主目标限制。
+    pub(crate) fn is_active(self) -> bool {
+        self.is_turn_action() || self == Self::Ultimate
+    }
+}
+
 /// 元素命中的最终伤害公式。攻击类型独立决定事件分类。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]

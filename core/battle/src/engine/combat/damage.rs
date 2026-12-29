@@ -728,12 +728,7 @@ impl<F: DamageFormula> State<'_, F> {
                     let kind = self.classify_hit(actor.into(), self.hit_attack_type(actor));
                     let regular = kind.matches(AttackType::Ultimate)
                         || (self.acting_unit() == Some(actor)
-                            && self.current_action.is_some_and(|a| {
-                                matches!(
-                                    a.kind,
-                                    ActionKind::Basic | ActionKind::Skill | ActionKind::Ultimate
-                                )
-                            }));
+                            && self.current_action.is_some_and(|a| a.kind.is_active()));
                     if regular {
                         credit.group_marks.push((m.state.source, id, false));
                     }

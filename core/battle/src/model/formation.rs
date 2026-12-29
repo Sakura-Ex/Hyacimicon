@@ -18,8 +18,7 @@ pub(super) fn unique_action<'a>(actions: &'a [Action], id: &str) -> Option<&'a A
 }
 
 fn basic_or_skill(actions: &[Action], id: &str) -> bool {
-    unique_action(actions, id)
-        .is_some_and(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+    unique_action(actions, id).is_some_and(|a| a.kind.is_turn_action())
 }
 
 mod automatic;

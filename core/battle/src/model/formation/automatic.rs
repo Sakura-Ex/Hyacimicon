@@ -248,7 +248,7 @@ impl Mechanics {
                     self.validate_target_bonuses(owner, id, &rule.enemy_bonuses)?;
                 }
                 if rule.segment_target.is_some()
-                    && (!matches!(action.kind, ActionKind::Basic | ActionKind::Skill)
+                    && (!action.kind.is_turn_action()
                         || (blast.is_none() && enemy.is_none())
                         || !action
                             .effects

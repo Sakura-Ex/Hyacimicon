@@ -164,23 +164,6 @@ impl<F: DamageFormula> State<'_, F> {
         self.default_primary(actor, action)
     }
 
-    pub(in crate::engine) fn action_opponents(
-        &self,
-        actor: UnitId,
-        id: ActionId,
-    ) -> impl Iterator<Item = UnitId> + '_ {
-        self.action_targets(actor, id).opponents()
-    }
-
-    /// 选招预检与施放入口按同一动作的目的阵列和主目标规则检查强制嘲讽。
-    pub(in crate::engine) fn forced_action_primary(
-        &self,
-        actor: UnitId,
-        id: ActionId,
-    ) -> Option<UnitId> {
-        self.action_targets(actor, id).forced_primary(id)
-    }
-
     /// Return selectable runtime instances for an already validated operation.
     pub(in crate::engine) fn primary_candidates(
         &self,
@@ -204,13 +187,13 @@ impl<F: DamageFormula> State<'_, F> {
                 return Err(NoPrimary::Unbound);
             }
         }
-        let query = self.target_query(actor, Some(action.kind));
+        let query = self.action_targets(actor, id);
         let forced = if party {
             None
         } else if segment {
             query.active_taunt_source()
         } else {
-            query.forced_primary(id)
+            query.forced_primary()
         };
         let side = party || friendly == self.units[actor].ally;
         Ok(query.candidates(side).filter(move |&i| match forced {
@@ -348,7 +331,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         id: ActionId,
     ) -> Result<Option<UnitId>, String> {
-        if let Some(source) = self.forced_action_primary(actor, id) {
+        if let Some(source) = self.action_targets(actor, id).forced_primary() {
             return Ok(Some(source));
         }
         self.draw_action_enemy(actor, id)

@@ -1,9 +1,7 @@
 //! 4.7 S2，TurnBasedGameData dfdfe3337。GridFight_00_Basic 4982–5046
 //! 以 ExtraComboRate 初始化层数。GridFight_Origin_200402_StageAbility
 //! 846–1177 的通用监听在普攻或战技施放后判定，成功时将层数还原至基础值。
-use crate::engine::{
-    state::TargetPolicy, Action, ActionKind, DamageFormula, InsertActionPriority, State,
-};
+use crate::engine::{state::TargetPolicy, Action, DamageFormula, InsertActionPriority, State};
 use crate::model::UnitId;
 
 impl<F: DamageFormula> State<'_, F> {
@@ -14,9 +12,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: &Action,
     ) -> Result<(), String> {
-        if !matches!(action.kind, ActionKind::Basic | ActionKind::Skill)
-            || !self.units[actor].alive()
-        {
+        if !action.kind.is_turn_action() || !self.units[actor].alive() {
             return Ok(());
         }
         // 施放者的连携加成与耗点等来源的动态加成合并判定一次。

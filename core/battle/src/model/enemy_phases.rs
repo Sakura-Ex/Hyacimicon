@@ -26,9 +26,7 @@ impl Scenario {
                 };
                 let mut ids = BTreeSet::new();
                 if !self.mechanics.inactive_turns.contains(id)
-                    && !actions
-                        .iter()
-                        .any(|a| matches!(a.kind, ActionKind::Basic | ActionKind::Skill))
+                    && !actions.iter().any(|a| a.kind.is_turn_action())
                 {
                     return Err(format!(
                         "enemy {id:?} phase {number} needs a normal turn action"

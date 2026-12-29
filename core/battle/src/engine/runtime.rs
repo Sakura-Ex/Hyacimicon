@@ -67,7 +67,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let table = &unit.spec.actions;
         let action = table.get(id);
         let rules = &self.rules().action_replacements;
-        if !rules.is_empty() && matches!(action.kind, ActionKind::Basic | ActionKind::Skill) {
+        if !rules.is_empty() && action.kind.is_turn_action() {
             let active = unit.modifiers.instances.iter().find_map(|mark| {
                 rules
                     .get(self.modifier_index[mark.state.id].name)

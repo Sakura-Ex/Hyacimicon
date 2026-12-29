@@ -300,7 +300,7 @@ impl<'a> ActionTable<'a> {
                 .or(friendly.then_some(SkillAudience::SingleAlly))
                 .or(self_target.then_some(SkillAudience::Caster));
             targets.cast &= preparation.is_none()
-                && matches!(a.kind, ActionKind::Basic | ActionKind::Skill)
+                && a.kind.is_turn_action()
                 && !self_target
                 && audience.is_none_or(|v| v == SkillAudience::Opponent);
             choices.selections.push(Selection {
