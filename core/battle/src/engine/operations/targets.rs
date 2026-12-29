@@ -403,6 +403,7 @@ pub(in crate::engine) fn direct_attack_target(effect: &Effect) -> Option<Target>
         }
         | Effect::FormulaDamage { target, .. }
         | Effect::ElementalDamage { target, .. }
+        | Effect::ElementalDamageBy { target, .. }
         | Effect::ElationDamage { target, .. }
         | Effect::TraitDamage { target, .. }
         | Effect::FixedDamage { target }
@@ -431,7 +432,7 @@ pub(super) fn uses_primary_now(effect: &Effect) -> bool {
         ),
         Effect::DotAttack { target, .. } => *target == Target::AbilityTarget,
         // 借用面板的攻击要等到确认面板提供者仍在场后才取主目标。
-        Effect::ElationDamageBy { .. } => false,
+        Effect::ElationDamageBy { .. } | Effect::ElementalDamageBy { .. } => false,
         _ => direct_attack_target(current) == Some(Target::AbilityTarget),
     }
 }
@@ -474,11 +475,13 @@ fn offensive_target(effect: &Effect) -> Option<Target> {
         Effect::CriticalAdditionalDamage { .. } => Some(Target::ContextTarget),
         Effect::AddModifier { target, .. }
         | Effect::AdditionalDamage { target, .. }
+        | Effect::AdditionalDamageBy { target, .. }
         | Effect::DerivedDamage { target, .. }
         | Effect::TrueDamage { target, .. }
         | Effect::ElationAdditionalDamage { target, .. }
         | Effect::ElationDamageBy { target, .. }
         | Effect::AdditionalBreakDamage { target, .. }
+        | Effect::AdditionalBreakDamageBy { target, .. }
         | Effect::Toughness { target, .. }
         | Effect::DynamicToughness { target, .. }
         | Effect::DynamicElementalToughness {
@@ -522,7 +525,9 @@ impl EnemyTargets {
                     && (direct.is_some()
                         || matches!(
                             effect,
-                            Effect::AdditionalDamage { .. } | Effect::DerivedDamage { .. }
+                            Effect::AdditionalDamage { .. }
+                                | Effect::AdditionalDamageBy { .. }
+                                | Effect::DerivedDamage { .. }
                         ));
                 continue;
             }

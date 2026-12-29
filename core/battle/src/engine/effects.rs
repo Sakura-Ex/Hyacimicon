@@ -989,7 +989,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })?;
             }
             AdditionalDamage {
-                from_context,
                 scale,
                 ref ratio,
                 ref flat,
@@ -998,33 +997,62 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 can_crit,
                 target,
                 counts_as_hit,
+                ..
+            }
+            | AdditionalDamageBy {
+                scale,
+                ref ratio,
+                ref flat,
+                element,
+                attack_type,
+                can_crit,
+                target,
+                counts_as_hit,
+                ..
             } => {
                 let caster = actor;
-                let actor = if from_context {
-                    self.target_context
-                        .target
-                        .ok_or("additional damage requires context target")?
-                } else {
-                    actor
+                let (source, variables, external) = match *effect {
+                    AdditionalDamageBy {
+                        attacker, panel, ..
+                    } => {
+                        let Some(source) = self
+                            .effect_values(caster, action)
+                            .damage_source(caster, attacker, panel)?
+                        else {
+                            return Ok(());
+                        };
+                        (source, caster, true)
+                    }
+                    AdditionalDamage {
+                        from_context: true, ..
+                    } => {
+                        let unit = self
+                            .target_context
+                            .target
+                            .ok_or("additional damage requires context target")?;
+                        (unit.into(), unit, true)
+                    }
+                    _ => (caster.into(), caster, false),
                 };
+                let actor = source.actor;
                 hits::validate_elemental_attack(attack_type)?;
                 let (ratio, flat) = self
                     .effect_values(caster, action)
-                    .damage_coefficients(actor, ratio, flat)?;
+                    .damage_coefficients(variables, ratio, flat)?;
                 self.bind_effect_primary(caster, action, target)?;
-                self.with_damage_source(from_context, |state| {
+                self.with_damage_source(external, |state| {
                     let element = state.resolve_hit_element(caster, actor, action, element)?;
                     state.with_damage_element(actor, action, element, attack_type, |state| {
                         let base = {
                             let value = match state.modifier_snapshot.as_deref() {
                                 Some((e, stats))
-                                    if !from_context
+                                    if !external
                                         && matches!(scale, Scale::Attack)
                                         && Some(*e) == state.damage_context.element =>
                                 {
                                     stats.attack
                                 }
-                                _ => state.scale(actor, scale)?,
+                                _ => state.scale(source.panel, scale)?,
                             };
                             finite(value * ratio + flat, "base damage")?
                         };
@@ -1033,7 +1061,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             target,
                             counts_as_hit,
                         };
-                        state.damage_hits(actor, action, base, roll, hit)
+                        state.damage_hits(source, action, base, roll, hit)
                     })
                 })?;
             }
@@ -1081,6 +1109,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
                 ..
             }
+            | ElementalDamageBy {
+                scale,
+                ref ratio,
+                ref flat,
+                element,
+                attack_type,
+                can_crit,
+                target,
+                ..
+            }
             | FormulaDamage {
                 scale,
                 ref ratio,
@@ -1100,13 +1138,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     _ => (FinalFormulaType::Default, false),
                 };
                 hits::validate_elemental_attack(attack_type)?;
-                if !self.ensure_attack(actor, action)? {
+                let panel = if let ElementalDamageBy { panel, .. } = *effect {
+                    let Some(unit) = self.effect_values(actor, action).condition_unit(
+                        actor,
+                        &panel,
+                        "damage panel",
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    unit
+                } else {
+                    actor
+                };
+                if !self.ensure_attack(actor, action)?
+                    || (matches!(effect, ElementalDamageBy { .. }) && !self.units[panel].alive())
+                {
                     return Ok(());
                 }
                 let (ratio, flat) = self
                     .effect_values(actor, action)
                     .damage_coefficients(actor, ratio, flat)?;
-                let base = self.scaled_damage_base(actor, scale, ratio, flat)?;
+                let base = self.scaled_damage_base(panel, scale, ratio, flat)?;
                 let element = self.resolve_hit_element(actor, actor, action, element)?;
                 let roll = DamageRoll::formula(formula, can_crit);
                 let sequence = if nonlethal {
@@ -1115,7 +1168,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     DamageSequence::Attack(target, 1)
                 };
                 self.with_damage_element(actor, action, element, attack_type, |state| {
-                    state.damage_hits(actor, action, base, roll, sequence)
+                    state.damage_hits(
+                        combat::DamageSource { actor, panel },
+                        action,
+                        base,
+                        roll,
+                        sequence,
+                    )
                 })?;
             }
             DynamicDamage {
@@ -1914,9 +1973,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref ratio,
                 break_damage,
                 target,
+            }
+            | AdditionalBreakDamageBy {
+                element,
+                ref ratio,
+                break_damage,
+                target,
+                ..
             } => {
+                let source = if let AdditionalBreakDamageBy {
+                    attacker, panel, ..
+                } = *effect
+                {
+                    let Some(source) = self
+                        .effect_values(actor, action)
+                        .damage_source(actor, attacker, panel)?
+                    else {
+                        return Ok(());
+                    };
+                    source
+                } else {
+                    actor.into()
+                };
                 self.hit_targets::<false>(actor, action, target, 1, |state, _| {
-                    state.additional_break_damage(actor, action, element, ratio, break_damage)
+                    let ratio = state.effect_value(actor, action, ratio)?;
+                    state.additional_break_damage(source, action, element, ratio, break_damage)
                 })?;
             }
             DynamicToughness { ref amount, target }

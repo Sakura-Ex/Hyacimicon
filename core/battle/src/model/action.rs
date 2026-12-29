@@ -645,6 +645,20 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 施放者发动一次普通元素命中，借用单个存活单位的实时面板。
+    /// 攻击开始回调后复查面板提供者，已退场时跳过本击。倍率和固定值读取施放者变量。
+    /// 元素、来源标记、暴击抽取和命中事件沿用施放者，削韧由后续效果独立指定。
+    ElementalDamageBy {
+        /// 在施放者的作用域内解析，提供基础属性、增伤、暴击与逐击加成。
+        panel: Target,
+        scale: Scale,
+        ratio: Expression,
+        flat: Expression,
+        element: DamageElement,
+        attack_type: AttackType,
+        can_crit: bool,
+        target: Target,
+    },
     /// 对当前选中的目标结算必暴的攻击力附伤。固定暴伤取代攻击者面板，保留目标的暴伤易伤。
     CriticalAdditionalDamage {
         /// 伤害属性。
@@ -686,6 +700,25 @@ pub enum Effect {
         /// 效果目标选择器。
         target: Target,
         /// 是否额外派发 Hit，默认仅派发伤害结算。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        counts_as_hit: bool,
+    },
+    /// 指定附伤的出手者和实时面板。两个来源都在施放者的作用域内解析，
+    /// 任一来源未选到存活单位时跳过。倍率与固定值读取施放者变量。
+    /// 延续父攻击的编号、段号与命中名单，结算后恢复原状态的面板快照。
+    AdditionalDamageBy {
+        /// 决定阵营、来源标记、随机流和伤害事件归属。
+        attacker: Target,
+        /// 提供基础属性、增伤、暴击和逐击加成。
+        panel: Target,
+        scale: Scale,
+        ratio: Expression,
+        flat: Expression,
+        element: DamageElement,
+        attack_type: AttackType,
+        can_crit: bool,
+        target: Target,
+        /// 是否额外派发 Hit。
         #[cfg_attr(feature = "diagnostics", serde(default))]
         counts_as_hit: bool,
     },
@@ -1253,6 +1286,18 @@ pub enum Effect {
     DynamicToughness { amount: Expression, target: Target },
     /// 逐目标按当前韧性状态结算指定倍率的击破伤害，削韧由单独的效果决定。
     AdditionalBreakDamage {
+        element: Element,
+        ratio: Expression,
+        break_damage: BreakDamage,
+        target: Target,
+    },
+    /// 由施放者选择目标并逐人读取倍率，按指定出手者和面板结算额外击破伤害。
+    /// 两个来源均须绑定存活单体。目标的韧性与击破状态保持原值。
+    AdditionalBreakDamageBy {
+        /// 伤害事件与来源限定的易伤按此单位判断。
+        attacker: Target,
+        /// 击破特攻、穿透、增伤和逐击加成取自此单位。
+        panel: Target,
         element: Element,
         ratio: Expression,
         break_damage: BreakDamage,

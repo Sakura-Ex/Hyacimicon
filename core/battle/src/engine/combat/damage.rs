@@ -462,7 +462,10 @@ impl<F: DamageFormula> State<'_, F> {
                 let element = self.damage_context.element;
                 let mut attacker = match self.modifier_snapshot.as_deref() {
                     // 欢愉伤害按本击元素取穿透，借用者可缺省该元素的普通增伤。
-                    _ if panel != actor => self.attack_panel(panel, element)?,
+                    _ if panel != actor && attack_type == AttackType::Elation => {
+                        self.attack_panel(panel, element)?
+                    }
+                    _ if panel != actor => self.attack_stats(panel, element)?,
                     Some((e, stats)) if additional && Some(*e) == element => stats.clone(),
                     _ => self.attack_stats(actor, element)?,
                 };
@@ -499,7 +502,7 @@ impl<F: DamageFormula> State<'_, F> {
                     attacker.crit_rate = 1.;
                     attacker.crit_damage = damage;
                 }
-                let base = self.base_at_hit(actor, base)?;
+                let base = self.base_at_hit(panel, base)?;
                 let base = if additional
                     || matches!(attack_type, AttackType::Dot | AttackType::TrueDamage)
                 {
@@ -980,13 +983,15 @@ impl<F: DamageFormula> State<'_, F> {
     /// 击破和后续状态共用防御、抗性、易伤与货币战争击破增幅。
     pub(in crate::engine) fn break_amount(
         &mut self,
-        actor: UnitId,
+        source: impl Into<DamageSource>,
         victim: UnitId,
         action: EffectOrigin<'_>,
         input: state::BreakPart,
         phase: super::BreakPhase,
     ) -> Result<f64, String> {
         use super::BreakPhase;
+        let source = source.into();
+        let DamageSource { actor, panel } = source;
         let state::BreakPart {
             element,
             base,
@@ -1010,7 +1015,7 @@ impl<F: DamageFormula> State<'_, F> {
         let hit_ignore = self
             .with_hit_weakness(victim, Some(element), |state| {
                 state.hit_bonuses(
-                    actor.into(),
+                    source,
                     victim,
                     hit::HitRuleInput {
                         kind: if periodic { HitKind::BreakDot } else { kind },
@@ -1027,23 +1032,23 @@ impl<F: DamageFormula> State<'_, F> {
         let (pair_bonus, pair_retention) = self.pair_modifiers(Some(actor), victim);
         let retention = retention * pair_retention;
         let mut vulnerability =
-            self.target_vulnerability(Some(actor.into()), victim, true, pair_bonus)?;
+            self.target_vulnerability(Some(source), victim, true, pair_bonus)?;
         if periodic {
             vulnerability += self.dot_vulnerability(victim)?;
         }
-        let attacker = &self.units[actor];
+        let attacker = &self.units[panel];
         let resistance = self.element_resistance(victim, Some(element), true)?;
         let input = math::DamageInput {
             base_damage: base,
             attacker_level: attacker.spec.stats.level,
             defense,
-            defense_reduction: self.total(actor, Attribute::DefenseReduction)?
+            defense_reduction: self.total(panel, Attribute::DefenseReduction)?
                 + unit.modifiers.delta(Property::DefenseReductionTaken)?,
-            defense_ignore: self.attack_defense_ignore(actor)?
+            defense_ignore: self.attack_defense_ignore(panel)?
                 + attacker.modifiers.delta(Property::BreakDefenseIgnore)?
                 + hit_ignore,
             resistance: self.resistance(victim, resistance, Some(element))?,
-            resistance_penetration: self.resistance_penetration(actor, Some(element))?,
+            resistance_penetration: self.resistance_penetration(panel, Some(element))?,
             damage_bonus: if matches!(phase, BreakPhase::Super(_)) {
                 0.
             } else {
@@ -1064,7 +1069,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let amount = self
             .calculate_damage(HitContext {
-                source: actor.into(),
+                source,
                 victim,
                 action,
                 kind,
