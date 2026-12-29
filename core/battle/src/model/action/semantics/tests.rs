@@ -59,7 +59,9 @@ fn zero_hits_and_zero_toughness_have_different_frame_boundaries() {
         assert_eq!(effect.semantics().direct_attack_target(), None);
         assert!(!effect.semantics().uses_primary_now());
         let targets = analyze(&effect).enemy;
-        assert!(!targets.cast && !targets.primary && !targets.taunt && !targets.area);
+        assert!(
+            !targets.cast && !targets.requires_primary() && !targets.tauntable() && !targets.area
+        );
     }
 }
 
@@ -89,7 +91,7 @@ fn a_borrowed_panel_delays_the_first_read_but_keeps_the_direct_target() {
     assert!(extra.can_extend_attack());
     for effect in [own, borrowed, extra] {
         let enemy = analyze(&effect).enemy;
-        assert!(enemy.primary && enemy.taunt && enemy.cast);
+        assert!(enemy.requires_primary() && enemy.tauntable() && enemy.cast);
         assert!(!enemy.area);
     }
 }
@@ -130,7 +132,7 @@ fn only_the_first_node_is_previewed_and_separate_attacks_do_not_extend_the_paren
     assert!(segment.can_extend_attack());
     for effect in [independent, segment] {
         assert!(!effect.semantics().uses_primary_now());
-        assert!(analyze(&effect).enemy.primary);
+        assert!(analyze(&effect).enemy.requires_primary());
     }
     let first = Effect::AttackSegment {
         effects: vec![hit(Target::AbilityTarget)],
@@ -154,7 +156,7 @@ fn ordinary_casts_intersect_conditional_targets_but_preparation_collects_both() 
     };
     assert!(!outer.semantics().uses_primary_now());
     let ordinary = analyze(&outer).enemy;
-    assert!(!ordinary.primary && !ordinary.taunt);
+    assert!(!ordinary.requires_primary() && !ordinary.tauntable());
     assert!(ordinary.cast && ordinary.area);
     assert_eq!(pattern(vec![outer.clone()]), None);
     let prepare = Effect::PrepareSkill {
@@ -162,7 +164,7 @@ fn ordinary_casts_intersect_conditional_targets_but_preparation_collects_both() 
         count_free_sp: false,
     };
     let prepared = ActionTargets::analyze(&[prepare, outer]).enemy;
-    assert!(prepared.primary && prepared.taunt && prepared.cast && prepared.area);
+    assert!(prepared.requires_primary() && prepared.tauntable() && prepared.cast && prepared.area);
 }
 
 #[test]
@@ -195,13 +197,15 @@ fn modifier_outcomes_keep_receiver_context_and_resisted_is_optional() {
     );
     let enemy = analyze(&modifier).enemy;
     assert!(enemy.area && enemy.cast);
-    assert!(!enemy.primary && !enemy.taunt);
+    assert!(!enemy.requires_primary() && !enemy.tauntable());
     assert!(modifier.can_extend_attack());
     let prepare = Effect::PrepareSkill {
         max_uses_per_turn: 1,
         count_free_sp: false,
     };
-    assert!(ActionTargets::analyze(&[prepare, modifier]).enemy.primary);
+    assert!(ActionTargets::analyze(&[prepare, modifier])
+        .enemy
+        .requires_primary());
 }
 
 #[test]
@@ -212,7 +216,7 @@ fn a_zero_repeat_is_still_visible_to_declarations_and_attack_completion() {
     };
     assert_eq!(skipped.semantics().children().flatten().count(), 1);
     assert!(skipped.can_extend_attack());
-    assert!(!analyze(&skipped).enemy.primary);
+    assert!(!analyze(&skipped).enemy.requires_primary());
     let volley = Effect::PreselectedVolley {
         count: Expression::Constant { value: 0. },
         opening: vec![hit(Target::AllEnemies)],
@@ -220,7 +224,7 @@ fn a_zero_repeat_is_still_visible_to_declarations_and_attack_completion() {
     };
     let enemy = analyze(&volley).enemy;
     assert!(enemy.cast && enemy.area);
-    assert!(!enemy.primary);
+    assert!(!enemy.requires_primary());
 }
 
 #[test]
@@ -283,8 +287,8 @@ fn declared_patterns_keep_side_and_primary_independent_of_actual_hit_count() {
         );
         let enemy_plan = analyze(&enemy);
         let team_plan = analyze(&team);
-        assert_eq!(enemy_plan.enemy.primary, shape != All);
-        assert_eq!(enemy_plan.enemy.taunt, shape == Single);
+        assert_eq!(enemy_plan.enemy.requires_primary(), shape != All);
+        assert_eq!(enemy_plan.enemy.tauntable(), shape == Single);
         assert_eq!(enemy_plan.enemy.area, shape == All);
         assert!(enemy_plan.enemy.cast);
         assert_eq!(
@@ -296,7 +300,7 @@ fn declared_patterns_keep_side_and_primary_independent_of_actual_hit_count() {
             team_plan.primary_side(),
             Ok((shape != All).then_some(TargetSide::Friendly))
         );
-        assert!(!team_plan.enemy.primary && !team_plan.enemy.cast);
+        assert!(!team_plan.enemy.requires_primary() && !team_plan.enemy.cast);
         assert!(!team.semantics().uses_primary_now());
         assert_eq!(pattern(vec![enemy]), Some(shape));
         assert_eq!(pattern(vec![team]), Some(shape));
@@ -325,7 +329,7 @@ fn a_conditional_ally_center_survives_enemy_area_damage_and_skips_dead_branches(
         let declared = ActionTargets::analyze(&action.effects);
         assert_eq!(declared.primary_side(), Ok(Some(TargetSide::Friendly)));
         assert!(declared.enemy.area);
-        assert!(!declared.enemy.primary && !action.binds_enemy_at_cast());
+        assert!(!declared.enemy.requires_primary() && !action.binds_enemy_at_cast());
         assert_eq!(action.target_pattern(), Some(TargetPattern::All));
         action.effects = vec![Effect::Repeat {
             count: Expression::Constant { value: 0. },
@@ -376,8 +380,32 @@ fn fixed_ally_and_team_support_do_not_override_an_enemy_center() {
         ],
     );
     assert!(!action.targets_friendly_primary());
-    assert!(ActionTargets::analyze(&action.effects).enemy.primary);
+    assert!(ActionTargets::analyze(&action.effects)
+        .enemy
+        .requires_primary());
     assert_eq!(action.target_pattern(), Some(TargetPattern::Blast));
+}
+
+#[test]
+fn conditional_and_party_selections_keep_their_own_primary_requirements() {
+    let next = Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    };
+    let direct = hit(Target::AbilityTarget);
+    let split = Effect::Conditional {
+        condition: Condition::HasLivingEnemy,
+        then_effects: vec![next.clone(), direct.clone()],
+        else_effects: vec![direct.clone()],
+    };
+    // 两个分支都接受起手点名，只有一个分支依赖起手目标。
+    let plan = analyze(&split).enemy;
+    assert!(plan.accepts_primary() && !plan.requires_primary() && !plan.tauntable());
+    let party = Effect::ChoosePartyMember {
+        effects: vec![energy(Target::ContextTarget)],
+    };
+    // 选队员只绑定 ContextTarget，后面的直接攻击仍需要起手目标。
+    let plan = ActionTargets::analyze(&[party, direct.clone(), next, direct]).enemy;
+    assert!(plan.requires_primary() && plan.tauntable());
 }
 
 #[test]
@@ -422,7 +450,7 @@ fn opposing_modifiers_keep_their_range_beside_support_but_mix_with_other_enemy_r
         let declared = analyze(&enemy).enemy;
         assert!(declared.cast);
         assert!(!declared.area);
-        assert_eq!(declared.primary, shape != TargetPattern::All);
+        assert_eq!(declared.requires_primary(), shape != TargetPattern::All);
         if shape != TargetPattern::All {
             assert_eq!(pattern(vec![enemy, hit(Target::AllEnemies)]), None);
         }
@@ -483,7 +511,7 @@ fn matching_branches_bind_before_cast_but_not_before_the_condition_runs() {
         }],
     };
     let enemy = analyze(&conditional).enemy;
-    assert!(enemy.primary && enemy.taunt && enemy.cast);
+    assert!(enemy.requires_primary() && enemy.tauntable() && enemy.cast);
     assert!(!conditional.semantics().uses_primary_now());
     assert_eq!(pattern(vec![conditional]), Some(TargetPattern::Single));
 }
@@ -518,12 +546,12 @@ fn manual_scoring_only_binds_a_top_level_segment() {
         manual: true,
         effects: vec![hit(Target::ContextTarget)],
     };
-    assert!(analyze(&scoring).enemy.primary);
+    assert!(analyze(&scoring).enemy.requires_primary());
     assert!(!scoring.semantics().uses_primary_now());
     let nested = Effect::AttackSegment {
         effects: vec![scoring],
     };
-    assert!(!analyze(&nested).enemy.primary);
+    assert!(!analyze(&nested).enemy.requires_primary());
 }
 
 #[test]
@@ -534,7 +562,7 @@ fn joint_attacks_bind_targets_without_extending_the_parent_frame() {
         }],
     };
     assert!(!isolated.can_extend_attack());
-    assert!(analyze(&isolated).enemy.primary);
+    assert!(analyze(&isolated).enemy.requires_primary());
 }
 
 #[test]

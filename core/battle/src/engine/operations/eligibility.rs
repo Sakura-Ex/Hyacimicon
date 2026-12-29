@@ -103,7 +103,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         let id = self.action?;
         let state = self.state;
         let selection = state.selection(self.actor, id);
-        if !selection.targets.taunt
+        if !selection.targets.tauntable()
             || state.targets_allies(self.actor, id)
             || !state.action_table(self.actor).get(id).kind.is_active()
         {

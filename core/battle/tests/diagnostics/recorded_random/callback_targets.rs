@@ -30,7 +30,8 @@ fn segment_end_listener_keeps_its_own_target_until_the_response_ends() {
     s.mechanics
         .register_trigger(enemy_response(select().on_end()));
     for (chosen, expected) in [(None, UnitId(1)), (Some(UnitId(2)), UnitId(2))] {
-        let mut script = normal_script(None, vec![]);
+        // 旧脚本在起手时已经点名，分段仍按自己的输入或默认规则重选。
+        let mut script = normal_script(Some(UnitId(2)), vec![]);
         let mut choice = json!({"kind":"action","actor":0,"action":"strike"});
         if let Some(target) = chosen {
             choice["target"] = json!(target);

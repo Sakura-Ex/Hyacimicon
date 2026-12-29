@@ -91,6 +91,48 @@ fn a_lost_primary_is_cleared_even_if_the_target_returns_before_the_next_effect()
 }
 
 #[test]
+fn a_later_single_target_does_not_force_the_opening_blast_onto_the_taunter() {
+    let mut s = scene(vec![
+        TargetPattern::Blast.with_effects(
+            TargetSide::Opposing,
+            vec![damage(1., Target::ContextTarget)],
+        ),
+        gain(Target::AbilityTarget, 3.),
+        select(),
+        damage(10., Target::AbilityTarget),
+    ]);
+    s.mechanics.triggers.clear();
+    let taunt = timed_status(
+        &mut s,
+        "taunt",
+        StatusKind::Debuff,
+        2,
+        &[Property::ForcedTaunt],
+        None,
+        Target::EnemyAuraRecipients,
+    )
+    .unwrap();
+    s.mechanics
+        .register_trigger(Trigger::new(SECOND, BattleEvent::BattleStart, vec![taunt]));
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let (id, op) = choice_at(&mut session, DecisionPoint::NormalTurn);
+    assert_eq!(
+        session.legal_primary_targets(id, &op).unwrap(),
+        [FIRST, SECOND]
+    );
+    session.submit_targeted(id, op, FIRST).unwrap();
+    let (id, op) = segment(&mut session);
+    assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [SECOND]);
+    assert!(session.submit_targeted(id, op.clone(), FIRST).is_err());
+    session.submit(id, Some(op)).unwrap();
+    for result in [done(session), simulate(&s, 42).unwrap()] {
+        assert_eq!(energy(&result), [0., 3., 0.]);
+        close(state(&result, FIRST).hp, 899.);
+        close(state(&result, SECOND).hp, 989.);
+    }
+}
+
+#[test]
 fn new_taunt_invalidates_a_different_choice_but_an_ineligible_source_does_not() {
     for (s, pick, point) in choices() {
         for hidden in [false, true] {

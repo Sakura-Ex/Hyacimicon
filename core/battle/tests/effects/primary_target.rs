@@ -185,6 +185,75 @@ fn segment_defaults_use_the_same_eligible_enemies_as_manual_selection() {
 }
 
 #[test]
+fn an_empty_segment_can_clear_the_restriction_before_the_next_center_is_chosen() {
+    let enemy = UnitId(1);
+    for hit in [
+        damage(25., Target::AbilityTarget),
+        TargetPattern::Single.with_effects(
+            TargetSide::Opposing,
+            vec![damage(25., Target::ContextTarget)],
+        ),
+        TargetPattern::Blast.with_effects(
+            TargetSide::Opposing,
+            vec![damage(25., Target::ContextTarget)],
+        ),
+        TargetPattern::All.with_effects(
+            TargetSide::Opposing,
+            vec![damage(25., Target::ContextTarget)],
+        ),
+    ] {
+        let mut s = scene(1);
+        restrict(&mut s, enemy);
+        let select = Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        };
+        for (point, amount) in [(select.on_start(), 1.), (select.on_end(), 10.)] {
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(0),
+                point,
+                vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount,
+                }],
+            ));
+        }
+        let clear = Effect::RemoveModifier {
+            id: format!("cw/status/{LOCK}"),
+            target: Target::AllEnemies,
+            from_any_source: true,
+        };
+        s.allies[0].actions = vec![
+            action(
+                "needs_opening",
+                vec![
+                    damage(1., Target::AbilityTarget),
+                    select.clone(),
+                    clear.clone(),
+                    select.clone(),
+                    hit.clone(),
+                ],
+            ),
+            Action {
+                kind: ActionKind::Skill,
+                ..action("reselect", vec![select.clone(), clear, select, hit])
+            },
+        ];
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        let (id, op) = choice(&mut session, DecisionPoint::NormalTurn);
+        assert_eq!(op.action, 1);
+        session.submit(id, Some(op)).unwrap();
+        let (id, op) = choice(&mut session, DecisionPoint::SegmentTarget);
+        assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [enemy]);
+        session.submit_targeted(id, op, enemy).unwrap();
+        for result in [finish(session), simulate(&s, 42).unwrap()] {
+            close(state(&result, enemy).hp, 975.);
+            // 首段没有候选，只有解禁后的选人点进入起止回调。
+            close(state(&result, UnitId(0)).energy, 11.);
+        }
+    }
+}
+
+#[test]
 fn restricted_neighbor_takes_splash_and_can_be_selected_after_removal() {
     let mut s = scene(3);
     let [left, middle, right] = [UnitId(1), UnitId(2), UnitId(3)];

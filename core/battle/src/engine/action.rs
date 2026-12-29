@@ -285,7 +285,7 @@ impl<'a> ActionTable<'a> {
                     Some(Preparation {
                         max_uses_per_turn: *max_uses_per_turn,
                         count_free_sp: *count_free_sp,
-                        needs_enemy: !friendly && targets.primary,
+                        needs_enemy: !friendly && targets.requires_primary(),
                     })
                 }
                 _ if a

@@ -247,6 +247,68 @@ fn an_ally_selection_preserves_nested_enemy_hits_without_copying_friendly_only_a
 }
 
 #[test]
+fn losing_an_optional_target_before_either_cast_still_allows_later_reselection() {
+    for after_copy in [false, true] {
+        for needs_opening in [true, false] {
+            let mut s = scene();
+            let hide = crate::common::restrict_turn(
+                &mut s,
+                "hide",
+                Permission::PrimaryTarget,
+                Target::AllEnemies,
+                None,
+            );
+            let effects = &mut s.allies[0].actions[0].effects;
+            effects.clear();
+            if needs_opening {
+                effects.push(damage(3., Target::AbilityTarget));
+            }
+            effects.extend([
+                Effect::RemoveModifier {
+                    id: "cw/status/hide".into(),
+                    target: Target::AllEnemies,
+                    from_any_source: true,
+                },
+                Effect::SelectNextEnemy {
+                    target: Target::EnemyLowestHp,
+                },
+                damage(7., Target::AbilityTarget),
+            ]);
+            if after_copy {
+                effects.push(Effect::Conditional {
+                    condition: Condition::CopiedAction,
+                    then_effects: vec![hide],
+                    else_effects: vec![],
+                });
+            } else {
+                s.mechanics.register_trigger(Trigger::new(
+                    ACTOR,
+                    BattleEvent::BeforeActionCopy,
+                    vec![hide],
+                ));
+            }
+
+            let r = simulate(&s, 42).unwrap();
+            let (casts, damage, remaining) = if needs_opening {
+                if after_copy {
+                    (1, 10., 1)
+                } else {
+                    (0, 0., 1)
+                }
+            } else {
+                (2, 14., 0)
+            };
+            assert_eq!(
+                (r.actions, r.ally_skill_points),
+                (casts, remaining),
+                "after_copy={after_copy} needs_opening={needs_opening}"
+            );
+            close(state(&r, FIRST).hp + state(&r, SECOND).hp, 2000. - damage);
+        }
+    }
+}
+
+#[test]
 fn copied_segments_leave_the_original_selection_available_on_both_branches() {
     use battle_core::{decision::DecisionPoint, engine::BattleStep};
     let mut s = scene();

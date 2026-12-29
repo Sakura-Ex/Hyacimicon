@@ -663,7 +663,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if skill.kind != ActionKind::Skill
             || skill.energy_cost != 0.
             || self.targets_allies(actor, index)
-            || self.selection(actor, index).targets.primary
+            || self.selection(actor, index).targets.accepts_primary()
             || !(self.selection(actor, index).targets.area
                 || skill.effects.iter().any(|effect| {
                     matches!(
@@ -807,7 +807,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !id.is_empty()
                     && actions.get(index).kind == kind
                     && !self.targets_allies(actor, index)
-                    && self.selection(actor, index).targets.primary =>
+                    && self.selection(actor, index).targets.accepts_primary() =>
             {
                 Ok(index)
             }
@@ -847,7 +847,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Some(target) => self.active_targets(executor).attack_target(target),
             None => self.controlled_opening.pending(),
         };
-        if !can_target && ActionTargets::analyze(effects).enemy.primary {
+        if !can_target && ActionTargets::analyze(effects).enemy.requires_primary() {
             return Ok(None);
         }
         Ok(Some(executor))
@@ -1645,10 +1645,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 mode: active.mode,
             },
         )?;
-        if self.bound_target.is_none() {
+        // 复制窗口和副本都可能使原目标失效。后段才用到的中心留给对应选人点。
+        if self.bound_target.is_none() && self.selection(actor, id).targets.requires_primary() {
             self.current_action = None;
+            return Ok(false);
         }
-        Ok(self.bound_target.is_some())
+        Ok(true)
     }
 
     /// 分段终结技只在原动作开始后进入选段流程。
@@ -1733,7 +1735,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || (mode.is_extra_skill() && primary_target.is_none())
             || (assist
                 && !slot.is_some_and(|id| {
-                    self.targets_allies(actor, id) || self.selection(actor, id).targets.primary
+                    self.targets_allies(actor, id)
+                        || self.selection(actor, id).targets.accepts_primary()
                 })) {
             None
         } else if assist && primary_target.is_some() {

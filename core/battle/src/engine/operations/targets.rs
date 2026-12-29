@@ -176,7 +176,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             if !self.targets_allies(actor, id)
                 && table.combo(id).is_none()
-                && !self.selection(actor, id).targets.primary
+                && !self.selection(actor, id).targets.accepts_primary()
             {
                 return Err(NoPrimary::Unbound);
             }

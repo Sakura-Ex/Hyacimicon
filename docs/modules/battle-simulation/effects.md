@@ -29,6 +29,8 @@
 
 `PreparedBattle::new` 在启动战斗前检查每个动作的声明，包括[开场事件](../../../core/battle/tests/timeline/opening_battle_event.rs)、[固定控制和心控](../../../core/battle/tests/session/control_actions.rs)、[传统召唤物](../../../core/battle/tests/timeline/traditional_summons.rs)。即使开场没有可选目标或召唤物仍在待命，同一窗口的阵营冲突也会报错。群体选区无需中心，可以和另一侧的单体或扩散共用窗口。
 
+回合动作按首个 `SelectNextEnemy` 之前的效果检查起手资格。仅后段需要敌方中心时，起手仍接受合法点名，缺少主目标候选也能发动。若起手本身需要中心，就必须有合格候选。[动作复制](../../../core/battle/tests/effects/action_copy.rs)前后复查原目标时也按这项要求判断。扩散起手可以自由点选合法中心，后段单体的嘲讽限制在重选时生效。`ChoosePartyMember` 只给子效果绑定 `ContextTarget`，不替换主目标。见[分段选人回归](../../../core/battle/tests/session/segmented_turn/eligibility.rs)。
+
 `Conditional` 的两个分支都要求敌方主目标时，普通动作才会为这项条件预选敌人。准备战技以 `PrepareSkill` 开头，只要任一分支需要敌方主目标，就在准备时考虑该要求。静态分类保留分支可能的范围，实际执行只进入满足条件的分支。受控普攻的首次绑定见[控制状态指定动作](README.md#控制状态指定动作)。
 
 ### 提交主目标

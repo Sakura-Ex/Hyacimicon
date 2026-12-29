@@ -5,13 +5,38 @@ use super::{
 };
 use crate::model::{Action, TargetPattern};
 
-/// 动作槽缓存的对敌资格。扩散中心可以需要主目标而不受单体嘲讽约束。
+/// 按施放时的要求从宽到严排列。同一路径取较严者，普通条件分支取共同要求。
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Primary {
+    #[default]
+    None,
+    /// 起手可点名或沿用默认值，后面的选敌点再独立检查候选。
+    Optional,
+    /// 扩散中心、固定弹射起点等需要主目标，但不受单体嘲讽约束。
+    Center,
+    Tauntable,
+}
+
+/// 动作槽缓存的对敌资格。施放时的主目标要求与整招的对敌、群攻分类分别计算。
 #[derive(Clone, Copy, Default)]
 pub(crate) struct EnemyTargets {
-    pub primary: bool,
-    pub taunt: bool,
+    primary: Primary,
     pub cast: bool,
     pub area: bool,
+}
+
+impl EnemyTargets {
+    pub(crate) fn accepts_primary(self) -> bool {
+        self.primary != Primary::None
+    }
+
+    pub(crate) fn requires_primary(self) -> bool {
+        self.primary >= Primary::Center
+    }
+
+    pub(crate) fn tauntable(self) -> bool {
+        self.primary == Primary::Tauntable
+    }
 }
 
 /// 分支可能缺少声明，也可能给出不同的阵营或范围。合并时保留已有声明，冲突一旦出现就不再消失。
@@ -62,7 +87,7 @@ impl Action {
             return false;
         }
         let targets = ActionTargets::analyze(&self.effects);
-        targets.enemy.primary
+        targets.enemy.requires_primary()
             && matches!(
                 targets.center,
                 Declared::Empty | Declared::Known(TargetSide::Opposing)
@@ -217,8 +242,9 @@ impl ActionTargets {
     }
 
     fn require_primary(&mut self, aim: Aim) {
-        self.enemy.primary |= aim == Aim::Primary;
-        self.enemy.taunt |= aim == Aim::Primary;
+        if aim == Aim::Primary {
+            self.enemy.primary = Primary::Tauntable;
+        }
     }
 
     fn offensive(&mut self, binding: Binding) {
@@ -238,9 +264,9 @@ impl ActionTargets {
 
     /// 普通攻击仅在所有分支都需要时预先选敌。选友入口在施放时确定，须覆盖任一可能的友方中心。
     fn alternatives(&mut self, yes: Self, no: Self, preparing: bool) {
-        let required = |a: bool, b: bool| if preparing { a || b } else { a && b };
-        self.enemy.primary |= required(yes.enemy.primary, no.enemy.primary);
-        self.enemy.taunt |= required(yes.enemy.taunt, no.enemy.taunt);
+        let (a, b) = (yes.enemy.primary, no.enemy.primary);
+        let branch = if preparing { a.max(b) } else { a.min(b) };
+        self.enemy.primary = self.enemy.primary.max(branch);
 
         self.enemy.cast |= yes.enemy.cast || no.enemy.cast;
         self.enemy.area |= yes.enemy.area || no.enemy.area;
@@ -327,8 +353,8 @@ impl ActionTargets {
                     if let Some(side) = node.primary_side() {
                         self.center.merge(Declared::Known(side));
                         if side == TargetSide::Opposing {
-                            self.enemy.primary = true;
-                            self.enemy.taunt |= binding.aim == Aim::Primary;
+                            self.enemy.primary = self.enemy.primary.max(Primary::Center);
+                            self.require_primary(binding.aim);
                         }
                     }
                     self.effect_range(binding);
@@ -352,7 +378,9 @@ impl ActionTargets {
                     visit(self, effects, Binding::OPPONENT);
                 }
                 Node::Bounce(_, effects) => {
-                    self.enemy.primary |= node.uses_primary_now();
+                    if node.uses_primary_now() {
+                        self.enemy.primary = self.enemy.primary.max(Primary::Center);
+                    }
                     self.attack = Declared::Mixed;
                     visit(self, effects, Binding::OPPONENT);
                 }
@@ -373,9 +401,13 @@ impl ActionTargets {
                 }
                 Node::TurnSelection(Some(effects)) => visit(self, effects, Binding::UNBOUND),
                 Node::TurnSelection(None) => {
-                    // 后续窗口独立选敌，不改变首段的友方主目标。
+                    // 首次重选后，后段只影响整招分类和起手能否接受点名。
                     if opening.is_none() {
-                        opening = Some((self.center, std::mem::take(&mut self.primary_range)));
+                        opening = Some((
+                            self.center,
+                            std::mem::take(&mut self.primary_range),
+                            std::mem::take(&mut self.enemy.primary),
+                        ));
                         self.center = Declared::Known(TargetSide::Opposing);
                     }
                 }
@@ -391,7 +423,9 @@ impl ActionTargets {
                 | Node::ZeroRepeat(_) => {}
             }
         }
-        if let Some((initial, primary_range)) = opening {
+        if let Some((initial, primary_range, primary)) = opening {
+            let later = self.enemy.primary.min(Primary::Optional);
+            self.enemy.primary = primary.max(later);
             self.attack.merge(self.primary_range);
             self.primary_range = primary_range;
             if self.center != Declared::Mixed {
