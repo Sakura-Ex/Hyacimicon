@@ -169,6 +169,41 @@ fn each_bounce_finishes_one_segment_after_all_its_damage_effects() {
 }
 
 #[test]
+fn deferred_bounce_keeps_the_bound_first_hit_and_draws_a_living_enemy_next() {
+    for selection in [BounceSelection::BoundFirst, BounceSelection::PreferUnhit] {
+        let mut s = scene(vec![Effect::DeferDeathSettlement {
+            effects: vec![
+                damage(10., Target::AbilityTarget),
+                Effect::DynamicBounce {
+                    hits: E::Constant { value: 2. },
+                    selection,
+                    repeat_factor: 1.,
+                    effects: vec![damage(7., Target::ContextTarget)],
+                },
+            ],
+        }]);
+        s.waves[0][0].initial_hp = 5.;
+        let r = check(s, &[(Hit, TargetCount, &[1, 1, 2])]);
+        close(state(&r, UnitId(2)).hp, 993.);
+    }
+}
+
+#[test]
+fn deferred_volley_keeps_all_preselected_hits_after_a_lethal_first_hit() {
+    let mut s = scene(vec![Effect::DeferDeathSettlement {
+        effects: vec![Effect::PreselectedVolley {
+            count: E::Constant { value: 3. },
+            opening: vec![],
+            effects: vec![damage(10., Target::ContextTarget)],
+        }],
+    }]);
+    s.waves[0].truncate(1);
+    s.waves[0][0].initial_hp = 5.;
+    let r = check(s, &[(Hit, HitIndex, &[1, 2, 3])]);
+    close(state(&r, UnitId(1)).accumulated_hp_loss, 5.);
+}
+
+#[test]
 fn nested_listener_attack_restores_outer_hit_and_recipient_list() {
     let mut s = scene(vec![Effect::AttackInstance {
         effects: vec![
