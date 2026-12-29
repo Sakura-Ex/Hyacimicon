@@ -197,6 +197,10 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .condition_unit(actor, target, "character id")?
                 .and_then(|i| self.profile(i))
                 .is_some_and(|p| p.character == *character),
+            PathIs { target, path } => self
+                .condition_unit(actor, target, "path")?
+                .and_then(|i| self.profile(i))
+                .is_some_and(|p| p.path == Some(*path)),
             SharesPath { target } => self
                 .condition_unit(actor, target, "path")?
                 .is_some_and(|i| {

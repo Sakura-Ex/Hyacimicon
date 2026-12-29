@@ -1548,6 +1548,8 @@ pub enum Condition {
     IsCharacter { target: Target },
     /// 匹配规则角色编号。
     CharacterIs { target: Target, character: u32 },
+    /// 匹配绑定单位当前战斗身份的命途。未登记命途时不匹配。
+    PathIs { target: Target, path: BattlePath },
     /// 阵容中存在另一名同命途队员。
     SharesPath { target: Target },
     /// 登记的开战者。
