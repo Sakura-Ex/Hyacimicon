@@ -1,4 +1,6 @@
 //! 实时转化按状态所属单位读取，随生命值与场上人数变化。
+mod play_wave;
+
 use crate::common::{action, close, damage, scenario, state, unit};
 use battle_core::{
     engine::simulate,

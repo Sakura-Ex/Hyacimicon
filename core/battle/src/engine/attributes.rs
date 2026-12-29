@@ -258,6 +258,12 @@ impl<F: DamageFormula> State<'_, F> {
                 .ok_or_else(|| format!("missing or invalid {field:?} for unit {id}"))
         };
         Ok(match field {
+            CurrentWave => (self.wave + 1) as f64,
+            TotalWaves => self.input.waves.len() as f64,
+            LivingCharacters => self
+                .living_allies()
+                .filter(|&i| self.is_participating_character(i))
+                .count() as f64,
             EnemyCount => self
                 .living_side(!side)
                 .filter(|&i| !self.is_opening_event(i))

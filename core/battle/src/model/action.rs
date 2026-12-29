@@ -1776,7 +1776,16 @@ pub enum Condition {
     OwnedSprite { target: Target },
     /// 目标是任意在场忆灵。
     IsSprite { target: Target },
-    /// 对比当前事件来源与绑定目标。独立轴没有单位实例时返回假。
+    /// 检查单个绑定实例当前的生命状态。缺少事件单位、尚未入场或暂离时均不匹配。
+    /// 群体选择器或选区外的 [`Target::ContextTarget`] 会报错。按实例比较可组合
+    /// [`Self::Compare`] 与 [`Expression::Instance`]，先检查状态再读取编号。
+    TargetLife {
+        /// 绑定别名沿用各自的解析规则，如 [`Target::OwnedMemosprite`] 只返回当前存活忆灵。
+        target: Target,
+        /// 本次判断要求的状态。
+        state: UnitLifeState,
+    },
+    /// 两个绑定目标是同一个存活单位。独立轴没有单位实例时返回假。
     SameUnit { left: Target, right: Target },
     /// 两个绑定的存活单位具有 [`Mechanics::enemy_reserves`] 登记的直接召唤关系。
     /// 重召实例沿用原声明。可配合 [`Effect::WithFilteredTargets`] 逐个筛选部下。

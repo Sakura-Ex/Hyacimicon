@@ -55,7 +55,8 @@ pub enum Expression {
         /// 本击提供的只读数据。
         field: HitValue,
     },
-    /// 取战斗中的实例编号加 1。可用于逐次比较命中目标，换代后实例编号也随之变化。
+    /// 取战斗中的实例编号加 1。只要仍有绑定，就能比较待结算或退场实例。
+    /// 同一位置重召会取得新编号。仅比较存活单位时用 [`crate::model::Condition::SameUnit`]。
     Instance { target: Target },
     /// 读取当前阵营、在场单位或求值者的基础面板。
     Field {
@@ -312,7 +313,7 @@ pub enum HitValue {
     WeaknessByAttacker,
 }
 
-/// 按求值者所属阵营统计。基础属性来自入场面板，缺失时报错。
+/// 读取场景进度、在场单位和求值者的面板。基础属性来自入场面板，缺失时报错。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -321,6 +322,15 @@ pub enum FieldValue {
     ActionIdentity,
     /// 阿哈时刻正在进行时取 1。
     InMoment,
+    /// 当前波次，从 1 开始。清场动作的余段仍读旧波次，新波敌人入场通知前递增。
+    CurrentWave,
+    /// 场景配置的总波数。与 [`Self::CurrentWave`] 比较可判断末波。
+    /// 同波补位、召唤和转阶段均沿用原波次。
+    TotalWaves,
+    /// 玩家侧当前存活的参战角色数，双方读取同一结果。包含不可选者、后援和界外角色。
+    /// 变身实体代原主计一次，暂离者、忆灵和独立召唤轴不计入。
+    /// 按阵营统计全部单位时用 [`Expression::TeamCount`] 或 [`Self::EnemyCount`]。
+    LivingCharacters,
     /// 本方参战阵容内指定命途的人数。
     PathCount(crate::model::BattlePath),
     /// 在场、存活的对方单位数。
