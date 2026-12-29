@@ -9,7 +9,41 @@ use ResourceOrigin::FixedEffect;
 pub(super) enum ResourceOrigin {
     Action,
     FixedEffect,
+    TaggedFixedEffect(u32),
     RegularEffect,
+}
+
+/// 一笔普通能量结算的快照。各次通知共享原始请求，监听器改变余额时仍使用本次实际值和溢出值。
+#[derive(Clone, Copy)]
+pub(super) struct EnergyChange {
+    pub(super) requested: f64,
+    actual: f64,
+    overflow: f64,
+    pub(super) tag: Option<u32>,
+}
+
+impl EnergyChange {
+    /// 动作费用已在施放或预付时扣除。
+    pub(super) fn payment(cost: f64) -> Self {
+        Self {
+            requested: -cost,
+            actual: -cost,
+            overflow: 0.,
+            tag: None,
+        }
+    }
+
+    fn apply(energy: &mut f64, maximum: f64, requested: f64, tag: Option<u32>) -> Self {
+        let before = *energy;
+        let overflow = (requested - (maximum - before)).max(0.);
+        *energy = (before + requested).clamp(0., maximum);
+        Self {
+            requested,
+            actual: *energy - before,
+            overflow,
+            tag,
+        }
+    }
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
@@ -53,7 +87,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         side: usize,
     ) -> Result<(), String> {
         if amount != 0. && self.listeners.observes(event) {
-            let change = EventResult::Resource { amount, side };
+            let change = EventResult::Resource {
+                amount,
+                side,
+                energy: None,
+            };
             self.dispatch_unit_change(event, actor, actor, Some(action), change)?;
         }
         Ok(())
@@ -61,18 +99,34 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn notify_energy(
         &mut self,
-        event: BattleEvent,
         actor: UnitId,
         recipient: UnitId,
         action: EffectOrigin<'_>,
-        amount: f64,
+        energy: EnergyChange,
     ) -> Result<(), String> {
-        if amount != 0. && self.listeners.observes(event) {
-            let change = EventResult::Resource {
-                amount,
-                side: self.side(recipient),
-            };
-            self.dispatch_unit_change(event, actor, recipient, Some(action), change)?;
+        if energy.requested == 0. && energy.tag.is_none() {
+            return Ok(());
+        }
+        let event = if energy.actual > 0. {
+            BattleEvent::EnergyGained
+        } else {
+            BattleEvent::EnergySpent
+        };
+        for (event, amount) in [
+            (BattleEvent::EnergyChanged, energy.actual.abs()),
+            (event, energy.actual.abs()),
+            (BattleEvent::EnergyOverflow, energy.overflow),
+        ] {
+            if (amount != 0. || event == BattleEvent::EnergyChanged)
+                && self.listeners.observes(event)
+            {
+                let change = EventResult::Resource {
+                    amount,
+                    side: self.side(recipient),
+                    energy: Some(energy),
+                };
+                self.dispatch_unit_change(event, actor, recipient, Some(action), change)?;
+            }
         }
         Ok(())
     }
@@ -101,43 +155,49 @@ impl<'a, F: DamageFormula> State<'a, F> {
         base: f64,
         origin: ResourceOrigin,
     ) -> Result<(), String> {
-        let amount = if origin != FixedEffect {
-            let rate = self.total(recipient, Attribute::EnergyRegenRate)?;
-            if rate < 0.0 {
-                return Err("negative regeneration rate".into());
+        let (amount, tag) = match origin {
+            FixedEffect => (base, None),
+            ResourceOrigin::TaggedFixedEffect(tag) => (base, Some(tag)),
+            ResourceOrigin::Action | ResourceOrigin::RegularEffect => {
+                let rate = self.total(recipient, Attribute::EnergyRegenRate)?;
+                if rate < 0.0 {
+                    return Err("negative regeneration rate".into());
+                }
+                (base * rate, None)
             }
-            base * rate
-        } else {
-            base
         };
         finite(amount, "energy change")?;
         let unit = &mut self.units[recipient];
         if unit.spec.max_energy == 0. && unit.ultimate_resource.is_some() {
-            return Ok(());
+            // 专属资源由监听器按自身规则转换，普通能量没有入账或溢出。
+            let change = EnergyChange {
+                requested: amount,
+                actual: 0.,
+                overflow: 0.,
+                tag,
+            };
+            return self.notify_energy(actor, recipient, action, change);
         }
-        let before = unit.energy;
-        let overflow = (amount - (unit.spec.max_energy - before)).max(0.0);
-        unit.energy = (before + amount).clamp(0.0, unit.spec.max_energy);
-        let actual = unit.energy - before;
+        let change = EnergyChange::apply(&mut unit.energy, unit.spec.max_energy, amount, tag);
         #[cfg(feature = "diagnostics")]
         if origin != ResourceOrigin::Action {
-            trace!(self, "energy", actor, recipient, action.label(), actual);
+            trace!(
+                self,
+                "energy",
+                actor,
+                recipient,
+                action.label(),
+                change.actual
+            );
         }
-        let event = if actual > 0.0 {
-            BattleEvent::EnergyGained
-        } else {
-            BattleEvent::EnergySpent
-        };
-        for (event, value) in [
-            (event, actual.abs()),
-            (BattleEvent::EnergyOverflow, overflow),
-        ] {
-            self.notify_energy(event, actor, recipient, action, value)?;
-        }
+        self.notify_energy(actor, recipient, action, change)?;
         if amount > 0. {
             self.unit_event(
                 None,
-                super::performers::Energy { amount, overflow },
+                super::performers::Energy {
+                    amount,
+                    overflow: change.overflow,
+                },
                 Some(recipient),
             )?;
         }

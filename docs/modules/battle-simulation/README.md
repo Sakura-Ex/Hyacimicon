@@ -114,6 +114,10 @@ cargo doc --locked --no-deps --lib -p battle-core --all-features --open
 
 `SkillPointsRestored` 给出本次恢复量，含溢出。`SkillPointsGained` 保留余额实际增加量。共享上限按各组中最大的来源加值计算，来源撤销时同步收紧余额。场景起始上限保持不变，运行中的余额和上限随战斗分支复制。
 
+普通能量按接收者结算。按恢复效率回能用 `Effect::RegenerateEnergy`，固定点数增减用 `Effect::DynamicEnergy`，带来源标签时用 `Effect::TaggedEnergy`。按上限比例设置余额时，用 `WithTargets` 逐人绑定 `ContextTarget`，以 `TargetMaxEnergy` 乘比例再减去 `TargetEnergy`，将差额作为固定点数执行。
+
+`EnergyChanged` 在余额写入后按每笔非零请求或显式带标签的请求通知一次。监听器用 `EventFlag::EnergyTag` 匹配来源标签，用 `RequestedEnergy` 读取截断前的有符号点数，用 `ResourceAmount` 读取实际收支的绝对值。随后按实际收支和溢出量分别通知。只有专属资源的单位也可响应普通能量请求，由监听器决定是否转换。通知顺序和零值处理按合成场景验证，见[能量事件测试](../../../core/battle/tests/effects/event_context/resources.rs)。
+
 敌方普攻、战技和终结技主动选人时，`Permission::PrimaryTarget` 会排除受限的敌人。手动指定、自动评分、嘲讽、排队复查和分段选人共用这一限制。扩散仍按完整阵列计算邻位，群攻与随机命中也能波及受限目标。需要禁止这些命中时使用 `Permission::Target`。见[主目标选取测试](../../../core/battle/tests/effects/primary_target.rs)。
 
 `TargetOrder::HighestBuffCountRandom` 从指定范围内选择增益实例最多的一人。独立实例分别计数，同一实例的层数只算一次。同分时使用战斗随机源等概率抽取。配合 `TargetArea::Participants` 可限定为参战角色。见[增益数量选人测试](../../../core/battle/tests/effects/buff_order.rs)。

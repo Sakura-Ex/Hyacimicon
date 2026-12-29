@@ -1607,6 +1607,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref value,
                 target,
             } => self.set_dynamic_value(actor, action, key, value, target)?,
+            TaggedEnergy {
+                ref amount,
+                target,
+                tag,
+            } => {
+                let amount = self.effect_value(actor, action, amount)?;
+                self.energy_targets(
+                    actor,
+                    action,
+                    target,
+                    amount,
+                    resources::ResourceOrigin::TaggedFixedEffect(tag),
+                )?;
+            }
             DynamicEnergy { ref amount, target } => {
                 let amount = self.effect_value(actor, action, amount)?;
                 self.apply_effect(actor, action, &Energy { amount, target })?;

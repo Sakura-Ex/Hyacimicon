@@ -13,6 +13,7 @@ pub(super) fn support_target(effect: &Effect) -> Option<Target> {
         | Effect::DispelLatest { target, .. }
         | Effect::Energy { target, .. }
         | Effect::DynamicEnergy { target, .. }
+        | Effect::TaggedEnergy { target, .. }
         | Effect::RegenerateEnergy { target, .. }
         | Effect::UltimateResource { target, .. }
         | Effect::ActivateUltimate { target }
