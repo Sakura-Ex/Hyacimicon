@@ -16,8 +16,8 @@ pub enum Step<T> {
 
 /// 按执行时刻合并各轨操作，保留同一轨道内的步骤顺序。
 ///
-/// 时刻相同时，先登记的轨道优先。等待只用于排序，不推进战斗行动值（AV），
-/// 也不消耗随机数。返回的操作按顺序交给调用方执行。
+/// 各轨保留累计秒数，操作排序时将时刻舍入到最近的纳秒。同一纳秒内先登记的轨道优先。
+/// 等待只用于排序，不推进战斗行动值（AV），也不消耗随机数。返回的操作按顺序交给调用方执行。
 ///
 /// # 错误
 ///
@@ -49,7 +49,13 @@ pub fn parallel<T>(tracks: impl IntoIterator<Item = Vec<Step<T>>>) -> Result<Vec
         let mut now = 0.0_f64;
         for (step_index, step) in track.into_iter().enumerate() {
             match step {
-                Step::Run(operation) => scheduled.push((now, operation)),
+                Step::Run(operation) => {
+                    // 避免 0.1 + 0.2 与 0.3 的表示误差颠倒同刻操作。超出 Duration
+                    // 范围的有限值本身间距已大于一纳秒，仍按原秒数排序。
+                    let at = std::time::Duration::try_from_secs_f64(now)
+                        .map_or(now, |time| time.as_secs_f64());
+                    scheduled.push((at, operation));
+                }
                 Step::WaitUntil(seconds) | Step::Wait(seconds)
                     if !seconds.is_finite() || seconds < 0.0 =>
                 {
@@ -103,6 +109,15 @@ mod tests {
             ],
         ];
         assert_eq!(parallel(tracks).unwrap(), [0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn decimal_waits_tie_without_merging_adjacent_nanoseconds() {
+        let tracks = [
+            vec![Wait(0.1), Wait(0.2), Run(1), Wait(1e-9), Run(3)],
+            vec![WaitUntil(0.299_999_999), Run(0), WaitUntil(0.3), Run(2)],
+        ];
+        assert_eq!(parallel(tracks).unwrap(), [0, 1, 2, 3]);
     }
 
     #[test]
