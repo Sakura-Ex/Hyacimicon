@@ -337,7 +337,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if exhausted.is_some() && exhausted == self.modifier_index.promotion {
             self.sync_banger_caps();
         }
-        let debit = self.write_values(|write| {
+        let _debit = self.write_values(|write| {
             write.points(side, points);
             let debit = write.spend_energy(actor, action);
             if let Some(fields) = markers {
@@ -346,18 +346,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Ok(debit)
         })?;
         #[cfg(feature = "diagnostics")]
-        if let Some(user) = assist.filter(|_| !mode.is_extra_skill()) {
-            trace!(self, "assist", user, actor, action.id.as_str());
-        }
-        if let Some((_event, change)) = debit {
-            trace!(
-                self,
-                _event,
-                actor,
-                actor,
-                action.id.as_str(),
-                -change.actual
-            );
+        {
+            if let Some(user) = assist.filter(|_| !mode.is_extra_skill()) {
+                trace!(self, "assist", user, actor, action.id.as_str());
+            }
+            if let Some((event, change)) = _debit {
+                trace!(
+                    self,
+                    event,
+                    actor,
+                    actor,
+                    action.id.as_str(),
+                    -change.actual
+                );
+            }
         }
         // 费用已结清。移除回调可以回能或重施标记，按新状态继续行动。
         if let Some(key) = exhausted {

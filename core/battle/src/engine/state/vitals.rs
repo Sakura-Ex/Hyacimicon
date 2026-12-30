@@ -288,7 +288,7 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "diagnostics"))]
 impl CombatUnit<'_> {
     /// 为选人及监听测试装载指定的初始生命，跳过事件与死亡流程。
     pub(in crate::engine) fn fixture_hp(&mut self, value: f64) {
