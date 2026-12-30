@@ -310,6 +310,130 @@ fn a_nested_copy_transfer_releases_an_unrelated_withdrawn_mirror() {
         .any(|m| m.id == SECOND && m.source == ENEMY.into()));
 }
 
+fn set_own_speed(value: f64) -> Effect {
+    Effect::Speed {
+        target: Target::SelfUnit,
+        value,
+    }
+}
+
+#[test]
+fn direct_speed_writes_reach_the_axis_after_the_shared_mirror_is_decided() {
+    use battle_core::expression::FieldValue;
+    for immune in [false, true] {
+        let mut s = mixed_speed_links(true, -15.);
+        let stat = Attribute::Speed;
+        let mut effects = vec![
+            Effect::TrackAttributePeak { stat },
+            set_own_speed(80.),
+            set_own_speed(40.),
+            Effect::SetDynamicValue {
+                key: "peak".into(),
+                target: Target::SelfUnit,
+                value: Expression::Field {
+                    field: FieldValue::AttributePeak(stat),
+                },
+            },
+        ];
+        if immune {
+            effects.push(
+                timed_status(
+                    &mut s,
+                    "immunity",
+                    StatusKind::Buff,
+                    2,
+                    &[Property::Immunity(StatusKind::Control)],
+                    None,
+                    Target::SelfUnit,
+                )
+                .unwrap(),
+            );
+        }
+        on_copy_replaced(&mut s, SHARED, observe_and_fill(effects));
+        after_enemy_control(
+            &mut s,
+            vec![read_panel("final_basic", Expression::attribute(stat))],
+        );
+
+        let r = simulate(&s, 1).unwrap();
+        assert_observed_panel(&r, 15., 18., 1200.);
+        let unit = state(&r, SHARED);
+        assert_eq!(unit.dynamic_values[&"peak".into()], 18.);
+        let basic = unit.dynamic_values[&"final_basic".into()];
+        let panel = (basic, unit.speed, unit.hp, unit.max_hp);
+        if immune {
+            assert_eq!(panel, (25., 28., 1200., 1500.));
+            assert!(unit.modifiers.iter().all(|m| m.id != CONTROL));
+        } else {
+            assert_eq!(panel, (55., 58., 1200., 1700.));
+            assert_control_source(&r, SHARED, ENEMY);
+        }
+    }
+}
+
+#[test]
+fn recalling_a_mirror_applies_its_deferred_speed_only_to_the_retired_instance() {
+    let mut s = mixed_speed_links(true, -15.);
+    // 仅共享生命加成。直接改速前没有需要更新的速度属性。
+    s.mechanics
+        .modifier_definitions
+        .get_mut(CONTROL)
+        .unwrap()
+        .properties
+        .remove(0);
+    s.mechanics
+        .modifier_definitions
+        .get_mut(TUNING)
+        .unwrap()
+        .properties
+        .clear();
+    on_copy_replaced(&mut s, SHARED, observe_and_fill(vec![set_own_speed(40.)]));
+    on_copy_replaced(
+        &mut s,
+        OWNER,
+        vec![
+            Effect::DismissMemosprite { id: SHARED },
+            Effect::SummonMemosprite { id: SHARED },
+        ],
+    );
+    let r = simulate(&s, 1).unwrap();
+    assert_observed_panel(&r, 10., 10., 1200.);
+    let old = state(&r, SHARED);
+    assert_eq!((old.speed, old.hp, old.max_hp), (40., 0., 1000.));
+    let new = state(&r, UnitId(4));
+    assert_eq!((new.speed, new.hp, new.max_hp), (10., 1200., 1200.));
+    assert_control_source(&r, UnitId(4), ENEMY);
+}
+
+#[test]
+fn reverse_link_during_a_speed_write_keeps_local_and_incoming_modifiers_separate() {
+    let mut s = mixed_speed_links(true, -15.);
+    s.mechanics.memosprites[1].unit.stats.attack = 12.;
+    s.mechanics
+        .memosprite_status_links
+        .push(MemospriteStatusLink {
+            memosprite: SHARED,
+            modifier: CONTROL.into(),
+            direction: StatusLinkDirection::SpriteToOwner,
+            mode: StatusLinkMode::Shared,
+        });
+    on_copy_replaced(
+        &mut s,
+        SHARED,
+        observe_and_fill(vec![set_own_speed(40.), own_control(1.)]),
+    );
+    let r = simulate(&s, 1).unwrap();
+    assert_observed_panel(&r, 15., 18., 1200.);
+    // 反向传递给主人 12 点速度。第一只副本只取得敌人给的 30 点。
+    assert_eq!(state(&r, OWNER).speed, 52.);
+    assert_eq!(state(&r, SPRITE).speed, 40.);
+    let mirror = state(&r, SHARED);
+    assert_eq!(
+        (mirror.speed, mirror.hp, mirror.max_hp),
+        (70., 1200., 1900.)
+    );
+}
+
 #[test]
 fn mixed_links_publish_only_settled_speed_and_health_in_either_order() {
     for copy_first in [true, false] {

@@ -2102,11 +2102,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             ));
                         }
                         self.summons[i.0].base_speed = value;
+                        unit.speed = value;
                     } else {
                         self.units[recipient].unmodified_speed = value;
-                        self.units[recipient].modifiers.speed_dirty = true;
+                        if self.pending_mirror(recipient).is_some() {
+                            // 轴保留撤镜前的总速度。即使此前没有速度修饰，接收结束时也要重算。
+                            self.prepare_speed(recipient, false)?;
+                        } else {
+                            self.units[recipient].modifiers.speed_dirty = true;
+                            self.axes[axis].speed = value;
+                        }
                     }
-                    unit.speed = value;
                     #[cfg(feature = "diagnostics")]
                     self.emit(
                         "speed",
