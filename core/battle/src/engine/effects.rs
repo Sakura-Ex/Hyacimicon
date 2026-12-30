@@ -27,8 +27,9 @@ pub(super) use step::Script;
 mod events;
 mod expiry;
 mod notifications;
+pub(super) use notifications::StatusWrite;
 mod removal;
-pub(super) use removal::StatusBatch;
+pub(super) use removal::{Removals, SettledRemovals, StatusBatch};
 mod unit_actions;
 pub(super) use unit_actions::SkillAttack;
 mod values;
@@ -1544,19 +1545,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if let Some(key) = self.modifier_index.resolve(id) {
                     let summon = self.modifier_summon(target);
                     let add = |state: &mut Self, recipient| {
-                        let gains = state
-                            .effect_modifiers(recipient, summon)
-                            .add_existing_stacks(key, (!from_any_source).then_some(actor), amount);
-                        if summon.is_none() {
-                            state.publish_stack_gains(
-                                action,
-                                actor,
-                                recipient,
-                                key,
-                                gains.as_slice(),
-                            )?;
-                        }
-                        Ok(())
+                        state.add_modifier_stacks(
+                            actor,
+                            action,
+                            (recipient, summon),
+                            key,
+                            amount,
+                            from_any_source,
+                        )
                     };
                     if target == Target::SelfUnit && self.away_during_form(actor) {
                         add(self, actor)?;
@@ -1657,18 +1653,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             SetModifierDynamicValue {
                 ref variable,
                 ref value,
-            } => {
-                let mut context = self.effect_values(actor, action);
-                let amount = context.evaluate(actor, value)?;
-                let (holder, index) = context.modifier_position(actor, variable)?;
-                self.units[holder].modifiers.instances[index]
-                    .dynamic_values
-                    .insert(variable.key.clone(), amount);
-            }
+            } => self.set_modifier_value(actor, action, variable, value, false)?,
             SetModifierDynamicValueIfDefined {
                 ref variable,
                 ref value,
-            } => self.set_defined_modifier_value(actor, action, variable, value)?,
+            } => self.set_modifier_value(actor, action, variable, value, true)?,
             SetDynamicValue {
                 ref key,
                 ref value,
@@ -2006,14 +1995,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 self.for_each_effect_target(actor, action, target, |state, victim| {
-                    for m in &mut state.units[victim].modifiers.instances {
-                        if m.dot_element() == Some(element) {
-                            if let Some(left) = &mut m.state.remaining_ticks {
-                                *left = left.checked_add(turns).ok_or("DOT lifetime overflow")?;
-                            }
-                        }
-                    }
-                    Ok(())
+                    state.extend_dots(victim, element, turns)
                 })?;
             }
             DetonateRandom { count, target } => {

@@ -277,22 +277,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.resolve_dots(recipient, DotTrigger::LifetimeStep(applied))?;
             }
         }
-        let Some(m) = applied.get_mut(self) else {
-            return Ok(());
-        };
-        let key = m.state.id;
-        let source = m.state.source;
-        if m.step_lifetime() {
-            self.remove_instances(
-                source,
-                Removal::Expired(applied),
-                summon,
-                Targets::one(recipient),
-            )?;
-        } else if summon.is_none() {
-            self.sync_changed_lifetimes(recipient, Some(key));
-        }
-        Ok(())
+        self.step_modifier_clock(applied)
     }
 
     /// 共用一次选人和来源快照，在每名接收者的普通结算完成后执行相应分支。
@@ -437,10 +422,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 run(state, &options.on_success)
             };
             let extend = if definition.stack_mode == StackMode::ExtendBySource {
-                self.effect_modifiers(recipient, summon)
+                self.modifier_book(recipient, summon)
                     .instances
                     .iter()
-                    .position(|m| m.is_from(key, actor) && m.link.is_none())
+                    .find(|m| m.is_from(key, actor) && m.link.is_none())
+                    .map(|m| state::ModifierRef::capture(recipient, summon, m))
             } else {
                 None
             };
@@ -487,24 +473,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.selected_frame(target, self.bound_target(), index + 1),
                 &options.variables,
             )?;
-            if let Some(position) = extend {
-                let existing = &mut self.effect_modifiers(recipient, summon).instances[position];
-                if !existing.extend_lifetime() {
-                    return Err(format!("cannot extend permanent modifier {id}"));
-                }
-                existing.dynamic_values.extend(initial);
-                let write = StatusWrite::capture(
-                    recipient,
-                    summon,
-                    existing,
-                    Some(existing.state.stacks),
-                    applied_kind,
-                );
-                // 续期只更新已接收的共享镜像。独立副本保留自己的寿命和变量。
-                if summon.is_none() {
-                    self.sync_changed_lifetimes(recipient, Some(key));
-                }
-                self.settle_live_panel()?;
+            if let Some(original) = extend {
+                let write = self
+                    .write_values(|batch| batch.extend_modifier(original, initial, applied_kind))?;
                 succeed(self, write, WriteKind::Extend)?;
                 continue;
             }

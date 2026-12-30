@@ -1,6 +1,6 @@
 //! 状态写入形成快照后再发布。回调能换源、撤下原件或重施同名状态。
 use super::{control::StatusCheck, *};
-use crate::modifiers::{ActiveModifier, ModifierDefinition, ModifierInstance, StackGain};
+use crate::modifiers::{ActiveModifier, ModifierInstance, StackGain};
 
 /// 安装和续期共享分类通知。只有实际施加控制或转移控制时才调用原生控制逻辑。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -11,7 +11,7 @@ pub(super) enum WriteKind {
     Transfer,
 }
 
-pub(super) struct StatusWrite {
+pub(in crate::engine) struct StatusWrite {
     pub(super) reference: state::ModifierRef,
     state: ActiveModifier,
     before: Option<u32>,
@@ -20,7 +20,7 @@ pub(super) struct StatusWrite {
 }
 
 impl StatusWrite {
-    pub(super) fn capture(
+    pub(in crate::engine) fn capture(
         recipient: UnitId,
         summon: Option<SummonId>,
         instance: &ModifierInstance<'_>,
@@ -145,7 +145,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 直接加层按有实际增量的实例通知，每名接收者只产生一次增益分类事件。
-    pub(super) fn publish_stack_gains(
+    pub(in crate::engine) fn publish_stack_gains(
         &mut self,
         action: EffectOrigin<'_>,
         actor: UnitId,
@@ -153,18 +153,6 @@ impl<F: DamageFormula> State<'_, F> {
         key: ModifierId,
         gains: &[StackGain],
     ) -> Result<(), String> {
-        if gains.is_empty() {
-            return Ok(());
-        }
-        let mut batch = StatusBatch::default();
-        if self.modifier_index[key]
-            .definition
-            .is_some_and(ModifierDefinition::tracks_hp)
-        {
-            batch.hp.push(recipient);
-        }
-        self.update_shared_links(recipient, key, gains, &mut batch.hp);
-        batch.commit(self)?;
         for gain in gains {
             let context = EventContext::modifier_write(
                 recipient,

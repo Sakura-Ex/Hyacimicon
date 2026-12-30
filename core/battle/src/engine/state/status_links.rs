@@ -435,11 +435,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 主动调整寿命时只复制计数。自然到期和显式移除另需撤销镜像、刷新上限。
-    pub(in crate::engine) fn sync_changed_lifetimes(
-        &mut self,
-        holder: UnitId,
-        key: Option<ModifierId>,
-    ) {
+    pub(super) fn sync_changed_lifetimes(&mut self, holder: UnitId, key: Option<ModifierId>) {
         for &link in &self.status_links {
             if link.rule.mode == StatusLinkMode::Shared
                 && link.endpoints().0 == holder
@@ -452,11 +448,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    pub(in crate::engine) fn sync_status_clocks(
-        &mut self,
-        event: BattleEvent,
-        deferred_hp: &mut Vec<UnitId>,
-    ) {
+    pub(super) fn sync_status_clocks(&mut self, event: BattleEvent, deferred_hp: &mut Vec<UnitId>) {
         for link in &self.status_links {
             if link
                 .definition

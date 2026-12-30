@@ -15,6 +15,7 @@ mod memosprites;
 mod scope;
 pub(super) use scope::{DamageContext, ResponseTargets, ScriptCursor, TargetContext};
 pub(super) use timeline::{Ability, PendingQueue};
+mod status;
 mod status_links;
 mod vitals;
 use super::modifier_index::ModifierIndex;

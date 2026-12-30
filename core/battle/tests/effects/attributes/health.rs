@@ -379,17 +379,30 @@ fn extension_updates_live_speed_before_refresh_and_keeps_a_nested_write() {
         }),
     };
     let threshold = speed_threshold(&mut s, target);
-    s.mechanics.register_trigger(Trigger::new(
-        UnitId(0),
-        ModifierKey::new("pace").on_refresh(),
-        vec![save("refreshed", E::MaxHp), fill(), set(50.)],
-    ));
-    s.allies[0].actions = vec![action("extend", vec![threshold, set(0.), set(100.)])];
-    let r = simulate(&s, 1).unwrap();
-    let u = state(&r, UnitId(0));
-    // 刷新时速度 200，回调内再次续期后速度恰为 150，截断刚补满的生命。
-    assert_eq!(u.dynamic_values[&"refreshed".into()], 1500.);
-    assert_eq!((u.speed, u.max_hp, u.hp), (150., 1000., 1000.));
+    // 首次施加为 3，首次续期为 4。达到动作上限时尚未推进回合结束时钟。
+    for (nested, ticks) in [
+        (set(50.), 5),
+        (haste.set(num(50.)), 4),
+        (haste.set_if_defined(num(50.)), 4),
+    ] {
+        let mut s = s.clone();
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            ModifierKey::new("pace").on_refresh(),
+            vec![save("refreshed", E::MaxHp), fill(), nested],
+        ));
+        s.allies[0].actions = vec![action(
+            "extend",
+            vec![threshold.clone(), set(0.), set(100.)],
+        )];
+        let r = simulate(&s, 1).unwrap();
+        let u = state(&r, UnitId(0));
+        // 三种嵌套写入都使速度从 200 降到 150。只有续期额外加一次寿命。
+        assert_eq!(u.dynamic_values[&"refreshed".into()], 1500.);
+        assert_eq!((u.speed, u.max_hp, u.hp), (150., 1000., 1000.));
+        let pace = u.modifiers.iter().find(|m| m.id == "pace").unwrap();
+        assert_eq!(pace.remaining_ticks, Some(ticks));
+    }
 }
 
 #[test]

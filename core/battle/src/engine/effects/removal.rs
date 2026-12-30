@@ -59,7 +59,7 @@ impl StatusBatch {
     }
 
     /// 整组冻结完成后才交还可派发回调的战斗状态。
-    pub(super) fn finish_group<F: DamageFormula>(
+    pub(in crate::engine) fn finish_group<F: DamageFormula>(
         &mut self,
         state: &mut State<'_, F>,
         groups: Vec<Removals>,
@@ -73,26 +73,26 @@ impl StatusBatch {
 }
 
 /// 同一持有者的一批旧实例。回调重施或换源后，仍按摘除时的来源和金额通知。
-pub(super) struct Removals {
+pub(in crate::engine) struct Removals {
     recipient: UnitId,
     changes: Entries<RemovedModifier>,
 }
 
 /// 只有持有本次提交的只读面板才能建立。通知保留摘除时的实例，回能只看已冻结的资格。
-pub(super) struct SettledRemovals {
+pub(in crate::engine) struct SettledRemovals {
     group: Removals,
     refund: bool,
 }
 
 impl Removals {
-    pub(super) fn new(recipient: UnitId) -> Self {
+    pub(in crate::engine) fn new(recipient: UnitId) -> Self {
         Self {
             recipient,
             changes: Entries::Empty,
         }
     }
 
-    pub(super) fn record(&mut self, m: &ModifierInstance<'_>, record_ids: bool) {
+    pub(in crate::engine) fn record(&mut self, m: &ModifierInstance<'_>, record_ids: bool) {
         let old = RemovedModifier::of(m);
         if record_ids || old.energy > 0 {
             self.changes.push(old);
@@ -114,7 +114,7 @@ impl Removals {
         }
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    pub(in crate::engine) fn is_empty(&self) -> bool {
         self.changes.as_slice().is_empty()
     }
 }
@@ -194,6 +194,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         self.remove_instances(actor, Removal::BySource(key, source), summon, recipients)
             .map(|_| ())
+    }
+
+    /// 单次步进耗尽时按原安装移除，沿用显式移除的镜像、上限和回调顺序。
+    pub(in crate::engine) fn expire_modifier(
+        &mut self,
+        original: state::ModifierRef,
+        source: UnitId,
+    ) -> Result<(), String> {
+        let address = original.id();
+        self.remove_instances(
+            source,
+            Removal::Expired(original),
+            address.summon,
+            Targets::one(address.holder),
+        )
+        .map(|_| ())
     }
 
     pub(super) fn remove_dots(&mut self, actor: UnitId, recipient: UnitId) -> Result<(), String> {

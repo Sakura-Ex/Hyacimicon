@@ -338,3 +338,130 @@ fn unclassified_extension_updates_only_accepted_shared_mirrors() {
         }
     }
 }
+
+#[test]
+fn renewal_stack_callback_and_clock_step_follow_the_same_installation() {
+    use battle_core::expression::Expression::Constant;
+    for mode in [StatusLinkMode::Shared, StatusLinkMode::Copy] {
+        for replace in [false, true] {
+            let mut s = sprite_scene();
+            s.max_av = 1.;
+            let target = Target::SelfUnit;
+            timed_status(
+                &mut s,
+                "boost",
+                Buff,
+                2,
+                &[Property::MaxHpFlat],
+                None,
+                target,
+            )
+            .unwrap();
+            let rule = s.mechanics.modifier_definitions.get_mut(BOOST).unwrap();
+            rule.stack_mode = StackMode::ExtendBySource;
+            rule.max_stacks = 3;
+            s.mechanics
+                .memosprite_status_links
+                .push(MemospriteStatusLink {
+                    memosprite: SPRITE,
+                    modifier: BOOST.into(),
+                    direction: StatusLinkDirection::OwnerToSprite,
+                    mode,
+                });
+            let slot = ModifierVariable {
+                source: target,
+                holder: target,
+                id: BOOST.into(),
+                key: "value".into(),
+            };
+            let apply = |value, lifetime_step| Effect::ApplyModifier {
+                id: BOOST.into(),
+                target,
+                stacks: Constant { value: 1. },
+                options: Box::new(ModifierOptions {
+                    variables: vec![(slot.key.clone(), Constant { value })],
+                    lifetime_step,
+                    ..Default::default()
+                }),
+            };
+            let key = ModifierKey::new(BOOST);
+            s.mechanics.register_trigger(Trigger::new(
+                OWNER,
+                key.on_refresh(),
+                vec![
+                    Effect::DynamicEnergy {
+                        target,
+                        amount: slot.read(),
+                    },
+                    Effect::AddModifierStacks {
+                        id: BOOST.into(),
+                        amount: 1,
+                        target,
+                        from_any_source: false,
+                    },
+                ],
+            ));
+            let mut nested = vec![
+                Effect::DynamicHeal {
+                    target: Target::AllAllies,
+                    amount: Constant { value: 10. },
+                },
+                slot.set_if_defined(Constant { value: 4. }),
+            ];
+            if replace {
+                nested.extend([
+                    Effect::RemoveModifier {
+                        id: BOOST.into(),
+                        target,
+                        from_any_source: false,
+                    },
+                    apply(8., None),
+                ]);
+            }
+            s.mechanics
+                .register_trigger(Trigger::new(OWNER, key.on_stack(), nested));
+            let step = Some(LifetimeStep::ClockOnly);
+            let mut effects = vec![
+                apply(1., step),
+                apply(2., step),
+                Effect::DynamicEnergy {
+                    target,
+                    amount: slot.read(),
+                },
+            ];
+            if mode == StatusLinkMode::Copy {
+                let copy = ModifierVariable {
+                    holder: Target::OwnedMemosprite,
+                    ..slot.clone()
+                };
+                effects.push(Effect::DynamicEnergy {
+                    target: copy.holder,
+                    amount: copy.read(),
+                });
+            }
+            s.mechanics
+                .register_trigger(Trigger::new(OWNER, BattleStart, effects));
+            let result = simulate(&s, 1).unwrap();
+            let owner = state(&result, OWNER);
+            let sprite = state(&result, SPRITE);
+            close(owner.energy, if replace { 10. } else { 6. });
+            let copy_value = if replace { 8. } else { 1. };
+            let shared = mode == StatusLinkMode::Shared;
+            close(sprite.energy, if shared { 0. } else { copy_value });
+            // 原件和镜像先加层再治疗，撤销时上限回落至 1000。重施只恢复上限。
+            // 独立副本保留治疗所得，下一次传递才接收新变量。
+            for (holder, follows) in [(owner, true), (sprite, shared)] {
+                let (stacks, ticks, hp) = match (follows, replace) {
+                    (false, _) => (1, 2, 1001.),
+                    (true, false) => (2, 1, 1002.),
+                    (true, true) => (1, 2, 1000.),
+                };
+                assert_eq!(holder.modifiers.len(), 1);
+                let mark = &holder.modifiers[0];
+                assert_eq!((mark.stacks, mark.remaining_ticks), (stacks, Some(ticks)));
+                close(holder.max_hp, 1000. + f64::from(stacks));
+                close(holder.hp, hp);
+            }
+        }
+    }
+}
