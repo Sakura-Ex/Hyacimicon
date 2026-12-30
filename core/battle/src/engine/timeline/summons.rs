@@ -1,5 +1,5 @@
 //! 传统召唤物的登记轴在战斗内稳定。监听和施放保留来源，排期操作还须持有当前部署。
-use super::axis::Deployment;
+use super::axis::{AxisRef, Deployment};
 use super::NaturalTurn;
 use crate::engine::*;
 
@@ -28,7 +28,7 @@ impl SummonRequest {
     pub(in crate::engine) fn inserted(self) -> SummonCast {
         SummonCast {
             request: self,
-            natural: false,
+            natural: None,
         }
     }
 
@@ -48,7 +48,7 @@ impl SummonRequest {
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct SummonCast {
     request: SummonRequest,
-    natural: bool,
+    natural: Option<AxisRef>,
 }
 
 impl SummonCast {
@@ -59,22 +59,20 @@ impl SummonCast {
         self.request
     }
 
+    fn stale_turn<F>(self, state: &State<'_, F>) -> bool {
+        self.natural
+            .is_some_and(|schedule| !state.holds_turn(schedule))
+    }
+
     pub(in crate::engine) fn axis<F>(self, state: &State<'_, F>) -> Option<usize> {
-        match self.request.binding {
-            Binding::Deployed(deployment) if deployment.is_current(state) => {
-                Some(deployment.slot())
-            }
-            _ => None,
-        }
+        let Binding::Deployed(deployment) = self.request.binding else {
+            return None;
+        };
+        (!self.stale_turn(state) && deployment.is_current(state)).then_some(deployment.slot())
     }
 
     pub(in crate::engine) fn owner<F>(self, state: &State<'_, F>) -> Option<UnitId> {
-        if self.natural
-            && !state
-                .turns
-                .natural_turn()
-                .is_some_and(|turn| self.request.bound_to(turn.deployment))
-        {
+        if self.stale_turn(state) {
             return None;
         }
         self.request.owner(state)
@@ -86,9 +84,9 @@ impl NaturalTurn {
         Some(SummonCast {
             request: SummonRequest {
                 id: self.summon()?,
-                binding: Binding::Deployed(self.deployment),
+                binding: Binding::Deployed(self.schedule().id()),
             },
-            natural: true,
+            natural: Some(self.schedule()),
         })
     }
 }
@@ -108,7 +106,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let natural = self
             .turns
             .natural_turn()
-            .is_some_and(|turn| request.bound_to(turn.deployment));
+            .map(NaturalTurn::schedule)
+            .filter(|schedule| request.bound_to(schedule.id()));
         SummonCast { request, natural }
     }
 
@@ -121,7 +120,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(in crate::engine) fn dismiss_acting_summon(&mut self) -> Result<(), String> {
         let cast = self.current_summon.ok_or("dismiss requires a summon")?;
-        if cast.natural {
+        if cast.natural.is_some() {
             if let Some(owner) = cast.owner(self) {
                 self.dismiss_summon(cast.id().0, owner);
             }
@@ -226,5 +225,59 @@ impl<'a, F: DamageFormula> State<'a, F> {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_next_turn_keeps_deployment_requests_but_rejects_the_previous_natural_cast() {
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        let mut action = scene.allies[0].actions[0].clone();
+        action.id = "follow".into();
+        action.kind = ActionKind::FollowUp;
+        action.sp_cost = 0;
+        action.sp_gain = 0;
+        action.energy_cost = 0.;
+        action.energy_gain = 0.;
+        scene
+            .mechanics
+            .traditional_summons
+            .push(crate::model::TraditionalSummon {
+                id: "summon".into(),
+                owner: UnitId(0),
+                speed: 400.,
+                action,
+            });
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        state.spawn_opening_summons().unwrap();
+        let next = |state: &mut State<'_, StandardDamage>| {
+            let axis::Next::Act(due) = state.advance_to_next_axis().unwrap() else {
+                panic!("expected the summon to act")
+            };
+            let Some(timeline::AxisStart::Natural(turn)) = state.begin_axis_turn(due).unwrap()
+            else {
+                panic!("expected a natural turn")
+            };
+            turn.summon_cast().unwrap()
+        };
+
+        let first = next(&mut state);
+        let listener = state.summon_listener(first.id());
+        let request = first.request().inserted();
+        assert!(state.resolve_summon(first).is_some());
+        state.finish_natural_turn().unwrap();
+        let second = next(&mut state);
+        assert!(state.resolve_summon(first).is_none());
+        assert!(listener.axis(&state).is_none());
+        assert!(state.resolve_summon(request).is_some());
+        assert!(state.resolve_summon(second).is_some());
+        assert_eq!(request.axis(&state), second.axis(&state));
     }
 }

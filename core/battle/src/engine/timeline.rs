@@ -14,9 +14,9 @@ pub(super) use frames::TurnStack;
 pub(super) use movement::ShiftTiming;
 pub(super) use order::AdvanceOrder;
 pub(super) use scheduler::{Ability, PendingQueue, ScheduledRequest};
-pub(super) use scheduling::FormSchedule;
+pub(super) use scheduling::{FormSchedule, IndependentStep, IndependentTurn};
 pub(super) use summons::{SummonCast, SummonRequest};
-pub(super) use turns::NaturalTurn;
+pub(super) use turns::{AxisStart, NaturalTurn};
 
 use super::finite;
 

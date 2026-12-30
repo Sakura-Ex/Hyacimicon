@@ -51,12 +51,17 @@ impl<F: DamageFormula> State<'_, F> {
                     ));
                 }
             }
-            let axis = r.speed.map(|s| {
-                let (_, a) =
-                    self.register_independent(name, s, IndependentAction::SharedPhase(i, r.enemy));
-                self.pause_independent(a);
-                a
-            });
+            let axis = if let Some(speed) = r.speed {
+                let (_, a) = self.register_independent(
+                    name,
+                    speed,
+                    IndependentAction::SharedPhase(i, r.enemy),
+                );
+                self.start_phase_axis(a, false)?;
+                Some(a)
+            } else {
+                None
+            };
             self.independents.phases.push(Phase {
                 name: name.clone(),
                 axis,
@@ -153,7 +158,7 @@ impl<F: DamageFormula> State<'_, F> {
             let members: Vec<_> = self.members(i, rule).collect();
             if members.is_empty() {
                 self.pending.cancel_phase(i);
-                self.set_phase(i, false);
+                self.set_phase(i, false)?;
                 self.independents.phases[i].threshold = rule.threshold;
                 continue;
             }
@@ -202,7 +207,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    fn set_phase(&mut self, i: usize, active: bool) {
+    fn set_phase(&mut self, i: usize, active: bool) -> Result<(), String> {
         let phase = &mut self.independents.phases[i];
         phase.count = 0;
         if phase.active != active {
@@ -210,8 +215,9 @@ impl<F: DamageFormula> State<'_, F> {
             phase.revision += 1;
         }
         if let Some(a) = phase.axis {
-            self.start_phase_axis(a, active);
+            self.start_phase_axis(a, active)?;
         }
+        Ok(())
     }
 
     /// 成员入场时先同步开关再补进度。整组切换时先清旧进度，再同步开关。
@@ -335,15 +341,16 @@ impl<F: DamageFormula> State<'_, F> {
     }
     /// 换波撤销排队的切换。若最后一名成员已经退出，同步阶段开关并停表，
     /// 保留已派发的退出通知，让新波次第一次计数生效。
-    pub(in crate::engine) fn discard_phase_request(&mut self, i: usize) {
+    pub(in crate::engine) fn discard_phase_request(&mut self, i: usize) -> Result<(), String> {
         let phase = &self.independents.phases[i];
         if !phase.active {
-            return;
+            return Ok(());
         }
         let members = self.members(i, &self.rules().shared_phases[&phase.name]);
         if !self.has_active_member(i, members) {
-            self.set_phase(i, false);
+            self.set_phase(i, false)?;
         }
+        Ok(())
     }
 
     pub(in crate::engine) fn switch_phase(&mut self, i: usize) -> Result<(), String> {
@@ -352,12 +359,11 @@ impl<F: DamageFormula> State<'_, F> {
     fn apply_phase(&mut self, i: usize, active: bool) -> Result<(), String> {
         let rule = &self.rules().shared_phases[&self.independents.phases[i].name];
         let members: Vec<_> = self.members(i, rule).collect();
-        self.set_phase(i, active && !members.is_empty());
+        self.set_phase(i, active && !members.is_empty())?;
         self.sync_phase_members(i, &members, None)
     }
 
-    pub(super) fn expire_phase(&mut self, i: usize, axis: usize) -> Result<(), String> {
-        self.pause_independent(axis);
+    pub(super) fn expire_phase(&mut self, i: usize) -> Result<(), String> {
         let r = &self.rules().shared_phases[&self.independents.phases[i].name];
         self.pending.queue_phase(i, r.priority)
     }

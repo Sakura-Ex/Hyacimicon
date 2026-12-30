@@ -5,21 +5,23 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     /// 行动轴已由时间线选定。开始阶段只结算一次，插入动作结束后从选招处继续。
     pub(super) fn start_axis(
         &mut self,
-        deployment: axis::Deployment,
+        due: axis::DueAxis,
         automatic: bool,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
-        let axis = deployment.slot();
-        if matches!(self.state.axes[axis].kind(), AxisKind::Independent(_)) {
-            return self.start_action(ResumeAction::Independent(axis), automatic);
-        }
-        let turn = self.state.begin_natural_turn(deployment)?;
+        let turn = match self.state.begin_axis_turn(due)? {
+            Some(timeline::AxisStart::Natural(turn)) => turn,
+            Some(timeline::AxisStart::Independent(turn)) => {
+                return self.start_action(ResumeAction::Independent(turn), automatic);
+            }
+            None => return Ok(()),
+        };
         let actor = turn.actor();
         #[cfg(feature = "diagnostics")]
         self.record_axis(
             "normal_turn_start",
-            axis,
-            Some(self.state.axes[axis].remaining()),
+            turn.axis(),
+            Some(self.state.axes[turn.axis()].remaining()),
         );
         let frozen = self.state.open_natural_effects(turn)?;
 

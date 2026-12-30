@@ -1,5 +1,35 @@
 //! 入场、轮次和独立事件的排期。开场事件尚未加入登记表时也使用相同的校验。
+use super::axis::DueAxis;
 use crate::engine::*;
+
+/// 同一事件的连续排期可以共用轴位和事件名。暂停、恢复和收尾持有原排期。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct IndependentTurn {
+    due: DueAxis,
+    id: IndependentId,
+}
+
+impl IndependentTurn {
+    pub(super) fn new(due: DueAxis, id: IndependentId) -> Self {
+        Self { due, id }
+    }
+
+    pub(in crate::engine) fn axis(self) -> usize {
+        self.due.0.slot()
+    }
+
+    pub(in crate::engine) fn current<F>(self, state: &State<'_, F>) -> bool {
+        self.due.resolve(state).is_some()
+    }
+}
+
+/// 一次性排期在返回动作前消费。循环排期保留到最后一段动作结束。
+pub(in crate::engine) enum IndependentStep {
+    Scheduled(usize, UnitId),
+    PhaseExpired(usize),
+    Starskiff(IndependentId),
+    Moment,
+}
 
 impl Axis {
     pub(in crate::engine) fn schedule_event(&mut self, delay: Option<f64>) -> Result<(), String> {
@@ -10,6 +40,7 @@ impl Axis {
         if distance < 0. || !distance.is_finite() || !(distance / self.speed).is_finite() {
             return Err("invalid event delay".into());
         }
+        self.invalidate_ready_position()?;
         self.remaining = distance;
         self.dormant = delay.is_none();
         Ok(())
@@ -45,20 +76,58 @@ impl<F: DamageFormula> State<'_, F> {
         self.axes[axis].dormant = true;
     }
 
-    pub(in crate::engine) fn pause_independent(&mut self, axis: usize) {
-        self.timeline.forget_ready(axis);
-        self.axes[axis].dormant = true;
-    }
-
-    pub(in crate::engine) fn start_phase_axis(&mut self, axis: usize, active: bool) {
-        self.reset_independent_axis(axis);
+    pub(in crate::engine) fn start_phase_axis(
+        &mut self,
+        axis: usize,
+        active: bool,
+    ) -> Result<(), String> {
+        self.reset_independent_axis(axis)?;
         self.axes[axis].dormant = !active;
+        Ok(())
     }
 
-    /// 全部施放及结束通知结清后才重排行动轴，下次自然同刻按登记顺序行动。
-    pub(in crate::engine) fn reset_independent_axis(&mut self, axis: usize) {
+    pub(in crate::engine) fn resume_independent(
+        &mut self,
+        turn: IndependentTurn,
+    ) -> Result<Option<IndependentStep>, String> {
+        let Some(axis) = turn.due.resolve(self) else {
+            return Ok(None);
+        };
+        Ok(Some(match self.independents.get_mut(turn.id) {
+            IndependentAction::Scheduled(i, _, source) => {
+                let actor = source.take().ok_or("event has no source")?;
+                self.axes[axis].invalidate_ready_position()?;
+                self.timeline.forget_ready(axis);
+                self.axes[axis].dormant = true;
+                IndependentStep::Scheduled(*i, actor)
+            }
+            IndependentAction::SharedPhase(i, _) => {
+                let phase = *i;
+                self.start_phase_axis(axis, false)?;
+                IndependentStep::PhaseExpired(phase)
+            }
+            IndependentAction::Starskiff(_) => IndependentStep::Starskiff(turn.id),
+            IndependentAction::Moment => IndependentStep::Moment,
+            IndependentAction::RevivalCountdown(_) => unreachable!("cycle boundary"),
+        }))
+    }
+
+    /// 循环事件等全部施放和结束通知结清后重排。开始之后另行写入的排期优先。
+    pub(in crate::engine) fn finish_independent_turn(
+        &mut self,
+        turn: IndependentTurn,
+    ) -> Result<(), String> {
+        if turn.due.0.is_current(self) {
+            self.reset_independent_axis(turn.axis())?;
+        }
+        Ok(())
+    }
+
+    fn reset_independent_axis(&mut self, axis: usize) -> Result<(), String> {
+        self.axes[axis].invalidate_ready_position()?;
         self.timeline.forget_ready(axis);
         self.axes[axis].remaining = DISTANCE;
+        Ok(())
     }
 }
 
@@ -114,5 +183,61 @@ impl<F: DamageFormula> State<'_, F> {
                 (form.schedule.distance - speed * delta).max(0.)
             };
         }
+    }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resumed_event_and_old_completion_cannot_consume_a_replacement_schedule() {
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        scene
+            .mechanics
+            .scheduled_events
+            .push(crate::model::ScheduledEvent {
+                id: "clock".into(),
+                speed: 100.,
+                enemy: false,
+                effects: vec![],
+            });
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        state.prepare_scheduled_events().unwrap();
+        state.spawn_independents().unwrap();
+        let owner = UnitId(0);
+        state.schedule_event(owner, "clock", Some(0.)).unwrap();
+        let next = |state: &mut State<'_, StandardDamage>| {
+            let axis::Next::Act(due) = state.advance_to_next_axis().unwrap() else {
+                panic!("expected a scheduled event")
+            };
+            let Some(timeline::AxisStart::Independent(turn)) = state.begin_axis_turn(due).unwrap()
+            else {
+                panic!("expected an independent turn")
+            };
+            turn
+        };
+        let paused = next(&mut state);
+        // 相同轴位、排期者和距离仍然是新排期。
+        state.schedule_event(owner, "clock", Some(0.)).unwrap();
+        state.act_independent(paused).unwrap();
+        assert_eq!(state.actions, 0);
+        let replacement = next(&mut state);
+        assert_eq!(replacement.axis(), paused.axis());
+        state.act_independent(replacement).unwrap();
+        assert_eq!(state.actions, 1);
+        assert!(state.axes[replacement.axis()].dormant());
+
+        state.schedule_event(owner, "clock", Some(0.25)).unwrap();
+        state.finish_independent_turn(paused).unwrap();
+        state.act_independent(replacement).unwrap();
+        assert_eq!(state.actions, 1);
+        let axis = &state.axes[replacement.axis()];
+        assert_eq!(axis.remaining(), 2500.);
+        assert!(!axis.dormant());
     }
 }

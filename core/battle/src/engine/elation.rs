@@ -20,13 +20,35 @@ pub(super) struct RequestedElation {
     pub(super) split: Option<(f64, f64)>,
 }
 
+#[derive(Clone, Copy)]
+enum MomentSource {
+    Regular(timeline::IndependentTurn),
+    // 额外时刻借用轴名派发事件，保留自然时刻的排期。
+    Extra { axis: usize, points: f64 },
+}
+
+impl MomentSource {
+    fn axis(self) -> usize {
+        match self {
+            Self::Regular(turn) => turn.axis(),
+            Self::Extra { axis, .. } => axis,
+        }
+    }
+
+    fn points(self) -> Option<f64> {
+        match self {
+            Self::Regular(_) => None,
+            Self::Extra { points, .. } => Some(points),
+        }
+    }
+}
+
 /// 已施放者保留在独立轴的 performers。暂停期间战场事件不计入压轴伤害。
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct PausedMoment {
-    axis: usize,
+    source: MomentSource,
     next: usize,
     damage: f64,
-    extra: Option<f64>,
     /// 转阶段或清场后先更新战场，纯登记沿用当前在场单位。
     pub(super) field_update: bool,
     pub(super) registration_pending: bool,
@@ -99,8 +121,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         trace!(self, kind, Source::Axis(axis), None, None, amount);
     }
 
-    pub(in crate::engine) fn act_moment(&mut self, axis: usize) -> Result<(), String> {
-        self.perform_moment(axis, None)
+    pub(in crate::engine) fn act_moment(
+        &mut self,
+        turn: timeline::IndependentTurn,
+    ) -> Result<(), String> {
+        self.perform_moment(MomentSource::Regular(turn))
     }
 
     pub(super) fn act_extra_moment(&mut self) -> Result<(), String> {
@@ -110,29 +135,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .extra_moments
             .pop_front()
             .ok_or("missing extra moment")?;
-        self.perform_moment(axis, Some(points))
+        self.perform_moment(MomentSource::Extra { axis, points })
     }
 
-    fn perform_moment(&mut self, axis: usize, extra: Option<f64>) -> Result<(), String> {
+    fn perform_moment(&mut self, source: MomentSource) -> Result<(), String> {
         self.begin_independent_action("aha_moment")?;
         #[cfg(feature = "diagnostics")]
         if self.trace {
             self.trace_moment(
                 "aha_moment_start",
-                axis,
-                extra.unwrap_or_else(|| self.punchlines()),
+                source.axis(),
+                source.points().unwrap_or_else(|| self.punchlines()),
             );
         }
         self.resume_moment(PausedMoment {
-            axis,
-            extra,
-            ..Default::default()
+            source,
+            next: 0,
+            damage: 0.,
+            field_update: false,
+            registration_pending: false,
         })
     }
 
     /// 续放沿用原来的轴行动。已消耗的动作预算、开场通知和笑点覆盖值均不重置。
     pub(super) fn resume_moment(&mut self, paused: PausedMoment) -> Result<(), String> {
-        let axis = paused.axis;
+        if let MomentSource::Regular(turn) = paused.source {
+            if !turn.current(self) {
+                return Ok(());
+            }
+        }
+        let axis = paused.source.axis();
         let next = paused.next;
         #[cfg(feature = "diagnostics")]
         if paused.field_update {
@@ -144,7 +176,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .as_ref()
             .ok_or("missing moment configuration")?;
         self.independents.moment_damage = Some(paused.damage);
-        self.independents.extra_points = paused.extra;
+        self.independents.extra_points = paused.source.points();
         let mut step = MomentStep {
             state: self,
             progress: paused,
@@ -170,8 +202,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.settle_enemy_phases()?;
         // 额外时刻按指定点数发好活，保留原余额和期间获得的笑点。
-        let regular = progress.extra.is_none();
-        let consumed = progress.extra.unwrap_or_else(|| {
+        let regular = matches!(progress.source, MomentSource::Regular(_));
+        let consumed = progress.source.points().unwrap_or_else(|| {
             self.axes[axis].speed = self.independents.moment_speed;
             self.take_punchlines()
         });
@@ -215,8 +247,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         #[cfg(feature = "diagnostics")]
         self.trace_moment("aha_moment_end", axis, progress.damage);
-        if regular {
-            self.reset_independent_axis(axis);
+        if let MomentSource::Regular(turn) = progress.source {
+            self.finish_independent_turn(turn)?;
         }
         Ok(())
     }

@@ -8,7 +8,20 @@ pub(in crate::engine) enum Next {
     Boundary,
     /// 只结算到期效果，保留已经回答过的插入窗口。
     Continue,
-    Act(Deployment),
+    Act(DueAxis),
+}
+
+/// 由自然推进签发。调用方不能用观测到的轴位构造下一次行动。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct DueAxis(pub(super) AxisRef);
+
+impl DueAxis {
+    pub(super) fn resolve<F>(self, state: &State<'_, F>) -> Option<usize> {
+        let slot = self.0.slot();
+        (self.0.is_current(state)
+            && state.axes[slot].can_advance(&state.units, state.enemy_timeline_suspension.active()))
+        .then_some(slot)
+    }
 }
 
 /// 群拉期间就绪组可能增减。分开保存组内名次和登记编号，同刻顺序才能跨回调比较。
@@ -36,7 +49,7 @@ impl Deployment {
     }
 }
 
-/// 就绪登记额外绑定一次归零。真实延后会让旧登记失效，批前排期仍属于原部署。
+/// 就绪和待执行行动绑定一次排期。延后、重排或消费会让旧引用失效，批前排期仍属于原部署。
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::engine) struct ReadyVersion(u64);
 
@@ -146,7 +159,7 @@ impl Axis {
             .version
             .0
             .checked_add(1)
-            .ok_or("axis delay count overflow")?;
+            .ok_or("axis schedule version overflow")?;
         Ok(())
     }
 
@@ -362,7 +375,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let wait = axis.wait_av();
             if wait < delta || (unit_first && matches!(next, Next::Boundary) && wait == delta) {
                 delta = wait;
-                next = Next::Act(axis.deployment(i));
+                next = Next::Act(DueAxis(self.axis_ref(i)));
             }
         }
         if let Some(wait) = self.form_wait()?.filter(|&wait| wait <= delta) {

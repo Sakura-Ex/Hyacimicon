@@ -644,7 +644,7 @@ enum SessionSetup {
 enum ResumeAction<'a> {
     Planned(PlannedAction<'a>),
     Summon(timeline::SummonCast),
-    Independent(usize),
+    Independent(timeline::IndependentTurn),
     Moment(elation::PausedMoment),
 
     Controlled(DecisionPoint, UnitId, ControlledAction<'a>),
@@ -1103,13 +1103,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             ResumeAction::Planned(plan) => self.deliver_action(plan),
             ResumeAction::Moment(paused) => self.state.resume_moment(paused),
             ResumeAction::Summon(cast) => self.state.act_summon(cast),
-            ResumeAction::Independent(axis) => {
-                let AxisKind::Independent(id) = self.state.axes[axis].kind() else {
-                    return Err("missing independent axis".into());
-                };
-                self.state.act_independent(id, axis)
-            }
-
+            ResumeAction::Independent(turn) => self.state.act_independent(turn),
             ResumeAction::Controlled(point, actor, action) => {
                 self.state.force_control_action(actor, action)?;
                 self.finish_turn_action(point, actor)?;
@@ -1636,7 +1630,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let input = self.state.input;
         if status == FieldStatus::WaveCleared {
             self.state.retire_enemies();
-            self.state.clear_wave_requests();
+            self.state.clear_wave_requests()?;
             self.state.wave += 1;
             let wave = input.regular_wave(self.state.wave);
             for (slot, u) in wave.iter().enumerate() {

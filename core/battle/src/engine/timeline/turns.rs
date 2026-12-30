@@ -1,5 +1,6 @@
 //! 部署的存续、自然回合的阶段和同刻行动权由时间线一起维护。
-use super::axis::{AxisRef, Deployment};
+use super::axis::{AxisRef, DueAxis};
+use super::IndependentTurn;
 use super::TurnStack;
 use crate::engine::*;
 
@@ -10,10 +11,15 @@ enum Phase {
     Resolving,
 }
 
-/// 回合事件保留开始时的主体，写回排期还须持有同一次部署。
+pub(in crate::engine) enum AxisStart {
+    Natural(NaturalTurn),
+    Independent(IndependentTurn),
+}
+
+/// 回合事件保留开始时的主体，写回时校验本次部署及其排期。
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct NaturalTurn {
-    pub(super) deployment: Deployment,
+    schedule: AxisRef,
     actor: UnitId,
     summon: Option<SummonId>,
     phase: Phase,
@@ -21,8 +27,12 @@ pub(in crate::engine) struct NaturalTurn {
 
 impl NaturalTurn {
     pub(in crate::engine) fn axis(self) -> usize {
-        self.deployment.slot()
+        self.schedule.slot()
     }
+    pub(super) fn schedule(self) -> AxisRef {
+        self.schedule
+    }
+
     pub(in crate::engine) fn actor(self) -> UnitId {
         self.actor
     }
@@ -36,7 +46,7 @@ impl NaturalTurn {
         self.phase == Phase::Resolving
     }
     pub(in crate::engine) fn current<F>(self, state: &State<'_, F>) -> bool {
-        self.deployment.is_current(state)
+        self.schedule.is_current(state)
     }
 }
 
@@ -81,31 +91,46 @@ impl Timeline {
     }
 }
 
-impl<F: DamageFormula> State<'_, F> {
-    pub(in crate::engine) fn is_turn_axis(&self, index: usize) -> bool {
+impl<F> State<'_, F> {
+    pub(super) fn holds_turn(&self, schedule: AxisRef) -> bool {
         self.turns
             .natural
-            .is_some_and(|turn| turn.axis() == index && turn.current(self))
+            .is_some_and(|turn| turn.schedule == schedule && turn.current(self))
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn is_turn_axis(&self, index: usize) -> bool {
+        self.holds_turn(self.axis_ref(index))
     }
 
-    pub(in crate::engine) fn begin_natural_turn(
+    /// 只在取得行动权时消费原排期。独立事件保留排期直到分段施放完毕或主动改期。
+    pub(in crate::engine) fn begin_axis_turn(
         &mut self,
-        deployment: Deployment,
-    ) -> Result<NaturalTurn, String> {
-        if self.turns.natural.is_some() || !deployment.is_current(self) {
-            return Err("invalid natural turn deployment".into());
+        due: DueAxis,
+    ) -> Result<Option<AxisStart>, String> {
+        let Some(index) = due.resolve(self) else {
+            return Ok(None);
+        };
+        let axis = &self.axes[index];
+        if let AxisKind::Independent(id) = axis.kind {
+            return Ok(Some(AxisStart::Independent(IndependentTurn::new(due, id))));
         }
-        let index = deployment.slot();
-        let bar = &self.axes[index];
+        if self.turns.natural.is_some() {
+            return Err("natural turn already started".into());
+        }
+        let actor = axis.combatant().ok_or("expected combatant axis")?;
+        let summon = axis.summon();
+        self.axes[index].invalidate_ready_position()?;
+        self.timeline.forget_ready(index);
         let turn = NaturalTurn {
-            deployment,
-            actor: bar.unit(),
-            summon: bar.summon(),
+            schedule: self.axis_ref(index),
+            actor,
+            summon,
             phase: Phase::Resolving,
         };
-        self.timeline.forget_ready(index);
         self.turns.start_natural(turn);
-        Ok(turn)
+        Ok(Some(AxisStart::Natural(turn)))
     }
 
     /// 回合开场只执行一次。报告员从扣盾后到周期结算完成前识别开场阶段。
@@ -176,8 +201,7 @@ impl<F: DamageFormula> State<'_, F> {
         for i in 0..self.summons.len() {
             let axis = self.summons[i].axis;
             if self.axes[axis].unit() == owner && !self.axes[axis].dormant {
-                self.timeline.forget_ready(axis);
-                trace!(self, "summon_despawn", TraceAxis(axis), owner);
+                self.retire_summon(i, owner);
             }
         }
         self.pending.remove_summons(owner);
@@ -208,12 +232,16 @@ impl<F: DamageFormula> State<'_, F> {
     /// 休眠模板只清除本次召唤获得的加速和同刻排期。自然退场保留行动条的结算进度。
     pub(super) fn dismiss_summon(&mut self, index: usize, _owner: UnitId) {
         let summon = &mut self.summons[index];
-        let axis = summon.axis;
+        summon.speed_links.clear();
+        self.axes[summon.axis].speed = summon.base_speed;
+        self.retire_summon(index, _owner);
+    }
+
+    fn retire_summon(&mut self, index: usize, _owner: UnitId) {
+        let axis = self.summons[index].axis;
         self.pending
             .cancel_deployment(self.axes[axis].deployment(axis));
-        summon.speed_links.clear();
         self.axes[axis].dormant = true;
-        self.axes[axis].speed = summon.base_speed;
         self.timeline.forget_ready(axis);
         trace!(self, "summon_despawn", TraceAxis(axis), _owner);
     }

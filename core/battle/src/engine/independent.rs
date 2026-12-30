@@ -177,30 +177,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
         *source = delay.map(|_| actor);
         Ok(())
     }
-    pub(super) fn act_independent(&mut self, id: IndependentId, axis: usize) -> Result<(), String> {
-        match self.independents.get_mut(id) {
-            IndependentAction::Starskiff(_) => self.act_starskiff(id, axis),
-            IndependentAction::SharedPhase(i, _) => {
-                let phase = *i;
-                self.expire_phase(phase, axis)
+    pub(super) fn act_independent(
+        &mut self,
+        turn: timeline::IndependentTurn,
+    ) -> Result<(), String> {
+        use timeline::IndependentStep;
+        let Some(step) = self.resume_independent(turn)? else {
+            return Ok(());
+        };
+        match step {
+            IndependentStep::Starskiff(id) => {
+                self.act_starskiff(id, turn.axis())?;
+                self.finish_independent_turn(turn)
             }
-            IndependentAction::Scheduled(i, _, actor) => {
-                // 先消费本次排期。开始、效果和结束回调写入的都是下一次排期。
-                let actor = actor.take().ok_or("event has no source")?;
-                let index = *i;
-                self.pause_independent(axis);
+            IndependentStep::PhaseExpired(i) => self.expire_phase(i),
+            IndependentStep::Scheduled(index, actor) => {
                 if !self.units[actor].alive() {
                     return Ok(());
                 }
                 let event = &self.rules().scheduled_events[index];
-                return self.run_axis_action(axis, &event.id, |state, _, action| {
+                self.run_axis_action(turn.axis(), &event.id, |state, _, action| {
                     state.apply_effects(actor, action, &event.effects)
-                });
+                })
             }
-            IndependentAction::Moment => return self.act_moment(axis),
-            IndependentAction::RevivalCountdown(_) => unreachable!("cycle boundary"),
-        }?;
-        self.reset_independent_axis(axis);
-        Ok(())
+            IndependentStep::Moment => self.act_moment(turn),
+        }
     }
 }
