@@ -319,14 +319,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         };
         markers(self)?;
-        if let Some((_event, _change)) = debit {
+        if let Some((_event, change)) = debit {
+            self.sync_energy_panel(change)?;
             trace!(
                 self,
                 _event,
                 actor,
                 actor,
                 action.id.as_str(),
-                -_change.actual
+                -change.actual
             );
         }
         // 费用已结清。移除回调可以回能或重施标记，按新状态继续行动。

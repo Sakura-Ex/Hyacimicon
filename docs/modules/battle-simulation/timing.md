@@ -6,7 +6,7 @@
 
 [生命周期声明](../../../core/battle/src/model/events.rs)和[事件派发](../../../core/battle/src/engine/effects/events.rs)使用相同的动作、效果起止标识。`ModifierKey` 的每个订阅方法与实际通知、重入条件共用一条声明。订阅名用于匹配规则，回调内子效果继续使用原动作或变量名。
 
-- [角色施放](../../../core/battle/src/engine/operations.rs)在付款后派发 `ActionStart`，按施放方式报告消耗，再派发 `BeforeSkillUse`。角色施放回调随后运行。收尾时结清攻击、去重目标和动作收益，再处理变身、联动、角色回调和连击，最后派发 `ActionEnd`。
+- [角色施放](../../../core/battle/src/engine/operations.rs)付款时按扣费后的能量更新实时速度和生命上限，再派发 `ActionStart`，按施放方式报告消耗，再派发 `BeforeSkillUse`。角色施放回调随后运行。收尾时结清攻击、去重目标和动作收益，再处理变身、联动、角色回调和连击，最后派发 `ActionEnd`。
 - [排期事件](../../../core/battle/src/engine/independent.rs)和[星槎](../../../core/battle/src/engine/currency_wars/starskiff.rs)以各自的轴为动作主体，省去角色付款和选招。排期事件先消费当前排期，回调可以安排下一次。阿哈时刻共用一次行动预算，各参演者仍有自己的施放时点。
 - [效果节点](../../../core/battle/src/engine/effects.rs)按实际进入的任务派发开始和正常结束，包含同步子任务。一个多段伤害节点只有一对起止。动作和自然回合额度在开始响应前打开，在结束响应后关闭。没有监听时也会开闭额度。
 - 起止按声明的效果变体匹配。`DynamicEnergy` 和 `Energy` 分别通知各自的监听器。两者引起的能量变化都可通过 `EnergyChanged` 观察。参演者在命中内调用 `AttackContext::toughness` 直接削韧，通过 `UnitContext::effects` 提交的 `ElementalToughness` 才派发该节点的起止。

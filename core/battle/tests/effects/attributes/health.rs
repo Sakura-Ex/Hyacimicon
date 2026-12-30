@@ -300,6 +300,50 @@ fn expiry_refund_updates_speed_and_health_before_the_first_notification() {
 }
 
 #[test]
+fn paying_energy_updates_live_speed_before_the_action_opens() {
+    let actor = UnitId(0);
+    for event in [
+        None,
+        Some(BattleEvent::ActionStart),
+        Some(BattleEvent::EnergySpent),
+    ] {
+        let mut s = setup();
+        let target = Target::SelfUnit;
+        s.allies[0].initial_energy = 5.;
+        let speed = apply(
+            &mut s,
+            "pace",
+            Property::conversion(Speed),
+            times(E::TargetEnergy { target }, 20.),
+        );
+        let threshold = speed_threshold(&mut s, target);
+        s.mechanics.register_trigger(Trigger::new(
+            actor,
+            BattleEvent::BattleStart,
+            vec![speed, threshold, fill(), save("before", E::MaxHp)],
+        ));
+        if let Some(event) = event {
+            s.mechanics
+                .register_trigger(Trigger::new(actor, event, vec![save("paid", E::MaxHp)]));
+        }
+        let mut cast = action("spend", vec![save("during", E::MaxHp)]);
+        cast.energy_cost = 5.;
+        s.allies[0].actions = vec![cast];
+        let r = simulate(&s, 1).unwrap();
+        let u = state(&r, actor);
+        assert_eq!(u.dynamic_values[&"before".into()], 1500.);
+        if event.is_some() {
+            assert_eq!(u.dynamic_values[&"paid".into()], 1000., "{event:?}");
+        }
+        assert_eq!(u.dynamic_values[&"during".into()], 1000., "{event:?}");
+        assert_eq!(
+            (u.energy, u.speed, u.hp, u.max_hp),
+            (0., 100., 1000., 1000.)
+        );
+    }
+}
+
+#[test]
 fn team_health_conversion_uses_the_unconverted_sum_once_before_the_multiplier() {
     let hero = UnitId(0);
     let mut s = setup();
