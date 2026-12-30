@@ -562,6 +562,86 @@ fn simultaneous_removals_use_the_same_hp_for_each_refund() {
 }
 
 #[test]
+fn expiry_and_delay_keep_both_amounts_when_the_first_refund_reapplies_a_mark() {
+    let hero = UnitId(0);
+    for expires in [false, true] {
+        let mut s = scene();
+        let mut apply = Vec::new();
+        for (name, full_hp_energy) in [("first", 3), ("second", 7)] {
+            let mark = timed_status(
+                &mut s,
+                name,
+                StatusKind::Buff,
+                if expires { 1 } else { 3 },
+                &[
+                    Property::RemoveOnDelay,
+                    Property::LimitedHealingOnHit {
+                        hits: 1,
+                        full_hp_energy,
+                    },
+                ],
+                None,
+                Target::SelfUnit,
+            )
+            .unwrap();
+            let id = format!("cw/status/{name}");
+            let rule = s.mechanics.modifier_definitions.get_mut(&id).unwrap();
+            if expires {
+                rule.lifetime.as_mut().unwrap().event = BattleEvent::WaveStart;
+            }
+            apply.push(mark);
+        }
+        let reapply = apply[0].clone();
+        if !expires {
+            // 当前回调中重施的标记需要留到下一次延后。
+            apply.push(Effect::Advance {
+                target: Target::SelfUnit,
+                fraction: -0.25,
+            });
+        }
+        s.mechanics
+            .register_trigger(Trigger::new(hero, BattleEvent::BattleStart, apply));
+        let read = |key: &str| Effect::SetDynamicValue {
+            key: key.into(),
+            target: Target::SelfUnit,
+            value: Expression::TargetEnergy {
+                target: Target::SelfUnit,
+            },
+        };
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(
+                hero,
+                BattleEvent::EnergyGained,
+                vec![
+                    read("first_gain"),
+                    Effect::SetHpFraction {
+                        fraction: 0.5,
+                        target: Target::SelfUnit,
+                    },
+                    reapply,
+                ],
+            )
+        });
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(
+                hero,
+                BattleEvent::ModifierRemoved,
+                vec![read("before_notice")],
+            )
+        });
+        let result = simulate(&s, 1).unwrap();
+        let u = state(&result, hero);
+        assert_eq!(u.dynamic_values[&"first_gain".into()], 3.);
+        assert_eq!(u.dynamic_values[&"before_notice".into()], 10.);
+        assert_eq!((u.hp, u.energy), (500., 10.));
+        assert_eq!(u.modifiers.len(), 1);
+        assert_eq!(u.modifiers[0].id, "cw/status/first");
+    }
+}
+
+#[test]
 fn source_expiration_removes_the_entire_batch_before_reactions() {
     let mut s = scenario(
         vec![unit(UnitId(0), 1.), unit(UnitId(1), 1.)],

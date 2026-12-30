@@ -164,7 +164,7 @@ impl<F: DamageFormula> State<'_, F> {
             batch.hp.push(recipient);
         }
         self.update_shared_links(recipient, key, gains, &mut batch.hp);
-        self.sync_status_batch(&mut batch)?;
+        batch.commit(self)?;
         for gain in gains {
             let context = EventContext::modifier_write(
                 recipient,

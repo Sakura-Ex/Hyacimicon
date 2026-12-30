@@ -10,19 +10,65 @@ use crate::{
 #[derive(Default)]
 pub(in crate::engine) struct StatusBatch {
     pub(in crate::engine) hp: Vec<UnitId>,
-    replacement: Option<Removals>,
+    pending: Option<Removals>,
+    replacement: Option<SettledRemovals>,
 }
 
 impl StatusBatch {
     pub(super) fn replacing(recipient: UnitId, displaced: Option<RemovedModifier>) -> Self {
         Self {
-            hp: Vec::new(),
-            replacement: displaced.map(|old| Removals {
-                recipient,
-                changes: Entries::One(old),
-                refund: None,
-            }),
+            pending: displaced.map(|old| Removals::one(recipient, old)),
+            ..Self::default()
         }
+    }
+
+    /// 全批只在面板稳定后取得读权限。若遇到中途回调，原件在第一次提交时固定资格。
+    pub(in crate::engine) fn commit<'s, 'a, F: DamageFormula>(
+        &mut self,
+        state: &'s mut State<'a, F>,
+    ) -> Result<state::StatusPanel<'s, 'a>, String> {
+        let panel = state.settle_status_panel(std::mem::take(&mut self.hp))?;
+        if let Some(original) = self.pending.take() {
+            self.replacement = Some(original.freeze(&panel));
+        }
+        Ok(panel)
+    }
+
+    pub(super) fn finish<F: DamageFormula>(
+        mut self,
+        state: &mut State<'_, F>,
+    ) -> Result<Option<SettledRemovals>, String> {
+        self.commit(state)?;
+        Ok(self.replacement)
+    }
+
+    /// 仅需要回能或通知的独立副本会打断传递。先按同一面板固定原件和副本的资格。
+    pub(in crate::engine) fn finish_copy<F: DamageFormula>(
+        &mut self,
+        state: &mut State<'_, F>,
+        target: UnitId,
+        displaced: Option<RemovedModifier>,
+    ) -> Result<(), String> {
+        let Some(old) = displaced
+            .filter(|old| old.energy > 0 || state.listeners.observes(BattleEvent::ModifierRemoved))
+        else {
+            return Ok(());
+        };
+        let copy = Removals::one(target, old).freeze(&self.commit(state)?);
+        state.settle_replacement(Some(copy))
+    }
+
+    /// 整组冻结完成后才交还可派发回调的战斗状态。
+    pub(super) fn finish_group<F: DamageFormula>(
+        &mut self,
+        state: &mut State<'_, F>,
+        groups: Vec<Removals>,
+    ) -> Result<Vec<SettledRemovals>, String> {
+        let panel = self.commit(state)?;
+        Ok(groups
+            .into_iter()
+            .map(|group| group.freeze(&panel))
+            .collect())
     }
 }
 
@@ -30,7 +76,12 @@ impl StatusBatch {
 pub(super) struct Removals {
     recipient: UnitId,
     changes: Entries<RemovedModifier>,
-    refund: Option<bool>,
+}
+
+/// 只有持有本次提交的只读面板才能建立。通知保留摘除时的实例，回能只看已冻结的资格。
+pub(super) struct SettledRemovals {
+    group: Removals,
+    refund: bool,
 }
 
 impl Removals {
@@ -38,7 +89,6 @@ impl Removals {
         Self {
             recipient,
             changes: Entries::Empty,
-            refund: None,
         }
     }
 
@@ -49,8 +99,19 @@ impl Removals {
         }
     }
 
-    fn requests_energy(&self) -> bool {
-        self.changes.iter().any(|old| old.energy > 0)
+    fn one(recipient: UnitId, old: RemovedModifier) -> Self {
+        Self {
+            recipient,
+            changes: Entries::One(old),
+        }
+    }
+
+    fn freeze(self, panel: &state::StatusPanel<'_, '_>) -> SettledRemovals {
+        let refund = self.changes.iter().any(|old| old.energy > 0) && panel.full_hp(self.recipient);
+        SettledRemovals {
+            group: self,
+            refund,
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -59,28 +120,9 @@ impl Removals {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    /// 面板和镜像稳定后一次固定全批资格。首笔回能也能触发嵌套的伤害和状态变更。
-    pub(super) fn freeze_refunds(&self, groups: &mut [Removals]) {
-        for group in groups {
-            if group.refund.is_none() {
-                group.refund =
-                    Some(group.requests_energy() && self.full_hp_at_removal(group.recipient));
-            }
-        }
-    }
-
-    /// 在允许回调前结清已经确定的变更。原件的资格由第一次结算固定，后续镜像可继续写入。
-    pub(in crate::engine) fn sync_status_batch(
-        &mut self,
-        batch: &mut StatusBatch,
-    ) -> Result<(), String> {
-        self.settle_status_panel(std::mem::take(&mut batch.hp))?;
-        self.freeze_refunds(batch.replacement.as_mut_slice());
-        Ok(())
-    }
-
-    pub(super) fn refund_removals(&mut self, group: &Removals) -> Result<(), String> {
-        if group.refund == Some(true) {
+    pub(super) fn refund_removals(&mut self, ready: &SettledRemovals) -> Result<(), String> {
+        let group = &ready.group;
+        if ready.refund {
             for old in group.changes.iter().filter(|old| old.energy > 0) {
                 self.grant_full_hp_energy(group.recipient, old.key, old.energy)?;
             }
@@ -91,34 +133,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 延后和镜像触发的回调结束后，按已固定的资格通知旧原件。
     pub(super) fn settle_replacement(
         &mut self,
-        batch: StatusBatch,
-        summon: Option<SummonId>,
+        replacement: Option<SettledRemovals>,
     ) -> Result<(), String> {
-        let Some(group) = batch.replacement else {
-            return Ok(());
-        };
-        self.refund_removals(&group)?;
-        if summon.is_none() {
+        if let Some(group) = replacement {
+            self.refund_removals(&group)?;
             self.publish_removals(&group, false)?;
         }
         Ok(())
     }
 
-    pub(in crate::engine) fn finish_replacement(
-        &mut self,
-        recipient: UnitId,
-        displaced: Option<RemovedModifier>,
-    ) -> Result<(), String> {
-        let mut pending = StatusBatch::replacing(recipient, displaced);
-        self.freeze_refunds(pending.replacement.as_mut_slice());
-        self.settle_replacement(pending, None)
-    }
-
     pub(super) fn publish_removals(
         &mut self,
-        group: &Removals,
+        ready: &SettledRemovals,
         dispelled: bool,
     ) -> Result<(), String> {
+        let group = &ready.group;
         for old in &group.changes {
             if dispelled {
                 let context = EventContext::for_unit(
@@ -271,45 +300,50 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if update_unit && tracks_hp {
                 batch.hp.record_once(recipient);
             }
-            if !grouped && update_unit {
-                // 显式移除逐个目标结算。同一目标的所有原件和镜像一起生效。
-                self.sync_status_batch(batch)?;
-                self.freeze_refunds(std::slice::from_mut(&mut group));
-                self.refund_removals(&group)?;
-            }
             #[cfg(feature = "diagnostics")]
-            if self.trace {
-                for old in &group.changes {
-                    if matches!(removal, Removal::Expired(_)) {
-                        self.trace_expired(self.execution_source(recipient, summon), old.key);
-                    } else {
-                        self.trace_modifier_change(actor, recipient, summon, old.key, None);
+            let trace = |state: &mut Self, group: &Removals| {
+                if state.trace {
+                    for old in &group.changes {
+                        if matches!(removal, Removal::Expired(_)) {
+                            state.trace_expired(state.execution_source(recipient, summon), old.key);
+                        } else {
+                            state.trace_modifier_change(actor, recipient, summon, old.key, None);
+                        }
+                    }
+                    if let Some(before) = weakness_before {
+                        let name = group
+                            .changes
+                            .iter()
+                            .find(|old| !state.modifier_index[old.key].weaknesses.is_empty())
+                            .map(|old| state.modifier_index[old.key].name.into());
+                        state.record_weakness_change(recipient, before, name);
                     }
                 }
-                if let Some(before) = weakness_before {
-                    let name = group
-                        .changes
-                        .iter()
-                        .find(|old| !self.modifier_index[old.key].weaknesses.is_empty())
-                        .map(|old| self.modifier_index[old.key].name.into());
-                    self.record_weakness_change(recipient, before, name);
+            };
+            if !grouped && update_unit {
+                // 显式移除逐个目标结算。同一目标的所有原件和镜像一起生效。
+                let ready = group.freeze(&batch.commit(self)?);
+                self.refund_removals(&ready)?;
+                #[cfg(feature = "diagnostics")]
+                trace(self, &ready.group);
+                if report {
+                    self.publish_removals(&ready, dispelled)?;
+                }
+            } else {
+                // 保护先收齐全组。转移中的局部撤下由目的状态安装完成后统一提交。
+                #[cfg(feature = "diagnostics")]
+                trace(self, &group);
+                if grouped {
+                    pending.push(group);
                 }
             }
-            if grouped {
-                pending.push(group);
-            } else if report {
-                self.publish_removals(&group, dispelled)?;
-            }
         }
-        // 保护按整组固定资格，再按持有者结清回能和通知。
         if grouped {
-            self.sync_status_batch(batch)?;
-            self.freeze_refunds(&mut pending);
-        }
-        for group in &pending {
-            self.refund_removals(group)?;
-            if report {
-                self.publish_removals(group, false)?;
+            for group in batch.finish_group(self, pending)? {
+                self.refund_removals(&group)?;
+                if report {
+                    self.publish_removals(&group, false)?;
+                }
             }
         }
         Ok(total)

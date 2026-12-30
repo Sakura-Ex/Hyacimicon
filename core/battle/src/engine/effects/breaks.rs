@@ -740,13 +740,13 @@ impl<F: DamageFormula> State<'_, F> {
             .register(listeners::Subscription::ModifierClock(
                 BattleEvent::NormalTurnStartEnd,
             ));
-        self.settle_live_panel()?;
+        let replacement = StatusBatch::replacing(victim, installed.displaced).finish(self)?;
         #[cfg(feature = "diagnostics")]
         if installed.displaced.is_some() {
             trace!(self, "modifier_removed", actor, victim, id);
         }
         trace!(self, "break_status", actor, victim, id, f64::from(_stacks));
-        self.finish_replacement(victim, installed.displaced)?;
+        self.settle_replacement(replacement)?;
         self.publish_write(action, write, WriteKind::Break, None)
     }
 

@@ -5,18 +5,33 @@ use super::*;
 /// 只有本模块能在校验最终速度与生命上限后签发。观察完追击队列即消耗本次凭证。
 pub(in crate::engine) struct SettledPanel(());
 
-impl<F: DamageFormula> State<'_, F> {
+/// 只有本次状态写入已结清面板，才能用该借用冻结移除资格。
+/// 借用存续时，调用者无法再改写任何战斗数值或执行嵌套通知。
+pub(in crate::engine) struct StatusPanel<'s, 'a>(&'s [CombatUnit<'a>]);
+
+impl StatusPanel<'_, '_> {
+    pub(in crate::engine) fn full_hp(&self, recipient: UnitId) -> bool {
+        let unit = &self.0[recipient];
+        unit.alive() && unit.hp >= unit.health.max_hp
+    }
+}
+
+impl<'a, F: DamageFormula> State<'a, F> {
     /// 没有直接改动生命上限的写入也能通过速度转化影响其他单位。
     pub(in crate::engine) fn settle_live_panel(&mut self) -> Result<(), String> {
         self.settle_panel(Vec::new())
     }
 
     /// 状态批次先写完原件和镜像，再把直接受影响的持有者一并提交。
-    pub(in crate::engine) fn settle_status_panel(&mut self, hp: Vec<UnitId>) -> Result<(), String> {
+    pub(in crate::engine) fn settle_status_panel(
+        &mut self,
+        hp: Vec<UnitId>,
+    ) -> Result<StatusPanel<'_, 'a>, String> {
         if self.modifier_index.promotion.is_some() {
             self.sync_banger_caps();
         }
-        self.settle_panel(hp)
+        self.settle_panel(hp)?;
+        Ok(StatusPanel(&self.units))
     }
 
     fn settle_panel(&mut self, hp: Vec<UnitId>) -> Result<(), String> {

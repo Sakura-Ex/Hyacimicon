@@ -219,13 +219,7 @@ impl<'a> ActiveLink<'a> {
             if self.definition.tracks_hp() {
                 batch.hp.record_once(target);
             }
-            if displaced.is_some_and(|old| {
-                old.energy > 0 || state.listeners.observes(BattleEvent::ModifierRemoved)
-            }) {
-                // 只有回能或移除事件会打断本批传递，此时先固定原件和副本的资格。
-                state.sync_status_batch(batch)?;
-                state.finish_replacement(target, displaced)?;
-            }
+            batch.finish_copy(state, target, displaced)?;
         }
         Ok(())
     }
@@ -328,7 +322,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         // 退场会撤销共享状态，先前接收的复制状态仍影响历史实例的生命上限。
-        self.sync_status_batch(&mut batch)
+        batch.commit(self).map(|_| ())
     }
 
     pub(super) fn unbind_status_links(&mut self, sprite: UnitId) -> Result<(), String> {
@@ -348,7 +342,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             false
         });
-        self.sync_status_batch(&mut batch)
+        batch.commit(self).map(|_| ())
     }
 
     // 忆灵可能实时继承主人速度，必须在改写主人状态前取值。

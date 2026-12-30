@@ -7,6 +7,7 @@ const OWNER_TICKS: [BattleEvent; 2] = [BattleEvent::TurnStart, BattleEvent::Turn
 
 #[derive(Default)]
 struct Expirations {
+    status: StatusBatch,
     removals: Vec<Removals>,
     #[cfg(feature = "diagnostics")]
     expired: Vec<(Source, ModifierId)>,
@@ -52,10 +53,12 @@ impl<F: DamageFormula> State<'_, F> {
         self.advance_listener_clocks(event, subject);
         let extra = turn.is_some() && event == Action::END;
         let mut batch = Expirations::default();
-        if entry.ticks_modifiers || extra {
+        let removals = if entry.ticks_modifiers || extra {
             self.advance_modifier_clocks(event, subject, extra, &mut batch)?;
-            self.freeze_refunds(&mut batch.removals);
-        }
+            batch.status.finish_group(self, batch.removals)?
+        } else {
+            Vec::new()
+        };
 
         // 从这里开始允许重入。自然到期先发整批回能，再按旧实例顺序发移除。
         for &notice in &notices {
@@ -63,7 +66,7 @@ impl<F: DamageFormula> State<'_, F> {
                 TurnExpiry::Banger(actor, change) => self.unit_event(None, change, Some(actor))?,
             }
         }
-        for group in &batch.removals {
+        for group in &removals {
             self.refund_removals(group)?;
         }
         #[cfg(feature = "diagnostics")]
@@ -73,7 +76,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             self.record_expired_weaknesses(&batch.expired, _action);
         }
-        for group in &batch.removals {
+        for group in &removals {
             self.publish_removals(group, false)?;
         }
         Ok(())
@@ -88,7 +91,6 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let report = self.listeners.observes(ModifierMoment::Removed.event());
         let actor = subject.and_then(Source::unit);
-        let mut deferred_hp = Vec::new();
         let linked = self.has_status_links();
         let extra_ticks = if extra { OWNER_TICKS.as_slice() } else { &[] };
         for index in 0..self.public_order.len() {
@@ -113,16 +115,15 @@ impl<F: DamageFormula> State<'_, F> {
                     batch.removals.push(group);
                 }
                 if tracks_hp {
-                    deferred_hp.push(owner);
+                    batch.status.hp.push(owner);
                 }
             }
         }
         if linked {
             for tick in std::iter::once(event).chain(extra_ticks.iter().copied()) {
-                self.sync_status_clocks(tick, &mut deferred_hp);
+                self.sync_status_clocks(tick, &mut batch.status.hp);
             }
         }
-        self.settle_status_panel(deferred_hp)?;
         // 传统召唤轴持有独立状态，使用真实轴主体，不借用主人的补扣或单位移除通知。
         for summon in &mut self.summons {
             let axis = summon.axis;

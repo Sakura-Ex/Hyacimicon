@@ -598,7 +598,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.record_weakness_change(recipient, before, Some(id.into()));
                 }
             }
-            self.settle_replacement(pending, summon)?;
+            self.settle_replacement(pending)?;
             succeed(self, write, WriteKind::Apply)?;
         }
         Ok(())
@@ -755,7 +755,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let pending = self.sync_status_write(write.reference, key, displaced, Some(from), links)?;
         #[cfg(feature = "diagnostics")]
         self.trace_modifier_change(actor, to, None, key, Some(stacks));
-        self.settle_replacement(pending, None)?;
+        self.settle_replacement(pending)?;
         self.notify_modifier_removed(from, key, actor)?;
         self.publish_write(action, write, WriteKind::Transfer, None)
     }
@@ -856,10 +856,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         displaced: Option<RemovedModifier>,
         from: Option<UnitId>,
         links: state::StatusLinks<'a>,
-    ) -> Result<StatusBatch, String> {
+    ) -> Result<Option<super::removal::SettledRemovals>, String> {
         let recipient = reference.id().holder;
         if reference.id().summon.is_some() {
-            return Ok(StatusBatch::default());
+            return Ok(None);
         }
         let mut batch = StatusBatch::replacing(recipient, displaced);
         let old = from
@@ -885,8 +885,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         self.transfer_status_links(reference, links, &mut batch)?;
-        self.sync_status_batch(&mut batch)?;
-        Ok(batch)
+        batch.finish(self)
     }
 
     #[cfg(feature = "diagnostics")]
