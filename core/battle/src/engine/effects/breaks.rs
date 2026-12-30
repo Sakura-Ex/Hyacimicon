@@ -251,9 +251,8 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some((element, p)) = profile {
             p.validate(element.name())?;
         }
-        let linked = self.is_linked_actor(actor);
         for recipient in self.impact_targets(actor, action, target)? {
-            if linked && !self.can_act(actor) {
+            if !self.can_resume_effects(actor) {
                 break;
             }
             if !self.can_hit(recipient) {
@@ -374,7 +373,7 @@ impl<F: DamageFormula> State<'_, F> {
                 };
                 if self.listeners.observes(BattleEvent::BeforeBreak) {
                     notify_break(self, BattleEvent::BeforeBreak)?;
-                    if linked && !self.can_act(actor) {
+                    if !self.can_resume_effects(actor) {
                         // 一段可跨多条韧性。已扣过韧时停止后续击破，保留本段转化。
                         if committed {
                             break;
@@ -408,7 +407,7 @@ impl<F: DamageFormula> State<'_, F> {
                     let valid =
                         self.before_damage_roll(recipient, action, DamagePreview::Break(roles))?;
                     // 额外韧性已在 ExoBreak 前扣除，主韧性仍待提交。
-                    if !extra && linked && !self.can_act(actor) {
+                    if !extra && !self.can_resume_effects(actor) {
                         return Ok(());
                     }
                     if !valid || !roles.available(self) || !same_break(self, expected_exo) {
@@ -462,7 +461,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let unit = &self.units[recipient];
                 if unit.exo.multiplier == 0.
                     || !unit.toughness_broken
-                    || (linked && !self.can_act(actor))
+                    || !self.can_resume_effects(actor)
                     || (left > 0. && unit.toughness_locked()?)
                 {
                     break;
@@ -508,7 +507,7 @@ impl<F: DamageFormula> State<'_, F> {
             })?;
         if !self.before_damage_roll(victim, action, DamagePreview::Break(source))?
             || !source.available(self)
-            || (self.is_linked_actor(actor) && !self.can_act(actor))
+            || !self.can_resume_effects(actor)
         {
             return Ok(());
         }

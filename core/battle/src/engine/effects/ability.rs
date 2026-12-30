@@ -1,4 +1,5 @@
 //! 显式挂载、调用和解除单位持有的能力。生命周期任务共用普通效果执行器。
+use super::{ExecutionActor, Response};
 use crate::dynamic_scope::DynamicScope;
 use crate::engine::*;
 use crate::expression::Expression;
@@ -46,7 +47,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 初始化中允许立即撤销自身。任务返回时不再写入，避免复活已解除的能力。
         self.attached_abilities.insert((owner, id), parameters);
         trace!(self, "ability_added", actor, owner, id);
-        self.with_callback_targets(|state| {
+        self.with_ability_response(owner, |state| {
             state.apply_attached_ability(owner, action, id, &rule.on_add)
         })
     }
@@ -67,9 +68,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         };
         trace!(self, "ability_removed", actor, owner, id);
-        self.with_callback_targets(|state| {
+        self.with_ability_response(owner, |state| {
             state.ability_tasks(owner, action, id, &parameters, &rule.on_remove)
         })
+    }
+
+    /// 挂载和解除以持有者的单位身份独立响应。显式调用继续使用调用方的目标帧。
+    fn with_ability_response(
+        &mut self,
+        owner: UnitId,
+        run: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let executor = ExecutionActor::unit(self.damage_life(owner));
+        self.with_response(
+            Response::immediate(executor),
+            self.capture_response_targets(),
+            run,
+        )
     }
 
     pub(super) fn apply_attached_ability(

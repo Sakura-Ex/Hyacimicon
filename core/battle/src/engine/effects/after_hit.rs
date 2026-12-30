@@ -62,7 +62,12 @@ impl<F: DamageFormula> State<'_, F> {
             if matches!(self.event.change, EventResult::Received(..))
                 || matches!(self.reaction, Some(Reaction::Received { .. }))
             {
-                return self.apply_response_effects(actor, action, effects);
+                return self.run_response(
+                    Response::hit_end(self.execution_actor(actor)),
+                    self.capture_response_targets(),
+                    action,
+                    effects,
+                );
             }
             return Err("hit end requires a damage callback".into());
         }

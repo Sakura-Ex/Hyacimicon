@@ -41,8 +41,11 @@ impl<'s> Script<'s> {
         action: EffectOrigin<'_>,
         cursor: state::ScriptCursor<'_>,
     ) -> Result<(), String> {
-        if matches!(self, Self::Instance | Self::Combo) {
-            state.ensure_attack(actor, action)?;
+        if matches!(self, Self::Instance | Self::Combo)
+            && !state.begin_effect_attack(actor, action)?
+        {
+            // 独立攻击由创建它的帧收尾。连击尚未开段，直接交回执行权。
+            return Ok(());
         }
         let segment = match self {
             Self::Combo => state.begin_segment(action),
@@ -56,6 +59,9 @@ impl<'s> Script<'s> {
         state.for_each_active(actor, self.nodes(effects), |state, node| {
             if let Some(tail) = &mut tail {
                 tail.arrive(state, actor, action, node.index)?;
+                if !state.can_resume_effects(actor) {
+                    return Ok(());
+                }
             }
             cursor.enter(state, node.remaining_from());
             node.execute(state, actor, action)
@@ -137,7 +143,8 @@ impl Node<'_> {
 /// 在进入节点时固定来源和目标。批次内每次执行各有自己的事件身份。
 struct ScriptEvent {
     identity: AttackIdentity,
-    target: Option<UnitId>,
+    executor: ExecutionActor,
+    target: Option<combat::DamageLife>,
     kind: EffectKind,
 }
 
@@ -150,7 +157,7 @@ impl ScriptEvent {
     ) -> Result<(), String> {
         let context = EventContext {
             source: Some(self.identity.source),
-            target: self.target,
+            target: self.target.map(|life| life.victim),
             change: EventResult::Effect(self.kind),
         };
         state.dispatch_event(
@@ -158,7 +165,13 @@ impl ScriptEvent {
             Some(self.identity.subject),
             Some(action),
             None,
-            context,
+            context.with_bindings(EventBindings {
+                source: Some(combat::HitSource::effect(Participants::event(
+                    self.executor,
+                    self.identity.source,
+                ))),
+                target: self.target,
+            }),
         )
     }
 }
@@ -273,18 +286,20 @@ impl<F: DamageFormula> State<'_, F> {
         self.counted_effect(|state| {
             let mut end = None;
             if state.listeners.observes_any([Effect::START, Effect::END]) {
+                let target = state
+                    .target_context()
+                    .target
+                    .or(state.event.target)
+                    .or(state.bound_target());
                 let event = ScriptEvent {
                     identity: state.attack_identity(actor),
-                    target: state
-                        .target_context()
-                        .target
-                        .or(state.event.target)
-                        .or(state.bound_target()),
+                    executor: state.execution_actor(actor),
+                    target: target.map(|id| state.damage_life(id)),
                     kind: effect.kind(),
                 };
                 if state.listeners.observes_effect(Effect::START, event.kind) {
                     event.dispatch(state, action, Effect::START)?;
-                    if !state.can_continue_attack(actor) {
+                    if !event.executor.can_continue(state) {
                         return Ok(());
                     }
                 }

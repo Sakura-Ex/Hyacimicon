@@ -2,10 +2,31 @@
 use crate::engine::listeners::HookOwner;
 use crate::engine::*;
 
-/// 事件携带的读数可来自更早的生命。只有本次派发依赖的生命变化时才中止余下响应。
+use super::{EventBindings, ExecutionActor, Participants};
+
+/// 事件携带的读数可来自更早的生命。派发依赖的受击生命与派生任务依赖的参与者分别记录。
+#[derive(Clone, Copy)]
 pub(in crate::engine) struct Notification {
     context: EventContext,
     life: Option<combat::DamageLife>,
+    bindings: Option<EventBindings>,
+}
+
+/// 只有完成绑定的通知才能进入监听作用域或保存在延迟任务中。
+#[derive(Clone, Copy)]
+pub(super) struct BoundEvent {
+    pub(super) context: EventContext,
+    pub(super) bindings: EventBindings,
+}
+
+impl From<BoundEvent> for Notification {
+    fn from(bound: BoundEvent) -> Self {
+        Self {
+            context: bound.context,
+            life: None,
+            bindings: Some(bound.bindings),
+        }
+    }
 }
 
 impl From<EventContext> for Notification {
@@ -13,6 +34,7 @@ impl From<EventContext> for Notification {
         Self {
             context,
             life: None,
+            bindings: None,
         }
     }
 }
@@ -20,9 +42,151 @@ impl From<EventContext> for Notification {
 impl EventContext {
     pub(in crate::engine) fn for_life(self, life: combat::DamageLife) -> Notification {
         Notification {
-            context: self,
             life: Some(life),
+            ..self.into()
         }
+    }
+
+    pub(super) fn with_bindings(self, bindings: EventBindings) -> BoundEvent {
+        BoundEvent {
+            context: self,
+            bindings,
+        }
+    }
+
+    /// 预览和实扣使用同一份出手者与面板，回调无法用新生命替换它们。
+    pub(in crate::engine) fn for_hit(
+        self,
+        source: combat::HitSource,
+        life: combat::DamageLife,
+    ) -> LifeEvent {
+        LifeEvent {
+            context: self,
+            life,
+            source: Some(source),
+        }
+    }
+
+    /// 主动消耗等独立操作在写入时绑定来源。
+    pub(super) fn in_life<F: DamageFormula>(
+        self,
+        state: &State<'_, F>,
+        life: combat::DamageLife,
+    ) -> LifeEvent {
+        LifeEvent {
+            context: self,
+            life,
+            source: self.source.map(|source| state.event_source_binding(source)),
+        }
+    }
+}
+
+/// 同一次写入会发出多种通知。命中和损血携带同一份原始读数与身份，延后判死也沿用它们。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct LifeEvent {
+    pub(super) context: EventContext,
+    pub(super) life: combat::DamageLife,
+    source: Option<combat::HitSource>,
+}
+
+impl LifeEvent {
+    /// 复活和退场完成后绑定当时的单位，保留致死读数及来源。
+    fn outcome(self, life: combat::DamageLife) -> Self {
+        Self { life, ..self }
+    }
+
+    pub(super) fn changed(self, change: EventResult) -> Self {
+        Self {
+            context: EventContext {
+                change,
+                ..self.context
+            },
+            ..self
+        }
+    }
+
+    /// 损血和死亡通知指向池主体，仍需核对部位和池两者的原生命。
+    pub(super) fn for_pool(self) -> Self {
+        Self {
+            context: EventContext {
+                target: Some(self.life.pool()),
+                ..self.context
+            },
+            ..self
+        }
+    }
+}
+
+impl From<LifeEvent> for Notification {
+    fn from(event: LifeEvent) -> Self {
+        Self {
+            context: event.context,
+            life: Some(event.life),
+            bindings: Some(EventBindings {
+                source: event.source,
+                target: Some(event.life),
+            }),
+        }
+    }
+}
+
+impl Notification {
+    /// 普通事件在首次派发前绑定一次。实扣记录和已登记的任务沿用生成时的绑定。
+    pub(super) fn bind<F: DamageFormula>(self, state: &State<'_, F>) -> BoundEvent {
+        let context = self.context;
+        let bindings = self.bindings.unwrap_or_else(|| EventBindings {
+            source: context
+                .source
+                .map(|source| state.event_source_binding(source)),
+            target: self
+                .life
+                .or_else(|| context.target.map(|id| state.damage_life(id))),
+        });
+        context.with_bindings(bindings)
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    fn event_source_binding(&self, source: Source) -> combat::HitSource {
+        let Some(actor) = source.combatant(self) else {
+            return self.event_hit_source(source);
+        };
+        let summon = match source {
+            Source::Unit(_) => self
+                .current_summon
+                .filter(|_| self.current_summon_owner() == Some(actor)),
+            Source::Axis(axis) => self.axes[axis].summon().map(|id| self.summon_listener(id)),
+        };
+        let actor = ExecutionActor {
+            life: self.damage_life(actor),
+            summon,
+        };
+        combat::HitSource::effect(Participants::event(actor, source))
+    }
+}
+
+/// 本次派发对接收者的要求。普通通知允许倒下，救援窗口在濒死状态解除时结束。
+/// 派发和任务的资格分开判断，第三方仍能观察已经实扣、但来源已经换命的伤害。
+#[derive(Clone, Copy)]
+struct DispatchGuard {
+    life: Option<combat::DamageLife>,
+    pending: Option<UnitId>,
+}
+
+impl DispatchGuard {
+    fn new(notification: &Notification, reaction: Option<&Reaction>) -> Self {
+        Self {
+            life: notification.life,
+            pending: match reaction {
+                Some(Reaction::Prevention { recipient, .. }) => Some(*recipient),
+                _ => None,
+            },
+        }
+    }
+
+    fn current<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        self.life.is_none_or(|life| life.same_life(state))
+            && self.pending.is_none_or(|id| state.units[id].pending_zero)
     }
 }
 
@@ -31,7 +195,7 @@ struct ModifierResponse<'a> {
     priority: i32,
     by_target: bool,
     instance: state::ModifierRef,
-    source: UnitId,
+    source: ExecutionActor,
     effects: &'a [Effect],
     snapshot: Option<std::sync::Arc<(Element, Stats)>>,
 }
@@ -40,8 +204,7 @@ struct ModifierResponse<'a> {
 enum Callback<'a> {
     Scene {
         index: usize,
-        owner: UnitId,
-        summon: Option<SummonId>,
+        executor: ExecutionActor,
         subject: Option<Source>,
     },
     Modifier(ModifierResponse<'a>),
@@ -254,6 +417,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action.label()
         );
         let context = self.attack_event_context(attacker, Some(recipient));
+        let life = self.damage_life(recipient);
+        let received = context.in_life(self, life);
         self.dispatch_reaction(
             BattleEvent::AfterBeingAttacked,
             recipient,
@@ -263,9 +428,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 recipient,
                 source: attacker,
             },
-            context,
+            received,
         )?;
-        if self.modifier_index.has_hit_healing && self.units[recipient].alive() {
+        if self.modifier_index.has_hit_healing
+            && life.same_life(self)
+            && self.units[recipient].alive()
+        {
             self.resolve_hit_healing(recipient)?;
         }
         // 同阵营的直接命中触发持有者响应，旁观者的敌对攻击通知保持原范围。
@@ -279,10 +447,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Some(recipient.into()),
                 Some(action),
                 None,
-                EventContext {
-                    change: EventResult::Received(context.attack_snapshot(), receipt.damage()),
-                    ..context
-                },
+                received.changed(EventResult::Received(
+                    context.attack_snapshot(),
+                    receipt.damage(),
+                )),
             )?;
         }
         Ok(())
@@ -349,7 +517,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         subject: UnitId,
         action: EffectOrigin<'_>,
         reaction: Reaction,
-        context: EventContext,
+        context: impl Into<Notification>,
     ) -> Result<(), String> {
         self.with_bound_target(None, |state| {
             state.with_target_context(Default::default(), |state| {
@@ -373,16 +541,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         notification: impl Into<Notification>,
     ) -> Result<(), String> {
         let notification = notification.into();
-        if notification.life.is_some_and(|life| !life.same_life(self)) {
+        let guard = DispatchGuard::new(&notification, reaction.as_ref());
+        if !guard.current(self) {
             return Ok(());
         }
+        let observed = self
+            .listeners
+            .observes(event)
+            .then(|| notification.bind(self));
         self.settle_live_panel()?;
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
         self.limits.enter(event, subject);
-        let result = if self.listeners.observes(event) {
-            self.dispatch_observed(event, subject, action, reaction, notification)
+        let result = if let Some(bound) = observed {
+            self.dispatch_observed(event, subject, action, reaction, bound, guard)
         } else {
             Ok(())
         };
@@ -397,12 +570,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         subject: Option<Source>,
         action: Option<EffectOrigin<'_>>,
         reaction: Option<Reaction>,
-        notification: Notification,
+        notification: BoundEvent,
+        guard: DispatchGuard,
     ) -> Result<(), String> {
-        let Notification { context, life } = notification;
-        self.with_event_context(context, self.event_depth + 1, reaction, |state| {
-            state.run_listeners(event, subject, action, life)?;
-            if life.is_some_and(|life| !life.same_life(state)) {
+        self.with_event_context(notification, self.event_depth + 1, reaction, |state| {
+            state.run_listeners(event, subject, action, guard)?;
+            if !guard.current(state) {
                 return Ok(());
             }
             // 保命请求在本次事件的监听器执行完后兑现，旁观者也能收到濒死通知。
@@ -411,14 +584,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 form_heal: Some(ratio),
             }) = state.reaction
             {
-                if state.units[recipient].pending_zero {
-                    state.restore_event_hp(
-                        recipient,
-                        action.ok_or("missing prevention action")?,
-                        |hp| Ok(hp * ratio),
-                    )?;
-                    state.form.as_mut().ok_or("missing protected form")?.lethal = true;
-                }
+                state.restore_event_hp(
+                    recipient,
+                    action.ok_or("missing prevention action")?,
+                    |hp| Ok(hp * ratio),
+                )?;
+                state.form.as_mut().ok_or("missing protected form")?.lethal = true;
             }
             Ok(())
         })
@@ -462,7 +633,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         priority,
                         by_target,
                         instance,
-                        source: mark.state.source,
+                        source: ExecutionActor::unit(self.damage_life(mark.state.source)),
                         effects: &rule.effects,
                         snapshot: mark.damage_snapshot.clone(),
                     });
@@ -479,10 +650,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: Option<EffectOrigin<'_>>,
         callback: Callback<'a>,
     ) -> Result<(), String> {
-        let (owner, effects) = match &callback {
-            Callback::Scene { index, owner, .. } => {
-                (*owner, self.listeners.hooks[*index].spec.effects.as_slice())
-            }
+        let (executor, effects) = match &callback {
+            Callback::Scene {
+                index, executor, ..
+            } => (
+                *executor,
+                self.listeners.hooks[*index].spec.effects.as_slice(),
+            ),
             Callback::Modifier(response) => {
                 let holder = &self.units[response.instance.id().holder];
                 if !(holder.alive()
@@ -494,6 +668,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 (response.source, response.effects)
             }
         };
+        let response = super::Response::immediate(executor);
+        let owner = executor.id();
         let guarded = event.guards_callback();
         if guarded
             && self
@@ -504,42 +680,44 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(());
         }
-        let scope = match callback {
-            Callback::Scene {
-                index,
-                summon,
-                subject: _subject,
-                ..
-            } => {
-                if !self.listeners.hooks[index].consume(owner) {
-                    return Ok(());
+        self.with_response(response, self.capture_response_targets(), |state| {
+            let scope = match callback {
+                Callback::Scene {
+                    index,
+                    subject: _subject,
+                    ..
+                } => {
+                    if !state.listeners.hooks[index].consume(owner) {
+                        return Ok(());
+                    }
+                    #[cfg(feature = "diagnostics")]
+                    state.emit(
+                        "trigger",
+                        state
+                            .execution_source(owner, executor.summon.map(timeline::SummonCast::id)),
+                        _subject,
+                        action.map(EffectOrigin::label),
+                        TraceData::Value(None),
+                    );
+                    super::SourceScope::InheritPanel(executor.summon)
                 }
-                #[cfg(feature = "diagnostics")]
-                self.emit(
-                    "trigger",
-                    self.execution_source(owner, summon),
-                    _subject,
-                    action.map(EffectOrigin::label),
-                    TraceData::Value(None),
-                );
-                super::SourceScope::InheritPanel(summon.map(|id| self.summon_listener(id)))
+                Callback::Modifier(response) => super::SourceScope::Unit(response.snapshot),
+            };
+            if guarded {
+                state.listeners.active_callbacks.push((owner, effects));
             }
-            Callback::Modifier(response) => super::SourceScope::Unit(response.snapshot),
-        };
-        if guarded {
-            self.listeners.active_callbacks.push((owner, effects));
-        }
-        let result = self.with_source_scope(scope, |state| {
-            state.apply_response_effects(
-                owner,
-                action.unwrap_or(EffectOrigin::Action("event")),
-                effects,
-            )
-        });
-        if guarded {
-            self.listeners.active_callbacks.pop();
-        }
-        result
+            let result = state.with_source_scope(scope, |state| {
+                state.apply_effects(
+                    owner,
+                    action.unwrap_or(EffectOrigin::Action("event")),
+                    effects,
+                )
+            });
+            if guarded {
+                state.listeners.active_callbacks.pop();
+            }
+            result
+        })
     }
 
     fn run_listeners(
@@ -547,7 +725,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         event: BattleEvent,
         source: Option<Source>,
         action: Option<EffectOrigin<'_>>,
-        bound: Option<combat::DamageLife>,
+        guard: DispatchGuard,
     ) -> Result<(), String> {
         let subject = source.and_then(Source::unit);
         let subject_axis = match source {
@@ -580,7 +758,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             BattleEvent::MemospriteEnter | BattleEvent::MemospriteExit
         );
         self.settle_event_clocks(event, source, action)?;
-        if entry.reacts_phases {
+        if entry.reacts_phases && guard.current(self) {
             self.phase_event(event, subject)?;
         }
         let mut pending = Vec::new();
@@ -602,16 +780,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mut before_subjects = None;
         // 场景监听已在建场时排序。同档依次执行主体状态、目标状态和场景监听。
         let mut next = entry.first;
-        loop {
-            // 同一次派发的前一项响应也可能复活受击部位或生命池主体。
-            if bound.is_some_and(|life| !life.same_life(self)) {
-                return Ok(());
-            }
-            if event == BattleEvent::BeforeIncapacitation
-                && subject.is_some_and(|i| !self.units[i].pending_zero)
-            {
-                return Ok(());
-            }
+        while guard.current(self) {
             let hook = self.listeners.hooks.get(next);
             if let Some(response) = same_tier
                 .next()
@@ -682,7 +851,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if !axis.active(&self.units) {
                         continue;
                     }
-                    (axis.unit(), Some(i))
+                    // 本次事件由该轴发出时，后序监听继续使用原部署。
+                    let cast = self
+                        .event_bindings()
+                        .participants()
+                        .and_then(|roles| roles.executor().summon)
+                        .filter(|cast| cast.id() == i)
+                        .unwrap_or_else(|| self.summon_listener(i));
+                    (axis.unit(), Some(cast))
                 }
                 HookOwner::Summon(_) => continue,
             };
@@ -711,8 +887,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action,
                 Callback::Scene {
                     index,
-                    owner,
-                    summon,
+                    executor: ExecutionActor {
+                        life: self.damage_life(owner),
+                        summon,
+                    },
                     subject: source,
                 },
             )?;
@@ -782,12 +960,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         let life = self.damage_life(target);
+        let event = context.in_life(self, life);
         let zero = self.write_values(|write| write.consume_hp(life.pool(), change))?;
         if context.value(EventValue::HpLoss, None)? > 0. {
-            self.notify_hp_loss(life, context, action, zero)?;
+            self.notify_hp_loss(event, action, zero)?;
         }
         if zero {
-            if let Some(hit) = self.prepare_death(life, context) {
+            if let Some(hit) = self.prepare_death(event) {
                 self.settle_deaths(action, [hit])?;
             }
         }
@@ -805,30 +984,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(None);
         }
         self.with_target_context(hit.scope(), |state| {
-            let context = hit.event();
+            let event = hit.event();
             let report = hit.report();
             if report.hp_loss > 0. {
-                state.notify_hp_loss(life, context, action, report.lethal)?;
+                state.notify_hp_loss(event, action, report.lethal)?;
             }
             // 受击部位和生命池任意一方换命，原实扣仍入账，后续通知到此为止。
             if report.counts_as_hit {
                 state.dispatch_event(
                     BattleEvent::Hit,
-                    context.source,
+                    event.context.source,
                     Some(action),
                     None,
-                    context.for_life(life),
+                    event,
                 )?;
             }
             let resolved = BattleEvent::DamageResolved;
             if state.listeners.observes(resolved) {
-                state.dispatch_event(
-                    resolved,
-                    context.source,
-                    Some(action),
-                    None,
-                    context.for_life(life),
-                )?;
+                state.dispatch_event(resolved, event.context.source, Some(action), None, event)?;
             }
             for &layer in hit.broken() {
                 if !life.same_life(state) {
@@ -837,7 +1010,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 state.shield_event(BattleEvent::ShieldBroken, life.victim, layer, Some(action))?;
             }
             Ok(if report.lethal {
-                state.prepare_death(life, context)
+                state.prepare_death(event)
             } else {
                 None
             })
@@ -847,28 +1020,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 主动耗血与命中共用损血通知。每次重入后都沿用实扣时的生命和生命池。
     fn notify_hp_loss(
         &mut self,
-        life: combat::DamageLife,
-        context: EventContext,
+        event: LifeEvent,
         action: EffectOrigin<'_>,
         zero: bool,
     ) -> Result<(), String> {
-        let target = life.pool();
+        let target = event.life.pool();
         use BattleEvent::{
             AllyHpLost, AllyHpLostOncePerAttack, FrontCharacterHpLost, HpConsumed, HpLost,
             UnitHpLost,
         };
-        // 失去生命的单位可能代替原目标承伤。后续命中与破盾仍按原上下文结算。
-        let context = EventContext {
-            target: Some(target),
-            ..context
-        };
+        let notification = event.for_pool();
+        let context = notification.context;
         let notify = |state: &mut Self, event, reaction| {
             state.dispatch_event(
                 event,
                 Some(target.into()),
                 Some(action),
                 reaction,
-                context.for_life(life),
+                notification,
             )
         };
         let observes_loss = self.listeners.observes(HpLost);
@@ -896,8 +1065,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.listeners.observes(UnitHpLost) {
             notify(self, UnitHpLost, reaction())?;
         }
-        self.notify_hp_guard(target, action, context, life)?;
-        self.notify_hp_change_in_life(target, context.source, action, false, life)?;
+        self.notify_hp_guard(target, action, notification)?;
+        self.notify_hp_change_in_life(target, action, false, notification)?;
         if matches!(context.change, EventResult::Consumption { .. }) {
             notify(self, HpConsumed, None)?;
         }
@@ -907,24 +1076,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn intercept_loss(
         &mut self,
-        life: combat::DamageLife,
-        context: EventContext,
+        event: LifeEvent,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        let target = life.pool();
-        if self.units[target].pending_zero {
-            self.dispatch_event(
-                BattleEvent::BeforeIncapacitation,
-                Some(target.into()),
-                Some(action),
-                Some(Reaction::Prevention {
-                    recipient: target,
-                    form_heal: None,
-                }),
-                context.for_life(life),
-            )?;
-        }
-        Ok(())
+        let target = event.life.pool();
+        self.dispatch_event(
+            BattleEvent::BeforeIncapacitation,
+            Some(target.into()),
+            Some(action),
+            Some(Reaction::Prevention {
+                recipient: target,
+                form_heal: None,
+            }),
+            event,
+        )
     }
 
     pub(super) fn guard_loss(
@@ -948,7 +1113,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn finish_loss(
         &mut self,
         target: UnitId,
-        context: EventContext,
+        event: LifeEvent,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         if std::mem::take(&mut self.units[target].pending_zero) && self.units[target].hp == 0. {
@@ -962,7 +1127,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.pending_phases.push(target);
                 return Ok(());
             }
-            self.resolve_death(target, context, action, true)?;
+            self.resolve_death(target, event, action, true)?;
         }
         Ok(())
     }
@@ -1014,14 +1179,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             target: Some(actor),
             ..Default::default()
         };
-        self.resolve_death(actor, context, action, false)
+        self.resolve_death(
+            actor,
+            context.in_life(self, self.damage_life(actor)),
+            action,
+            false,
+        )
     }
 
     /// 普通死亡先通知监听器，静默死亡与普通死亡共用复活和退场处理。
     fn resolve_death(
         &mut self,
         target: UnitId,
-        context: EventContext,
+        resolved: LifeEvent,
         action: EffectOrigin<'_>,
         notify_death: bool,
     ) -> Result<(), String> {
@@ -1034,12 +1204,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.units[target].ally && self.rules().aha_moment.is_some() {
             self.revoke_elation_bonus(target, None)?;
         }
-        let notify = |state: &mut Self, event| {
-            state.dispatch_event(event, Some(target.into()), Some(action), None, context)
-        };
+        let subject = Some(target.into());
         let mut record = self.capture_death_record(target);
         if notify_death {
-            self.with_death_record(&mut record, |state| notify(state, BattleEvent::Death))?;
+            self.with_death_record(&mut record, |state| {
+                state.dispatch_event(BattleEvent::Death, subject, Some(action), None, resolved)
+            })?;
         }
         self.write_values(|write| {
             write.clear_shields(target);
@@ -1049,18 +1219,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !self.notify_independent_death(target, action)? {
                 self.restore_reviving_unit(target, action)?;
             }
-            notify(self, BattleEvent::Revive)?;
+            let revived = resolved.outcome(self.damage_life(target));
+            self.dispatch_event(BattleEvent::Revive, subject, Some(action), None, revived)?;
         } else if !self.units[target].alive() {
             if self.units[target].ally {
                 self.dismiss_summons(target);
             }
+            let defeated = resolved.outcome(self.damage_life(target));
             self.queue_reporter_photo(target)?;
             self.with_death_record(&mut record, |state| {
                 if !state.units[target].ally {
                     state.defeated_enemies += 1;
-                    notify(state, BattleEvent::EnemyDefeated)?;
+                    state.dispatch_event(
+                        BattleEvent::EnemyDefeated,
+                        subject,
+                        Some(action),
+                        None,
+                        defeated,
+                    )?;
                 }
-                state.notify_kill(target, context, action)
+                state.notify_kill(target, defeated, action)
             })?;
         }
         if self.units[target].ally && !self.units[target].alive() {
@@ -1071,14 +1249,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn notify_kill(
         &mut self,
         target: UnitId,
-        context: EventContext,
+        resolved: LifeEvent,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         // 主动耗血和开场直接扣血均没有击杀者或可反击的攻击者。
-        if context.damage().is_none() {
+        if resolved.context.damage().is_none() {
             return Ok(());
         }
-        let Some(source) = context.source else {
+        let Some(source) = resolved.context.source else {
             return Ok(());
         };
         if self.units[target].alive() || self.is_opening_event(target) {
@@ -1089,7 +1267,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Source::Axis(axis) => self.axes[axis].is_enemy(&self.units) == self.units[target].ally,
         };
         if hostile {
-            self.dispatch_event(BattleEvent::Kill, Some(source), Some(action), None, context)?;
+            self.dispatch_event(
+                BattleEvent::Kill,
+                Some(source),
+                Some(action),
+                None,
+                resolved,
+            )?;
         }
         if self.listeners.observes(BattleEvent::DeathRattle) {
             self.dispatch_reaction(
@@ -1100,7 +1284,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     recipient: target,
                     source,
                 },
-                context,
+                resolved,
             )?;
         }
         Ok(())

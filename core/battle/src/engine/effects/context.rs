@@ -1,4 +1,5 @@
 //! 事件只携带本次结算的数据，嵌套派发结束后恢复外层。
+use super::{events::BoundEvent, ExecutionActor, Response};
 use crate::engine::*;
 
 /// 事件保留原始单位或轴。只有单位来源能直接用于 `EventSource` 选人。
@@ -124,14 +125,11 @@ impl<F: DamageFormula> State<'_, F> {
 /// 临时变量、别名与状态攻击快照随响应保存，常驻变量和实时面板留在战斗状态。
 #[derive(Clone)]
 pub(super) struct CapturedResponse {
-    executor: combat::DamageLife,
-    source: Option<combat::DamageLife>,
-    target: Option<combat::DamageLife>,
+    executor: ExecutionActor,
     attack: combat::AttackRef,
-    event: EventContext,
+    event: BoundEvent,
     depth: u32,
     targets: state::ResponseTargets,
-    summon: Option<timeline::SummonCast>,
     panel: Option<std::sync::Arc<(Element, Stats)>>,
     variables: crate::dynamic_scope::ScopeFrames,
     damage: state::DamageContext,
@@ -142,17 +140,17 @@ impl<F: DamageFormula> State<'_, F> {
     /// 新事件从独立的标记和状态面板开始。嵌套与延后响应均在返回时恢复外围现场。
     pub(super) fn with_event_context<T>(
         &mut self,
-        event: EventContext,
+        event: BoundEvent,
         depth: u32,
         reaction: Option<Reaction>,
         run: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let outer_event = std::mem::replace(&mut self.event, event);
+        let outer_event = std::mem::replace(&mut self.event, event.context);
         let outer_depth = std::mem::replace(&mut self.event_depth, depth);
         let outer_reaction = std::mem::replace(&mut self.reaction, reaction);
         let tag = self.damage_context.tag.take();
         let panel = self.modifier_snapshot.take();
-        let result = run(self);
+        let result = self.with_event_bindings(event.bindings, run);
         self.modifier_snapshot = panel;
         self.damage_context.tag = tag;
         self.reaction = outer_reaction;
@@ -163,18 +161,11 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn capture_response(&mut self, actor: UnitId) -> CapturedResponse {
         CapturedResponse {
-            executor: self.damage_life(actor),
-            source: self
-                .event
-                .source
-                .and_then(|s| s.combatant(self))
-                .map(|i| self.damage_life(i)),
-            target: self.event.target.map(|i| self.damage_life(i)),
+            executor: self.execution_actor(actor),
             attack: self.capture_attack(self.event),
-            event: self.event,
+            event: self.event.with_bindings(self.event_bindings()),
             depth: self.event_depth,
             targets: self.capture_response_targets(),
-            summon: self.current_summon,
             panel: self.modifier_snapshot.clone(),
             variables: self.dynamic_scopes.clone(),
             damage: self.damage_context,
@@ -190,26 +181,23 @@ impl CapturedResponse {
         origin: EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
-        let actor = self.executor.victim;
-        // 旁观者仍可响应原生命的死亡。部署资格沿用轴签发的施放身份。
-        if !state.units[actor].alive()
-            || !self.executor.same_life(state)
-            || self.source.is_some_and(|s| !s.same_life(state))
-            || self.target.is_some_and(|t| !t.same_life(state))
-            || self.summon.is_some_and(|cast| cast.owner(state).is_none())
-        {
-            return Ok(());
-        }
         state.with_captured_attack(self.attack, |state| {
             state.with_event_context(self.event, self.depth, None, |state| {
                 let variables = std::mem::replace(&mut state.dynamic_scopes, self.variables);
                 let aliases = std::mem::replace(&mut state.attack_type_aliases, self.aliases);
                 let damage = std::mem::replace(&mut state.damage_context, self.damage);
                 state.modifier_snapshot = self.panel;
-                let result = state
-                    .with_source_scope(SourceScope::InheritPanel(self.summon), |state| {
-                        state.execute_response(actor, origin, effects, self.targets)
-                    });
+                let result = state.with_source_scope(
+                    SourceScope::InheritPanel(self.executor.summon),
+                    |state| {
+                        state.run_response(
+                            Response::hit_end(self.executor),
+                            self.targets,
+                            origin,
+                            effects,
+                        )
+                    },
+                );
                 state.damage_context = damage;
                 state.attack_type_aliases = aliases;
                 state.dynamic_scopes = variables;

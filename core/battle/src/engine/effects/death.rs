@@ -14,8 +14,7 @@ pub(in crate::engine) struct DeathRecord {
 /// 归零时保留受击部位及其生命池。延后判死还要回到这次命中的攻击帧。
 #[derive(Clone)]
 pub(in crate::engine) struct LethalHit {
-    life: combat::DamageLife,
-    context: EventContext,
+    event: LifeEvent,
     scope: state::TargetContext,
     deferred: Option<combat::AttackRef>,
 }
@@ -24,14 +23,14 @@ impl LethalHit {
     fn with_pending<F: DamageFormula>(
         &self,
         state: &mut State<'_, F>,
-        run: impl FnOnce(&mut State<'_, F>, UnitId, EventContext) -> Result<(), String>,
+        run: impl FnOnce(&mut State<'_, F>, UnitId, LifeEvent) -> Result<(), String>,
     ) -> Result<(), String> {
-        let pool = self.life.pool();
-        if !self.life.same_life(state) || !state.units[pool].pending_zero {
+        let pool = self.event.life.pool();
+        if !self.event.life.same_life(state) || !state.units[pool].pending_zero {
             return Ok(());
         }
         state.with_target_context(self.scope, |state| {
-            let settle = |state: &mut State<'_, F>| run(state, pool, self.context);
+            let settle = |state: &mut State<'_, F>| run(state, pool, self.event);
             match self.deferred {
                 Some(attack) => state.with_captured_attack(attack, settle),
                 None => settle(state),
@@ -150,31 +149,23 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 损血响应可以当场救援。仍在等待判死时，原命中的来源和读数随生命池一起交给后续阶段。
-    pub(super) fn prepare_death(
-        &mut self,
-        life: combat::DamageLife,
-        context: EventContext,
-    ) -> Option<LethalHit> {
-        let pool = life.pool();
+    pub(super) fn prepare_death(&mut self, event: LifeEvent) -> Option<LethalHit> {
+        let pool = event.life.pool();
         let unit = &self.units[pool];
-        if !unit.pending_zero || !life.same_life(self) {
+        if !unit.pending_zero || !event.life.same_life(self) {
             return None;
         }
         let mut hit = LethalHit {
-            life,
-            context: EventContext {
-                target: Some(pool),
-                ..context
-            },
+            event: event.for_pool(),
             scope: self.target_context(),
             deferred: None,
         };
-        if context.damage().is_some()
+        if event.context.damage().is_some()
             && self.deferred_deaths.as_ref().is_some_and(|window| {
                 window.depth == self.event_depth && unit.ally == window.target_side
             })
         {
-            hit.deferred = Some(self.capture_attack(context));
+            hit.deferred = Some(self.capture_attack(event.context));
             self.deferred_deaths
                 .as_mut()
                 .expect("matched death scope")
@@ -192,7 +183,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let mut current = self.deferred_deaths.as_mut();
         while let Some(window) = current {
-            window.hits.retain(|hit| hit.life.pool() != target);
+            window.hits.retain(|hit| hit.event.life.pool() != target);
             current = window.parent.as_deref_mut();
         }
     }
@@ -208,7 +199,7 @@ impl<F: DamageFormula> State<'_, F> {
                     && window
                         .hits
                         .iter()
-                        .any(|hit| hit.life.pool() == pool && hit.life.same_life(self))
+                        .any(|hit| hit.event.life.pool() == pool && hit.event.life.same_life(self))
             })
     }
 
@@ -220,17 +211,15 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let hits = hits.as_ref();
         for hit in hits {
-            hit.with_pending(self, |state, _, context| {
-                state.intercept_loss(hit.life, context, action)
-            })?;
+            hit.with_pending(self, |state, _, event| state.intercept_loss(event, action))?;
         }
         for hit in hits {
             hit.with_pending(self, |state, pool, _| state.guard_loss(pool, action))?;
         }
         self.finish_guard_window();
         for hit in hits {
-            hit.with_pending(self, |state, pool, context| {
-                state.finish_loss(pool, context, action)
+            hit.with_pending(self, |state, pool, event| {
+                state.finish_loss(pool, event, action)
             })?;
         }
         Ok(())

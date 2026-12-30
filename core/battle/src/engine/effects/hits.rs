@@ -75,7 +75,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("invalid max HP damage ratio".into());
         }
         let source = self.unit_participants(actor);
-        if !self.ensure_attack(actor, action)? || !source.available(self) {
+        if !self.begin_effect_attack(actor, action)? || !source.available(self) {
             return Ok(());
         }
         let segment = self.begin_segment(action);
@@ -118,7 +118,7 @@ impl<F: DamageFormula> State<'_, F> {
         element: Element,
         total: impl FnOnce(&mut Self) -> Result<f64, String>,
     ) -> Result<(), String> {
-        if !self.ensure_attack(actor, action)? {
+        if !self.begin_effect_attack(actor, action)? {
             return Ok(());
         }
         let target = Target::AllEnemies;
@@ -277,11 +277,8 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(source) = self.bind_participants(caster, action, effect)? else {
             return Ok(None);
         };
-        if !source.available(self) {
-            return Ok(None);
-        }
         if effect.semantics().direct_attack_target().is_some()
-            && (!self.ensure_attack(caster, action)? || !source.available(self))
+            && (!self.begin_effect_attack(caster, action)? || !source.available(self))
         {
             return Ok(None);
         }
@@ -341,13 +338,13 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let mut targets = BounceTargets::new(selection, self.target_scope(self.bound_target(), 1));
         for index in 1..=hits {
-            if !self.can_continue_attack(actor) {
+            if !self.can_resume_effects(actor) {
                 break;
             }
             let Some(occurrence) = targets.next(self, actor, action, index, repeat_factor)? else {
                 break;
             };
-            if index == 1 && !self.ensure_attack(actor, action)? {
+            if index == 1 && !self.begin_effect_attack(actor, action)? {
                 break;
             }
             let segment = self.begin_segment(action);

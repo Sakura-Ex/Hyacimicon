@@ -1,0 +1,141 @@
+//! 回调返回后，按发起工作的那一层核对执行资格。回调已经写入的战场变化由战场保留。
+use super::*;
+
+/// 一次执行持有的单位生命、共享生命池和可选的召唤施放身份。
+/// 在交出控制权前取得，返回后按这项工作是否要求存活选择复查方法。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct ExecutionActor {
+    pub(super) life: combat::DamageLife,
+    pub(super) summon: Option<timeline::SummonCast>,
+}
+
+impl ExecutionActor {
+    pub(super) fn unit(life: combat::DamageLife) -> Self {
+        Self { life, summon: None }
+    }
+
+    pub(in crate::engine) fn id(self) -> UnitId {
+        self.life.victim
+    }
+
+    /// 亡语、状态来源和已经提交的命中可以沿用倒下的原生命。
+    pub(in crate::engine) fn same_instance<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        self.life.same_life(state)
+            && self.summon.is_none_or(|cast| {
+                // 原部署仍可归因。即时模板没有部署，按其独立施放资格判断。
+                cast.axis(state).is_some() || cast.owner(state).is_some()
+            })
+    }
+
+    /// 脚本和攻击的开始响应可以撤销这次出手。外层响应的条件也必须仍然成立。
+    pub(super) fn can_continue<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        self.same_instance(state) && state.can_resume_effects(self.id())
+    }
+
+    /// 新的主动操作和命中末尾任务还要求执行者存活在场。
+    pub(in crate::engine) fn living<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        self.life.same_life(state)
+            && state.units[self.id()].alive()
+            && self.summon.is_none_or(|cast| cast.owner(state).is_some())
+    }
+}
+
+/// 同一次通知的所有监听器共用这份身份。伤害通知直接借用命中生成时的参与者。
+#[derive(Clone, Copy, Default)]
+pub(in crate::engine) struct EventBindings {
+    pub(super) source: Option<combat::HitSource>,
+    pub(super) target: Option<combat::DamageLife>,
+}
+
+impl EventBindings {
+    pub(super) fn participants(self) -> Option<Participants> {
+        self.source.and_then(combat::HitSource::participants)
+    }
+
+    fn current<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        self.participants().is_none_or(|source| {
+            source.executor().same_instance(state) && source.retains_roles(state)
+        }) && self.target.is_none_or(|life| life.same_life(state))
+    }
+}
+
+/// 效果入口指定续行规则，当前执行层持有它。嵌套事件和独立响应返回时恢复上层规则。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct Response(Continuation);
+
+#[derive(Clone, Copy)]
+enum Continuation {
+    /// 付款已经完成，回执中的后续工作仍归同一付款单位。
+    Committed(UnitId),
+    /// 监听器、挂载和解除沿用触发时的生命。亡语和状态响应允许来源倒下。
+    Immediate(ExecutionActor),
+    /// 命中末尾任务还依赖原来源、目标、明确借用的面板和存活的执行者。
+    HitEnd(ExecutionActor),
+}
+
+impl Response {
+    pub(super) fn committed(actor: UnitId) -> Self {
+        Self(Continuation::Committed(actor))
+    }
+
+    pub(super) fn immediate(actor: ExecutionActor) -> Self {
+        Self(Continuation::Immediate(actor))
+    }
+
+    pub(super) fn hit_end(actor: ExecutionActor) -> Self {
+        Self(Continuation::HitEnd(actor))
+    }
+
+    pub(in crate::engine) fn actor(self) -> UnitId {
+        match self.0 {
+            Continuation::Committed(id) => id,
+            Continuation::Immediate(actor) | Continuation::HitEnd(actor) => actor.id(),
+        }
+    }
+
+    pub(in crate::engine) fn current<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        match self.0 {
+            Continuation::Committed(_) => true,
+            Continuation::Immediate(actor) => actor.same_instance(state),
+            Continuation::HitEnd(actor) => {
+                actor.living(state) && state.event_bindings().current(state)
+            }
+        }
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 在付款、复制、开始响应等可重入步骤之前记录原执行者。
+    pub(in crate::engine) fn execution_actor(&self, actor: UnitId) -> ExecutionActor {
+        ExecutionActor {
+            life: self.damage_life(actor),
+            summon: self.current_summon,
+        }
+    }
+
+    /// 派生真伤沿用原来出手的角色或独立轴。换命撤销派生，倒下的原来源仍可结算。
+    pub(super) fn response_hit_source(&self) -> Result<Option<combat::HitSource>, String> {
+        let bindings = self.event_bindings();
+        let source = bindings.source.ok_or("missing damage source")?;
+        Ok(bindings.current(self).then_some(source))
+    }
+
+    /// 显式引用事件来源时保留它的原生命和部署。其他选择器本次独立绑定。
+    pub(super) fn selected_actor(&self, target: Target, id: UnitId) -> ExecutionActor {
+        let bindings = self.event_bindings();
+        match target {
+            Target::EventSource => {
+                if let Some(source) = bindings.participants() {
+                    return source.executor();
+                }
+            }
+            Target::EventTarget => {
+                if let Some(life) = bindings.target.filter(|life| life.victim == id) {
+                    return ExecutionActor::unit(life);
+                }
+            }
+            _ => {}
+        }
+        ExecutionActor::unit(self.damage_life(id))
+    }
+}

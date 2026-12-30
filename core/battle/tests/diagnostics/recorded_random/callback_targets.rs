@@ -24,6 +24,29 @@ fn enemy_response(point: TriggerPoint) -> Trigger {
     }
 }
 
+/// 开始响应可以撤销尚未求值的效果。失效后选敌和暴击都不能消耗记录。
+#[test]
+fn cancelled_openings_leave_the_random_stream_untouched() {
+    let hit = strike(10., Target::EnemyRandomUniform, true);
+    for before_attack in [false, true] {
+        let mut s = input(vec![hit.clone()]);
+        s.allies[0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        let cancel = if before_attack {
+            trigger(BattleEvent::AttackStart, vec![Effect::ForceDefeatSelf])
+        } else {
+            Trigger::new(UnitId(0), hit.on_start(), vec![Effect::ForceDefeatSelf])
+        };
+        s.mechanics.register_trigger(cancel);
+        let report = run(&s, normal_script(None, vec![]), 42).unwrap();
+        assert_eq!(report["units"][0]["hp"], 500.);
+        assert!(damage_events(&report).is_empty());
+    }
+}
+
 #[test]
 fn segment_end_listener_keeps_its_own_target_until_the_response_ends() {
     let mut s = input(vec![select(), damage(25., Target::AbilityTarget)]);

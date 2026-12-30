@@ -210,6 +210,7 @@ impl std::ops::Deref for DamageReport {
 #[must_use]
 pub(in crate::engine) struct AppliedHit {
     report: DamageReport,
+    binding: HitSource,
     broken: Vec<shield::Layer>,
     scope: state::TargetContext,
 }
@@ -223,12 +224,14 @@ impl AppliedHit {
         &self.broken
     }
 
-    pub(in crate::engine) fn event(&self) -> EventContext {
+    /// 事件只从实扣记录生成。分摊与普通命中都沿用原出手者、面板和部署。
+    pub(in crate::engine) fn event(&self) -> effects::LifeEvent {
         EventContext::for_unit(
             self.report.source,
             self.report.life.victim,
             EventResult::Damage(self.report),
         )
+        .for_hit(self.binding, self.report.life)
     }
 
     pub(in crate::engine) fn report(&self) -> &DamageReport {
@@ -362,7 +365,13 @@ impl<F: DamageFormula> State<'_, F> {
             additional,
         };
         let context = EventContext::for_unit(binding.event(), life.victim, change);
-        self.dispatch_event(event, context.source, Some(action), None, context)?;
+        self.dispatch_event(
+            event,
+            context.source,
+            Some(action),
+            None,
+            context.for_hit(binding, life),
+        )?;
         Ok(life.is_current(self) && binding.retains_roles(self))
     }
 
@@ -484,7 +493,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         for _ in 0..hits {
             // 公式伤害先选人，再在逐目标回调前复查联动出手者。
-            if standard && !self.can_continue_attack(actor) {
+            if standard && !self.can_resume_effects(actor) {
                 break;
             }
             let segment = if additional {
@@ -511,7 +520,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             for victim in victims {
                 self.recheck_damage_batch(batch);
-                if !self.can_continue_attack(actor) || !source.available(self) {
+                if !self.can_resume_effects(actor) || !source.available(self) {
                     break;
                 }
                 // An earlier recipient's callbacks can remove a later AoE target.
@@ -541,7 +550,7 @@ impl<F: DamageFormula> State<'_, F> {
                 if !self.before_damage_roll(victim, action, preview)? {
                     continue;
                 }
-                if !self.can_continue_attack(actor) || !source.available(self) {
+                if !self.can_resume_effects(actor) || !source.available(self) {
                     break;
                 }
                 let ty = self.classify_hit(actor.into(), attack_type);
@@ -1220,8 +1229,9 @@ impl<F: DamageFormula> State<'_, F> {
         let victim = life.victim;
         let hit = charge.hit;
         let origin = charge.origin();
-        let actor = origin.source().actor();
-        let source = origin.source().event();
+        let binding = origin.source();
+        let actor = binding.actor();
+        let source = binding.event();
         let class = origin.class();
         let kind = class.kind();
         let shared = charge.shared();
@@ -1346,6 +1356,7 @@ impl<F: DamageFormula> State<'_, F> {
         debug_assert_eq!(life.pool(), pool);
         let applied = AppliedHit {
             report,
+            binding,
             broken,
             scope: self.target_context(),
         };

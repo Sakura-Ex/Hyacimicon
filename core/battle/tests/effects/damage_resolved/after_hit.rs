@@ -95,6 +95,38 @@ fn delayed_damage_targets_the_original_unit_and_keeps_its_damage_reading() {
     }
 }
 
+/// 死亡前排入的任务随旧生命失效。复活响应可用新生命，并保留致死伤害读数。
+#[test]
+fn revival_owns_the_new_life_but_reads_the_lethal_hit() {
+    let mut s = scene(vec![damage(1000., Target::AllEnemies)]);
+    let target = UnitId(1);
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.triggers = vec![
+        listen(BattleEvent::Hit, vec![later(false, vec![reward(10.)])]),
+        Trigger {
+            owner: target.into(),
+            subject: Some(target.into()),
+            ..listen(
+                BattleEvent::Revive,
+                vec![later(
+                    false,
+                    vec![record("lethal", EventValue::Damage), reward(3.)],
+                )],
+            )
+        },
+    ];
+    let result = simulate(&s, 6).unwrap();
+    close(state(&result, UnitId(0)).energy, 0.);
+    let unit = state(&result, target);
+    close(unit.hp, 500.);
+    close(unit.energy, 3.);
+    close(unit.dynamic_values[&"lethal".into()], 1000.);
+}
+
 /// 两次抽中同一目标，监听者用每次命中的独立读数回能，第二次按最新余额限幅。
 #[test]
 fn repeated_hits_keep_their_ordinal_and_pay_a_third_party_against_its_live_cap() {
@@ -185,49 +217,141 @@ fn end_of_attack_reactions_can_run_but_unrelated_actions_report_missing_hit() {
         .contains("hit end requires a damage callback"));
 }
 
-/// 攻击来源、受击者和监听者是三个单位。只有来源换了一条命。
+/// 登记前后、两条监听之间和两个通知之间换命，都不能把原命中的后续任务交给新生命。
 #[test]
 fn source_revival_cancels_a_third_partys_deferred_damage() {
-    for revive in [false, true] {
+    use BattleEvent::{DamageResolved, Hit};
+    let revive = Effect::ConsumeHp {
+        cost: HpCost::Max { ratio: 1. },
+        minimum_hp: 0.,
+        target: Target::EventSource,
+    };
+    let repeat = later(
+        true,
+        vec![Effect::TrueDamage {
+            target: Target::EventTarget,
+            amount: Expression::Event {
+                field: EventValue::Damage,
+            },
+        }],
+    );
+    let observer = |event, effects| Trigger {
+        owner: UnitId(1).into(),
+        uses: 1,
+        ..listen(event, effects)
+    };
+    for (revived, triggers) in [
+        (false, vec![observer(Hit, vec![repeat.clone()])]),
+        (
+            true,
+            vec![observer(Hit, vec![repeat.clone(), revive.clone()])],
+        ),
+        (
+            true,
+            vec![observer(Hit, vec![revive.clone(), repeat.clone()])],
+        ),
+        (
+            true,
+            vec![
+                observer(Hit, vec![revive.clone()]),
+                observer(Hit, vec![repeat.clone()]),
+            ],
+        ),
+        (
+            true,
+            vec![
+                listen(Hit, vec![Effect::ForceDefeatSelf]),
+                observer(DamageResolved, vec![repeat]),
+            ],
+        ),
+    ] {
         let mut s = scene(vec![damage(10., Target::AllEnemies)]);
         s.allies.push(unit(UnitId(1), 1.));
-        s.waves[0][0] = unit(UnitId(2), 1.);
+        number_enemies(&mut s);
         s.allies[0].revival = Some(Revival {
             charges: 1,
             hp_fraction: 0.5,
             av_penalty: 0.,
         });
-        let mut effects = vec![later(
-            true,
-            vec![Effect::TrueDamage {
-                target: Target::EventTarget,
-                amount: Expression::Event {
-                    field: EventValue::Damage,
-                },
-            }],
-        )];
-        if revive {
-            effects.push(Effect::ConsumeHp {
-                cost: HpCost::Max { ratio: 1. },
-                minimum_hp: 0.,
-                target: Target::EventSource,
-            });
-        }
-        s.mechanics.register_trigger(Trigger {
-            owner: UnitId(1).into(),
-            uses: 1,
-            ..listen(BattleEvent::Hit, effects)
-        });
+        s.mechanics.triggers = triggers;
         let result = simulate(&s, 6).unwrap();
         close(
             state(&result, UnitId(0)).hp,
-            if revive { 500. } else { 1000. },
+            if revived { 500. } else { 1000. },
         );
         close(
             state(&result, UnitId(2)).hp,
-            if revive { 990. } else { 980. },
+            if revived { 990. } else { 980. },
         );
     }
+}
+
+/// 损血和生命变化共享实扣来源。前者触发复活后，后者仍可通知旁观者，派生任务失效。
+#[test]
+fn hp_change_reuses_the_original_source_across_loss_callbacks() {
+    let observer = UnitId(1);
+    let target = UnitId(2);
+    for revive in [false, true] {
+        let mut s = scene(vec![damage(10., Target::AllEnemies)]);
+        s.allies.push(unit(observer, 1.));
+        number_enemies(&mut s);
+        s.allies[0].revival = revive.then_some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        s.mechanics.triggers = vec![
+            Trigger {
+                owner: target.into(),
+                subject: Some(target.into()),
+                ..listen(
+                    BattleEvent::HpLost,
+                    vec![Effect::ConsumeHp {
+                        cost: HpCost::Max { ratio: 1. },
+                        minimum_hp: 0.,
+                        target: Target::EventSource,
+                    }],
+                )
+            },
+            Trigger {
+                owner: observer.into(),
+                subject: Some(target.into()),
+                ..listen(
+                    BattleEvent::HpChanged,
+                    vec![reward(1.), later(true, vec![reward(2.)])],
+                )
+            },
+        ];
+        let result = simulate(&s, 6).unwrap();
+        close(state(&result, UnitId(0)).hp, if revive { 500. } else { 0. });
+        close(
+            state(&result, observer).energy,
+            if revive { 1. } else { 3. },
+        );
+        close(state(&result, target).hp, 990.);
+    }
+}
+
+/// 同一生命倒下后，存活的旁观者仍可结算已经命中的奖励。
+#[test]
+fn a_dead_source_still_belongs_to_the_original_hit() {
+    let mut s = scene(vec![damage(10., Target::AllEnemies)]);
+    s.allies.push(unit(UnitId(1), 1.));
+    number_enemies(&mut s);
+    s.mechanics.triggers = vec![
+        listen(BattleEvent::Hit, vec![Effect::ForceDefeatSelf]),
+        Trigger {
+            owner: UnitId(1).into(),
+            ..listen(
+                BattleEvent::DamageResolved,
+                vec![later(false, vec![reward(1.)])],
+            )
+        },
+    ];
+    let result = simulate(&s, 6).unwrap();
+    close(state(&result, UnitId(0)).hp, 0.);
+    close(state(&result, UnitId(1)).energy, 1.);
+    close(state(&result, UnitId(2)).hp, 990.);
 }
 
 #[test]
@@ -485,4 +609,83 @@ fn deferred_death_and_its_root_task_share_the_lethal_child_attack() {
     }
     close(state(&r, first).hp, 0.);
     close(state(&r, second).hp, 895.);
+}
+
+/// 延后任务开始后发生的换命也会撤销余下步骤。已写入的资源仍归旁观者。
+#[test]
+fn a_nested_callback_can_cancel_the_rest_of_one_hit_task() {
+    for root in [false, true] {
+        let mut s = scene(vec![damage(10., Target::AllEnemies)]);
+        s.allies.push(unit(UnitId(1), 1.));
+        number_enemies(&mut s);
+        s.allies[0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        s.mechanics.triggers = vec![
+            Trigger {
+                owner: UnitId(1).into(),
+                ..listen(
+                    BattleEvent::Hit,
+                    vec![later(
+                        root,
+                        vec![
+                            reward(2.),
+                            Effect::Repeat {
+                                count: Expression::Constant { value: 2. },
+                                effects: vec![reward(4.)],
+                            },
+                        ],
+                    )],
+                )
+            },
+            Trigger {
+                uses: 1,
+                subject: Some(UnitId(1).into()),
+                ..listen(BattleEvent::EnergyGained, vec![Effect::ForceDefeatSelf])
+            },
+        ];
+        let r = simulate(&s, 6).unwrap();
+        close(state(&r, UnitId(0)).hp, 500.);
+        close(state(&r, UnitId(1)).energy, 2.);
+        close(state(&r, UnitId(2)).hp, 990.);
+    }
+}
+
+/// 监听者可以读取旧命中的数值。以原来源追加真伤时，换命使这次出手失效。
+#[test]
+fn derived_damage_keeps_the_original_source_but_allows_its_death() {
+    for revive in [false, true] {
+        let mut s = scene(vec![damage(10., Target::AllEnemies)]);
+        s.allies.push(unit(UnitId(1), 1.));
+        number_enemies(&mut s);
+        s.allies[0].revival = revive.then_some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        s.mechanics.triggers = vec![
+            listen(BattleEvent::Hit, vec![Effect::ForceDefeatSelf]),
+            Trigger {
+                owner: UnitId(1).into(),
+                uses: 1,
+                ..listen(
+                    BattleEvent::DamageResolved,
+                    vec![
+                        Effect::EventSourceTrueDamage {
+                            amount: Expression::Event {
+                                field: EventValue::Damage,
+                            },
+                        },
+                        record("seen", EventValue::Damage),
+                    ],
+                )
+            },
+        ];
+        let r = simulate(&s, 6).unwrap();
+        close(state(&r, UnitId(0)).hp, if revive { 500. } else { 0. });
+        close(state(&r, UnitId(1)).dynamic_values[&"seen".into()], 10.);
+        close(state(&r, UnitId(2)).hp, if revive { 990. } else { 980. });
+    }
 }

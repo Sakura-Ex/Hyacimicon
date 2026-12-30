@@ -48,6 +48,14 @@ impl HitSource {
         self.event
     }
 
+    /// 事件与实扣共用出手时取得的单位身份。独立轴没有单位面板。
+    pub(in crate::engine) fn participants(self) -> Option<DamageSource> {
+        match self.dealer {
+            Dealer::Unit(roles) => Some(roles),
+            Dealer::IndependentAxis(_) => None,
+        }
+    }
+
     pub(super) fn retains_roles<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
         match self.dealer {
             Dealer::Unit(roles) => roles.retains_roles(state),

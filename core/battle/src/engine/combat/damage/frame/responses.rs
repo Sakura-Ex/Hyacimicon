@@ -28,7 +28,7 @@ impl<F: DamageFormula> State<'_, F> {
         guard: Option<UnitId>,
         batch: &mut DamageBatch,
     ) -> Result<Option<PendingHit>, String> {
-        if !roles.available(self) || !self.can_continue_attack(roles.actor()) {
+        if !roles.available(self) || !self.can_resume_effects(roles.actor()) {
             return Ok(None);
         }
         let actor = roles.actor();
@@ -167,7 +167,8 @@ impl<F: DamageFormula> State<'_, F> {
             .map_or(EventResult::None, |(snapshot, _)| {
                 EventResult::Attack(snapshot)
             });
-        let context = EventContext::for_unit(source, pending.life.victim, change);
+        let context = EventContext::for_unit(source, pending.life.victim, change)
+            .for_hit(pending.binding(), pending.life);
         self.dispatch_event(
             event,
             Some(subject),
@@ -181,7 +182,7 @@ impl<F: DamageFormula> State<'_, F> {
             && pending.binding().retains_roles(self)
             && pending
                 .actor()
-                .is_none_or(|actor| self.can_continue_attack(actor)))
+                .is_none_or(|actor| self.can_resume_effects(actor)))
     }
 
     /// 预留跨过显式收尾时，复查原生命并续接当前组。已结算的份额留在各自结算时的组内。

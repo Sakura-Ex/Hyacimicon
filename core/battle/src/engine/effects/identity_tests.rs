@@ -594,10 +594,12 @@ fn failed_deferred_response_restores_the_parent_frame_and_inputs() {
     state.start_unit_attack(Some(FOE)).unwrap();
     state.fixture_primary(Some(FOE));
     state.damage_context.tag = Some(3);
+    let energy = state.units[OWNER].energy;
     let result = state.with_hit_boundary(|state| {
         state.with_instance_attack(OWNER, ACTION, false, |state| {
             state.start_unit_attack(Some(OWNER))?;
             let event = state.attack_event_context(OWNER.into(), Some(FOE));
+            let event = events::Notification::from(event).bind(state);
             state.with_event_context(event, 1, None, |state| {
                 state.with_bound_target(Some(OWNER), |state| {
                     state.at_hit_end(
@@ -608,6 +610,10 @@ fn failed_deferred_response_restores_the_parent_frame_and_inputs() {
                             Effect::AtHitEnd {
                                 root: true,
                                 effects: vec![],
+                            },
+                            Effect::Energy {
+                                amount: 2.,
+                                target: Target::SelfUnit,
                             },
                             Effect::SetDynamicValue {
                                 key: "missing".into(),
@@ -629,6 +635,9 @@ fn failed_deferred_response_restores_the_parent_frame_and_inputs() {
     assert_eq!(state.attack.snapshot().unwrap().id, 1);
     assert_eq!(state.event_depth, 0);
     assert!(state.event.attack_snapshot().is_none());
+    assert!(state.event_bindings().source.is_none());
+    assert!(state.event_bindings().target.is_none());
+    assert_eq!(state.units[OWNER].energy, energy + 2.);
     assert_eq!(state.bound_target(), Some(FOE));
     assert!(!state.in_target_response());
     assert_eq!(state.damage_context.tag, Some(3));
@@ -725,7 +734,7 @@ fn a_started_summon_attack_keeps_its_subject_and_source_outside_the_cast_scope()
         state.attack.begin_cast(OWNER);
         let cast_roles = state
             .with_source_scope(SourceScope::InheritPanel(Some(cast)), |state| {
-                state.ensure_attack(OWNER, ACTION)?;
+                state.begin_effect_attack(OWNER, ACTION)?;
                 Ok(state.unit_participants(OWNER))
             })
             .unwrap();

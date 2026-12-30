@@ -383,10 +383,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             _ => (self.state_targets(caster, action, target)?, false),
         };
         let recipients = recipients.as_mut_slice();
-        let linked = self.is_linked_actor(caster);
         for (index, &recipient) in recipients.iter().enumerate() {
             // 前一人的回调可能已经消耗同源的整组免死保护。
-            if (linked && !self.can_act(caster))
+            if !self.can_resume_effects(caster)
                 || (index > 0
                     && (spent(self) || (options.source.is_some() && !self.units[actor].alive())))
             {

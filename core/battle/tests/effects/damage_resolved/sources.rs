@@ -92,6 +92,133 @@ fn direct_hit_borrows_scale_element_bonus_and_crit_but_keeps_caster_variables() 
     close(state(&r, PARTNER).energy, 0.);
 }
 
+/// 同一监听里显式选择事件来源来出手或治疗，均不得借用后来复活的生命。
+#[test]
+fn delegated_effects_bind_the_original_event_source() {
+    for replace in [false, true] {
+        let mut s = pair(vec![damage(10., Target::AllEnemies)]);
+        s.mechanics
+            .battle_profiles
+            .insert(CASTER, BattleProfile::new(1, None, Element::Wind));
+        s.allies[1].initial_hp = 400.;
+        s.allies[0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        let mut effects = vec![
+            Effect::HealBy {
+                healer: Target::EventSource,
+                amount: Expression::Constant { value: 30. },
+                target: Target::SelfUnit,
+            },
+            Effect::DerivedDamage {
+                source: Target::EventSource,
+                amount: Expression::Constant { value: 4. },
+                final_formula: FinalFormulaType::ByBaseDamage,
+                target: Target::EventTarget,
+            },
+        ];
+        if replace {
+            effects.insert(
+                0,
+                Effect::ConsumeHp {
+                    cost: HpCost::Max { ratio: 1. },
+                    minimum_hp: 0.,
+                    target: Target::EventSource,
+                },
+            );
+        }
+        s.mechanics.triggers = vec![Trigger {
+            owner: PARTNER.into(),
+            ..listen(BattleEvent::Hit, effects)
+        }];
+        let r = simulate(&s, 7).unwrap();
+        close(state(&r, CASTER).hp, if replace { 500. } else { 1000. });
+        close(state(&r, PARTNER).hp, if replace { 400. } else { 430. });
+        close(state(&r, FOE).hp, if replace { 990. } else { 986. });
+    }
+}
+
+/// 命中和面板都已经确定。回调可以更换面板提供者的生命，原伤害保留，延迟奖励失效。
+#[test]
+fn deferred_work_keeps_the_panel_selected_before_the_hit() {
+    for (replace, register_first) in [(false, true), (true, true), (true, false)] {
+        let mut s = pair(vec![partner(vec![Effect::ElementalDamageBy {
+            panel: Target::ContextTarget,
+            scale: Scale::Attack,
+            ratio: Expression::Constant { value: 1. },
+            flat: Expression::Constant { value: 0. },
+            element: WIND,
+            attack_type: AttackType::Direct,
+            can_crit: false,
+            target: Target::AbilityTarget,
+        }])]);
+        s.allies[1].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        let register = listen(
+            BattleEvent::Hit,
+            vec![Effect::AtHitEnd {
+                root: false,
+                effects: vec![reward(3.)],
+            }],
+        );
+        let change = Trigger {
+            owner: PARTNER.into(),
+            ..listen(BattleEvent::Hit, vec![Effect::ForceDefeatSelf])
+        };
+        s.mechanics.triggers = match (replace, register_first) {
+            (false, _) => vec![register],
+            (true, true) => vec![register, change],
+            (true, false) => vec![change, register],
+        };
+        let r = simulate(&s, 7).unwrap();
+        close(state(&r, FOE).hp, 940.);
+        close(state(&r, PARTNER).hp, if replace { 500. } else { 1000. });
+        close(state(&r, CASTER).energy, if replace { 0. } else { 3. });
+    }
+}
+
+/// 开始回调发生在元素、倍率和落点求值前。同一出手在这一时点换命，两种写法都应收空帧。
+#[test]
+fn both_elemental_paths_keep_the_actor_that_opened_the_attack() {
+    let dynamic = Effect::DynamicElementalDamage {
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Constant { value: 40. },
+        hits: 1,
+        element: DamageElement::Fixed {
+            element: Element::Ice,
+        },
+        attack_type: AttackType::Insert,
+        can_crit: false,
+        target: Target::AllEnemies,
+    };
+    for hit in [ice_follow_up(), dynamic] {
+        let mut s = scene(vec![hit]);
+        ice_profiles(&mut s);
+        s.allies[0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        s.mechanics.triggers = vec![
+            listen(BattleEvent::AttackStart, vec![Effect::ForceDefeatSelf]),
+            listen(
+                BattleEvent::AttackCompleted,
+                vec![record("hits", EventValue::HitIndex)],
+            ),
+        ];
+        let r = simulate(&s, 6).unwrap();
+        close(state(&r, CASTER).hp, 500.);
+        close(state(&r, UnitId(1)).hp, 1000.);
+        close(state(&r, CASTER).dynamic_values[&"hits".into()], 0.);
+    }
+}
+
 #[test]
 fn switching_the_attacker_preserves_parent_hits_and_borrows_the_casters_panel() {
     let mut s = pair(vec![

@@ -1041,6 +1041,52 @@ fn control(active: bool, immediate: bool) -> Effect {
     }
 }
 
+/// 原部署按主人通知命中。另一名单位登记的命中末尾任务也要沿用本次部署。
+#[test]
+fn a_third_party_hit_response_tracks_the_summon_deployment() {
+    for (replace, register_first) in [(false, false), (true, false), (true, true)] {
+        let mut s = opening_summon();
+        s.mechanics.controlled_summons.insert("summon".into(), true);
+        let observer = Trigger::new(
+            UnitId(1),
+            BattleEvent::Hit,
+            vec![Effect::AtHitEnd {
+                root: true,
+                effects: vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                }],
+            }],
+        );
+        let change = Trigger::new(
+            UnitId(0),
+            BattleEvent::Hit,
+            vec![control(false, false), control(true, false)],
+        );
+        s.mechanics.triggers = match (replace, register_first) {
+            (false, _) => vec![observer],
+            (true, false) => vec![change, observer],
+            (true, true) => vec![observer, change],
+        };
+        // 同一轴上的后序监听也不能以新部署接管旧命中。
+        s.mechanics.register_trigger(Trigger {
+            owner: EventId::Axis("summon".into()),
+            ..Trigger::new(
+                UnitId(0),
+                BattleEvent::Hit,
+                vec![Effect::Energy {
+                    amount: 2.,
+                    target: Target::EventTarget,
+                }],
+            )
+        });
+        let r = simulate(&s, 42).unwrap();
+        assert!(summon(&r).present);
+        close(state(&r, UnitId(1)).hp, 960.);
+        close(state(&r, UnitId(1)).energy, if replace { 0. } else { 3. });
+    }
+}
+
 #[test]
 fn withdrawing_cancels_only_commands_for_that_deployment() {
     for resume_again in [false, true] {

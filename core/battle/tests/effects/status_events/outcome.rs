@@ -60,6 +60,39 @@ fn listener_removal_precedes_success_and_keeps_the_written_outcome() {
     assert!(state(&r, UnitId(1)).modifiers.is_empty());
 }
 
+/// 选人获得的敌方落点在回执中沿用禁选规则。资源和状态引用仍可读写该接收者。
+#[test]
+fn a_status_response_preserves_the_original_enemy_selection() {
+    for target in [
+        Target::AllEnemies,
+        Target::EnemyLowestHp,
+        Target::AbilityTarget,
+    ] {
+        let (mut s, _) = marked_scene();
+        let hide = crate::common::restrict_turn(
+            &mut s,
+            "hide",
+            Permission::Target,
+            Target::ContextTarget,
+            None,
+        );
+        let effects = vec![
+            hide,
+            damage(10., Target::ContextTarget),
+            Effect::Energy {
+                amount: 2.,
+                target: Target::ContextTarget,
+            },
+        ];
+        s.allies[0].actions = vec![action("mark", vec![apply(target, effects, vec![])])];
+        let r = simulate(&s, 6).unwrap();
+        close(state(&r, UnitId(1)).hp, 1000.);
+        close(state(&r, UnitId(2)).hp, 1000.);
+        let energy = state(&r, UnitId(1)).energy + state(&r, UnitId(2)).energy;
+        close(energy, if target == Target::AllEnemies { 4. } else { 2. });
+    }
+}
+
 #[test]
 fn extension_precedes_immunity_and_keeps_outer_target_indices() {
     let (mut s, mark) = marked_scene();

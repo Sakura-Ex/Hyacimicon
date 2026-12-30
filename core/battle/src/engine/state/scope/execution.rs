@@ -1,7 +1,7 @@
 //! 执行中的绑定与返回地址。预告只读真实调用栈，不从父效果反推子任务的作用域。
 use super::*;
 use crate::engine::{
-    effects::{PreviewTarget, Script},
+    effects::{EventBindings, PreviewTarget, Response, Script},
     operations::PrimaryChoice,
 };
 
@@ -10,7 +10,6 @@ struct Bindings {
     primary: Option<UnitId>,
     opening: ControlledOpening,
     context: TargetContext,
-    response: bool,
 }
 
 impl Bindings {
@@ -76,6 +75,8 @@ enum Frame {
 pub(in crate::engine::state) struct Execution {
     active: Bindings,
     stack: Vec<Frame>,
+    event: EventBindings,
+    response: Option<Response>,
 }
 
 /// 只能在列表登记后交给节点执行器。没有预告监听者时，列表按相同顺序执行。
@@ -113,7 +114,7 @@ impl<F> State<'_, F> {
     }
 
     pub(in crate::engine) fn in_target_response(&self) -> bool {
-        self.execution.active.response
+        self.execution.response.is_some()
     }
 
     pub(in crate::engine) fn commit_primary(&mut self, choice: PrimaryChoice) {
@@ -162,6 +163,66 @@ impl<F> State<'_, F> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn event_bindings(&self) -> EventBindings {
+        self.execution.event
+    }
+
+    /// 新事件先切断调用方的续行条件。时钟和嵌套事件有自己的响应资格。
+    pub(in crate::engine) fn with_event_bindings<T>(
+        &mut self,
+        event: EventBindings,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = std::mem::replace(&mut self.execution.event, event);
+        let response = self.execution.response.take();
+        let result = run(self);
+        self.execution.response = response;
+        self.execution.event = previous;
+        result
+    }
+
+    /// 响应和原目标共同构成一个返回位置。子任务报错或换命也会归还调用方的局部绑定。
+    pub(in crate::engine) fn with_response(
+        &mut self,
+        response: Response,
+        targets: ResponseTargets,
+        run: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if !response.current(self) {
+            return Ok(());
+        }
+        let next = Bindings {
+            primary: targets.primary,
+            context: targets.context,
+            opening: ControlledOpening::Closed,
+        };
+        // 预告只模拟目标返回位置，执行资格始终归正在运行的响应所有。
+        let outer = self.execution.response.replace(response);
+        let result = self.with_bindings(next, Exit::Restore, run);
+        self.execution.response = outer;
+        result
+    }
+
+    pub(in crate::engine) fn run_response(
+        &mut self,
+        response: Response,
+        targets: ResponseTargets,
+        action: EffectOrigin<'_>,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        self.with_response(response, targets, |state| {
+            state.apply_effects(response.actor(), action, effects)
+        })
+    }
+
+    /// 普通列表由调用者决定是否收尾。联动者须能行动，响应始终沿用入口时的原执行者。
+    pub(in crate::engine) fn can_resume_effects(&self, actor: UnitId) -> bool {
+        self.execution
+            .response
+            .is_none_or(|response| response.current(self))
+            && (!self.is_linked_actor(actor) || self.can_act(actor))
+    }
+
     /// 进入、正常返回、出错退出和预告跨层都使用同一份返回约定。
     fn with_bindings<T>(
         &mut self,
@@ -192,27 +253,6 @@ impl<F: DamageFormula> State<'_, F> {
             primary,
             opening: ControlledOpening::Closed,
             ..self.execution.active
-        };
-        self.with_bindings(next, Exit::Restore, run)
-    }
-
-    pub(in crate::engine) fn with_callback_targets<T>(
-        &mut self,
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.with_response_targets(self.capture_response_targets(), run)
-    }
-
-    pub(in crate::engine) fn with_response_targets<T>(
-        &mut self,
-        captured: ResponseTargets,
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let next = Bindings {
-            primary: captured.primary,
-            context: captured.context,
-            response: true,
-            opening: ControlledOpening::Closed,
         };
         self.with_bindings(next, Exit::Restore, run)
     }

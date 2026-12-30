@@ -9,6 +9,8 @@ mod breaks;
 use breaks::Reduction;
 pub(super) use breaks::{status_id as break_status_id, Snapshot as BreakSnapshot};
 mod context;
+mod continuation;
+pub(super) use continuation::{EventBindings, ExecutionActor, Response};
 mod control;
 mod death;
 pub(super) use control::DeathProtection;
@@ -26,6 +28,7 @@ pub(super) use status::Removal;
 use step::Entered;
 pub(super) use step::Script;
 mod events;
+pub(super) use events::LifeEvent;
 mod expiry;
 mod notifications;
 pub(super) use notifications::StatusWrite;
@@ -72,18 +75,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
-        self.execute_response(actor, action, effects, self.capture_response_targets())
-    }
-
-    /// 同步与延后回调各自使用入口绑定，所有退出路径都恢复外层目标。
-    fn execute_response(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        effects: &[Effect],
-        targets: state::ResponseTargets,
-    ) -> Result<(), String> {
-        self.with_response_targets(targets, |state| state.apply_effects(actor, action, effects))
+        self.run_response(
+            Response::immediate(self.execution_actor(actor)),
+            self.capture_response_targets(),
+            action,
+            effects,
+        )
     }
 
     /// 顺序执行每个子效果，保留单效果入口的计数和递归限制。
@@ -120,9 +117,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let limit = limit
             .map(|count| self.bounded_count(actor, action, count, "repeat"))
             .transpose()?;
-        let linked = self.is_linked_actor(actor);
         let mut completed = 0;
-        while limit != Some(completed) && (!linked || self.can_act(actor)) {
+        while limit != Some(completed) && self.can_resume_effects(actor) {
             if let Some(condition) = condition {
                 if !self
                     .effect_values(actor, action)
@@ -187,12 +183,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary: Option<UnitId>,
         target_index: usize,
     ) -> state::TargetFrame {
-        let mut frame = self
-            .target_context()
-            .frame
-            .filter(|_| selector == Target::ContextTarget)
-            .unwrap_or_else(|| self.target_scope(primary, target_index));
-        frame.from_primary |= selector == Target::AbilityTarget;
+        if selector == Target::ContextTarget {
+            if let Some(frame) = self.target_context().frame {
+                return frame;
+            }
+        }
+        let mut frame = self.target_scope(primary, target_index);
+        // 直接选敌的回执和原选区同样受阵列与禁选约束。具名引用保留自己的资格。
+        frame.impact = match selector {
+            Target::AbilityTarget => state::ContextImpact::Primary,
+            Target::AllEnemies
+            | Target::EnemyLowestHp
+            | Target::EnemyRandomUniform
+            | Target::EnemyRandomTaunt => state::ContextImpact::Enemy,
+            _ => state::ContextImpact::Reference,
+        };
+        frame.from_primary = selector == Target::AbilityTarget;
         frame
     }
 
@@ -560,12 +566,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             *target,
                         )
                     } else {
-                        (
-                            self.event_hit_source(
-                                self.event.source.ok_or("missing damage source")?,
-                            ),
-                            Target::EventTarget,
-                        )
+                        let Some(source) = self.response_hit_source()? else {
+                            return Ok(());
+                        };
+                        (source, Target::EventTarget)
                     };
                     let targets = self.impact_targets(actor, action, target)?;
                     self.resolve_true_damage_targets(source, action, targets, amount)?;
@@ -696,7 +700,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 check_nonnegative(ratio, "invalid elation ratio")?;
-                if self.ensure_attack(actor, action)? {
+                if self.begin_effect_attack(actor, action)? {
                     self.elation_hit(
                         self.unit_participants(actor),
                         action,
@@ -1130,7 +1134,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 amount,
                 target,
             } => {
-                if self.ensure_attack(actor, action)? {
+                if self.begin_effect_attack(actor, action)? {
                     let attack = DamageSequence::Attack(target, 1);
                     self.with_damage_element(
                         actor,
@@ -1253,7 +1257,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 } else {
                     None
                 };
-                if hits != 0 && !self.ensure_attack(actor, action)? {
+                if hits != 0 && !self.begin_effect_attack(actor, action)? {
                     return Ok(());
                 }
                 self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
@@ -1288,7 +1292,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             AttackFinish => self.finish_attack_marker(actor, action)?,
             AttackSegment { ref effects } => {
-                if self.ensure_attack(actor, action)? {
+                if self.begin_effect_attack(actor, action)? {
                     let segment = self.begin_segment(action);
                     self.apply_effects(actor, action, effects)?;
                     self.end_segment(segment, None)?;
@@ -1691,7 +1695,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 can_crit,
                 target,
             } => {
-                if hits != 0 && !self.ensure_attack(actor, action)? {
+                if hits != 0 && !self.begin_effect_attack(actor, action)? {
                     return Ok(());
                 }
                 let base = self.scaled_damage_base(actor, scale, ratio, flat)?;
@@ -1935,7 +1939,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 target,
             } => {
                 let source = self.unit_participants(actor);
-                if self.ensure_attack(actor, action)? && source.available(self) {
+                if self.begin_effect_attack(actor, action)? && source.available(self) {
                     let segment = self.begin_segment(action);
                     // 最早的受击回调也按本段持续伤害判断追击别名。
                     let context = state::DamageContext::new(Some(element), AttackType::Dot);
@@ -2029,11 +2033,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.state_targets(actor, action, target)?
                 };
                 for (index, id) in targets.into_iter().enumerate() {
-                    let frame = self
-                        .target_context()
-                        .frame
-                        .filter(|_| target == Target::ContextTarget)
-                        .unwrap_or_else(|| self.target_scope(self.bound_target(), index));
+                    let frame = self.selected_frame(target, self.bound_target(), index + 1);
                     self.with_target_scope(id, frame, |s| match effect {
                         ExitBreakState { .. } => s.exit_break_state(id),
                         SetHiddenWeakness { element, .. } => {

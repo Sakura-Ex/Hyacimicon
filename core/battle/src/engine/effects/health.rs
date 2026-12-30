@@ -11,8 +11,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         recipient: UnitId,
         action: EffectOrigin<'_>,
-        context: EventContext,
-        life: combat::DamageLife,
+        notification: LifeEvent,
     ) -> Result<(), String> {
         let event = BattleEvent::HpGuardCheck;
         if !self.listeners.observes(event) || !self.units[recipient].alive() {
@@ -20,13 +19,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let subject = Some(recipient.into());
         let reaction = Some(Reaction::HpGuardCheck);
-        self.dispatch_event(
-            event,
-            subject,
-            Some(action),
-            reaction,
-            context.for_life(life),
-        )
+        self.dispatch_event(event, subject, Some(action), reaction, notification)
     }
 
     /// 通知本次生命变化。恢复标记取自写入生命的那一刻，嵌套治疗结束后仍指向本次变化。
@@ -37,32 +30,31 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         recovered_from_zero: bool,
     ) -> Result<(), String> {
-        self.notify_hp_change_in_life(
-            recipient,
-            source,
-            action,
-            recovered_from_zero,
-            self.damage_life(recipient),
-        )
-    }
-
-    /// 恢复期间的防护响应可能再次扣血。损血还要核对原受击部位及其生命池。
-    pub(super) fn notify_hp_change_in_life(
-        &mut self,
-        recipient: UnitId,
-        source: Option<Source>,
-        action: EffectOrigin<'_>,
-        recovered_from_zero: bool,
-        life: combat::DamageLife,
-    ) -> Result<(), String> {
-        let mut context = EventContext {
+        let context = EventContext {
             source,
             target: Some(recipient),
             change: EventResult::None,
         };
+        let notification = context.in_life(self, self.damage_life(recipient));
+        self.notify_hp_change_in_life(recipient, action, recovered_from_zero, notification)
+    }
+
+    /// 同一次写入的防护和生命变化共用原生命及来源。前序回调可改变余额或撤销后续响应。
+    pub(super) fn notify_hp_change_in_life(
+        &mut self,
+        recipient: UnitId,
+        action: EffectOrigin<'_>,
+        recovered_from_zero: bool,
+        notification: LifeEvent,
+    ) -> Result<(), String> {
+        let change = if recovered_from_zero {
+            EventResult::RecoveredFromZero
+        } else {
+            EventResult::None
+        };
+        let notification = notification.changed(change);
         if recovered_from_zero {
-            context.change = EventResult::RecoveredFromZero;
-            self.notify_hp_guard(recipient, action, context, life)?;
+            self.notify_hp_guard(recipient, action, notification)?;
         }
         let event = BattleEvent::HpChanged;
         if !self.listeners.observes(event) {
@@ -73,7 +65,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(recipient.into()),
             Some(action),
             None,
-            context.for_life(life),
+            notification,
         )
     }
 
@@ -197,7 +189,12 @@ impl<F: DamageFormula> State<'_, F> {
             // 付款者沿用当前攻击编号，按自己的效果决定伤害类别、元素与来源。
             self.with_source_scope(SourceScope::Unit(None), |state| {
                 state.with_damage_context(Default::default(), |state| {
-                    state.apply_response_effects(id, action, &rule.after_payment)
+                    state.run_response(
+                        Response::committed(id),
+                        state.capture_response_targets(),
+                        action,
+                        &rule.after_payment,
+                    )
                 })
             })?;
             return Ok(true);
@@ -425,7 +422,10 @@ impl<F: DamageFormula> State<'_, F> {
         // 选人前校验一次基础量，逐人读取前一轮回调结束后的治疗属性。
         let healing = ValueBinding::Live(nonnegative(base, "base healing")?);
         self.for_each_effect_target(source.caster, action, target, |state, recipient| {
-            state.apply_healing(source, action, recipient, &healing)
+            if source.available(state) {
+                state.apply_healing(source, action, recipient, &healing)?;
+            }
+            Ok(())
         })
     }
 
@@ -688,10 +688,17 @@ impl<F: DamageFormula> State<'_, F> {
             change.actual
         );
         let context = EventContext::for_unit(actor, recipient, EventResult::Healing(change));
-        let event = BattleEvent::Heal;
-        self.dispatch_event(event, context.source, Some(action), None, context)?;
+        let life = self.damage_life(recipient);
+        let notification = context.for_hit(combat::HitSource::unit(source), life);
+        self.dispatch_event(
+            BattleEvent::Heal,
+            context.source,
+            Some(action),
+            None,
+            notification,
+        )?;
         if change.actual > 0. {
-            self.notify_hp_change(recipient, context.source, action, change.before == 0.)?;
+            self.notify_hp_change_in_life(recipient, action, change.before == 0., notification)?;
         }
         Ok(())
     }

@@ -223,7 +223,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .personal(actor)
             .special
             .ok_or("missing performer attack owner")?;
-        if !self.ensure_attack(actor, action)? {
+        if !self.begin_effect_attack(actor, action)? {
             return Ok(());
         }
         skills.attack(

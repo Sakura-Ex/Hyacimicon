@@ -66,13 +66,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.attack.linked() && self.attack.is_current(actor, self.event_depth)
     }
 
-    /// 开始新命中或从命中前回调返回时复查连携资格。已经实扣的命中继续完成结算。
-    #[inline]
-    pub(in crate::engine) fn can_continue_attack(&self, actor: UnitId) -> bool {
-        !self.is_linked_actor(actor) || self.can_act(actor)
-    }
-
-    /// 普通效果直接遍历，连携在每次子操作前核对原实例。
+    /// 每次子操作前按当前执行者、响应和联动资格复查。
     #[inline]
     pub(in crate::engine) fn for_each_active<T>(
         &mut self,
@@ -82,7 +76,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let run = |state: &mut Self| {
             for item in items {
-                if !state.can_continue_attack(actor) {
+                if !state.can_resume_effects(actor) {
                     break;
                 }
                 step(state, item)?;
@@ -197,17 +191,17 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 隐式攻击的开始回调可能召回连携搭档，须在抽取属性与后续目标前检查。
-    pub(in crate::engine) fn ensure_attack(
+    /// 开帧触发监听和选人预告后，先核对原执行者，再进行后续求值和抽样。弹射首段仍先选人。
+    pub(super) fn begin_effect_attack(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<bool, String> {
-        if self.attack.snapshot().is_some() {
-            return Ok(true);
+        let executor = self.execution_actor(actor);
+        if self.attack.snapshot().is_none() {
+            self.start_attack(actor, action)?;
         }
-        self.start_attack(actor, action)?;
-        Ok(self.can_continue_attack(actor))
+        Ok(executor.can_continue(self))
     }
 
     pub(in crate::engine) fn notify_segment_end(
