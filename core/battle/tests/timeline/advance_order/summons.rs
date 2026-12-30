@@ -41,6 +41,21 @@ fn pull_own_summons(fraction: f64) -> Effect {
 }
 
 #[test]
+fn later_start_can_delay_only_the_summon_from_a_linked_hit() {
+    let mut s = pair();
+    add_helper(&mut s, 0);
+    let advance = with_summons(Target::ContextTarget);
+    on_selected_start(&mut s, 0, &advance, 2, vec![pull_own_summons(-0.25)]);
+    start(
+        &mut s,
+        0,
+        selected(TargetSelection::new(TargetSide::Friendly), advance),
+    );
+    let r = check(&s, &[1, 0], [1, 0]);
+    close(r.summon_axes[0].remaining_distance, 2500.);
+}
+
+#[test]
 fn explicit_summon_axes_sort_by_their_own_wait_before_the_callback() {
     for scope in [AxisScope::Summons, AxisScope::All] {
         let mut s = pair();

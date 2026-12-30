@@ -647,7 +647,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 `Advance`、`AdvanceByTurn`、`MakeTargetReady`、`SetActionDistance`、`AdvanceAxes` 和 `AdvanceWithSummons` 在本批第一次拉条开始回调前记下排期。归零的轴按当时的预计等待时间排列。回调中新入场的轴使用首次参与拉条时的等待时间。同刻先沿用批前就绪组的顺序，其余按轴登记顺序排列。`AdvanceAxes` 的各条轴使用各自的排期，`AdvanceWithSummons` 的整组使用领队的排期。
 
-每次命中按当时的权限和剩余距离结算。放回抽样时逐次调整距离，同一条轴只入队一次。多次提前或先设为非零距离、后归零时，仍按批前排期入队。整批结束时仍有距离的轴按新的等待时间排序。
+每次命中按当时的权限和剩余距离立即移动行动条。联动拉条时，主人和随行召唤物在这次命中时一起归零。后续目标的开始回调可以单独延后其中一条轴，批末按它的新距离排期。放回抽样时逐次调整距离，同一条轴只入队一次。多次提前或先设为非零距离、后归零时，仍按批前排期入队。
 
 回调发起的拉条另算一批，后提交的就绪组排到队首。外层只把某条轴拉到半程，随后回调把它拉到零时，这条轴保留回调那一批的顺序。见[群体拉条回归](../../../core/battle/tests/timeline/advance_order.rs)。
 

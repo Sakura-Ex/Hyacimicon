@@ -466,6 +466,69 @@ fn on_first_start(s: &mut Scenario, actor: usize, effect: &Effect, response: Eff
     });
 }
 
+fn on_selected_start(
+    s: &mut Scenario,
+    actor: usize,
+    effect: &Effect,
+    index: u16,
+    responses: Vec<Effect>,
+) {
+    use battle_core::expression::{Expression as E, TargetContextField};
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(actor),
+        effect.on_start(),
+        vec![Effect::Conditional {
+            condition: Condition::Compare {
+                left: E::TargetContext {
+                    field: TargetContextField::TargetIndex,
+                },
+                comparison: Comparison::Equal,
+                right: E::Constant {
+                    value: f64::from(index),
+                },
+            },
+            then_effects: responses,
+            else_effects: vec![],
+        }],
+    ));
+}
+
+#[test]
+fn later_start_can_delay_an_earlier_hit_without_losing_its_mark() {
+    let target = Target::ContextTarget;
+    for effect in full_advances(target).into_iter().chain([marked(target)]) {
+        let mut s = pair();
+        indexed_marker(&mut s, None);
+        let marks = matches!(effect, Effect::AdvanceWithSummons { after: Some(_), .. });
+        on_selected_start(&mut s, 0, &effect, 2, vec![pull(Target::SelfUnit, -0.1)]);
+        start(
+            &mut s,
+            0,
+            selected(TargetSelection::new(TargetSide::Friendly), effect),
+        );
+        // 0 号在第一次命中时归零，第二次开始时又被延后 20 AV。
+        let r = check(&s, &[1], [1, 0]);
+        close(r.elapsed_av, 20.);
+        if marks {
+            close(state(&r, UnitId(0)).max_hp, 1001.);
+            close(state(&r, UnitId(1)).max_hp, 1002.);
+        }
+    }
+}
+
+#[test]
+fn a_repeated_hit_can_ready_a_delayed_axis_again() {
+    let mut s = pair();
+    indexed_marker(&mut s, None);
+    let effect = marked(Target::ContextTarget);
+    // 依次抽中 1、0、0。第三次开始时延后 0 号，紧接着再次命中它。
+    on_selected_start(&mut s, 0, &effect, 3, vec![pull(Target::SelfUnit, -0.1)]);
+    start(&mut s, 0, draw(3, effect));
+    let r = check_seed(&s, 3, &[1, 0], [1, 0]);
+    close(r.elapsed_av, 0.);
+    close(state(&r, UnitId(0)).max_hp, 1005.);
+}
+
 #[test]
 fn selected_advances_keep_the_wait_before_the_first_start_callback() {
     // 0 号原需 200 AV，开始回调将它提前到 10 AV。归零时仍由原需 50 AV 的 1 号先行动。
@@ -550,7 +613,7 @@ fn zero_fraction_preserves_the_order_set_by_the_start_callback() {
 
 #[test]
 fn partial_hits_preserve_the_ready_order_of_a_nested_advance() {
-    use battle_core::expression::{Expression as E, TargetContextField};
+    use battle_core::expression::Expression as E;
     let target = Target::ContextTarget;
     for advance in [
         Effect::SetActionDistance {
@@ -572,25 +635,17 @@ fn partial_hits_preserve_the_ready_order_of_a_nested_advance() {
         s.allies[2].stats.speed = 150.;
         // 外层把 0、1 号分别拉到半程。第二人开始时，独立群拉按 2、0 归零。
         // 0 号只在回调里归零，外层提交时应保留 2 号领先。
-        s.mechanics.register_trigger(Trigger::new(
-            UnitId(2),
-            advance.on_start(),
-            vec![Effect::Conditional {
-                condition: Condition::Compare {
-                    left: E::TargetContext {
-                        field: TargetContextField::TargetIndex,
-                    },
-                    comparison: Comparison::Equal,
-                    right: E::Constant { value: 2. },
-                },
-                then_effects: vec![Effect::AdvanceWithSummons {
-                    target: Target::AllAllies,
-                    excluded: vec![UnitId(1)],
-                    after: None,
-                }],
-                else_effects: vec![],
+        on_selected_start(
+            &mut s,
+            2,
+            &advance,
+            2,
+            vec![Effect::AdvanceWithSummons {
+                target: Target::AllAllies,
+                excluded: vec![UnitId(1)],
+                after: None,
             }],
-        ));
+        );
         let selection = TargetSelection {
             exclude_self: true,
             ..TargetSelection::new(TargetSide::Friendly)

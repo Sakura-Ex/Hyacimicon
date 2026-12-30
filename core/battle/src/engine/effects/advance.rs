@@ -111,11 +111,6 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         batch: AdvanceBatch<'_>,
     ) -> Result<(), String> {
-        if matches!(batch.effect, Effect::AdvanceWithSummons { .. }) {
-            for entry in &batch.axes {
-                self.axes[entry.axis].remaining = 0.;
-            }
-        }
         self.prioritize_advanced(batch.axes);
         let Some(id) = batch.after else { return Ok(()) };
         batch.marks.commit(self, |state, marks| {
@@ -296,7 +291,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 主人领队，传统召唤物和忆灵紧随其后。主人正在行动时由首个有效召唤物领队。
     fn advance_with_summons(
-        &self,
+        &mut self,
         actor: UnitId,
         owner: UnitId,
         excluded: &[UnitId],
@@ -323,9 +318,10 @@ impl<F: DamageFormula> State<'_, F> {
             .owned_memosprites(owner)
             .filter(|i| !excluded.contains(&self.rule_id(*i)))
             .filter_map(|i| self.units[i].axis);
+        let members: Vec<_> = primary.into_iter().chain(summons).chain(sprites).collect();
         let mut leader = None;
         let mut includes_owner = false;
-        for axis in primary.into_iter().chain(summons).chain(sprites) {
+        for axis in members {
             let Some(position) = self.ready_position(axis) else {
                 continue;
             };
@@ -334,6 +330,8 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             self.check_enemy_spawn_axis(unit, 0., self.axes[axis].speed)?;
+            // 下一位目标的开始回调应看到本次归零，也可以再次延后这条轴。
+            self.axes[axis].remaining = 0.;
             includes_owner |= Some(axis) == primary;
             if let Some(first) = leader {
                 // 忆灵可能已被单独选中。联动时改用领队排期，组内按主人、召唤物、忆灵排列。
@@ -478,7 +476,7 @@ mod tests {
             .unwrap();
         for (index, recipient) in [(1, actor), (2, other), (3, actor)] {
             if index == 3 {
-                state.axes[later].remaining = 0.;
+                assert_eq!(state.axes[later].remaining, 0.);
             }
             state
                 .advance_recipient(actor, "basic".into(), recipient, index, &mut batch)
