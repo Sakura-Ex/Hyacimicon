@@ -32,7 +32,7 @@ impl<F> State<'_, F> {
 }
 
 impl<F: DamageFormula> Writes<'_, '_, F> {
-    /// 同批扣清标记和费用。升格失效时先截断好活，耗尽的标记等付款通知结束后再报移除。
+    /// 同批扣清标记和费用。升格失效时先截断好活，字段通知结束后、动作开始前报告标记移除。
     pub(in crate::engine) fn spend_substitute(
         &mut self,
         payment: Option<Substitute>,

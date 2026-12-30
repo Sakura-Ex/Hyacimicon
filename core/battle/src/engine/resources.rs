@@ -33,18 +33,8 @@ pub(super) struct EnergyChange {
 }
 
 impl EnergyChange {
-    /// 动作费用已在施放或预付时扣除。
-    pub(super) fn payment(cost: f64) -> Self {
-        Self {
-            requested: -cost,
-            actual: -cost,
-            overflow: 0.,
-            tag: None,
-        }
-    }
-
-    /// 事件只保留监听器能读取的字段。预付动作沿用付款时确认的费用。
-    fn from_change(change: ValueChange) -> Self {
+    /// 消耗和恢复都按本笔已提交的变更报告，余额按监听器执行时的状态读取。
+    pub(super) fn from_change(change: ValueChange) -> Self {
         let tag = match change.reason {
             ChangeReason::Energy(ResourceOrigin::TaggedFixedEffect(tag))
             | ChangeReason::ConversionOnly(ResourceOrigin::TaggedFixedEffect(tag)) => Some(tag),

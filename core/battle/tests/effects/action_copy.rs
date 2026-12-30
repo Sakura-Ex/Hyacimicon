@@ -527,3 +527,43 @@ fn a_copy_can_continue_the_turn_after_it_disables_the_original_skill() {
         }
     }
 }
+
+#[test]
+fn payment_sees_the_bound_target_with_or_without_a_copy_observer() {
+    for preselected in [true, false] {
+        let mut s = scene();
+        s.max_av = 10.;
+        s.allies[0].actions[0].kind = ActionKind::Basic;
+        let token = crate::common::war_buff(&mut s, "token", &[]);
+        s.mechanics
+            .skill_point_substitutes
+            .insert(ACTOR, "token".into());
+        let turn = Effect::Request {
+            kind: RequestKind::ExtraTurn,
+            action: preselected.then(|| "strike".into()),
+            target: Target::SelfUnit,
+        };
+        let gain = Effect::Energy {
+            target: Target::AbilityTarget,
+            amount: 7.,
+        };
+        s.mechanics.triggers = vec![
+            Trigger::new(ACTOR, BattleEvent::BattleStart, vec![token, turn]),
+            Trigger::new(ACTOR, BattleEvent::ModifierRemoved, vec![gain]),
+        ];
+        let run = |s: &Scenario| {
+            let r = simulate(s, 42).unwrap();
+            (r.actions, state(&r, FIRST).hp, state(&r, FIRST).energy)
+        };
+        assert_eq!(run(&s), (1, 950., 7.));
+        s.mechanics.triggers.push(Trigger {
+            subject: Some(SECOND.into()),
+            ..Trigger::new(
+                ACTOR,
+                BattleEvent::BeforeActionCopy,
+                vec![Effect::CopyAction],
+            )
+        });
+        assert_eq!(run(&s), (1, 950., 7.));
+    }
+}

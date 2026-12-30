@@ -244,6 +244,53 @@ fn listen(s: &mut Scenario, event: BattleEvent, effects: Vec<Effect>) {
 }
 
 #[test]
+fn exhausted_substitute_reports_removal_after_debit_before_action_and_spending() {
+    let mut s = scene(vec![save("acted", fixed(1.))]);
+    s.allies[0].actions[0].sp_cost = 2;
+    s.ally_skill_points.initial = 1;
+    let token = timed_status(
+        &mut s,
+        "token",
+        StatusKind::Buff,
+        2,
+        &[],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    s.mechanics
+        .skill_point_substitutes
+        .insert(HERO, "cw/status/token".into());
+    let flag = |key: &str| E::VariableOrDefault {
+        key: key.into(),
+        default: 0.,
+    };
+    listen(&mut s, BattleEvent::BattleStart, vec![token]);
+    listen(
+        &mut s,
+        BattleEvent::ModifierRemoved,
+        vec![
+            save("balance", points().read(Amount)),
+            save("seen", flag("paid")),
+            save("removed", fixed(1.)),
+        ],
+    );
+    listen(
+        &mut s,
+        BattleEvent::ActionStart,
+        vec![save("started", flag("removed"))],
+    );
+    listen(
+        &mut s,
+        BattleEvent::SkillPointsSpent,
+        vec![save("paid", flag("started"))],
+    );
+    let r = simulate(&s, 7).unwrap();
+    assert_eq!(value(&r, HERO, "balance"), 0.);
+    assert_eq!((value(&r, HERO, "paid"), value(&r, HERO, "seen")), (1., 0.));
+}
+
+#[test]
 fn nested_results_borrow_the_outer_amount_and_restore_its_receipt() {
     let mut s = scene(vec![write(
         of(ALLY, UnitResource::Energy),

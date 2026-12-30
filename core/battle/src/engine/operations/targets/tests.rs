@@ -91,7 +91,7 @@ fn resumed_requests_recheck_the_definition_and_never_draw_before_eligibility() {
         assert_eq!(
             matches!(
                 result,
-                Delivery::Request {
+                Delivery::Cast {
                     start: CastStart::Started,
                     ..
                 }

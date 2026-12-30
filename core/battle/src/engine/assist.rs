@@ -7,7 +7,8 @@ pub(super) struct AssistCast<'a> {
     pub(super) user: UnitId,
     pub(super) owner: UnitId,
     pub(super) rule: &'a AssistSkill,
-    pub(super) partner: bool,
+    /// 在搭档表中的位置。写入动作变量时从 1 开始编号。
+    pub(super) partner: Option<usize>,
 }
 
 impl AssistSkill {
@@ -23,6 +24,62 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return None;
         }
         self.rules().assist_skills.get(&spec.rule_id)
+    }
+
+    /// 选招、请求恢复与实付都用本次交权者解析搭档。
+    pub(super) fn assist_cast(
+        &self,
+        owner: UnitId,
+        action: ActionId,
+        user: UnitId,
+    ) -> Option<AssistCast<'a>> {
+        let rule = self.assist_rule(owner, action)?;
+        Some(self.bind_assist(owner, user, rule))
+    }
+
+    pub(super) fn bind_assist<'r>(
+        &self,
+        owner: UnitId,
+        user: UnitId,
+        rule: &'r AssistSkill,
+    ) -> AssistCast<'r> {
+        let partner = rule
+            .partners
+            .iter()
+            .position(|&id| id == self.rule_id(user));
+        AssistCast {
+            user,
+            owner,
+            rule,
+            partner,
+        }
+    }
+
+    /// 一起核对本人标记、搭档序号和剩余次数。额外战技沿用当前次数。
+    pub(super) fn assist_payment<'r>(
+        &self,
+        cast: AssistCast<'r>,
+        mode: CastMode,
+    ) -> Result<state::PaymentFields<'r>, String> {
+        let AssistCast {
+            owner,
+            user,
+            rule,
+            partner,
+        } = cast;
+        let marks = [
+            (&rule.self_use, f64::from(user == owner)),
+            (&rule.partner_index, partner.map_or(0., |i| (i + 1) as f64)),
+        ];
+        let charge = if !mode.is_extra_skill() && rule.uses_charge(user, owner) {
+            let next = self
+                .field_debit(owner, &rule.charges, 1.)?
+                .ok_or("insufficient assist charges")?;
+            Some((&rule.charges, next))
+        } else {
+            None
+        };
+        self.prepare_payment_fields(user, owner, marks.into_iter().chain(charge))
     }
 
     pub(super) fn assist_operations(
@@ -48,18 +105,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             {
                 return None;
             }
-            let caster = &self.units[owner];
-            if rule.uses_charge(user, owner)
-                && self
-                    .field_debit(owner, &rule.charges, 1.)
-                    .ok()
-                    .flatten()
-                    .is_none()
-            {
-                return None;
-            }
-            let action = caster.spec.actions.choices.assist?;
-            self.affordable(owner, action, CastMode::Normal)
+            let action = self.units[owner].spec.actions.choices.assist?;
+            self.affordable_for(owner, action, user, CastMode::Normal)
                 .then_some((owner, action))
         })
     }
@@ -83,14 +130,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             };
             let action = (&rule.action).into();
             self.apply_effects(owner, action, effects)?;
-            if partner {
+            if partner.is_some() {
                 self.apply_effects(owner, action, &rule.partner_effects)?;
             }
         }
         if user != owner
             && !repeat
             && rule.extra_turn
-            && (partner || rule.all_extra)
+            && (partner.is_some() || rule.all_extra)
             && self.units[user].alive()
         {
             self.request_extra_turn(

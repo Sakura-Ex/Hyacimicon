@@ -547,3 +547,90 @@ fn a_front_only_assist_cannot_retarget_the_backline_during_payment() {
     ];
     check_handover(simulate(&s, 42).unwrap());
 }
+
+#[test]
+fn queued_and_interactive_extra_turns_settle_the_same_assist() {
+    for preselected in [false, true] {
+        for (charges, free, expected) in [
+            (0., false, (1, 1000., 0., false)),
+            (1., false, (0, 990., 0., true)),
+            (0., true, (0, 990., 0., true)),
+        ] {
+            let mut s = assist_scene();
+            let owner = UnitId(1);
+            s.max_av = 10.;
+            s.allies[1].actions.remove(0);
+            let rule = s.mechanics.assist_skills.get_mut(&owner).unwrap();
+            rule.self_free = free;
+            rule.self_effects = vec![write("bonus", Expression::Constant { value: 1. })];
+            s.mechanics
+                .dynamic_values
+                .insert(owner, [("charges".into(), charges)].into());
+            s.mechanics.triggers = vec![Trigger::new(
+                owner,
+                BattleEvent::BattleStart,
+                vec![Effect::Request {
+                    kind: RequestKind::ExtraTurn,
+                    action: preselected.then(|| "assist".into()),
+                    target: Target::SelfUnit,
+                }],
+            )];
+            let r = simulate(&s, 42).unwrap();
+            let fields = &state(&r, owner).dynamic_values;
+            assert_eq!(
+                (
+                    r.ally_skill_points,
+                    state(&r, UnitId(2)).hp,
+                    fields[&"charges".into()],
+                    fields.contains_key(&"bonus".into())
+                ),
+                expected,
+                "preselected={preselected} charges={charges} free={free}"
+            );
+        }
+    }
+}
+
+#[test]
+fn assist_options_respect_the_partner_limit_after_spending_a_charge() {
+    let mut s = assist_scene();
+    let owner = UnitId(1);
+    s.mechanics
+        .dynamic_values
+        .entry(owner)
+        .or_default()
+        .insert("partner".into(), 0.);
+    s.mechanics
+        .resource_limits
+        .entry(owner)
+        .or_default()
+        .insert(
+            "partner".into(),
+            ResourceLimit {
+                domain: ResourceDomain::Integer,
+                minimum: 0.,
+                maximum: ResourceMaximum::Variable("charges".into()),
+            },
+        );
+    for (charges, available, points) in [(1., false, 1), (2., true, 0)] {
+        s.mechanics
+            .dynamic_values
+            .get_mut(&owner)
+            .unwrap()
+            .insert("charges".into(), charges);
+        let mut session = BattleSession::new_player(&s, 42).unwrap();
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("expected the first ally to select an action")
+        };
+        let (id, op) = (d.id, d.legal.iter().find(|op| op.actor == 1).cloned());
+        assert_eq!(op.is_some(), available);
+        if let Some(op) = op {
+            session.submit(id, Some(op)).unwrap();
+        }
+        let result = simulate(&s, 42).unwrap();
+        assert_eq!(result.ally_skill_points, points);
+        let fields = &state(&result, owner).dynamic_values;
+        assert_eq!(fields[&"partner".into()], f64::from(available));
+        assert_eq!(fields[&"charges".into()], 1.);
+    }
+}

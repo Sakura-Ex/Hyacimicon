@@ -84,15 +84,22 @@ impl<'a> PlannedAction<'a> {
     }
 }
 
-/// 会话持有回合和插入窗口的收尾权，费用与动作的实际执行留在操作模块。
+/// 交付结果指出由哪个回合收尾。追击和额外战技沿用当前回合。
 pub(in crate::engine) enum Delivery<'a> {
-    Turn(Option<assist::AssistCast<'a>>),
-    Request {
-        point: Option<DecisionPoint>,
+    Cast {
         start: CastStart,
+        turn: Option<TurnEnd<'a>>,
     },
+    Prepared,
     Cancelled,
     ReplayedAsTurn,
+}
+
+/// 现场选招与预选动作在同一出口交回回合。助战记录随回合跨过分段暂停。
+pub(in crate::engine) struct TurnEnd<'a> {
+    pub(in crate::engine) user: UnitId,
+    pub(in crate::engine) point: DecisionPoint,
+    pub(in crate::engine) assist: Option<assist::AssistCast<'a>>,
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
@@ -265,45 +272,39 @@ impl<'a, F: DamageFormula> State<'a, F> {
             trace!(self, "request_target_invalid", actor, plan.target);
             return Ok(Delivery::Cancelled);
         };
-        let (kind, binding, mode, watch) = match plan.origin {
-            Origin::Request {
-                kind,
-                binding,
-                mode,
-                watch,
-            } => (kind, binding, mode, watch),
+        let (mode, user, point, insert, watch) = match plan.origin {
             Origin::Turn { user, point } => {
-                let mode = CastMode::for_turn(point);
-                if let Some(input) = self.selection(actor, action).preparation {
-                    self.preparing = Some(actor);
-                    let result = self.prepare_skill(actor, action, mode, target, input);
-                    self.preparing = None;
-                    result?;
-                    self.turns.request_reselection();
-                    self.settle_enemy_phases()?;
-                    return Ok(Delivery::Turn(None));
-                }
-                let mut cast = self.authorize_slot(plan.op, mode, target)?;
-                let assist = if let Some(rule) = self.assist_rule(actor, action) {
-                    let assist = self.settle_assist(&mut cast, user, rule)?;
-                    if user != actor && rule.user_energy != 0. {
-                        self.change_energy(
-                            actor,
-                            user,
-                            (&rule.action).into(),
-                            rule.user_energy,
-                            resources::ResourceOrigin::RegularEffect,
-                        )?;
+                (CastMode::for_turn(point), user, Some(point), None, None)
+            }
+            Origin::Request {
+                kind, mode, watch, ..
+            } => {
+                let point = match kind {
+                    RequestKind::ExtraTurn => Some(DecisionPoint::ExtraTurn),
+                    RequestKind::Ultimate | RequestKind::FreeUltimate => {
+                        Some(DecisionPoint::Insert)
                     }
-                    Some(assist)
-                } else {
-                    None
+                    _ => None,
                 };
-                self.cast_turn(cast)?;
-                return Ok(Delivery::Turn(assist));
+                (mode, actor, point, point.map(|_| kind), watch)
             }
         };
-        if binding == QueuedTarget::ReselectEnemy {
+        if let Some(input) = self.selection(actor, action).preparation {
+            self.preparing = Some(actor);
+            let result = self.prepare_skill(actor, action, mode, target, input);
+            self.preparing = None;
+            result?;
+            self.turns.request_reselection();
+            self.settle_enemy_phases()?;
+            return Ok(Delivery::Prepared);
+        }
+        if matches!(
+            plan.origin,
+            Origin::Request {
+                binding: QueuedTarget::ReselectEnemy,
+                ..
+            }
+        ) {
             target = self.select_primary(actor, action, PrimaryBinding::QueuedEnemy(target))?;
             if target.is_none() {
                 trace!(
@@ -317,25 +318,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         let mut cast = self.authorize_slot(plan.op, mode, target)?;
-        let point = match kind {
-            RequestKind::ExtraTurn => Some(DecisionPoint::ExtraTurn),
-            RequestKind::Ultimate | RequestKind::FreeUltimate => Some(DecisionPoint::Insert),
-            _ => None,
-        };
-        if point.is_some() {
-            // 副本有机会先改变资源。其余预选在记录本次余额前完成支付。
-            if mode != CastMode::FreeUltimate && !self.can_copy_action(actor, action, mode) {
-                cast.receipt = Some(self.debit(actor, plan.definition, mode)?);
-            }
-            self.record_insert_start(actor, kind, true);
-        } else if mode.is_extra_skill() {
-            if let Some(rule) = self.assist_rule(actor, action) {
-                self.settle_assist(&mut cast, actor, rule)?;
-            }
-        }
+        let assist = self.assist_cast(actor, action, user);
+        cast.opening = CastOpening { insert, assist };
         let start = match point {
-            Some(DecisionPoint::ExtraTurn) => self.cast_turn(cast)?,
             Some(DecisionPoint::Insert) => self.cast_ultimate(cast)?,
+            Some(_) => self.cast_turn(cast)?,
             _ => {
                 if let Some(i) = watch {
                     self.listeners.persistent[i].running = true;
@@ -347,12 +334,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 result?
             }
         };
-        Ok(Delivery::Request { point, start })
+        Ok(Delivery::Cast {
+            start,
+            turn: point.map(|point| TurnEnd {
+                user,
+                point,
+                assist,
+            }),
+        })
     }
 }
 
-/// 付款后保留实付值并随本次施放消费。不能从执行方式或外部请求构造。
-pub(super) struct Receipt(pub(super) u8);
+/// 预选登记与助战交权随授权移动。只有开始施放时才提交费用。
+#[derive(Default)]
+pub(super) struct CastOpening<'a> {
+    pub(super) assist: Option<assist::AssistCast<'a>>,
+    insert: Option<RequestKind>,
+}
+
+impl CastOpening<'_> {
+    /// 预选在首次施放或作废时记录一次余额。副本先出手时，原动作保留付款权。
+    pub(super) fn record_start<F: DamageFormula>(self, state: &mut State<'_, F>, actor: UnitId) {
+        if let Some(kind) = self.insert {
+            state.record_insert_start(actor, kind, true);
+        }
+    }
+}
 
 /// 操作模块外只能持有 [PlannedAction]。本次授权不提供复制或反序列化入口。
 pub(super) struct AuthorizedCast<'a> {
@@ -362,13 +369,7 @@ pub(super) struct AuthorizedCast<'a> {
     pub(super) mode: CastMode,
     pub(super) primary: Option<UnitId>,
     pub(super) trace_target: Option<UnitId>,
-    receipt: Option<Receipt>,
-}
-
-impl AuthorizedCast<'_> {
-    pub(super) fn into_receipt(self) -> Option<Receipt> {
-        self.receipt
-    }
+    pub(super) opening: CastOpening<'a>,
 }
 
 pub(super) enum Admission {
@@ -481,7 +482,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             mode,
             primary,
             trace_target,
-            receipt: None,
+            opening: CastOpening::default(),
         })
     }
 
@@ -561,70 +562,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             mode,
             primary,
             trace_target: submitted,
-            receipt: None,
+            opening: CastOpening::default(),
         };
         self.try_execute_action(cast).map(|_| ())
-    }
-
-    /// 交权时连同次数和标记一起支付。额外战技同样写入标记，保留次数。
-    fn settle_assist(
-        &mut self,
-        cast: &mut AuthorizedCast<'a>,
-        user: UnitId,
-        rule: &'a AssistSkill,
-    ) -> Result<assist::AssistCast<'a>, String> {
-        let owner = cast.actor;
-        let (partner, receipt) =
-            self.assist_debit(owner, user, cast.definition, rule, cast.mode)?;
-        cast.receipt = Some(receipt);
-        Ok(assist::AssistCast {
-            user,
-            owner,
-            rule,
-            partner,
-        })
-    }
-
-    #[cfg(all(test, feature = "diagnostics"))]
-    pub(in crate::engine) fn pay_assist(
-        &mut self,
-        owner: UnitId,
-        user: UnitId,
-        action: &Action,
-        rule: &AssistSkill,
-        mode: CastMode,
-    ) -> Result<(bool, u8), String> {
-        self.assist_debit(owner, user, action, rule, mode)
-            .map(|(partner, receipt)| (partner, receipt.0))
-    }
-
-    fn assist_debit(
-        &mut self,
-        owner: UnitId,
-        user: UnitId,
-        action: &Action,
-        rule: &AssistSkill,
-        mode: CastMode,
-    ) -> Result<(bool, Receipt), String> {
-        let index = rule
-            .partners
-            .iter()
-            .position(|&id| id == self.rule_id(user));
-        let marks = [
-            (&rule.self_use, f64::from(user == owner)),
-            (&rule.partner_index, index.map_or(0., |i| (i + 1) as f64)),
-        ];
-        let charge = if !mode.is_extra_skill() && rule.uses_charge(user, owner) {
-            let next = self
-                .field_debit(owner, &rule.charges, 1.)?
-                .ok_or("insufficient assist charges")?;
-            Some((&rule.charges, next))
-        } else {
-            None
-        };
-        let fields = self.prepare_payment_fields(user, owner, marks.into_iter().chain(charge))?;
-        let paid = self.pay_with_markers(owner, action, mode, Some(fields))?;
-        Ok((index.is_some(), paid))
     }
 
     /// 亡语按倒下时登记的伤害来源执行，不参加普通回合选招。

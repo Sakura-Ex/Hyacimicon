@@ -197,9 +197,23 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.assist_turn = false;
         }
         match self.state.deliver(plan)? {
-            Delivery::Turn(assist) => {
-                let (user, point) = turn.ok_or("missing turn selection")?;
-                self.pending_assist = assist;
+            Delivery::Cast {
+                start,
+                turn: finish,
+            } => {
+                if turn.is_none() {
+                    if let CastStart::Invalidated(target) = start {
+                        self.abort_insert_action(actor, Some(skill), primary.or(target))?;
+                    }
+                }
+                let Some(finish) = finish else {
+                    return Ok(());
+                };
+                self.pending_assist = finish.assist;
+                self.finish_turn_action(finish.point, finish.user)
+            }
+            Delivery::Prepared => {
+                let (user, point) = turn.ok_or("missing preparation turn")?;
                 self.finish_turn_action(point, user)
             }
             Delivery::Cancelled => {
@@ -217,15 +231,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 Ok(())
             }
             Delivery::ReplayedAsTurn => Ok(()),
-            Delivery::Request { point, start } => {
-                if let CastStart::Invalidated(target) = start {
-                    self.abort_insert_action(actor, Some(skill), primary.or(target))?;
-                }
-                if let Some(point) = point {
-                    return self.finish_turn_action(point, actor);
-                }
-                Ok(())
-            }
         }
     }
 

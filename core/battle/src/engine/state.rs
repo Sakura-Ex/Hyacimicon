@@ -297,11 +297,14 @@ impl<'a> UltimateBalance<'a> {
         }
     }
 
-    fn allows(&self, unit: &CombatUnit<'_>, id: ActionId) -> bool {
-        if self.form.is_none() {
-            return true;
-        }
+    /// 专属余额决定施放门槛和形态许可。免费终结技免除显式费用，纯门槛仍需满足。
+    pub(super) fn allows_cast(&self, unit: &CombatUnit<'_>, id: ActionId, mode: CastMode) -> bool {
         match unit.spec.actions.get(id).kind {
+            ActionKind::Ultimate => {
+                (mode == CastMode::FreeUltimate && self.rule.cost.is_some())
+                    || self.amount(unit) >= self.threshold(unit)
+            }
+            _ if self.form.is_none() => true,
             ActionKind::Basic => {
                 unit.spec.actions.choices.selections[id.0].enhanced_form_basic == self.in_form(unit)
             }
@@ -1876,47 +1879,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             entries.push((group, actor, amount));
         }
         self.write_values(|write| write.set_capacity(side, cap))
-    }
-
-    /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。
-    pub(super) fn affordable(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
-        self.action_available(actor, id, mode) && !self.mutual_controlled(actor)
-    }
-
-    /// 强制执行本人招式时仍检查形态、资源和行动权限。
-    pub(super) fn action_available(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
-        let unit = &self.units[actor];
-        let action = unit.spec.actions.get(id);
-        if let Some(input) = self.selection(actor, id).preparation {
-            let uses = self.turns.preparations();
-            if uses.iter().any(|&(skill, used)| {
-                std::ptr::eq(skill, action) && used >= input.max_uses_per_turn
-            }) {
-                return false;
-            }
-        }
-        let free = mode == CastMode::FreeUltimate && action.kind == ActionKind::Ultimate;
-        let can_pay = free
-            || mode == CastMode::Copy
-            || action.energy_cost <= unit.energy
-                && self.sp_payment(actor, action, mode).0 <= self.sp[self.side(actor)];
-        can_pay
-            && unit
-                .ultimate_resource
-                .is_none_or(|balance| balance.allows(unit, id))
-            && self.character_allows(actor, id)
-            && match action.kind {
-                ActionKind::Basic => true,
-                ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),
-                ActionKind::Ultimate => {
-                    unit.ultimate_resource.is_none_or(|balance| {
-                        (free && balance.rule.cost.is_some())
-                            || balance.amount(unit) >= balance.threshold(unit)
-                    }) && !unit.modifiers.restricted(Permission::Ultimate)
-                }
-                ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
-                ActionKind::Elation | ActionKind::InsertEffects => false,
-            }
     }
 }
 

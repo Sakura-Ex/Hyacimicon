@@ -17,9 +17,10 @@ mod mind_control;
 pub(super) use mind_control::{ControlActions, ControlledAction, ControlledHits};
 mod profiles;
 pub(super) use profiles::{ActionProfile, ActionProfiles};
+mod payment;
 mod sequence;
 mod submission;
-use submission::{Admission, AuthorizedCast, Receipt};
+use submission::{Admission, AuthorizedCast, CastOpening};
 pub(super) use submission::{Delivery, PlannedAction};
 mod targets;
 pub(super) use targets::{
@@ -48,7 +49,7 @@ impl BoundOperation {
     }
 }
 
-/// 执行方式只决定费用规则。实付值由本次授权持有。
+/// 施放方式决定费用规则。复制窗口结束后才为本次施放扣费。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CastMode {
     Normal,
@@ -297,103 +298,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.current_action
             .filter(|a| !matches!(a.source, CastSource::Summon(_)))
             .map(|a| a.actor)
-    }
-
-    /// 先检查战技免耗，再计算强化普攻抵扣。返回实付点数和本次选中的状态实例。
-    pub(super) fn sp_payment(
-        &self,
-        actor: UnitId,
-        action: &Action,
-        mode: CastMode,
-    ) -> (u8, Option<state::Substitute>) {
-        let cost = mode.sp_cost(action);
-        if cost == 0 {
-            return (0, None);
-        }
-        let unit = &self.units[actor];
-        let choices = &unit.spec.actions.choices;
-        if action.kind == ActionKind::Skill
-            && choices
-                .free_skill
-                .is_some_and(|key| unit.modifiers.contains(key))
-        {
-            return (0, None);
-        }
-        if action.kind == ActionKind::Basic {
-            self.skill_point_substitute(actor, cost)
-        } else {
-            (cost, None)
-        }
-    }
-
-    #[cfg(all(test, feature = "diagnostics"))]
-    pub(super) fn pay(
-        &mut self,
-        actor: UnitId,
-        action: &Action,
-        mode: CastMode,
-    ) -> Result<u8, String> {
-        Ok(self.debit(actor, action, mode)?.0)
-    }
-
-    /// 只有通过提交检查后才能结清费用。付款记录随本次施放交给开始事件。
-    fn debit(&mut self, actor: UnitId, action: &Action, mode: CastMode) -> Result<Receipt, String> {
-        self.pay_with_markers(actor, action, mode, None)
-    }
-
-    /// 校验共享点数和能量后一次扣清。标记和次数在首次通知前写入，实付事件留到动作开始。
-    fn pay_with_markers(
-        &mut self,
-        actor: UnitId,
-        action: &Action,
-        mode: CastMode,
-        markers: Option<state::PaymentFields<'_>>,
-    ) -> Result<Receipt, String> {
-        if action.energy_cost > self.units[actor].energy {
-            return Err("insufficient energy".into());
-        }
-        let (spent, substitute) = self.sp_payment(actor, action, mode);
-        let side = self.side(actor);
-        let points = resources::ValueChange::point_payment(self.skill_points()[side], spent)?;
-        #[cfg(feature = "diagnostics")]
-        let assist = markers.as_ref().map(|fields| fields.actor);
-        let (_debit, exhausted) = self.write_values(|write| {
-            let exhausted = write.spend_substitute(substitute)?;
-            write.points(side, points);
-            let debit = write.spend_energy(actor, action);
-            if let Some(fields) = markers {
-                fields.stage(write);
-            }
-            Ok((debit, exhausted))
-        })?;
-        #[cfg(feature = "diagnostics")]
-        {
-            if let Some(user) = assist.filter(|_| !mode.is_extra_skill()) {
-                trace!(self, "assist", user, actor, action.id.as_str());
-            }
-            if let Some((event, change)) = _debit {
-                trace!(
-                    self,
-                    event,
-                    actor,
-                    actor,
-                    action.id.as_str(),
-                    -change.actual
-                );
-            }
-        }
-        // 费用已结清。移除回调可以回能或重施标记，按新状态继续行动。
-        if let Some(key) = exhausted {
-            trace!(
-                self,
-                "modifier_removed",
-                actor,
-                actor,
-                self.modifier_index[key].name
-            );
-            self.notify_modifier_removed(actor, key, actor)?;
-        }
-        Ok(Receipt(spent))
     }
 
     /// 使用当前动作的原始定义排队，监听者可以与施放者不同。
@@ -1265,26 +1169,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.record_resolution(Some(actor), &action.id)?;
         self.turns.record_preparation(action);
         self.with_bound_target(target, |state| {
-            let paid = state.debit(actor, action, mode)?.0;
-            let spent = if preparation.count_free_sp {
-                action.sp_cost
-            } else {
-                paid
-            };
+            let receipt = state.settle_payment(actor, action, mode, None)?;
             trace!(
                 state,
                 "prepare_skill",
                 actor,
                 target,
                 action.id.as_str(),
-                f64::from(paid)
+                f64::from(receipt.points)
             );
-            state.notify_payment(actor, action, paid, spent, true)?;
+            receipt.notify(state, true, preparation.count_free_sp)?;
             state.apply_effects(actor, (&action.id).into(), &action.effects[1..])
         })
     }
 
-    /// 现场选招和预选回合共用第一段绑定与后续选敌。预选已付款的动作沿用原支付记录。
+    /// 现场选招和预选回合共用目标绑定、付款和分段选敌。
     fn cast_turn(&mut self, cast: AuthorizedCast<'a>) -> Result<CastStart, String> {
         let actor = cast.actor;
         let action = cast.source.slot().ok_or("missing turn action")?;
@@ -1407,7 +1306,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    /// 预选回合和施放入口共用复制资格，避免在副本之前消费原动作费用。
+    /// 复制窗口先于付款。助战由交权者和登记者共同确定本次施放。
     fn can_copy_action(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
         self.listeners.observes(BattleEvent::BeforeActionCopy)
             && matches!(
@@ -1483,10 +1382,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
         self.commit_primary(PrimaryChoice(cast.primary));
         let mut trace_target = cast.trace_target;
-        let receipt = cast.into_receipt();
+        let mut opening = cast.opening;
         if let Some(id) = slot.filter(|&id| {
-            receipt.is_none()
-                && self.can_copy_action(actor, id, mode)
+            self.can_copy_action(actor, id, mode)
                 && self
                     .bound_target()
                     .is_none_or(|i| self.is_primary_enemy(actor, i))
@@ -1499,10 +1397,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             );
             let window = self.current_action.take();
             result?;
-            if !self.can_start_action() {
-                self.commit_primary(PrimaryChoice(None));
-                return Ok(CastStart::OutOfBudget);
-            }
             // 首次施放前复查资格。副本已出手时，原动作失效只跳过原动作。
             let first = if window.is_some_and(|a| a.copy == CopyState::Requested) {
                 ActiveAction {
@@ -1512,12 +1406,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 active
             };
-            if !self.revalidate_enemy_cast(&first, id, locked)? {
-                return Ok(CastStart::Invalidated(locked));
+            let cancelled = if !self.can_start_action() {
+                self.commit_primary(PrimaryChoice(None));
+                Some(CastStart::OutOfBudget)
+            } else if !self.revalidate_enemy_cast(&first, id, locked)? {
+                Some(CastStart::Invalidated(locked))
+            } else {
+                None
+            };
+            if let Some(reason) = cancelled {
+                opening.record_start(self, actor);
+                return Ok(reason);
             }
             if first.is_copy() {
                 locked = self.bound_target();
-                self.start_cast(first, locked, None)?;
+                self.start_cast(first, locked, std::mem::take(&mut opening))?;
                 self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
                 self.finish_action(actor, action, None)?;
                 // 原动作施放时由 start_cast 重置续选。若原动作失效，保留副本给本回合的续选。
@@ -1533,40 +1436,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 trace_target = self.bound_target();
             }
         }
-        self.start_cast(active, trace_target, receipt)?;
+        self.start_cast(active, trace_target, opening)?;
         Ok(CastStart::Started)
-    }
-
-    fn notify_payment(
-        &mut self,
-        actor: UnitId,
-        action: &'a Action,
-        paid: u8,
-        spent: u8,
-        acting_unit: bool,
-    ) -> Result<(), String> {
-        let origin = (&action.id).into();
-        let points = BattleEvent::SkillPointsSpent;
-        if paid == spent {
-            self.record_spent(actor, u32::from(spent));
-        }
-        self.notify_points(points, actor, origin, f64::from(spent), self.side(actor))?;
-        if spent > 0 && acting_unit && self.units[actor].ally {
-            self.unit_event(Some(origin), super::performers::Spent(spent), Some(actor))?;
-        }
-        self.notify_energy(
-            actor,
-            actor,
-            origin,
-            resources::EnergyChange::payment(action.energy_cost),
-        )
     }
 
     fn start_cast(
         &mut self,
         active: ActiveAction<'a>,
         _primary_target: Option<UnitId>,
-        receipt: Option<Receipt>,
+        opening: CastOpening<'a>,
     ) -> Result<(), String> {
         let ActiveAction {
             actor,
@@ -1577,22 +1455,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.turns.clear_reselection();
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
         self.attack.begin_cast(actor);
-        let spent = match receipt {
-            Some(Receipt(points)) => points,
-            None if matches!(
-                mode,
-                CastMode::FreeUltimate
-                    | CastMode::Copy
-                    | CastMode::Controlled(_)
-                    | CastMode::DeathRattle
-            ) =>
-            {
-                0
-            }
-            None => self.debit(actor, action, mode)?.0,
-        };
+        let receipt = self.settle_payment(actor, action, mode, opening.assist)?;
+        opening.record_start(self, actor);
         if let Some(active) = &mut self.current_action {
-            active.spent_sp = spent > 0;
+            active.spent_sp = receipt.points > 0;
         }
         // 时刻中的连续施放共享一次独立轴行动预算。
         if mode != CastMode::Moment || self.independents.moment_damage.is_none() {
@@ -1601,10 +1467,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let origin = action.lifecycle_name().into();
         self.open_action_events(actor.into(), origin, |state, acting| {
-            if !matches!(mode, CastMode::FreeUltimate | CastMode::Copy) {
-                state.notify_payment(actor, action, spent, spent, acting)?;
-            }
-            Ok(())
+            receipt.notify(state, acting, false)
         })?;
         #[cfg(feature = "diagnostics")]
         self.emit(
