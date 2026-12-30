@@ -1098,6 +1098,23 @@ fn returning_form_cannot_overwrite_the_owners_active_timer() {
 }
 
 #[test]
+fn setting_or_cancelling_a_timer_cannot_claim_the_live_form_clock() {
+    for value in [0., 30.] {
+        let mut s = single_turn_form();
+        let form = s.mechanics.transformations.get_mut(&UnitId(0)).unwrap();
+        form.enter_effects.push(Effect::SetTimer {
+            key: form.remaining_resource.clone(),
+            speed: 100.,
+            remaining_av: Expression::Constant { value },
+        });
+        assert_eq!(
+            simulate(&s, 42).unwrap_err(),
+            "cannot use SetTimer to change active form countdown"
+        );
+    }
+}
+
+#[test]
 fn form_turn_cannot_decrement_an_active_timer() {
     let mut s = single_turn_form();
     let rule = s.mechanics.transformations.get_mut(&UnitId(0)).unwrap();

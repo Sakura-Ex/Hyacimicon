@@ -62,6 +62,14 @@ impl PaymentFields<'_> {
     }
 }
 
+/// 数值写入可以复用资源槽，清空和绑定计时条需要普通变量槽。
+#[derive(Clone, Copy)]
+enum SlotChange {
+    Write(ChangeReason),
+    Clear,
+    Timer,
+}
+
 /// 已校验的纯计时槽绑定到创建计时条时的实例，普通字段和资源编号不能代用。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine) struct TimerSlot {
@@ -263,7 +271,7 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
     ) -> Result<(), String> {
         if let ValueField::Slot(slot) = field {
             self.state
-                .check_variable_slot(recipient, slot, change.reason)?;
+                .check_slot(recipient, slot, SlotChange::Write(change.reason))?;
         }
         let dependents = self
             .state
@@ -326,7 +334,7 @@ impl<F: DamageFormula> State<'_, F> {
         for &(key, amount) in &requested {
             let change = if let Some(field) = self.units[recipient].dynamic_values.field(key) {
                 if let ValueField::Slot(slot) = field {
-                    self.check_variable_slot(recipient, slot, ChangeReason::Payment)?;
+                    self.check_slot(recipient, slot, SlotChange::Write(ChangeReason::Payment))?;
                 }
                 let change = self.field_assignment(
                     recipient,
@@ -363,19 +371,47 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    fn check_variable_slot(
-        &self,
-        recipient: UnitId,
-        slot: ValueSlot,
-        reason: ChangeReason,
-    ) -> Result<(), String> {
-        if self.timer_owns_slot(recipient, slot) {
+    /// 分配计时条、结算金额和清空字段都先核对当前时钟的写入权。
+    fn check_slot(&self, owner: UnitId, slot: ValueSlot, change: SlotChange) -> Result<(), String> {
+        if !matches!(change, SlotChange::Timer) && self.timer_owns_slot(owner, slot) {
             return Err(format!("use SetTimer to change active timer {slot:?}"));
         }
-        if reason != ChangeReason::FormClock && self.form_owns_slot(recipient, slot) {
-            return Err("cannot change active form countdown".into());
+        if self.form_owns_slot(owner, slot) {
+            return match change {
+                SlotChange::Write(ChangeReason::FormClock) => Ok(()),
+                SlotChange::Write(_) => Err("cannot change active form countdown".into()),
+                SlotChange::Clear => Err("cannot clear active form countdown".into()),
+                SlotChange::Timer => {
+                    Err("cannot use SetTimer to change active form countdown".into())
+                }
+            };
         }
         Ok(())
+    }
+
+    /// 只有普通变量可以交出槽位。空槽留给调用方决定是否分配。
+    fn unbound_slot(
+        &self,
+        owner: UnitId,
+        key: &ValueKey,
+        change: SlotChange,
+    ) -> Result<Option<ValueSlot>, String> {
+        let unit = &self.units[owner];
+        let slot = unit.dynamic_values.slot(key);
+        if unit.dynamic_values.resolve(key).is_some()
+            || self.is_resource_field(owner, key)
+            || slot.is_some_and(|slot| unit.slot_balance(slot).is_some())
+        {
+            return Err(if matches!(change, SlotChange::Timer) {
+                format!("timer conflicts with resource {key:?}")
+            } else {
+                format!("cannot clear bound resource {key:?}")
+            });
+        }
+        if let Some(slot) = slot {
+            self.check_slot(owner, slot, change)?;
+        }
+        Ok(slot)
     }
 
     fn form_owns_slot(&self, owner: UnitId, slot: ValueSlot) -> bool {
@@ -461,16 +497,10 @@ impl<F: DamageFormula> State<'_, F> {
         owner: UnitId,
         key: &ValueKey,
     ) -> Result<TimerSlot, String> {
-        if self.is_resource_field(owner, key)
-            || self.units[owner].dynamic_values.resolve(key).is_some()
-        {
-            return Err(format!("timer conflicts with resource {key:?}"));
-        }
-        let unit = &mut self.units[owner];
-        let slot = unit.balances.dynamic_values.reserve(key);
-        if unit.slot_balance(slot).is_some() {
-            return Err(format!("timer conflicts with resource {key:?}"));
-        }
+        let slot = match self.unbound_slot(owner, key, SlotChange::Timer)? {
+            Some(slot) => slot,
+            None => self.units[owner].balances.dynamic_values.reserve(key),
+        };
         Ok(TimerSlot { owner, slot })
     }
 
@@ -539,22 +569,9 @@ impl<F: DamageFormula> State<'_, F> {
         owner: UnitId,
         key: &ValueKey,
     ) -> Result<(), String> {
-        let unit = &self.units[owner];
-        if unit.dynamic_values.resolve(key).is_some() || self.is_resource_field(owner, key) {
-            return Err(format!("cannot clear bound resource {key:?}"));
-        }
-        let Some(slot) = unit.dynamic_values.slot(key) else {
+        let Some(slot) = self.unbound_slot(owner, key, SlotChange::Clear)? else {
             return Ok(());
         };
-        if unit.slot_balance(slot).is_some() {
-            return Err(format!("cannot clear ultimate balance {key:?}"));
-        }
-        if self.timer_owns_slot(owner, slot) {
-            return Err(format!("use SetTimer to clear active timer {key:?}"));
-        }
-        if self.form_owns_slot(owner, slot) {
-            return Err("cannot clear active form countdown".into());
-        }
         self.write_values(|write| {
             write.state.units[owner]
                 .balances
