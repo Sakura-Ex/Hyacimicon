@@ -1,40 +1,13 @@
 //! 解析资源的局部编号和上限。
 use super::{ResourceMaximum, VariableId};
 use serde::{
-    de::{value::MapAccessDeserializer, Error, MapAccess, Visitor},
-    Deserialize, Deserializer, Serialize,
+    de::{Error, MapAccess, Visitor},
+    Deserialize, Deserializer,
 };
 use std::fmt;
 
-// 绑定编号还用于其他表达式。这里收紧资源的 id 对象，编号和字段摘要的类型仍由 VariableId 解析。
 pub(super) fn local_id<'de, D: Deserializer<'de>>(input: D) -> Result<VariableId, D::Error> {
-    struct LocalId;
-
-    impl<'de> Visitor<'de> for LocalId {
-        type Value = serde_json::Value;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a local resource id (slot number or binding with `slot` and `field`)")
-        }
-
-        fn visit_u64<E: Error>(self, slot: u64) -> Result<Self::Value, E> {
-            Ok(slot.into())
-        }
-
-        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
-            #[derive(Deserialize, Serialize)]
-            #[serde(deny_unknown_fields)]
-            struct Binding {
-                slot: serde_json::Value,
-                field: serde_json::Value,
-            }
-
-            let binding = Binding::deserialize(MapAccessDeserializer::new(map))?;
-            serde_json::to_value(binding).map_err(M::Error::custom)
-        }
-    }
-
-    VariableId::deserialize(input.deserialize_any(LocalId)?)
+    VariableId::deserialize(input)
         .map_err(|error| D::Error::custom(format_args!("invalid local resource id: {error}")))
 }
 

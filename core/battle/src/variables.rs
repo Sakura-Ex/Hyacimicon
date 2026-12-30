@@ -37,6 +37,7 @@ use std::{collections::BTreeMap, sync::Arc};
 ///
 /// 开启 `diagnostics` 时，绑定的持久变量还携带登记名的摘要。读写时按当前
 /// 求值单位核对槽号和字段，因此同名同槽的不同形态可以复用动作。
+/// 诊断输入接受数字槽号或含 `slot` 和 `field` 的绑定编号。资源、表达式和效果共用这一格式。
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 pub struct VariableId(SlotId);
@@ -44,15 +45,48 @@ pub struct VariableId(SlotId);
 // 保留显式编号的数字回放格式。诊断句柄取 ValueKey 摘要的前 96 位，
 // 连同槽号和枚举标记共 16 字节，求值时无需重新计算摘要。
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
-#[cfg_attr(feature = "diagnostics", serde(untagged))]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize), serde(untagged))]
 enum SlotId {
     Explicit(u16),
     #[cfg(feature = "diagnostics")]
-    Bound {
-        slot: u16,
-        field: [u8; 12],
-    },
+    Bound(BoundSlot),
+}
+
+#[cfg(feature = "diagnostics")]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+struct BoundSlot {
+    slot: u16,
+    field: [u8; 12],
+}
+
+#[cfg(feature = "diagnostics")]
+impl<'de> serde::Deserialize<'de> for SlotId {
+    // 先按输入形状区分数字与绑定对象，保留字段缺失、重复或多余的具体原因。
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        use serde::de::{value::MapAccessDeserializer, Error, MapAccess, Unexpected, Visitor};
+        struct Slot;
+        impl<'de> Visitor<'de> for Slot {
+            type Value = SlotId;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a u16 slot number or a binding with `slot` and `field`")
+            }
+
+            fn visit_u64<E: Error>(self, slot: u64) -> Result<SlotId, E> {
+                u16::try_from(slot)
+                    .map(SlotId::Explicit)
+                    .map_err(|_| E::invalid_value(Unexpected::Unsigned(slot), &self))
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<SlotId, M::Error> {
+                serde::Deserialize::deserialize(MapAccessDeserializer::new(map)).map(SlotId::Bound)
+            }
+        }
+        input.deserialize_any(Slot)
+    }
 }
 
 impl VariableId {
@@ -66,16 +100,16 @@ impl VariableId {
         match self.0 {
             SlotId::Explicit(slot) => slot as usize,
             #[cfg(feature = "diagnostics")]
-            SlotId::Bound { slot, .. } => slot as usize,
+            SlotId::Bound(bound) => bound.slot as usize,
         }
     }
 
     #[cfg(feature = "diagnostics")]
     fn bind_key(self, key: &ValueKey) -> Self {
-        Self(SlotId::Bound {
+        Self(SlotId::Bound(BoundSlot {
             slot: self.index() as u16,
             field: key.field_identity(),
-        })
+        }))
     }
 
     /// 预留跳过的槽，临时帧和持久变量布局按同一局部编号寻址。
@@ -108,7 +142,7 @@ impl VariableId {
             .and_then(|l| l.key(index))
             .ok_or_else(|| format!("unregistered local variable {index}"))?;
         #[cfg(feature = "diagnostics")]
-        if let SlotId::Bound { slot, field } = self.0 {
+        if let SlotId::Bound(BoundSlot { slot, field }) = self.0 {
             if field != key.field_identity() {
                 return Err(format!(
                     "local variable {slot} field mismatch: found {key:?}, expected {field:02x?}"

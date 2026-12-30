@@ -106,6 +106,15 @@ fn local_binding_rejects_nested_selectors_and_preserves_the_registered_id() {
     );
     json["id"]["unit"] = Value::Null;
     rejects::<UnitResource>(&json.to_string(), "unknown field `unit`");
+    let binding = json["id"].clone();
+    rejects::<battle_core::variables::VariableId>(&binding.to_string(), "unknown field `unit`");
+    let mut effect = serde_json::to_value(Effect::SetLocalVariable {
+        id,
+        value: battle_core::expression::Expression::Constant { value: 1. },
+    })
+    .unwrap();
+    effect["id"] = binding;
+    rejects::<Effect>(&effect.to_string(), "unknown field `unit`");
     rejects::<UnitResource>(r#"{"kind":"local","id":null}"#, "local resource id");
     rejects::<UnitResource>(r#"{"kind":"local","id":65536}"#, "local resource id");
     let duplicate = r#"{"kind":"local","id":{"slot":0,"slot":1,"field":[]}}"#;
