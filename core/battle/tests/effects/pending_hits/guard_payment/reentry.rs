@@ -190,6 +190,70 @@ fn payment_finish_captures_the_new_groups_shield_before_absorption() {
 }
 
 #[test]
+fn resumed_group_checks_the_next_original_before_charging_its_share() {
+    for (hp, hits, total, shares) in [(100., 4., 110., 4.), (6., 3., 60., 3.)] {
+        let mut hero = unit(HERO, 200.);
+        hero.initial_hp = 50.;
+        hero.actions = vec![action(
+            "strike",
+            vec![damage(100., Target::AllEnemies), Effect::AttackFinish],
+        )];
+        let mut second = unit(PART, 1.);
+        second.initial_hp = hp;
+        let mut s = scenario(vec![hero], vec![vec![unit(OWNER, 1.), second]]);
+        s.max_actions = 1;
+        install_guard(
+            &mut s,
+            vec![
+                damage(10., Target::AllEnemies),
+                Effect::AttackFinish,
+                Effect::TeamShield {
+                    key: 7,
+                    amount: Expression::Constant { value: 100. },
+                },
+            ],
+        );
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            BattleEvent::AttackCompleted,
+            vec![
+                record("hits", EventValue::HitIndex),
+                record("targets", EventValue::TargetCount),
+                record("damage", EventValue::AttackDamage),
+            ],
+        ));
+        share_enemy_damage(&mut s, HERO);
+        // 首次分摊触发付款，内层攻击对两名敌人各扣 5。切组后首次响应再各扣 1。
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            BattleEvent::BeforeGroupHit,
+            vec![Effect::TrueDamage {
+                target: Target::EventTarget,
+                amount: Expression::Variable { key: "used".into() },
+            }],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            BattleEvent::DamageResolved,
+            vec![Effect::Conditional {
+                condition: Condition::EventFlag {
+                    flag: EventFlag::SharedDamage,
+                },
+                then_effects: vec![reward(1.)],
+                else_effects: vec![],
+            }],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        assert_payment(&r);
+        assert_completed(&r, HERO, hits, 2., total);
+        // 后一目标在新组的首次响应中退场时，随原命中丢弃尚未扣除的分摊。
+        assert_eq!(state(&r, HERO).energy, shares, "second hp={hp}");
+        assert_eq!(state(&r, OWNER).hp, 944.);
+        assert_eq!(state(&r, PART).hp, (hp - 56.).max(0.));
+    }
+}
+
+#[test]
 fn revoking_one_preview_keeps_additional_damage_to_the_surviving_target() {
     for cancel in [false, true] {
         let mut s = payer_attack(vec![damage(100., Target::AllEnemies)], vec![]);

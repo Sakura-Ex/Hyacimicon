@@ -84,7 +84,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 - 受击前的回调读取已确认命中和本批仍有效的前序原命中。直接伤害的 `BeforeDamage` 再计入本击。预览在副本上使用正式计数规则。付款重入读取当时已确认的次数和已结算金额。
 - 每组首次受击前记录盾层。单位对敌时按组派发 `BeforeGroupHit`，按整次攻击派发 `BeforeFirstHit`。受击者本人的 `BeforeBeingAttacked` 也按整次攻击派发，包含同阵营其他单位的直接命中。派发前即记下该次响应，同一生命重入时沿用。首次确认前换命或改绑生命池时，新生命重新进入首次响应。
 - 扣盾、付款和生命复查通过后，原命中在扣血处确认，伤害为零也可确认。每次确认递增 `HitIndex`，首次确认某单位才增加 `TargetCount`。确认的非自身直接命中按首次确认顺序取得本组受击资格。撤销只丢弃对应的预留与未结算份额。已付费用、已扣的盾和已结算的伤害都保留。
-- 付款中执行有效的 `AttackFinish` 时，已确认的受击者在原组收尾。尚未扣血的原命中恢复时接续当前组，重新检查组内首次响应和盾层。整次攻击的命中次数、去重目标和首次响应跨组保留。见[付款重入测试](../../../core/battle/tests/effects/pending_hits/guard_payment/reentry.rs)。
+- 付款中执行有效的 `AttackFinish` 时，已确认的受击者在原组收尾。待处理的原命中在下一份分摊或自身扣血前接续当前组，重新检查组内首次响应和盾层。如果响应使原目标退出，剩余份额随原命中一起撤销。整次攻击的命中次数、去重目标和首次响应跨组保留。见[付款重入测试](../../../core/battle/tests/effects/pending_hits/guard_payment/reentry.rs)。
 
 玩家会话分段诊断只为每次攻击中每个目标首次确认的命中保留 `hit_target`，位置取该击受击前响应结束后、幸运一击和分摊之前。撤销的预留不占位置，整场严格回放省略这个标记。见[回放顺序测试](../../../core/battle/tests/session/player/hit_order.rs)。
 

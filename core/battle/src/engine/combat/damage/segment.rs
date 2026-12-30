@@ -169,6 +169,56 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
+    /// 预留覆盖原命中与其全部份额。前一目标或上一份的付款可能已经结束原组。
+    /// 每次扣除份额前先让原命中接续当前组。撤销时保留先前已结算的份额及其通知。
+    fn apply_plan(
+        &mut self,
+        action: EffectOrigin<'_>,
+        mut plan: PlannedHit,
+        settlement: &mut DamageSettlement,
+        shares: &mut Vec<AppliedHit>,
+    ) -> Result<Option<AppliedHit>, String> {
+        self.target_context = plan.scope;
+        self.damage_context = plan.damage;
+        for share in plan.shares {
+            if !plan.origin.recheck(self, plan.life, action)? {
+                return Ok(None);
+            }
+            let guard = &self.units[share.life.victim];
+            // 普通分摊沿用己方整段名单。显式攻击分摊在双方都按登记资格复查。
+            let recheck = share.recipient.is_some() || (!guard.ally && self.units[plan.actor].ally);
+            if recheck && !guard.can_receive_share(share.recipient) {
+                continue;
+            }
+            let origin = DamageOrigin::Shared {
+                original: plan.life,
+                from_additional: matches!(plan.origin, DamageOrigin::Additional { .. }),
+            };
+            let mut hit = DamageResult {
+                amount: share.amount,
+                ..plan.hit
+            };
+            if let Some(share) = self.apply_hit(
+                plan.actor.into(),
+                share.life,
+                action,
+                &mut hit,
+                origin,
+                settlement,
+            )? {
+                shares.push(share);
+            }
+        }
+        self.apply_hit(
+            plan.actor.into(),
+            plan.life,
+            action,
+            &mut plan.hit,
+            plan.origin,
+            settlement,
+        )
+    }
+
     /// 同段份额在扣血前确定。攻击分摊按规则复查承接者，普通对敌分摊跳过归零者。
     /// 直接命中与己方承伤沿用整段名单，下一段按新的存活名单重新计算比例。
     fn apply_planned_hits(
@@ -179,45 +229,9 @@ impl<F: DamageFormula> State<'_, F> {
         let mut settlement = DamageSettlement::default();
         let mut applied: Vec<AppliedHit> = Vec::with_capacity(hits.len());
         let mut shares = Vec::new();
-        for mut plan in hits {
-            self.target_context = plan.scope;
-            self.damage_context = plan.damage;
-            for share in plan.shares {
-                let guard = &self.units[share.life.victim];
-                // 普通分摊沿用己方整段名单。显式攻击分摊在双方都按登记资格复查。
-                let recheck =
-                    share.recipient.is_some() || (!guard.ally && self.units[plan.actor].ally);
-                if recheck && !guard.can_receive_share(share.recipient) {
-                    continue;
-                }
-                let origin = DamageOrigin::Shared {
-                    original: plan.life,
-                    from_additional: matches!(plan.origin, DamageOrigin::Additional { .. }),
-                };
-                let mut hit = DamageResult {
-                    amount: share.amount,
-                    ..plan.hit
-                };
-                if let Some(share) = self.apply_hit(
-                    plan.actor.into(),
-                    share.life,
-                    action,
-                    &mut hit,
-                    origin,
-                    &mut settlement,
-                )? {
-                    shares.push(share);
-                }
-            }
+        for plan in hits {
             let direct = plan.origin.pending().is_some();
-            let original = self.apply_hit(
-                plan.actor.into(),
-                plan.life,
-                action,
-                &mut plan.hit,
-                plan.origin,
-                &mut settlement,
-            )?;
+            let original = self.apply_plan(action, plan, &mut settlement, &mut shares)?;
             // 付款期间若原命中撤销，已扣的份额仍保留付款结束时的正式计数。
             let counts = if direct {
                 original
