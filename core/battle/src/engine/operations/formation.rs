@@ -450,9 +450,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 weights: BlastScoring::BREAK,
                 prefer_lowest_hp,
             };
-            let best = self
-                .target_query(actor, pending)
-                .best_blast(scoring, None, None, false)?;
+            let best = self.target_query(actor, pending).best_blast(
+                scoring,
+                SelectionRole::Enemy,
+                None,
+                false,
+            )?;
             return Ok((Targets::from_iter(best.map(|(i, _)| i)), area.frame));
         }
         let mut pool = if let Some(condition) = condition {
@@ -767,30 +770,27 @@ impl<F: DamageFormula> eligibility::TargetQuery<'_, '_, F> {
     /// 嘲讽限定合法中心，选敌偏好保留原有的最低生命人选。邻位始终按完整阵列计算。
     fn best_center(
         self,
-        forced: Option<UnitId>,
+        role: SelectionRole,
         preferred: Option<UnitId>,
         prefer_lowest_hp: bool,
         mut score: impl FnMut(&[UnitId], UnitId, bool) -> Result<f64, String>,
     ) -> Result<Option<(UnitId, f64)>, String> {
         let state = self.state;
         let actor = self.actor;
-        let action = self.action;
+        let window = self.action.map(|id| state.target_window(actor, id, role));
         let mut pool = self.opposing_formation();
         let ids: &[UnitId] = pool.as_mut_slice();
-        let legal = forced.as_ref().map_or(ids, std::slice::from_ref);
-        let available =
-            |&&i: &&UnitId| action.is_none_or(|id| state.can_choose_primary(actor, id, i));
+        let available = |&&i: &&UnitId| window.as_ref().is_none_or(|w| w.contains(i));
         // 后台默认攻击按当前生命值选一名加分对象，同血量沿用候选顺序。
         let lowest = if prefer_lowest_hp {
-            legal
-                .iter()
+            ids.iter()
                 .filter(available)
                 .copied()
                 .min_by(|&a, &b| state.units[a].hp.total_cmp(&state.units[b].hp))
         } else {
             None
         };
-        let centers = preferred.as_ref().map_or(legal, std::slice::from_ref);
+        let centers = preferred.as_ref().map_or(ids, std::slice::from_ref);
         let mut best = None;
         for &i in centers.iter().filter(available) {
             let value = score(ids, i, lowest == Some(i))?;
@@ -805,7 +805,7 @@ impl<F: DamageFormula> eligibility::TargetQuery<'_, '_, F> {
     pub(in crate::engine) fn scored_primary(
         self,
         rule: &EnemyScore,
-        forced: Option<UnitId>,
+        role: SelectionRole,
     ) -> Result<Option<(UnitId, f64)>, String> {
         let state = self.state;
         let actor = self.actor;
@@ -818,7 +818,7 @@ impl<F: DamageFormula> eligibility::TargetQuery<'_, '_, F> {
             .modifier_index
             .resolve(&rule.modifier)
             .ok_or_else(|| format!("unknown score modifier {}", rule.modifier))?;
-        self.best_center(forced, None, rule.prefer_lowest_hp, |ids, i, lowest| {
+        self.best_center(role, None, rule.prefer_lowest_hp, |ids, i, lowest| {
             let unit = &state.units[i];
             let neighbors = state.neighbor_count(ids, i);
             let stacks = unit.modifiers.stacks_from(key, actor).map_or(0., f64::from);
@@ -849,7 +849,7 @@ impl<F: DamageFormula> eligibility::TargetQuery<'_, '_, F> {
     pub(in crate::engine) fn best_blast(
         self,
         scoring: BlastScoring,
-        forced: Option<UnitId>,
+        role: SelectionRole,
         preferred: Option<UnitId>,
         apply_bonuses: bool,
     ) -> Result<Option<(UnitId, f64)>, String> {
@@ -883,7 +883,7 @@ impl<F: DamageFormula> eligibility::TargetQuery<'_, '_, F> {
                 .flat_map(|b| &b.conditions)
                 .any(|c| matches!(c, AutoTargetCheck::Neighbors(_)));
         // 权重全零时仍要逐个中心计算独立加分。
-        self.best_center(forced, preferred, prefer_lowest_hp, |ids, i, lowest| {
+        self.best_center(role, preferred, prefer_lowest_hp, |ids, i, lowest| {
             let unit = &state.units[i];
             let neighbors = if count_neighbors {
                 state.neighbor_count(ids, i)

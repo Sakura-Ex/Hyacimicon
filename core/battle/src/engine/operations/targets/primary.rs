@@ -1,7 +1,7 @@
 //! 绑定动作主目标。先检查有优先权的嘲讽，再按本次绑定的失效规则决定是否重新选择。
 //! 出队时先检查绑定，确认请求可执行后才抽取替代目标。
 use super::*;
-use crate::engine::operations::CastMode;
+use crate::engine::operations::{CastMode, SelectionRole};
 use state::TargetPolicy;
 
 /// 各入口只传已有的绑定和使用时点。首读按原动作槽找敌人，分段沿用当前阵列。
@@ -14,13 +14,6 @@ pub(in crate::engine) enum PrimaryBinding {
     QueuedEnemy(Option<UnitId>),
 }
 
-/// 绑定缺失或失效时执行的选择。只有进入随机分支才收集抽取池。
-enum Fallback {
-    Automatic,
-    Marked,
-    Uniform,
-}
-
 impl PrimaryBinding {
     pub(super) fn bind<F: DamageFormula>(
         self,
@@ -29,89 +22,58 @@ impl PrimaryBinding {
         id: ActionId,
         action: EffectOrigin<'_>,
     ) -> Result<Option<UnitId>, String> {
-        let marked = state.selection(actor, id).required_enemy_mark.is_some();
-        let fallback = match self {
+        let selection = state.selection(actor, id);
+        let role = match self {
+            Self::FirstRead => SelectionRole::FirstRead,
+            Self::Segment(_) => SelectionRole::Segment,
+            Self::Submitted(None)
+                if matches!(
+                    selection.opening,
+                    action::Opening::Unbound | action::Opening::AfterLaunch
+                ) =>
+            {
+                return Ok(None)
+            }
+            Self::Submitted(_) if selection.opening == action::Opening::Ally => SelectionRole::Ally,
+            _ => SelectionRole::Enemy,
+        };
+        let window = state.target_window(actor, id, role);
+        if let Some(source) = window.forced() {
+            return Ok(Some(source));
+        }
+        match self {
             Self::Submitted(Some(target)) => {
-                return if state.accepts_primary(actor, id, target) {
+                return if state.retains_primary(actor, id, target) {
                     Ok(Some(target))
-                } else if marked {
+                } else if selection.required_enemy_mark.is_some() {
                     Err("missing selectable marked enemy".into())
                 } else {
                     Err("invalid primary teammate".into())
                 };
             }
-            Self::Submitted(None) => Fallback::Automatic,
-            Self::FirstRead => {
-                // 只有当前分支用到主目标时，整招的静态嘲讽标记可能为假。
-                if let Some(source) = state.active_targets(actor).eligible_taunt_source(id) {
-                    return Ok(Some(source));
-                }
-                Fallback::Uniform
+            Self::Segment(AutoSegmentTarget::Retain)
+                if state.bound_target.is_some_and(|i| window.contains(i)) =>
+            {
+                return Ok(state.bound_target)
             }
-            Self::Segment(mode) => {
-                if let Some(source) = state.active_targets(actor).active_taunt_source() {
-                    return Ok(Some(source));
-                }
-                if mode == AutoSegmentTarget::Retain
-                    && state.bound_target.is_some_and(|i| {
-                        state.is_primary_enemy(actor, i) && state.can_choose_primary(actor, id, i)
-                    })
-                {
-                    return Ok(state.bound_target);
-                }
-                Fallback::Automatic
-            }
-            Self::Recast { locked, mode } => {
-                if let Some(forced) = state.action_targets(actor, id).forced_primary() {
-                    return Ok(Some(forced));
-                }
-                if state.is_primary_enemy(actor, locked) && state.accepts_primary(actor, id, locked)
-                {
-                    return Ok(Some(locked));
-                }
-                if mode.is_extra_skill() {
-                    Fallback::Uniform
-                } else {
-                    Fallback::Automatic
-                }
-            }
-            Self::QueuedEnemy(target) => {
-                if target.is_some_and(|i| {
-                    state.units[actor].ally != state.units[i].ally
-                        && state.queued_target_valid(actor, id, i)
-                }) {
-                    return Ok(target);
-                }
-                if !marked {
-                    if let Some(source) = state.action_targets(actor, id).forced_primary() {
-                        return Ok(Some(source));
-                    }
-                }
-                Fallback::Uniform
-            }
+            Self::Recast { locked, .. } if window.contains(locked) => return Ok(Some(locked)),
+            Self::QueuedEnemy(Some(target)) if window.contains(target) => return Ok(Some(target)),
+            _ => {}
+        }
+        if selection.required_enemy_mark.is_some() && matches!(role, SelectionRole::Enemy) {
+            return Ok(window.candidates().next());
+        }
+        let uniform = match self {
+            Self::FirstRead | Self::QueuedEnemy(_) => true,
+            Self::Recast { mode, .. } => mode.is_extra_skill(),
+            Self::Submitted(_) | Self::Segment(_) => false,
         };
-        // 施放和出队要求来源标记时，选取当前阵列的第一名合法敌人。
-        let fallback = match self {
-            Self::Submitted(_) | Self::QueuedEnemy(_) | Self::Recast { .. } if marked => {
-                Fallback::Marked
-            }
-            _ => fallback,
-        };
-        match fallback {
-            Fallback::Automatic => state.default_primary(actor, id),
-            Fallback::Marked => match state.marked_enemy(actor, id) {
-                None if !matches!(self, Self::QueuedEnemy(_)) => {
-                    Err("missing selectable marked enemy".into())
-                }
-                target => Ok(target),
-            },
-            Fallback::Uniform => {
-                let pool: Targets = state
-                    .action_candidates(actor, id, !state.units[actor].ally)
-                    .collect();
-                super::plan::Pick::FromList(pool.as_slice(), rng::TargetDraw::UniformEnemy)
-                    .choose(state, actor, action)
-            }
+        if uniform {
+            let pool: Targets = window.candidates().collect();
+            super::plan::Pick::FromList(pool.as_slice(), rng::TargetDraw::UniformEnemy)
+                .choose(state, actor, action)
+        } else {
+            state.default_primary(actor, id, role)
         }
     }
 }

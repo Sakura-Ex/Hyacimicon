@@ -158,80 +158,26 @@ impl<F: DamageFormula> State<'_, F> {
         self.selection(actor, id).profile.friendly_primary
     }
 
-    /// 选招和受控施放按起手窗口检查中心。后续重选独立取候选，分段终结技在启动后才选人。
-    pub(in crate::engine) fn opening_targets_available(&self, actor: UnitId, id: ActionId) -> bool {
-        let selection = self.selection(actor, id);
-        let required = selection.required_enemy_mark.is_some()
-            || ((selection.profile.friendly_primary || selection.targets.requires_primary())
-                && self
-                    .action_table(actor)
-                    .get(id)
-                    .next_target_segment(0)
-                    .is_none());
-        if required && self.window_candidates(actor, id, None).next().is_none() {
-            return false;
-        }
-        // 友方中心已通过队员要求。其余动作按施放者所在阵营单独检查队员是否在场。
-        (required && selection.profile.friendly_primary)
-            || !self.requires_eligible_ally(actor, id)
-            || self
-                .action_targets(actor, id)
-                .candidates(self.units[actor].ally)
-                .any(|i| self.ally_rule_matches(actor, id, i))
-    }
-
-    /// 已通过操作校验的动作可手动指定的实例，含分段与嘲讽限制。
+    /// 展示与手动提交查询同一个窗口，自动重选和开始响应后复查使用相同的分段规则。
     pub(in crate::engine) fn primary_candidates(
         &self,
         actor: UnitId,
         id: ActionId,
     ) -> Result<impl Iterator<Item = UnitId> + '_, NoPrimary> {
-        let table = self.action_table(actor);
-        let action = table.get(id);
-        let segment = self
-            .segment
-            .filter(|s| s.actor == actor && s.action == id)
-            .map(|s| &action.effects[s.offset]);
-        if segment.is_none() {
-            if action.next_target_segment(0).is_some() {
-                return Err(NoPrimary::AfterLaunch);
-            }
-            if !self.targets_allies(actor, id)
-                && table.combo(id).is_none()
-                && !self.selection(actor, id).targets.accepts_primary()
-            {
-                return Err(NoPrimary::Unbound);
-            }
-        }
-        Ok(self.window_candidates(actor, id, segment))
-    }
-
-    /// 展示候选、跳过空窗口和开始回调后的复查，均按本次选人节点确定阵营和权限。
-    pub(super) fn window_candidates(
-        &self,
-        actor: UnitId,
-        id: ActionId,
-        segment: Option<&Effect>,
-    ) -> impl Iterator<Item = UnitId> + '_ {
-        let query = self.action_targets(actor, id);
-        let party = matches!(segment, Some(Effect::ChoosePartyMember { .. }));
-        let segment = segment.is_some();
-        let (side, forced) = if party {
-            (true, None)
-        } else if segment {
-            (!self.units[actor].ally, query.active_taunt_source())
-        } else {
-            (
-                self.targets_allies(actor, id) == self.units[actor].ally,
-                query.forced_primary(),
-            )
-        };
-        query.candidates(side).filter(move |&i| match forced {
-            Some(source) => i == source,
-            None if party => self.is_participating_character(i),
-            None if segment => self.can_choose_primary(actor, id, i),
-            None => self.primary_rule_matches(actor, id, i),
-        })
+        let window =
+            if let Some(segment) = self.segment.filter(|s| s.actor == actor && s.action == id) {
+                let effect = &self.action_table(actor).get(id).effects[segment.offset];
+                self.segment_window(actor, id, effect)
+            } else {
+                match self.selection(actor, id).opening {
+                    action::Opening::AfterLaunch => return Err(NoPrimary::AfterLaunch),
+                    action::Opening::ImplicitEnemy | action::Opening::Unbound => {
+                        return Err(NoPrimary::Unbound)
+                    }
+                    _ => self.opening_window(actor, id),
+                }
+            };
+        Ok(window.candidates())
     }
 
     pub(in crate::engine) fn hp_ratio(&self, i: UnitId) -> f64 {

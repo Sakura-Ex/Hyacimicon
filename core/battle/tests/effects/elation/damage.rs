@@ -314,6 +314,93 @@ fn designate_attacker(s: &mut Scenario) {
     });
 }
 
+fn front_designation(legacy: bool) -> Scenario {
+    let mut s = stage();
+    s.waves[0][0].stats.speed = 1.;
+    s.allies[1].stats.speed = 200.;
+    s.allies.push(unit(UnitId(2), 1.));
+    number_enemies(&mut s);
+    s.mechanics.ally_positions = vec![
+        BattlePosition::Line {
+            row: BattleRow::Back,
+            slot: 0,
+        },
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        },
+        BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 1,
+        },
+    ];
+    s.ally_skill_points.initial = 1;
+    s.allies[1].actions.clear();
+    designate_attacker(&mut s);
+    let grant = if legacy {
+        Effect::Energy {
+            amount: 7.,
+            target: Target::AbilityTarget,
+        }
+    } else {
+        s.mechanics.ally_target_actions.clear();
+        area_energy(TargetPattern::Single, TargetSide::Friendly, 7.)
+    };
+    s.allies[1].actions.last_mut().unwrap().effects = vec![grant];
+    s.mechanics
+        .ally_action_rules
+        .entry(ALLY)
+        .or_default()
+        .entry("designate".into())
+        .or_default()
+        .front_only = true;
+
+    s.mechanics
+        .finale
+        .as_mut()
+        .unwrap()
+        .designation
+        .as_mut()
+        .unwrap()
+        .weights
+        .insert(HOLDER, 99.);
+    s
+}
+
+#[test]
+fn designation_ranks_only_legal_teammates_for_both_target_protocols() {
+    use battle_core::engine::BattleStep;
+    for legacy in [false, true] {
+        let s = front_designation(legacy);
+        for manual in [false, true] {
+            let mut session = BattleSession::new_player(&s, 42).unwrap();
+            let BattleStep::Decision(d) = session.advance().unwrap() else {
+                panic!()
+            };
+            let (id, op) = (d.id, d.legal[0].clone());
+            assert_eq!(session.legal_primary_targets(id, &op).unwrap(), [UnitId(2)]);
+            assert!(session.submit_targeted(id, op.clone(), HOLDER).is_err());
+            if manual {
+                session.submit_targeted(id, op, UnitId(2)).unwrap();
+            } else {
+                session.submit(id, Some(op)).unwrap();
+            }
+            let BattleStep::Finished(r) = session.advance().unwrap() else {
+                panic!()
+            };
+            assert_eq!(
+                [state(r, HOLDER).energy, state(r, UnitId(2)).energy],
+                [0., 7.]
+            );
+        }
+        let auto = simulate(&s, 42).unwrap();
+        assert_eq!(
+            [state(&auto, HOLDER).energy, state(&auto, UnitId(2)).energy],
+            [0., 7.]
+        );
+    }
+}
+
 #[test]
 fn independent_elation_sources_ignore_the_status_casters_snapshot() {
     let dynamic = Effect::DynamicElationDamage {

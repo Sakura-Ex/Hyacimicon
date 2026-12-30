@@ -2,6 +2,8 @@
 
 在 [`Mechanics`](../../../core/battle/src/model/scenario.rs) 中按施放者实例和动作名登记规则。内置策略从当前合法操作中选招。手动会话用 `legal_primary_targets` 查询本次可选的目标，省略主目标时沿用引擎选人。
 
+动作槽在建场和切换动作表时确定起手要求。手动点名、默认选择和自动评分共用当前窗口的合法候选。压轴指定战技先按其他参战队员、前排和可选性过滤，再比较指定权重。旧版 `ally_target_actions` 与友方选区使用相同规则。敌方评分只比较合法中心，计算邻位时仍读取完整的可命中阵列。见[压轴指定回归](../../../core/battle/tests/effects/elation/damage.rs)。
+
 ## 治疗门槛
 
 `auto_healing` 中的 `AutoHeal::AtMost` 检查己方全体可选单位。`AtMostOnRow { row, limit }` 只检查当前在指定排的可选单位，包含该排的忆灵。任一单位的生命比例小于或等于 `limit` 即通过。整排无人可选时跳过，建场时检查阈值在 0 到 1 之间，含两端。

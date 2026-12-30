@@ -64,6 +64,68 @@ fn joint_with_sprite(id: UnitId, effects: Vec<Effect>) -> Scenario {
     s
 }
 
+#[test]
+fn queued_friendly_ultimate_rechecks_the_selected_sprite_before_payment() {
+    use battle_core::{
+        decision::DecisionPoint,
+        engine::{BattleSession, BattleStep},
+    };
+    for merge in [true, false] {
+        let mut s = joint(vec![Effect::RemoveModifier {
+            id: "cw/status/hide".into(),
+            from_any_source: true,
+            target: Target::SelfUnit,
+        }]);
+        let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+        s.mechanics
+            .triggers
+            .push(hook(UnitId(0), BattleEvent::BattleStart, None, vec![hide]));
+        s.allies[0].initial_energy = 20.;
+        s.allies[0].actions.push(Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 20.,
+            ..action(
+                "aid",
+                vec![area_energy(TargetPattern::Single, TargetSide::Friendly, 7.)],
+            )
+        });
+        s.mechanics
+            .ally_action_rules
+            .entry(UnitId(0))
+            .or_default()
+            .entry("aid".into())
+            .or_default()
+            .merge_memosprite = merge;
+        let mut b = BattleSession::new_player(&s, 42).unwrap();
+        let mut turn = false;
+        let mut queued = false;
+        while let BattleStep::Decision(d) = b.advance().unwrap() {
+            let (id, point, op) = (d.id, d.point, d.legal[0].clone());
+            if point == DecisionPoint::NormalTurn {
+                turn = true;
+                b.submit(id, Some(op)).unwrap();
+            } else if turn && !queued {
+                assert_eq!(point, DecisionPoint::Insert);
+                assert_eq!(b.legal_primary_targets(id, &op).unwrap(), [UnitId(2)]);
+                b.submit_targeted(id, op, UnitId(2)).unwrap();
+                queued = true;
+            } else {
+                b.submit(id, None).unwrap();
+            }
+        }
+        assert!(queued);
+        let result = b.into_result().unwrap();
+        close(
+            state(&result, UnitId(0)).energy,
+            if merge { 20. } else { 0. },
+        );
+        close(
+            state(&result, UnitId(2)).energy,
+            if merge { 0. } else { 7. },
+        );
+    }
+}
+
 fn quantum(ratio: f64) -> Effect {
     Effect::ElementalDamage {
         scale: Scale::Attack,

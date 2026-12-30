@@ -1,5 +1,60 @@
 //! 一次只读选人共用施放者与对方阵列。借用结束后才能结算效果、改变阵列或推进时间。
 use super::*;
+use action::Opening;
+
+/// 起手、独立队员条件和动作内重选各自决定选人规则。只读借用将窗口限制在当前战场。
+#[derive(Clone, Copy)]
+pub(in crate::engine) enum SelectionRole {
+    Enemy,
+    Ally,
+    Segment,
+    Party,
+    FirstRead,
+}
+
+pub(in crate::engine) struct TargetWindow<'s, 'a, F> {
+    query: TargetQuery<'s, 'a, F>,
+    id: ActionId,
+    role: SelectionRole,
+    side: bool,
+    forced: Option<UnitId>,
+}
+
+impl<'s, F: DamageFormula> TargetWindow<'s, '_, F> {
+    pub(in crate::engine) fn forced(&self) -> Option<UnitId> {
+        self.forced
+    }
+
+    /// 既有绑定复查原实例的资格。强制指向只约束本次新选择。
+    pub(in crate::engine) fn retains(&self, target: UnitId) -> bool {
+        let state = self.query.state;
+        let actor = self.query.actor;
+        state.units[target].ally == self.side
+            && self.query.selectable(target)
+            && match self.role {
+                SelectionRole::Party => state.is_participating_character(target),
+                SelectionRole::Ally => state.ally_rule_matches(actor, self.id, target),
+                SelectionRole::Segment => state.can_choose_primary(actor, self.id, target),
+                SelectionRole::Enemy | SelectionRole::FirstRead => {
+                    state.enemy_rule_matches(actor, self.id, target)
+                }
+            }
+    }
+
+    pub(in crate::engine) fn contains(&self, target: UnitId) -> bool {
+        self.forced.is_none_or(|i| i == target) && self.retains(target)
+    }
+
+    pub(in crate::engine) fn candidates(self) -> impl Iterator<Item = UnitId> + 's {
+        self.query
+            .state
+            .field
+            .side(self.side)
+            .iter()
+            .copied()
+            .filter(move |&i| self.contains(i))
+    }
+}
 
 pub(in crate::engine) struct TargetQuery<'s, 'a, F> {
     pub(super) state: &'s State<'a, F>,
@@ -95,7 +150,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         })
     }
 
-    pub(in crate::engine) fn forced_primary(&self) -> Option<UnitId> {
+    fn forced_primary(&self) -> Option<UnitId> {
         let id = self.action?;
         let state = self.state;
         let selection = state.selection(self.actor, id);
@@ -109,9 +164,9 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
     }
 
     /// 施放与受控首击都按当前动作的资格逐个检查嘲讽来源。
-    pub(super) fn eligible_taunt_source(&self, id: ActionId) -> Option<UnitId> {
+    fn eligible_taunt_source(&self, id: ActionId) -> Option<UnitId> {
         self.taunt_sources()
-            .find(|&source| self.state.primary_rule_matches(self.actor, id, source))
+            .find(|&source| self.state.enemy_rule_matches(self.actor, id, source))
     }
 }
 
@@ -211,16 +266,83 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.active_targets(actor).selectable(i)
     }
 
-    /// 受控普攻、标记选敌与排队请求在完整动作开始前就需要知道目的阵列。
-    pub(in crate::engine) fn action_candidates(
+    pub(in crate::engine) fn target_window(
         &self,
         actor: UnitId,
         id: ActionId,
-        ally: bool,
-    ) -> impl Iterator<Item = UnitId> + '_ {
-        self.action_targets(actor, id)
-            .candidates(ally)
-            .filter(move |&i| self.primary_rule_matches(actor, id, i))
+        role: SelectionRole,
+    ) -> TargetWindow<'_, 'a, F> {
+        let query = self.action_targets(actor, id);
+        let ally = self.units[actor].ally;
+        let (side, forced) = match role {
+            SelectionRole::Ally => (ally, None),
+            SelectionRole::Party => (true, None),
+            SelectionRole::Segment => (!ally, query.active_taunt_source()),
+            // 条件分支首次使用主目标时，整招可能没有静态嘲讽标记。
+            SelectionRole::FirstRead => (!ally, query.eligible_taunt_source(id)),
+            SelectionRole::Enemy => (!ally, query.forced_primary()),
+        };
+        TargetWindow {
+            query,
+            id,
+            role,
+            side,
+            forced,
+        }
+    }
+
+    pub(in crate::engine) fn opening_window(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+    ) -> TargetWindow<'_, 'a, F> {
+        let role = if self.selection(actor, id).opening == Opening::Ally {
+            SelectionRole::Ally
+        } else {
+            SelectionRole::Enemy
+        };
+        self.target_window(actor, id, role)
+    }
+
+    pub(super) fn segment_window(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+        effect: &Effect,
+    ) -> TargetWindow<'_, 'a, F> {
+        let role = if matches!(effect, Effect::ChoosePartyMember { .. }) {
+            SelectionRole::Party
+        } else {
+            SelectionRole::Segment
+        };
+        self.target_window(actor, id, role)
+    }
+
+    /// 没有起手中心的动作仍可独立要求队员在场。选友时由同一位候选满足全部点名条件。
+    pub(in crate::engine) fn opening_targets_available(&self, actor: UnitId, id: ActionId) -> bool {
+        let selection = self.selection(actor, id);
+        if selection.opening.required()
+            && self.opening_window(actor, id).candidates().next().is_none()
+        {
+            return false;
+        }
+        if selection.required_enemy_mark.is_some()
+            && selection.opening != Opening::Enemy
+            && self
+                .target_window(actor, id, SelectionRole::Enemy)
+                .candidates()
+                .next()
+                .is_none()
+        {
+            return false;
+        }
+        selection.opening == Opening::Ally
+            || !self.requires_eligible_ally(actor, id)
+            || self
+                .target_window(actor, id, SelectionRole::Ally)
+                .candidates()
+                .next()
+                .is_some()
     }
 
     pub(in crate::engine) fn front_only(&self, actor: UnitId, id: ActionId) -> bool {
@@ -236,32 +358,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.selection(actor, id).requires_teammate() || self.front_only(actor, id)
     }
 
-    /// 先验证显式绑定的标记目标。其余已绑定目标沿用动作入口的复查时机。
-    pub(in crate::engine) fn accepts_primary(
-        &self,
-        actor: UnitId,
-        id: ActionId,
-        target: UnitId,
-    ) -> bool {
+    fn enemy_rule_matches(&self, actor: UnitId, id: ActionId, target: UnitId) -> bool {
         let selection = self.selection(actor, id);
-        let check_selection = selection.required_enemy_mark.is_some()
-            || (selection.profile.friendly_primary && self.requires_eligible_ally(actor, id));
-        (!check_selection || self.action_targets(actor, id).selectable(target))
-            && self.primary_rule_matches(actor, id, target)
-    }
-
-    /// 已通过选择范围检查的目标仍需符合动作自身的标记或队员要求。
-    pub(in crate::engine) fn primary_rule_matches(
-        &self,
-        actor: UnitId,
-        id: ActionId,
-        target: UnitId,
-    ) -> bool {
-        let selection = self.selection(actor, id);
-        if self.units[target].ally == self.units[actor].ally {
-            return selection.required_enemy_mark.is_none()
-                && self.ally_rule_matches(actor, id, target);
-        }
         !selection.profile.friendly_primary
             && self.can_choose_primary(actor, id, target)
             && selection
@@ -310,25 +408,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .restricted(Permission::PrimaryTarget)
     }
 
-    /// 返回当前动作可选的首个已标记敌人，手动和自动选人共用资格判断。
-    pub(in crate::engine) fn marked_enemy(&self, actor: UnitId, id: ActionId) -> Option<UnitId> {
-        self.action_candidates(actor, id, !self.units[actor].ally)
-            .next()
-    }
-
-    /// 排队时已确定的绑定保留原目标。带有强制标记的动作还要复查标记来源。
-    pub(in crate::engine) fn queued_target_valid(
+    /// 兼容按监听器指令绑定友方的追击，指令指定的阵营由监听器负责。
+    pub(in crate::engine) fn retains_primary(
         &self,
         actor: UnitId,
         id: ActionId,
         target: UnitId,
     ) -> bool {
-        self.action_targets(actor, id).selectable(target)
-            && if self.selection(actor, id).required_enemy_mark.is_some() {
-                self.primary_rule_matches(actor, id, target)
-            } else {
-                self.can_choose_primary(actor, id, target)
-            }
+        let selection = self.selection(actor, id);
+        if self.action_table(actor).get(id).kind == ActionKind::FollowUp
+            && selection.required_enemy_mark.is_none()
+            && self.units[target].ally == self.units[actor].ally
+        {
+            return self
+                .target_window(actor, id, SelectionRole::Ally)
+                .retains(target);
+        }
+        self.opening_window(actor, id).retains(target)
     }
 
     fn formation_of(&self, i: UnitId, redirect: Option<ActionKind>) -> Option<UnitId> {

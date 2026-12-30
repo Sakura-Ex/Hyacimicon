@@ -87,6 +87,83 @@ fn choose(
     session.submit(id, Some(op))
 }
 
+fn locked_combo() -> Scenario {
+    let mut s = sequence(1.);
+    let rule = s.mechanics.charge_sequences.remove(&UnitId(0)).unwrap();
+    let step = vec![change("remaining", -1.), damage(10., Target::AbilityTarget)];
+    s.allies[0].actions[2].effects = step.clone();
+    s.allies[0].actions[3].effects = step;
+    s.mechanics.combo_sequences.insert(
+        UnitId(0),
+        ComboSequence {
+            ultimate: rule.ultimate,
+            broken: rule.charge,
+            intact: rule.release,
+            remaining: rule.remaining,
+            finish: vec![damage(1., Target::AbilityTarget)],
+        },
+    );
+    s
+}
+
+#[test]
+fn combo_locks_the_chosen_enemy_once_for_the_whole_sequence() {
+    let mut s = locked_combo();
+    s.waves[0].push(unit(UnitId(2), 1.));
+    let mut session = BattleSession::new_player(&s, 42).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!()
+    };
+    assert_eq!(d.point, DecisionPoint::Insert);
+    let (id, op) = (d.id, d.legal[0].clone());
+    assert_eq!(
+        session.legal_primary_targets(id, &op).unwrap(),
+        [UnitId(1), UnitId(2)]
+    );
+    session.submit_targeted(id, op, UnitId(2)).unwrap();
+    choose(&mut session, DecisionPoint::SegmentTarget, 2).unwrap();
+    assert!(matches!(
+        session.advance().unwrap(),
+        BattleStep::Finished(_)
+    ));
+    let manual = session.into_result().unwrap();
+    let auto = simulate(&s, 42).unwrap();
+    for (result, hit, missed) in [
+        (&manual, UnitId(2), UnitId(1)),
+        (&auto, UnitId(1), UnitId(2)),
+    ] {
+        close(state(result, hit).hp, 989.);
+        close(state(result, missed).hp, 1000.);
+        close(state(result, UnitId(0)).energy, 0.);
+    }
+}
+
+#[test]
+fn combo_needs_a_legal_center_before_payment_but_charge_can_start_without_one() {
+    for (mut s, locks) in [(locked_combo(), true), (sequence(1.), false)] {
+        let hide = restrict_turn(
+            &mut s,
+            "hide",
+            Permission::PrimaryTarget,
+            Target::AllEnemies,
+            None,
+        );
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::BattleStart,
+            vec![hide],
+        ));
+        let mut b = BattleSession::new_player(&s, 42).unwrap();
+        let BattleStep::Decision(d) = b.advance().unwrap() else {
+            panic!()
+        };
+        assert_eq!(d.legal.iter().any(|op| op.action == 1), !locks);
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(1)).hp, if locks { 1000. } else { 989. });
+        close(state(&r, UnitId(0)).energy, if locks { 100. } else { 0. });
+    }
+}
+
 #[test]
 fn release_cannot_replenish_the_remaining_charges() {
     let mut s = sequence(2.);

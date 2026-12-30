@@ -1,5 +1,6 @@
 //! 合法操作、操作权与动作入口的资源结算。
 mod eligibility;
+pub(super) use eligibility::SelectionRole;
 mod formation;
 mod inserts;
 mod mind_control;
@@ -542,9 +543,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if actions.get(index).kind == ActionKind::Skill
                         && actions.get(index).energy_cost == 0.
                         && self.targets_allies(actor, index)
-                        && self.units[primary].ally == self.units[actor].ally
-                        && self.action_targets(actor, index).selectable(primary)
-                        && self.primary_rule_matches(actor, index, primary) =>
+                        && self.opening_window(actor, index).contains(primary) =>
                 {
                     (index, Some(primary))
                 }
@@ -663,8 +662,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let skill = actions.get(index);
         if skill.kind != ActionKind::Skill
             || skill.energy_cost != 0.
-            || self.targets_allies(actor, index)
-            || self.selection(actor, index).targets.accepts_primary()
+            || !matches!(
+                self.selection(actor, index).opening,
+                action::Opening::Unbound | action::Opening::ImplicitEnemy
+            )
             || !(self.selection(actor, index).targets.area
                 || skill.effects.iter().any(|effect| {
                     matches!(
@@ -807,8 +808,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             [index]
                 if !id.is_empty()
                     && actions.get(index).kind == kind
-                    && !self.targets_allies(actor, index)
-                    && self.selection(actor, index).targets.accepts_primary() =>
+                    && self.selection(actor, index).opening.accepts_enemy() =>
             {
                 Ok(index)
             }
@@ -1384,13 +1384,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         preparation: action::Preparation,
     ) -> Result<(), String> {
         let action = self.action_table(actor).get(id);
-        let selection = self.selection(actor, id);
-        let target = if selection.targets.accepts_primary() || selection.profile.friendly_primary {
-            let selected = self.action_targets(actor, id).forced_primary().or(primary);
-            self.bind_primary(actor, id, selected)?
-        } else {
-            None
-        };
+        let target = self.bind_primary(actor, id, primary)?;
         self.record_resolution(Some(actor), &action.id)?;
         let uses = self
             .extra_turns
@@ -1500,9 +1494,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let origin = (&skill.id).into();
         if let Some(i) = target {
             // 开始响应能改变禁选、阵列或嘲讽。失效的点名不转交给其他候选。
-            let valid = self
-                .window_candidates(actor, action, Some(effect))
-                .any(|id| id == i);
+            let valid = self.segment_window(actor, action, effect).contains(i);
             match effect {
                 Effect::SelectNextEnemy { .. } => {
                     // 离开上段后，即使旧目标仍可选，也不能把本段交还给它。
@@ -1563,7 +1555,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if self.units[actor].alive()
                 && self
-                    .window_candidates(actor, segment.action, Some(effect))
+                    .segment_window(actor, segment.action, effect)
+                    .candidates()
                     .next()
                     .is_some()
             {
@@ -1643,7 +1636,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             },
         )?;
         // 复制窗口和副本都可能使原目标失效。后段才用到的中心留给对应选人点。
-        if self.bound_target.is_none() && self.selection(actor, id).targets.requires_primary() {
+        if self.bound_target.is_none() && self.selection(actor, id).opening.required() {
             self.current_action = None;
             return Ok(false);
         }
@@ -1704,12 +1697,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 群体额外战技没有主目标，跳过默认选敌。
         let defer_primary = mode == CastMode::UntargetedDeathRattle
             || self.controlled_opening.pending()
-            || action.next_target_segment(0).is_some()
-            || slot.is_some_and(|id| table.charge_sequence(id).is_some());
+            || slot.is_some_and(|id| {
+                self.selection(actor, id).opening == action::Opening::AfterLaunch
+            });
         let primary_target = if defer_primary {
             None
         } else if !matches!(mode, CastMode::Controlled(_)) {
-            slot.and_then(|id| self.action_targets(actor, id).forced_primary())
+            slot.and_then(|id| self.opening_window(actor, id).forced())
                 .or(primary_target)
         } else {
             primary_target
@@ -1728,25 +1722,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
             definition: action,
         };
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
-        self.bound_target = if defer_primary
-            || (mode.is_extra_skill() && primary_target.is_none())
-            || (assist
-                && !slot.is_some_and(|id| {
-                    self.targets_allies(actor, id)
-                        || self.selection(actor, id).targets.accepts_primary()
-                })) {
+        self.bound_target = if defer_primary || (mode.is_extra_skill() && primary_target.is_none())
+        {
             None
         } else if assist && primary_target.is_some() {
             // 交权时已核验。数值表达式仍可读取原对象，具体效果按当前可选性筛选受益者。
             primary_target
         } else if let Some(id) = slot {
             self.bind_primary(actor, id, primary_target)?
-        } else if let Some((_, rule)) = source
+        } else if let Some(id) = source
             .summon()
             .and_then(|id| self.summons[id.0].designation)
             .filter(|(owner, _)| *owner == self.rule_id(actor))
+            .and_then(|(_, rule)| {
+                self.action_table(actor)
+                    .find(&rule.action, |a| a.kind == ActionKind::Skill)
+            })
         {
-            self.designated_primary(actor, rule)?
+            self.default_primary(actor, id, SelectionRole::Ally)?
         } else if profile.friendly_primary {
             primary_target.or_else(|| self.lowest_hp_target(actor, self.units[actor].ally))
         } else {

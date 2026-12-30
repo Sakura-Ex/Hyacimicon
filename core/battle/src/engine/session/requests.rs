@@ -111,12 +111,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             && selected.is_none_or(|(slot, action, target)| {
                 self.state.action_table(actor).still_binds(slot, action)
                     && self.state.affordable(actor, slot, CastMode::Normal)
-                    && (self
-                        .state
-                        .selection(actor, slot)
-                        .required_enemy_mark
-                        .is_none()
-                        || target.is_none_or(|i| self.state.accepts_primary(actor, slot, i)))
+                    && target.is_none_or(|i| self.state.retains_primary(actor, slot, i))
             })
         {
             self.state.extra_tier = 0;
@@ -215,10 +210,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let mut primary = request.primary_target;
         let binding = QueuedTarget::from(policy);
         if binding == QueuedTarget::Replay {
-            primary = primary.filter(|&i| {
-                self.state.action_targets(actor, action).selectable(i)
-                    && self.state.primary_rule_matches(actor, action, i)
-            });
+            primary = primary.filter(|&i| self.state.retains_primary(actor, action, i));
         }
         if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
             primary = self.state.ordered_target(i, primary)?;
@@ -248,7 +240,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return Err("a selection control cannot be a requested action".into());
         }
         if binding != QueuedTarget::ReselectEnemy
-            && primary.is_some_and(|i| !self.state.queued_target_valid(actor, action, i))
+            && primary.is_some_and(|i| !self.state.retains_primary(actor, action, i))
         {
             trace!(self.state, "request_target_invalid", actor, primary);
             return self.abort_insert_action(actor, Some(skill), primary);

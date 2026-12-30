@@ -46,7 +46,28 @@ pub(in crate::engine) struct BoundBreath<'a> {
 pub(super) struct Preparation {
     pub max_uses_per_turn: u8,
     pub count_free_sp: bool,
-    pub needs_enemy: bool,
+}
+
+/// 动作表绑定时确定的起手窗口。后续点名由对应的选人节点单独打开。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Opening {
+    Unbound,
+    /// 旧脚本的表达式和监听器可读取默认敌人，菜单不接受点名。
+    ImplicitEnemy,
+    AfterLaunch,
+    OptionalEnemy,
+    Enemy,
+    Ally,
+}
+
+impl Opening {
+    pub(super) fn required(self) -> bool {
+        matches!(self, Self::Enemy | Self::Ally)
+    }
+
+    pub(super) fn accepts_enemy(self) -> bool {
+        matches!(self, Self::Enemy | Self::OptionalEnemy)
+    }
 }
 
 /// 每个动作槽只读取所属单位的选招规则。
@@ -57,6 +78,7 @@ pub(super) struct Selection<'a> {
     pub automatic: Option<&'a crate::model::AutoActionRule>,
     pub ally: Option<&'a AllyActionRule>,
     pub designation: Option<&'a DesignationRules>,
+    pub opening: Opening,
     pub targets: EnemyTargets,
     pub preparation: Option<Preparation>,
     pub weights: Option<&'a BTreeMap<UnitId, f64>>,
@@ -285,7 +307,6 @@ impl<'a> ActionTable<'a> {
                     Some(Preparation {
                         max_uses_per_turn: *max_uses_per_turn,
                         count_free_sp: *count_free_sp,
-                        needs_enemy: !friendly && targets.requires_primary(),
                     })
                 }
                 _ if a
@@ -307,7 +328,28 @@ impl<'a> ActionTable<'a> {
                 && a.kind.is_turn_action()
                 && !self_target
                 && audience.is_none_or(|v| v == SkillAudience::Opponent);
+            let required_enemy_mark =
+                optional_modifier(action_rule(owner, id, &m.required_enemy_marks))?;
+            // 连击的子动作沿用外层绑定。蓄力和逐段点名的终结技在启动后才开放选择。
+            let opening = if choices.combo.is_some_and(|r| r.ultimate == slot) {
+                Opening::Enemy
+            } else if choices.charge.is_some_and(|r| r.ultimate == slot)
+                || a.next_target_segment(0).is_some()
+            {
+                Opening::AfterLaunch
+            } else if friendly {
+                Opening::Ally
+            } else if required_enemy_mark.is_some() || targets.requires_primary() {
+                Opening::Enemy
+            } else if targets.accepts_primary() {
+                Opening::OptionalEnemy
+            } else if preparation.is_some() || choices.assist == Some(slot) {
+                Opening::Unbound
+            } else {
+                Opening::ImplicitEnemy
+            };
             choices.selections.push(Selection {
+                opening,
                 targets,
                 preparation,
                 automatic: action_rule(owner, id, &m.automatic_actions),
@@ -316,11 +358,7 @@ impl<'a> ActionTable<'a> {
                 ally,
                 bonuses,
                 mark,
-                required_enemy_mark: optional_modifier(action_rule(
-                    owner,
-                    id,
-                    &m.required_enemy_marks,
-                ))?,
+                required_enemy_mark,
                 strong: strong.is_some(),
                 weights: action_rule(owner, id, &m.ally_target_weights),
                 preference: action_rule(owner, id, &m.ally_preferences),

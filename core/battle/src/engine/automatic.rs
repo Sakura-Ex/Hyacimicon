@@ -1,6 +1,6 @@
 //! 内置自动战斗。选招只读战况，执行时按需从目标随机流抽选加分者。
 //! 角色用场景配置提供偏好。外部策略可以独立选择任何合法操作。
-use super::operations::TurnChoice;
+use super::operations::{SelectionRole, TurnChoice};
 use super::*;
 use crate::entries::Entries;
 use crate::model::ChargeAdvance;
@@ -167,16 +167,16 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<Option<f64>, String> {
         let selection = self.selection(actor, id);
         let query = self.action_targets(actor, id);
-        let forced = query.forced_primary();
+        let role = SelectionRole::Enemy;
         let best = if let (None, Some(rule)) = (blast, selection.enemy) {
-            query.scored_primary(rule, forced)?
+            query.scored_primary(rule, role)?
         } else if let Some(scoring) = blast.or(selection.scoring) {
-            let preferred = if forced.is_none() && !independent {
-                self.preferred_enemy(actor, id)?
+            let preferred = if !independent {
+                self.preferred_enemy(actor, id, role)?
             } else {
                 None
             };
-            query.best_blast(scoring, forced, preferred, false)?
+            query.best_blast(scoring, role, preferred, false)?
         } else {
             None
         };
@@ -342,53 +342,44 @@ impl<F: DamageFormula> State<'_, F> {
         Err("transformation policy declined all legal actions".into())
     }
 
-    pub(super) fn designated_primary(
-        &self,
-        actor: UnitId,
-        rule: &DesignationRules,
-    ) -> Result<Option<UnitId>, String> {
-        rule.choose_ally(self.teammates(actor))
-            .map(Some)
-            .ok_or_else(|| "missing selectable teammate".into())
-    }
-
-    /// 调用方省略主目标时沿用内置选人。显式指定时由执行入口校验。
+    /// 省略点名时，策略只对当前窗口的候选排序。仅限自动的条件不缩小手动候选。
     pub(super) fn default_primary(
         &mut self,
         actor: UnitId,
         id: ActionId,
+        role: SelectionRole,
     ) -> Result<Option<UnitId>, String> {
         let selection = self.selection(actor, id);
-        if let Some(rule) = selection.designation {
-            return self.designated_primary(actor, rule);
+        if matches!(role, SelectionRole::Ally) {
+            if let Some(rule) = selection.designation {
+                let candidates = self.target_window(actor, id, role).candidates();
+                return Ok(rule.choose_ally(candidates.map(|i| (i, self.rule_id(i)))));
+            }
+            return Ok(self.preferred_ally(actor, id)?.or_else(|| {
+                self.lowest_hp_among(self.target_window(actor, id, role).candidates())
+            }));
         }
-        let ally = self.units[actor].ally;
-        if self.targets_allies(actor, id) {
-            return Ok(self
-                .preferred_ally(actor, id)?
-                .or_else(|| self.lowest_hp_among(self.action_candidates(actor, id, ally))));
-        }
+        let window = self.target_window(actor, id, role);
         let action = self.action_table(actor).get(id);
+        let ally = self.units[actor].ally;
         if ally {
-            let preferred = self.preferred_enemy(actor, id)?;
-            if preferred.is_some() || selection.enemy.is_some() {
-                return Ok(preferred);
+            if let Some(target) = self.preferred_enemy(actor, id, role)? {
+                return Ok(Some(target));
             }
             if let Some(rule) = selection.scoring {
-                return Ok(self
+                if let Some((target, _)) = self
                     .action_targets(actor, id)
-                    .best_blast(rule, None, None, true)?
-                    .map(|(target, _)| target));
+                    .best_blast(rule, role, None, true)?
+                {
+                    return Ok(Some(target));
+                }
             }
         }
         Ok(self
             .companion_target(actor, action)
-            .filter(|&i| self.can_choose_primary(actor, id, i))
+            .filter(|&i| window.contains(i))
             .or_else(|| {
-                self.lowest_hp_by_formation(
-                    self.action_candidates(actor, id, !ally),
-                    ally && selection.formation_ties(),
-                )
+                self.lowest_hp_by_formation(window.candidates(), ally && selection.formation_ties())
             }))
     }
 
@@ -396,7 +387,8 @@ impl<F: DamageFormula> State<'_, F> {
         let selection = self.selection(actor, id);
         let needs_energy = selection.ally.is_some_and(|rule| rule.needs_energy);
         let lock = selection.auto_target_lock;
-        self.action_candidates(actor, id, self.units[actor].ally)
+        self.target_window(actor, id, SelectionRole::Ally)
+            .candidates()
             .filter(move |&i| {
                 // 能量槽上限为零的队友使用独立资源，自动回能优先留给有缺口的队友。
                 let ally = &self.units[i];
@@ -565,12 +557,17 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 选招和施放都按候选动作的阵列查找优先目标。
-    fn preferred_enemy(&self, actor: UnitId, action: ActionId) -> Result<Option<UnitId>, String> {
+    fn preferred_enemy(
+        &self,
+        actor: UnitId,
+        action: ActionId,
+        role: SelectionRole,
+    ) -> Result<Option<UnitId>, String> {
         let selection = self.selection(actor, action);
         if let Some(rule) = selection.enemy {
             return Ok(self
                 .action_targets(actor, action)
-                .scored_primary(rule, None)?
+                .scored_primary(rule, role)?
                 .map(|(i, _)| i));
         }
         // 登记加分时，标记是逐候选条件，不能在评分前锁定目标。
@@ -588,7 +585,7 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(None);
         }
-        let candidates = self.action_candidates(actor, action, false);
+        let candidates = self.target_window(actor, action, role).candidates();
         let by_slot = selection.formation_ties();
         let order = |i| by_slot.then(|| self.auto_target_order(i, false));
         let marked = |i: UnitId| {

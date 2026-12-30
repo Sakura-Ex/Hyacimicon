@@ -225,7 +225,7 @@ fn queued_reselection_and_frozen_bounce_treat_the_same_dead_binding_differently(
         Some(first)
     );
     state.units[first].hp = 0.;
-    assert!(!state.queued_target_valid(ACTOR, BASIC, first));
+    assert!(!state.retains_primary(ACTOR, BASIC, first));
     let mut bounce = BounceTargets::new(
         BounceSelection::BoundFirst,
         state.target_scope(Some(first), 1),
@@ -494,7 +494,7 @@ fn primary_restriction_filters_the_queue_and_manual_centers_but_preserves_splash
         .unwrap()
         .collect::<Vec<_>>();
     assert_eq!(centers, [UnitId(1), UnitId(3)]);
-    assert!(!state.queued_target_valid(ACTOR, BASIC, restricted));
+    assert!(!state.retains_primary(ACTOR, BASIC, restricted));
     let start = state.targets.get_word_pos();
     let chosen = state
         .select_primary(ACTOR, BASIC, PrimaryBinding::QueuedEnemy(Some(restricted)))

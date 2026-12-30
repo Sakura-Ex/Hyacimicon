@@ -49,13 +49,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn selection(&self, actor: UnitId, id: ActionId) -> &action::Selection<'a> {
         &self.units[actor].spec.actions.choices.selections[id.0]
     }
-    /// 按参战顺序列出其余可选队员，排除召唤物和独立事件。
-    pub(super) fn teammates(&self, actor: UnitId) -> impl Iterator<Item = (UnitId, UnitId)> + '_ {
-        self.living_participants()
-            .filter(move |&i| i != actor && self.selectable(actor, i))
-            .map(|i| (i, self.rule_id(i)))
-    }
-
     fn action_modifier_allows(&self, actor: UnitId, id: ActionId) -> bool {
         let unit = &self.units[actor];
         self.selection(actor, id)
