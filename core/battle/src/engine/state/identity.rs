@@ -49,7 +49,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn health_target(&self, direct: UnitId) -> HealthTarget {
         HealthTarget {
             direct,
-            pool: self.units[direct].hp_owner.unwrap_or(direct),
+            pool: self.units[direct].hp_owner().unwrap_or(direct),
         }
     }
 

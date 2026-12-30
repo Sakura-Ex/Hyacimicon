@@ -38,10 +38,8 @@ pub(super) struct Independents {
     /// 开场监听可以改写排期。轴位在召唤物和其他独立实体之后加入时间线，保留同刻顺序。
     opening_axes: Vec<Axis>,
     phases: Vec<phase::Phase>,
-    pub(super) punchlines: f64,
     pub(super) moment_speed: f64,
     pub(super) performers: Vec<UnitId>,
-    pub(super) bangers: Vec<(UnitId, f64, Option<u8>)>,
     pub(super) requested_elation: std::collections::VecDeque<elation::RequestedElation>,
     /// 前置欢愉技已经施放，结清场上变化后继续本次联动的压轴。
     pub(super) paused_finale: Option<elation::RequestedElation>,

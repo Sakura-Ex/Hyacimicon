@@ -1,6 +1,8 @@
 //! 战斗拥有的可变状态、运行时实例和开场初始化。
 mod commit;
+mod credits;
 pub(super) use commit::{SettledPanel, StatusPanel, Writes};
+pub(super) use credits::{BangerBatch, TurnCredit};
 mod dynamic;
 pub(super) use dynamic::{PaymentFields, TimerSlot, ValueSlot};
 mod field;
@@ -330,8 +332,8 @@ pub(super) struct Balances<'a> {
     /// 当前生命、上限、累计损失与生命池归属均随这次入场保存。
     pub(super) hp: f64,
     pub(super) health: crate::expression::HealthValues,
-    pub(super) hp_owner: Option<UnitId>,
-    pub(super) occupied_hp: f64,
+    hp_binding: vitals::HpBinding,
+    occupied_hp: f64,
     pub(super) shields: shield::ShieldBook,
     pub(super) energy: f64,
     pub(super) ultimate_resource: Option<UltimateBalance<'a>>,
@@ -595,7 +597,7 @@ impl<'a> CombatUnit<'a> {
             ally,
             balances: Balances {
                 hp,
-                hp_owner: None,
+                hp_binding: vitals::HpBinding::Independent,
                 occupied_hp: 0.,
                 shields: Default::default(),
                 health: crate::expression::HealthValues {
@@ -872,6 +874,7 @@ pub(super) struct State<'a, F> {
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<UnitId>,
     pub(super) independents: Independents,
+    elation: credits::ElationBalances,
     pub(super) turns: timeline::TurnStack<'a>,
     /// 预备输入借用战技的目的阵列，完整动作和施放事件留给最终选择。
     pub(super) preparing: Option<UnitId>,
@@ -883,8 +886,8 @@ pub(super) struct State<'a, F> {
     pub(super) effect_depth: u32,
     /// 当前顶层效果调用链已执行的节点数。
     pub(super) effect_steps: u32,
-    /// 仅登记需要追踪峰值的运行时实例和属性。
-    pub(super) attribute_peaks: Vec<(UnitId, Attribute, f64)>,
+    /// 峰值由状态提交入口成批更新，表达式只读当前轮的值。
+    attribute_peaks: Vec<(UnitId, Attribute, f64)>,
     pub(super) speed_targets: Vec<UnitId>,
     /// 场上动态继承主人生命上限的忆灵。
     hp_inheritance: Vec<HpInheritance>,
@@ -1374,6 +1377,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             preparing: None,
             event_depth: 0,
             independents: Independents::default(),
+            elation: Default::default(),
             effect_depth: 0,
             attribute_peaks: Vec::new(),
             speed_targets: Vec::new(),

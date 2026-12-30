@@ -223,30 +223,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !main.alive() {
             return Ok(());
         }
-        if !field.contains(&owner) || main.hp_owner.is_some() {
+        if !field.contains(&owner) || main.hp_owner().is_some() {
             return Err("shared HP requires an active enemy owner outside other groups".into());
         }
         for &id in members {
             let unit = &self.units[id];
-            if id == owner || unit.hp_owner == Some(owner) {
+            if id == owner || unit.hp_owner() == Some(owner) {
                 continue;
             }
             if !field.contains(&id)
-                || unit.hp_owner.is_some()
+                || unit.hp_owner().is_some()
                 || self.reserve_formation(unit.spec.rule_id).is_some()
                 || self.rules().enemy_phases.contains_key(&unit.spec.rule_id)
-                || field.iter().any(|i| self.units[*i].hp_owner == Some(id))
+                || field.iter().any(|i| self.units[*i].hp_owner() == Some(id))
             {
                 return Err(format!("invalid shared HP member {}", unit.spec.rule_id));
             }
         }
-        for &id in members {
-            if id != owner {
-                self.units[id].balances.hp_owner = Some(owner);
+        self.write_values(|write| {
+            for &id in members {
+                if id != owner {
+                    write.state.units[id].balances.hp_binding = vitals::HpBinding::Shared(owner);
+                }
             }
-        }
-        self.sync_shared_hp(owner);
-        self.settle_live_panel()
+            write.changed_pool(owner);
+            Ok(())
+        })
     }
 
     /// 部位保存同一时点的读数，供原有生命表达式、选敌与战斗观测读取。
@@ -260,7 +262,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let cap = owner.health.recoverable_hp_cap;
         for &member in self.field.side(false) {
             let u = &mut self.units[member];
-            if u.hp_owner == Some(id) {
+            if u.hp_owner() == Some(id) {
                 u.balances.hp = hp;
                 u.hp_basis = max;
                 u.balances.health.initial_max_hp = max;
@@ -468,7 +470,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.natural_weakness_source = owner.natural_weakness_source;
         }
         if rules.shared_hp_reserves.contains(&spec.id) {
-            unit.balances.hp_owner = Some(self.hp_recipient(actor));
+            unit.balances.hp_binding = vitals::HpBinding::Shared(self.hp_recipient(actor));
         } else if inherit.hp {
             unit.hp_basis = owner.health.max_hp;
             unit.balances.health.initial_max_hp = owner.health.max_hp;
@@ -477,12 +479,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         unit.initialize_occupation(self.occupation)?;
         let id = self.enter_unit(unit);
-        if let Some(pool) = self.units[id].hp_owner {
-            self.sync_shared_hp(pool);
-        }
         self.place_enemy_axis(id, distance);
         lineup.insert(slot, id);
         self.place_enemies(group, lineup);
+        if let Some(pool) = self.units[id].hp_owner() {
+            self.write_values(|write| {
+                write.changed_pool(pool);
+                Ok(())
+            })?;
+        }
         #[cfg(feature = "diagnostics")]
         self.record_enemy_entry(id);
         self.dispatch(BattleEvent::EnemyEntered, Some(id), None)?;
@@ -602,10 +607,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
 
-            for &id in &batch {
-                self.sync_shared_hp(id);
-            }
-            self.settle_live_panel()?;
+            self.write_values(|write| {
+                for &id in &batch {
+                    write.changed_pool(id);
+                }
+                Ok(())
+            })?;
             // 同批面板全部就绪后再通知，避免监听器观察到部分换阶段的队伍。
             for (owner, key, source) in removals {
                 self.notify_modifier_removed(owner, key, source)?;

@@ -327,7 +327,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.restore_hp(actor, action, recipient, change)
     }
 
-    /// 直接恢复即使未增加生命也要结清濒死状态、同步面板并记录实际增量。
+    /// 直接恢复记录实际增量。可回复上限为零时保留待判死，由原损血流程继续结算。
     fn restore_hp(
         &mut self,
         actor: UnitId,

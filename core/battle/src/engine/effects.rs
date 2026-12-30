@@ -598,14 +598,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.gain_punchlines(Some(actor), action, gain)?;
             }
             SpendPunchlines { amount, ref result } => {
-                let paid = self.punchlines().floor().min(f64::from(amount));
-                self.change_punchlines(
-                    Some(actor),
-                    action,
-                    resources::Request::Delta(-paid),
-                    None,
-                )?;
-                self.write_dynamic_value(actor, actor, result, paid)?;
+                self.write_values(|write| {
+                    write.spend_punchlines(actor, f64::from(amount), result)
+                })?;
             }
             ExtraMoment { punchlines } => {
                 if !punchlines.is_finite() || punchlines < 0. || self.rules().aha_moment.is_none() {
@@ -2232,7 +2227,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if !state.units[recipient].ally {
                         return Err("elation turn requires an ally target".into());
                     }
-                    state.revoke_elation_bonus(recipient, Some(actor));
+                    state.revoke_elation_bonus(recipient, Some(actor))?;
                     let policy = state::TargetPolicy::ElationTurn {
                         source: actor,
                         bonus,

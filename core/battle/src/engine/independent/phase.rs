@@ -237,7 +237,7 @@ impl<F: DamageFormula> State<'_, F> {
         for &member in members {
             if let Some((subject, event)) = entry {
                 let revived_part =
-                    event == BattleEvent::Revive && self.units[member].hp_owner == Some(subject);
+                    event == BattleEvent::Revive && self.units[member].hp_owner() == Some(subject);
                 if member != subject && !revived_part {
                     continue;
                 }

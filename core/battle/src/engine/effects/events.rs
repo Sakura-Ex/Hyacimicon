@@ -1032,8 +1032,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         trace!(self, "death", target, target, action.label());
         self.cancel_inserts_on_death(target);
         if self.units[target].ally && self.rules().aha_moment.is_some() {
-            self.revoke_elation_bonus(target, None);
-            self.sync_banger_caps();
+            self.revoke_elation_bonus(target, None)?;
         }
         let notify = |state: &mut Self, event| {
             state.dispatch_event(event, Some(target.into()), Some(action), None, context)
@@ -1055,11 +1054,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if self.units[target].ally {
                 self.dismiss_summons(target);
             }
-            // 部位独自退场后，后续回调中的主体生命变化也不能写回该历史实例。
-            self.write_values(|write| {
-                write.detach(target);
-                Ok(())
-            })?;
             self.queue_reporter_photo(target)?;
             self.with_death_record(&mut record, |state| {
                 if !state.units[target].ally {

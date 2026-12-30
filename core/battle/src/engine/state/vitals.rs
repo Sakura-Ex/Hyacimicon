@@ -4,6 +4,23 @@ use super::*;
 use crate::entries::Entries;
 use shield::{Absorption, Layer, ShieldBook};
 
+/// 主体归零时仍保持共享。只有部位单独倒下才停止接收同步，复活时再接回原池。
+#[derive(Clone, Copy)]
+pub(super) enum HpBinding {
+    Independent,
+    Shared(UnitId),
+    AwaitingRevival(UnitId),
+}
+
+impl CombatUnit<'_> {
+    pub(in crate::engine) fn hp_owner(&self) -> Option<UnitId> {
+        match self.hp_binding {
+            HpBinding::Shared(owner) => Some(owner),
+            HpBinding::Independent | HpBinding::AwaitingRevival(_) => None,
+        }
+    }
+}
+
 /// 一次命中的预扣。未出现保命付款时，旧盾和生命一起提交。
 /// 有付款时先交出已消耗的盾，回调中新授的护盾属于下一次命中。
 #[must_use]
@@ -51,7 +68,7 @@ impl Impact {
                 (after, before - after)
             };
             let zero = write.loss(pool, after, loss)?;
-            let occupied = write.occupy(source, self.victim, loss);
+            let occupied = write.occupy(source, self.victim, pool, loss);
             Ok(Debit {
                 pool,
                 guard: self.guard,
@@ -150,30 +167,34 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn clear_team_shields(&mut self, source: UnitId) {
         let side = usize::from(self.units[source].ally);
         self.team_shields[side]
-            .remove_sources(|id| id == source || self.units[id].hp_owner == Some(source));
+            .remove_sources(|id| id == source || self.units[id].hp_owner() == Some(source));
     }
 
-    /// 复活取消待判死，再按生命池的当前归属同步血量。部位独自复活也读主体。
+    /// 恢复后的实际生命为正才撤销待判死。部位单独复活时接回主体的实时余额。
     pub(in crate::engine) fn commit_recovery(
         &mut self,
         target: UnitId,
         hp: f64,
     ) -> Result<(), String> {
         self.write_values(|write| {
-            write.state.units[target].balances.hp = hp;
-            write.state.clear_pending_death(target);
-            write.propagate(write.state.hp_recipient(target));
+            let unit = &mut write.state.units[target];
+            if let HpBinding::AwaitingRevival(owner) = unit.hp_binding {
+                unit.balances.hp_binding = HpBinding::Shared(owner);
+            }
+            let pool = unit.hp_owner().unwrap_or(target);
+            if pool == target {
+                unit.balances.hp = hp;
+            }
+            if write.state.units[pool].hp > 0. {
+                write.state.clear_pending_death(target);
+            }
+            write.changed_pool(pool);
             Ok(())
         })
     }
 }
 
 impl<F: DamageFormula> Writes<'_, '_, F> {
-    fn propagate(&mut self, target: UnitId) {
-        self.state.sync_shared_hp(target);
-        self.state.sync_sprite_hp(target);
-    }
-
     /// 生命变化、累计损失和归零资格一起生效。
     fn loss(&mut self, pool: UnitId, after: f64, loss: f64) -> Result<bool, String> {
         let unit = &mut self.state.units[pool];
@@ -186,7 +207,7 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
         }
         let zero = loss > 0. && after == 0.;
         unit.pending_zero |= zero;
-        self.propagate(pool);
+        self.changed_pool(pool);
         Ok(zero)
     }
 
@@ -202,21 +223,30 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
         self.state.units[actor].balances.health.accumulated_hp_loss = 0.;
     }
 
-    /// 静默击败针对当前实例。部位可单独死亡，主体失去生命才同步给部位。
+    /// 单独击败的部位随本笔写入解绑。死亡清盾可能重算主体上限，不能把部位提前写活。
     pub(in crate::engine) fn defeat(&mut self, actor: UnitId) {
-        self.state.units[actor].balances.hp = 0.;
-        self.propagate(actor);
+        let unit = &mut self.state.units[actor];
+        unit.balances.hp = 0.;
+        if let Some(owner) = unit.hp_owner() {
+            unit.balances.hp_binding = if unit.revivals_left > 0 {
+                HpBinding::AwaitingRevival(owner)
+            } else {
+                HpBinding::Independent
+            };
+        } else {
+            self.changed_pool(actor);
+        }
     }
 
-    pub(in crate::engine) fn detach(&mut self, target: UnitId) {
-        self.state.units[target].balances.hp_owner = None;
-    }
-
-    /// 仅本次实扣计入占据。传统召唤物使用主人，忆灵按主人检查。
-    fn occupy(&mut self, source: Source, victim: UnitId, loss: f64) -> Option<f64> {
+    /// 实扣记在生命池主体。直接受击者和主体的排除声明均按场景编号检查。
+    fn occupy(&mut self, source: Source, victim: UnitId, pool: UnitId, loss: f64) -> Option<f64> {
         let state = &mut self.state;
         let rule = state.occupation?;
-        if loss <= 0. || state.units[victim].ally || rule.excluded.contains(&victim) {
+        if loss <= 0.
+            || state.units[pool].ally
+            || rule.excluded.contains(&state.rule_id(victim))
+            || rule.excluded.contains(&state.rule_id(pool))
+        {
             return None;
         }
         let actor = source.unit()?;
@@ -228,7 +258,7 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
         if !state.units[owner].alive() && !state.units[owner].pending_zero {
             return None;
         }
-        let target = &mut state.units[victim];
+        let target = &mut state.units[pool];
         target.balances.occupied_hp =
             (target.occupied_hp + loss / target.health.max_hp * rule.loss_ratio).min(1.);
         target.apply_occupation_cap();

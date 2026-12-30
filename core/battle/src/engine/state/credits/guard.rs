@@ -1,39 +1,7 @@
-//! 每次命中按持有者的抵挡比例消耗好活，可使用不足一点的余额。
+//! 抵挡先于盾和生命计算，消耗与同一命中的实扣或保命付款一起提交。
 use super::*;
 
 impl<F: DamageFormula> State<'_, F> {
-    pub(super) fn banger_cap(&self, owner: UnitId, guard: &BangerGuard) -> f64 {
-        if self.elation_promoted(owner) {
-            guard.promoted_max_banger
-        } else {
-            guard.max_banger
-        }
-    }
-
-    pub(in crate::engine) fn sync_banger_caps(&mut self) {
-        for (&owner, guard) in &self.rules().banger_guards {
-            let cap = self.banger_cap(owner, guard);
-            if self.banger(owner) > cap {
-                self.reduce_banger(owner, Request::Set(cap));
-            }
-        }
-    }
-
-    pub(super) fn reduce_banger(&mut self, owner: UnitId, request: Request) {
-        let credits = self
-            .turns
-            .credits_mut()
-            .rev()
-            .filter(|(actor, _)| *actor == owner)
-            .filter_map(|(_, bonus)| Some(&mut bonus.as_mut()?.banger.remaining));
-        let personal = self
-            .independents
-            .bangers
-            .iter_mut()
-            .filter_map(|(id, balance, _)| (*id == owner).then_some(balance));
-        turn::reduce(credits.chain(personal), request);
-    }
-
     pub(in crate::engine) fn apply_banger_guards(
         &mut self,
         victim: UnitId,

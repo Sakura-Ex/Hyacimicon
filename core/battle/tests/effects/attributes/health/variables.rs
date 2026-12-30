@@ -265,3 +265,29 @@ fn a_nested_refund_updates_the_guard_panel_but_keeps_the_original_debit() {
     );
     assert_eq!((u.speed, u.max_hp), (154., 1500.));
 }
+
+#[test]
+fn peak_speed_keeps_the_first_eligible_target() {
+    use battle_core::expression::FieldValue;
+    let mut s = ordered_scene(0., 200.);
+    let boost = s.mechanics.modifier_definitions.get_mut("boost").unwrap();
+    boost.properties[0].value = E::Field {
+        field: FieldValue::AttributePeak(Attack),
+    };
+    let bonus = apply(
+        &mut s,
+        "meter",
+        Property::conversion(Attack),
+        variable("pace"),
+    );
+    s.mechanics
+        .triggers
+        .last_mut()
+        .unwrap()
+        .effects
+        .splice(0..0, [Effect::TrackAttributePeak { stat: Attack }, bonus]);
+    let r = simulate(&s, 1).unwrap();
+    let first = state(&r, UnitId(2));
+    assert_eq!((first.speed, first.max_hp), (211., 1500.));
+    assert_eq!((state(&r, UnitId(1)).hp, first.hp), (990., 970.));
+}

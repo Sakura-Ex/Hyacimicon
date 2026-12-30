@@ -616,32 +616,99 @@ mod tests {
         }
     }
 
+    fn performer_scene(owner: UnitId) -> Scenario {
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        let actions = &mut scene.allies[0].actions;
+        actions.push(Action {
+            id: "show".into(),
+            kind: ActionKind::Elation,
+            ..actions[0].clone()
+        });
+        scene.mechanics.aha_moment = Some(AhaMoment {
+            speed: 1.,
+            base_damage: 1.,
+            performers: vec![AhaPerformer {
+                owner,
+                action: "show".into(),
+                promoted_action: None,
+                number: 1,
+            }],
+            ..Default::default()
+        });
+        scene
+    }
+
+    #[test]
+    fn banger_commit_is_independent_of_a_unit_listener() -> Result<(), String> {
+        use crate::expression::Expression;
+        use crate::modifiers::{ModifierDefinition, PropertyChange, StackMode};
+        struct Empty;
+        impl OnUnit<Banger> for Empty {
+            fn handle(
+                &self,
+                _: &mut dyn crate::model::performers::UnitContext,
+                _: Banger,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let owner = UnitId(0);
+        let mut scene = performer_scene(owner);
+        scene.allies[0].stats.max_hp = 1000.;
+        scene.mechanics.modifier_definitions.insert(
+            "threshold".into(),
+            ModifierDefinition {
+                stack_mode: StackMode::AddBySource,
+                max_stacks: 1,
+                lifetime: None,
+                properties: vec![
+                    PropertyChange {
+                        property: Property::conversion(Attribute::Speed),
+                        value: Expression::TargetBanger {
+                            target: Target::SelfUnit,
+                        },
+                    },
+                    PropertyChange {
+                        property: Property::MaxHpRatioAboveSpeed { threshold: 150 },
+                        value: Expression::Constant { value: 0.5 },
+                    },
+                ],
+            },
+        );
+        for listen in [false, true] {
+            let mut state = State::new(State::prepare(&scene, StandardDamage)?, 1, false);
+            state.spawn_moment()?;
+            if listen {
+                let mut index = Index::default();
+                index.banger.push((owner, "show", &Empty));
+                state.listeners.performers = std::sync::Arc::new(index);
+            }
+            state.apply_effect(
+                owner,
+                "basic".into(),
+                &Effect::AddModifier {
+                    id: "threshold".into(),
+                    target: Target::SelfUnit,
+                    stacks: Expression::Constant { value: 1. },
+                },
+            )?;
+            assert_eq!(state.units[owner].health.max_hp, 1000.);
+            state.gain_banger(owner, 100.)?;
+            assert_eq!(state.units[owner].health.max_hp, 1500.);
+        }
+        Ok(())
+    }
+
     #[test]
     fn turn_clock_publishes_after_listener_expiry_even_without_turn_responses() {
         let owner = UnitId(0);
         let energy = [None, Some(2), Some(3)].map(|duration| {
-            let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
-                "../../examples/duel.json"
-            ))
-            .unwrap()
-            .battle;
-            let actions = &mut scene.allies[0].actions;
-            actions.push(Action {
-                id: "show".into(),
-                kind: ActionKind::Elation,
-                ..actions[0].clone()
-            });
-            scene.mechanics.aha_moment = Some(AhaMoment {
-                speed: 1.,
-                base_damage: 1.,
-                performers: vec![AhaPerformer {
-                    owner,
-                    action: "show".into(),
-                    promoted_action: None,
-                    number: 1,
-                }],
-                ..Default::default()
-            });
+            let mut scene = performer_scene(owner);
             if let Some(duration) = duration {
                 scene.mechanics.register_trigger(Trigger {
                     uses: 1,
@@ -703,7 +770,9 @@ mod tests {
             .extra
             .extend([(owner, None, 0.25), (owner, Some(scope), 0.5)]);
         state.listeners.performers = std::sync::Arc::new(index);
-        state.independents.punchlines = 3.;
+        state
+            .gain_punchlines(Some(owner), "test".into(), 3.)
+            .unwrap();
         for (position, eligible) in [
             (
                 BattlePosition::Line {

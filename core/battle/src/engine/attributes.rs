@@ -117,40 +117,9 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    fn attribute_peak(&self, owner: UnitId, stat: Attribute) -> Option<f64> {
-        self.attribute_peaks
-            .iter()
-            .find(|&&(i, s, _)| i == owner && s == stat)
-            .map(|&(_, _, peak)| peak)
-    }
-
-    pub(super) fn track_attribute_peak(
-        &mut self,
-        owner: UnitId,
-        stat: Attribute,
-    ) -> Result<(), String> {
-        if self.attribute_peak(owner, stat).is_some() {
-            return Ok(());
-        }
-        let value = self.expression_attribute(owner, stat, Read::Total, None)?;
-        self.attribute_peaks
-            .push((owner, stat, finite(value, "initial attribute peak")?));
-        Ok(())
-    }
-
-    /// 只观察已登记的实例与属性。一个父效果内的多次增减也会分别采样。
-    pub(super) fn sync_attribute_peaks(
-        &mut self,
-        _panel: &state::SettledPanel,
-    ) -> Result<(), String> {
-        for i in 0..self.attribute_peaks.len() {
-            let (owner, stat, peak) = self.attribute_peaks[i];
-            if self.units[owner].alive() {
-                let value = self.expression_attribute(owner, stat, Read::Total, None)?;
-                self.attribute_peaks[i].2 = peak.max(finite(value, "attribute peak")?);
-            }
-        }
-        Ok(())
+    /// 峰值采用表达式能读到的总值。整批采样和依赖重算由状态提交入口控制。
+    pub(super) fn peak_sample(&self, owner: UnitId, stat: Attribute) -> Result<f64, String> {
+        self.expression_attribute(owner, stat, Read::Total, None)
     }
 
     pub(super) fn basic_speed(&self, actor: UnitId) -> Result<f64, String> {

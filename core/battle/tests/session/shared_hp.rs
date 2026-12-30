@@ -540,3 +540,30 @@ fn a_shared_reserve_summoned_by_a_field_member_uses_the_original_pool() {
     }
     close(state(&r, UnitId(1)).accumulated_hp_loss, 100.);
 }
+
+#[test]
+fn occupation_updates_the_pool_and_its_members_after_either_is_hit() {
+    let (owner, part) = (UnitId(1), UnitId(2));
+    for (mut s, victim) in [(scene(), part), (field_group(), owner)] {
+        for excluded in [None, Some(owner), Some(part)] {
+            s.mechanics.hp_occupation = Some(HpOccupation {
+                owner: UnitId(0),
+                minimum: 0.,
+                loss_ratio: 0.5,
+                phase_retention: 0.,
+                phase_limit: 0.9,
+                excluded: excluded.into_iter().collect(),
+            });
+            let r = simulate(&s, 1).unwrap();
+            let cap = if excluded == Some(owner) || excluded == Some(victim) {
+                1000.
+            } else {
+                950.
+            };
+            for id in [owner, part] {
+                let u = state(&r, id);
+                assert_eq!((u.hp, u.recoverable_hp_cap), (900., cap));
+            }
+        }
+    }
+}

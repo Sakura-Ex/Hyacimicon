@@ -1,13 +1,13 @@
 //! 独立行动轴连续施放已登记的欢愉技。按一次轴行动计入场景预算，
 //! 每名施放者有独立动作。战场切换后从下一人续放，普通插队等整次时刻收尾。
-use super::performers::{Banger, BangerExpired, Punchlines};
+use super::performers::{Banger, Punchlines};
 use crate::engine::*;
 use crate::model::moment;
-use resources::{ChangeReason, Range, Request, ResourceOrigin::RegularEffect, ValueChange};
+use resources::{Range, Request, ResourceOrigin::RegularEffect, ValueChange};
 
-mod guard;
 mod turn;
-pub(super) use turn::TurnCredit;
+use state::BangerBatch;
+pub(super) use state::TurnCredit;
 
 /// 单独欢愉技在动作边界执行。联动压轴携带前一动作的伤害快照，可跨波延续。
 #[derive(Clone, Copy)]
@@ -83,10 +83,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .register(listeners::Subscription::Damage(id, |state, id, hit| {
                     state.record_moment_damage(id, hit)
                 }));
-            self.listeners.register(listeners::Subscription::TurnClock(
-                id,
-                |state, id, actor| state.tick_bangers(id, actor),
-            ));
+            self.register_banger_clock(id);
             self.seed_punchlines(config)?;
             // 万相和结界挂在来源身上，队友也要跟随来源状态刷新速度。
             for (_, unit) in self.input.participants() {
@@ -203,14 +200,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.settle_enemy_phases()?;
         // 额外时刻按指定点数发好活，保留原余额和期间获得的笑点。
         let regular = matches!(progress.source, MomentSource::Regular(_));
-        let consumed = progress.source.points().unwrap_or_else(|| {
-            self.axes[axis].speed = self.independents.moment_speed;
-            self.take_punchlines()
-        });
-        // 只给实际施放者发放。最后一人结束前，前面参演者仍持有原来的点数。
+        let consumed = match progress.source.points() {
+            Some(points) => points,
+            None => {
+                self.axes[axis].speed = self.independents.moment_speed;
+                self.punchlines()
+            }
+        };
+        // 按实际施放顺序发放。分流回调可以先于当前持有者取得好活。
+        let mut batch = BangerBatch::moment(regular);
         for i in 0..self.independents.performers.len() {
-            self.gain_banger(self.independents.performers[i], consumed)?;
+            let actor = self.independents.performers[i];
+            batch.grant(self, actor, consumed, None)?;
         }
+        batch.finish(self)?;
         self.independents.performers.clear();
         for index in 0..self.listeners.performers.after.len() {
             let (owner, energy) = self.listeners.performers.after[index];
@@ -281,23 +284,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         request: Request,
         retention: Option<f64>,
     ) -> Result<ValueChange, String> {
-        let before = self.punchlines();
-        let mut change =
-            Range::capped(f64::INFINITY).settle(before, request, ChangeReason::Assign)?;
-        let amount = request.signed(before);
-        if amount <= 0. {
-            self.reduce_punchlines(request);
-            return change.capture(self.punchlines());
+        let (change, amount) = self.commit_punchlines(request, retention)?;
+        if amount == 0. {
+            return Ok(change);
         }
-        if let Some(ratio) = retention {
-            let Some(credit) = self.current_credit() else {
-                return change.capture(before);
-            };
-            credit.punchlines.grant(amount, ratio);
-        } else {
-            self.independents.punchlines += amount;
-        }
-        change = change.capture(self.punchlines())?;
         let total = change.after;
         self.unit_event(Some(action), Punchlines(amount), None)?;
         if self.listeners.observes(BattleEvent::PunchlinesGained) {
@@ -443,7 +433,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     && unit.on_row(BattleRow::Front)))
     }
 
-    fn elation_rules(&self, actor: UnitId) -> ElationSkillRules {
+    pub(super) fn elation_rules(&self, actor: UnitId) -> ElationSkillRules {
         self.rules()
             .elation_skills
             .get(&self.rule_id(actor))
@@ -464,41 +454,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    fn banger_balances(&self) -> impl Iterator<Item = (UnitId, f64)> + '_ {
-        let ordinary = self
-            .independents
-            .bangers
-            .iter()
-            .map(|&(id, points, _)| (id, points));
-        let temporary = self
-            .turns
-            .credits()
-            .map(|(owner, credit)| (owner, credit.banger.remaining));
-        ordinary.chain(temporary)
-    }
-
-    pub(super) fn banger(&self, actor: UnitId) -> f64 {
-        self.banger_balances()
-            .filter(|(id, _)| *id == actor)
-            .map(|(_, points)| points)
-            .sum()
-    }
-
     pub(super) fn gain_banger(&mut self, actor: UnitId, amount: f64) -> Result<(), String> {
-        self.credit_banger(actor, amount, None)
-    }
-
-    fn credit_banger(
-        &mut self,
-        actor: UnitId,
-        amount: f64,
-        retention: Option<f64>,
-    ) -> Result<(), String> {
-        if !amount.is_finite() || amount < 0. {
-            return Err("invalid banger gain or missing moment".into());
-        }
-        self.change_banger(actor, Request::Delta(amount), retention)?;
-        Ok(())
+        BangerBatch::default().grant(self, actor, amount, None)
     }
 
     pub(super) fn banger_range(&self, actor: UnitId) -> Range {
@@ -506,7 +463,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .rules()
             .banger_guards
             .get(&actor)
-            .map_or(f64::INFINITY, |guard| self.banger_cap(actor, guard));
+            .map_or(f64::INFINITY, |guard| {
+                if self.elation_promoted(actor) {
+                    guard.promoted_max_banger
+                } else {
+                    guard.max_banger
+                }
+            });
         Range::capped(maximum)
     }
 
@@ -516,83 +479,74 @@ impl<'a, F: DamageFormula> State<'a, F> {
         request: Request,
         retention: Option<f64>,
     ) -> Result<ValueChange, String> {
-        if self.rules().aha_moment.is_none() {
+        BangerBatch::default().distribute(self, actor, request, retention)
+    }
+}
+
+impl BangerBatch {
+    fn grant<F: DamageFormula>(
+        &mut self,
+        state: &mut State<'_, F>,
+        actor: UnitId,
+        amount: f64,
+        retention: Option<f64>,
+    ) -> Result<(), String> {
+        if !amount.is_finite() || amount < 0. {
             return Err("invalid banger gain or missing moment".into());
         }
-        let initial = self.banger(actor);
-        let mut amount = request.signed(initial);
-        if amount <= 0. {
-            let change = self
-                .banger_range(actor)
-                .settle(initial, request, ChangeReason::Assign)?;
-            self.reduce_banger(actor, request);
-            return change.capture(self.banger(actor));
+        self.distribute(state, actor, Request::Delta(amount), retention)?;
+        Ok(())
+    }
+
+    fn distribute<F: DamageFormula>(
+        &mut self,
+        state: &mut State<'_, F>,
+        actor: UnitId,
+        request: Request,
+        retention: Option<f64>,
+    ) -> Result<ValueChange, String> {
+        if state.rules().aha_moment.is_none() {
+            return Err("invalid banger gain or missing moment".into());
         }
+        let initial = state.banger(actor);
+        let mut amount = request.signed(initial);
         let original = amount;
         // 转入方向严格按参演编号递增。同一批好活仅对留在持有者身上的份额触发获得事件。
-        let performers = &self.listeners.performers;
-        if let Some(from) = performers.personal(actor).number {
+        let performers = &state.listeners.performers;
+        if let Some(from) = performers.personal(actor).number.filter(|_| amount > 0.) {
             for i in 0..performers.transfers.len() {
-                let (owner, fraction, bonus) = self.listeners.performers.transfers[i];
-                let to = self.listeners.performers.personal(owner).number;
-                if to.is_none_or(|n| n <= from) || !self.units[owner].alive() {
+                let (owner, fraction, bonus) = state.listeners.performers.transfers[i];
+                let to = state.listeners.performers.personal(owner).number;
+                if to.is_none_or(|n| n <= from) || !state.units[owner].alive() {
                     continue;
                 }
                 let moved = amount * fraction;
                 amount -= moved;
-                self.gain_banger(owner, moved)?;
+                self.grant(state, owner, moved, None)?;
                 if bonus > 0. {
-                    self.gain_banger(owner, moved * bonus)?;
+                    self.grant(state, owner, moved * bonus, None)?;
                 }
             }
         }
         // 分流回调可能再次修改接收者。本笔按轮到本人时的余额和上限入账。
-        let before = self.banger(actor);
+        let before = state.banger(actor);
         let retained = if amount == original && initial == before {
             request
         } else {
             Request::Delta(amount)
         };
-        let mut change = self
-            .banger_range(actor)
-            .settle(before, retained, ChangeReason::Assign)?;
+        let (mut change, amount) = self.post(state, actor, retained, retention)?;
         change.requested = request.value();
-        if change.overflow > 0. {
-            amount = change.actual.max(0.);
-        }
         if amount == 0. {
-            return change.capture(before);
+            return Ok(change);
         }
-        if let Some(ratio) = retention {
-            let Some(credit) = self.current_credit() else {
-                return change.capture(before);
-            };
-            credit.banger.grant(amount, ratio);
-        } else {
-            self.store_banger(actor, amount);
-        }
-        let change = change.capture(self.banger(actor))?;
-        trace!(self, "banger", actor, None, None, change.after);
-        self.unit_event(None, Banger(amount), Some(actor))?;
+        trace!(state, "banger", actor, None, None, change.after);
+        state.unit_event(None, Banger(amount), Some(actor))?;
         Ok(change)
     }
+}
 
-    fn store_banger(&mut self, actor: UnitId, amount: f64) {
-        let turns = (!self.rules().banger_guards.contains_key(&actor))
-            .then(|| self.elation_rules(actor).banger_turns());
-        // 同一角色、相同剩余寿命的点数可以合并。其他批次照常独立到期。
-        if let Some((_, points, _)) = self
-            .independents
-            .bangers
-            .iter_mut()
-            .find(|(id, _, left)| *id == actor && *left == turns)
-        {
-            *points += amount;
-        } else {
-            self.independents.bangers.push((actor, amount, turns));
-        }
-    }
-
+impl<'a, F: DamageFormula> State<'a, F> {
     fn record_moment_damage(
         &mut self,
         _: IndependentId,
@@ -613,21 +567,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         Ok(())
-    }
-
-    fn tick_bangers(&mut self, _: IndependentId, actor: UnitId) -> Option<listeners::TurnExpiry> {
-        let mut expired = 0.;
-        self.independents.bangers.retain_mut(|(id, amount, left)| {
-            let Some(left) = left.as_mut().filter(|_| *id == actor) else {
-                return true;
-            };
-            *left -= 1;
-            if *left == 0 {
-                expired += *amount;
-            }
-            *left > 0
-        });
-        (expired > 0.).then_some(listeners::TurnExpiry::Banger(actor, BangerExpired(expired)))
     }
 
     /// 取仍在场的参战角色持有的最高好活当赏。多份状态先逐人合并，再取最高值。

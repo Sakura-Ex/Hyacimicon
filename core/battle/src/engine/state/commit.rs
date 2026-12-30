@@ -1,8 +1,16 @@
-//! 依赖面板只在整笔写入后观察。结算期间保留旧读数，稳定后才开放追击和事件。
-
+//! 本批写入先同步生命池，再求速度、上限和峰值的稳定读数。仅最终面板能更新队列和发出通知。
 use super::*;
+use crate::entries::Entries;
 
-/// 只有本模块能在校验最终速度与生命上限后签发。观察完追击队列即消耗本次凭证。
+/// 一笔写入可同时改变生命、护盾、标记和字段。到达提交点前只登记需同步的实例。
+#[derive(Default)]
+struct Changes {
+    pools: Entries<UnitId>,
+    hp: Vec<UnitId>,
+    modifiers: bool,
+}
+
+/// 只有本模块能在校验最终速度、上限和峰值后签发。观察完追击队列即消耗本次凭证。
 pub(in crate::engine) struct SettledPanel(());
 
 /// 只有本次状态写入已结清面板，才能用该借用冻结移除资格。
@@ -17,38 +25,129 @@ impl StatusPanel<'_, '_> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    /// 没有直接改动生命上限的写入也能通过速度转化影响其他单位。
+    /// 效果收尾、事件入口和持续监听检查也包含直接写入的场上状态。
     pub(in crate::engine) fn settle_live_panel(&mut self) -> Result<(), String> {
-        self.settle_panel(Vec::new())
+        self.commit_panel(Changes::default()).map(drop)
     }
 
-    /// 状态批次先写完原件和镜像，再把直接受影响的持有者一并提交。
+    /// 原件和镜像全部写完后，按同一份最终面板冻结整批移除资格。
     pub(in crate::engine) fn settle_status_panel(
         &mut self,
         hp: Vec<UnitId>,
     ) -> Result<StatusPanel<'_, 'a>, String> {
-        if self.modifier_index.promotion.is_some() {
+        self.commit_panel(Changes {
+            hp,
+            modifiers: true,
+            ..Changes::default()
+        })
+    }
+
+    /// 先完成数值和依赖，再开放资格检查。回调只能在此方法返回后开始下一笔写入。
+    fn commit_panel(&mut self, changes: Changes) -> Result<StatusPanel<'_, 'a>, String> {
+        if changes.modifiers && self.modifier_index.promotion.is_some() {
             self.sync_banger_caps();
         }
-        self.settle_panel(hp)?;
+        for &pool in &changes.pools {
+            self.sync_shared_hp(pool);
+            self.sync_sprite_hp(pool);
+        }
+        self.resolve_limits(changes.hp)?;
+        self.refresh_ordered(SettledPanel(()))?;
         Ok(StatusPanel(&self.units))
     }
 
-    fn settle_panel(&mut self, hp: Vec<UnitId>) -> Result<(), String> {
-        self.resolve_limits(hp)?;
-        let panel = SettledPanel(());
-        self.sync_attribute_peaks(&panel)?;
-        self.refresh_ordered(panel)
+    pub(in crate::engine) fn attribute_peak(&self, owner: UnitId, stat: Attribute) -> Option<f64> {
+        self.attribute_peaks
+            .iter()
+            .find(|&&(i, s, _)| i == owner && s == stat)
+            .map(|&(_, _, peak)| peak)
+    }
+
+    /// 登记时的总值是第一份样本。重复登记保留该实例的历史峰值。
+    pub(in crate::engine) fn track_attribute_peak(
+        &mut self,
+        owner: UnitId,
+        stat: Attribute,
+    ) -> Result<(), String> {
+        if self.attribute_peak(owner, stat).is_none() {
+            let value = finite(self.peak_sample(owner, stat)?, "initial attribute peak")?;
+            self.attribute_peaks.push((owner, stat, value));
+        }
+        Ok(())
+    }
+}
+
+/// 一轮从同一份面板采样。试算值和本笔开始前的峰值比较，避免把临时高值计入历史。
+#[derive(Default)]
+pub(super) struct PeakSamples {
+    history: Vec<f64>,
+    rounds: usize,
+}
+
+impl PeakSamples {
+    /// 返回是否还需按新峰值结算。每个登记项允许一级依赖，另留 32 轮给数值反馈。
+    /// 超出预算的自增或振荡在首次观察前报错，和是否存在监听器无关。
+    pub(super) fn update<F: DamageFormula>(
+        &mut self,
+        state: &mut State<'_, F>,
+    ) -> Result<bool, String> {
+        let mut next = Entries::<(usize, f64)>::Empty;
+        for (index, &(owner, stat, candidate)) in state.attribute_peaks.iter().enumerate() {
+            let previous = self.history.get(index).copied().unwrap_or(candidate);
+            let value = if state.units[owner].alive() {
+                previous.max(finite(state.peak_sample(owner, stat)?, "attribute peak")?)
+            } else {
+                previous
+            };
+            if value != candidate {
+                next.push((index, value));
+            }
+        }
+        if next.as_slice().is_empty() {
+            return Ok(false);
+        }
+        if self.rounds >= state.attribute_peaks.len() + 32 {
+            return Err("attribute peak conversion did not converge".into());
+        }
+        self.rounds += 1;
+        if self.history.is_empty() {
+            self.history
+                .extend(state.attribute_peaks.iter().map(|&(_, _, value)| value));
+        }
+        for &(index, value) in &next {
+            state.attribute_peaks[index].2 = value;
+        }
+        Ok(true)
     }
 }
 
 /// 一笔写入期间独占战斗状态。业务代码只能调用写入方法，提交前无法派发事件。
 pub(in crate::engine) struct Writes<'s, 'a, F> {
     pub(super) state: &'s mut State<'a, F>,
-    fields: crate::entries::Entries<(UnitId, UnitId, ValueField, ValueChange), 3>,
+    changes: Changes,
+    fields: Entries<(UnitId, UnitId, ValueField, ValueChange), 3>,
 }
 
 impl<F: DamageFormula> Writes<'_, '_, F> {
+    pub(super) fn changed_pool(&mut self, pool: UnitId) {
+        if !self.changes.pools.as_slice().contains(&pool) {
+            self.changes.pools.push(pool);
+        }
+    }
+
+    pub(super) fn changed_modifiers(&mut self) {
+        self.changes.modifiers = true;
+    }
+
+    /// 交还独占写权限后，嵌套写入可以重入。外层后续通知沿用原始字段回执。
+    fn finish(self) -> Result<(), String> {
+        self.state.commit_panel(self.changes)?;
+        for &(actor, recipient, field, change) in &self.fields {
+            self.state.notify_field(actor, recipient, field, change)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn record_field(
         &mut self,
         actor: UnitId,
@@ -104,14 +203,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<T, String> {
         let mut batch = Writes {
             state: self,
-            fields: Default::default(),
+            changes: Changes::default(),
+            fields: Entries::Empty,
         };
         let value = write(&mut batch)?;
-        let fields = batch.fields;
-        self.settle_live_panel()?;
-        for &(actor, recipient, field, change) in &fields {
-            self.notify_field(actor, recipient, field, change)?;
-        }
+        batch.finish()?;
         Ok(value)
     }
 }

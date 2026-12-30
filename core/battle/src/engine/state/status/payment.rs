@@ -67,8 +67,8 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
                 .map(String::as_str),
             f64::from(amount)
         );
-        if exhausted && state.modifier_index.promotion == Some(key) {
-            state.sync_banger_caps();
+        if exhausted {
+            self.changed_modifiers();
         }
         Ok(exhausted.then_some(key))
     }

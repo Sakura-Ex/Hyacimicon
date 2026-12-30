@@ -214,7 +214,7 @@ impl<F: DamageFormula> State<'_, F> {
         let turn = self.turns.extra.pop().ok_or("missing extra turn")?;
         debug_assert_eq!(turn.owner, owner);
         if let Some(credit) = turn.credit {
-            self.finish_elation_turn(owner, credit);
+            self.finish_elation_turn(owner, credit)?;
         }
         Ok(true)
     }

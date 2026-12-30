@@ -189,6 +189,21 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
         self.assign_field(actor, recipient, field, amount, ChangeReason::Restore)
     }
 
+    /// 同笔费用的回执字段与正式赋值共用限幅、通知和计数器规则。
+    pub(in crate::engine::state) fn dynamic_value(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        key: &ValueKey,
+        amount: f64,
+    ) -> Result<(), String> {
+        let field = self.state.units[recipient]
+            .balances
+            .dynamic_values
+            .writable(key);
+        self.assign_field(actor, recipient, field, amount, ChangeReason::Assign)
+    }
+
     /// 键、计数器和局部槽使用同一份限域。空槽首次写入建立比较基线。
     fn assign_field(
         &mut self,
@@ -431,13 +446,7 @@ impl<F: DamageFormula> State<'_, F> {
         key: &ValueKey,
         amount: f64,
     ) -> Result<(), String> {
-        self.write_values(|write| {
-            let field = write.state.units[recipient]
-                .balances
-                .dynamic_values
-                .writable(key);
-            write.assign_field(actor, recipient, field, amount, ChangeReason::Assign)
-        })
+        self.write_values(|write| write.dynamic_value(actor, recipient, key, amount))
     }
 
     pub(in crate::engine) fn write_slot(

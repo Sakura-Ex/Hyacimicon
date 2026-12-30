@@ -324,3 +324,46 @@ fn invalid_credit_is_rejected_before_queueing() {
     let err = simulate(&s, 1).unwrap_err();
     assert!(err.contains("invalid extra turn elation bonus"), "{err}");
 }
+
+#[test]
+fn increasing_a_fractional_balance_writes_the_exact_requested_value() {
+    let mut s = turn();
+    let personal = Resource::Target {
+        target: Target::SelfUnit,
+        kind: UnitResource::Banger,
+    };
+    s.mechanics
+        .banger_guards
+        .get_mut(&HOLDER)
+        .unwrap()
+        .max_banger = 0.9;
+    let set = |resource, value, on_result| Effect::ChangeResource {
+        resource,
+        operation: ResourceOperation::Set,
+        amount: Expression::Constant { value },
+        on_result,
+    };
+    s.allies[0].actions[0] = action(
+        "measure",
+        vec![
+            set(Resource::Punchlines, 0.2, vec![]),
+            set(
+                Resource::Punchlines,
+                0.9,
+                vec![record("points", ResourceChangeField::After.read())],
+            ),
+            set(personal.clone(), 0.3, vec![]),
+            set(
+                personal.clone(),
+                0.9,
+                vec![record("got", ResourceChangeField::After.read())],
+            ),
+            record("live", personal.read(ResourceField::Amount)),
+        ],
+    );
+    let r = simulate(&s, 17).unwrap();
+    assert_eq!(
+        (read(&r, "points"), read(&r, "got"), read(&r, "live")),
+        (0.9, 0.9, 0.9)
+    );
+}

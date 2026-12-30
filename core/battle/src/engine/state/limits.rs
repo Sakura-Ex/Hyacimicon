@@ -160,38 +160,62 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 同批所有状态簿写好后先更新行动轴。速度跨过生命门槛时把持有者加入本批。
+    /// 在同一份写入后生命上试算。每轮先解开速度与上限的依赖，再同步采样所有峰值。
+    /// 峰值变化可以反过来改变速度和上限，排期及非正上限只校验最终一轮。
     pub(super) fn resolve_limits(&mut self, mut hp: Vec<UnitId>) -> Result<(), String> {
         self.collect_cancelled_mirrors(&mut hp);
         let mut changed_axes = Vec::new();
-        self.update_speeds(&mut hp, &mut changed_axes)?;
-        if hp.is_empty() {
-            return self.validate_speeds(&changed_axes);
+        let mut peaks = commit::PeakSamples::default();
+        let mut initial = Vec::new();
+        loop {
+            self.update_speeds(&mut hp, &mut changed_axes)?;
+            let invalid = if hp.is_empty() {
+                None
+            } else {
+                let live = self.speed_targets.iter().any(|&i| {
+                    self.units[i].modifiers.needs_speed_update() || self.tracks_elation_speed(i)
+                });
+                if initial.is_empty() && (live || !self.attribute_peaks.is_empty()) {
+                    initial.extend(self.units.iter().map(|unit| unit.hp));
+                }
+                self.resolve_hp_chain(&mut hp, &mut changed_axes, &initial, live)?
+            };
+            if !peaks.update(self)? {
+                if let Some(actor) = invalid {
+                    return Err(self.units[actor].invalid_max_hp());
+                }
+                return self.validate_speeds(&changed_axes);
+            }
         }
-        // 实时速度可读取别人的生命。只在这条依赖链上保留批前读数，
-        // 让每次重新计算的上限都作用于同一次写入前的生命。
-        let live = self
-            .speed_targets
-            .iter()
-            .any(|&i| self.units[i].modifiers.needs_speed_update());
-        let initial = live.then(|| self.units.iter().map(|unit| unit.hp).collect::<Vec<_>>());
-        let before =
-            |id: UnitId, current: f64| initial.as_ref().map_or(current, |hp| hp[id.index()]);
+    }
+
+    /// 固定本轮峰值后，只有跨越速度门槛才会再次改变生命上限。
+    fn resolve_hp_chain(
+        &mut self,
+        hp: &mut Vec<UnitId>,
+        changed_axes: &mut Vec<usize>,
+        initial: &[f64],
+        live: bool,
+    ) -> Result<Option<UnitId>, String> {
+        let before = |id: UnitId, current: f64| initial.get(id.index()).copied().unwrap_or(current);
         let mut seen = Vec::new();
         loop {
             if self.modifier_index.has_team_hp_conversion {
-                self.update_team_hp(&mut hp)?;
+                self.update_team_hp(hp)?;
             }
             let mut invalid = None;
-            for &actor in &hp {
+            for &actor in hp.iter() {
                 if self.pending_mirror(actor).is_some()
                     || self.hp_inheritance.iter().any(|link| link.sprite == actor)
                 {
                     continue;
                 }
                 let unit = &mut self.units[actor];
-                if unit.try_refresh_hp_limits(before(actor, unit.hp))? {
-                    self.sync_shared_hp(self.hp_recipient(actor));
+                // 共享部位保留独立韧性，生命只由主体写入。部位自己的状态不能覆盖共享读数。
+                if !matches!(unit.hp_binding, vitals::HpBinding::Independent) {
+                    unit.refresh_toughness_limit()?;
+                } else if unit.try_refresh_hp_limits(before(actor, unit.hp))? {
+                    self.sync_shared_hp(actor);
                 } else {
                     invalid.get_or_insert(actor);
                 }
@@ -205,13 +229,10 @@ impl<F: DamageFormula> State<'_, F> {
                     invalid.get_or_insert(link.sprite);
                 }
             }
-            if !live || !self.update_speeds(&mut hp, &mut changed_axes)? {
-                if let Some(actor) = invalid {
-                    return Err(self.units[actor].invalid_max_hp());
-                }
-                break;
+            if !live || !self.update_speeds(hp, changed_axes)? {
+                return Ok(invalid);
             }
-            // 只有跨越速度门槛才会再改变生命上限。相同的门槛组合再次出现意味着循环依赖。
+            // 不同峰值轮次可以有相同门槛组合，循环检测只比较当前这一轮。
             let ratios = self
                 .speed_targets
                 .iter()
@@ -222,7 +243,6 @@ impl<F: DamageFormula> State<'_, F> {
             }
             seen.push(ratios);
         }
-        self.validate_speeds(&changed_axes)
     }
 
     /// 先对全队未计入转化的生命上限求和，再将各自的转化量计入固定值区。

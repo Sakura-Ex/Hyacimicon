@@ -21,6 +21,7 @@ const OWNER_TICKS: [BattleEvent; 2] = [BattleEvent::TurnStart, BattleEvent::Turn
 /// 事件时钟已全部提交。回能和移除使用同一批旧实例，诊断另保留召唤轴到期记录。
 #[derive(Default)]
 pub(in crate::engine) struct Expirations {
+    pub(in crate::engine) turn: crate::entries::Entries<listeners::TurnExpiry>,
     pub(in crate::engine) removals: Vec<SettledRemovals>,
     #[cfg(feature = "diagnostics")]
     pub(in crate::engine) expired: Vec<(Source, ModifierId)>,
@@ -182,13 +183,28 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 在同一批内推进原件、镜像和独立轴。返回的每组移除都已固定满血资格。
-    pub(in crate::engine) fn advance_modifier_clocks(
+    /// 先记录好活自然到期量，再推进监听和状态。任何一类时钟写入均在首个回调前提交。
+    pub(in crate::engine) fn commit_event_clocks(
         &mut self,
         event: BattleEvent,
         subject: Option<Source>,
-        extra: bool,
     ) -> Result<Expirations, String> {
+        let entry = self.listeners.by_event[event as usize];
+        let unit = subject.and_then(Source::unit);
+        let turn = unit.filter(|&i| {
+            entry.ticks_turn
+                && (event == BattleEvent::TurnEnd
+                    || self.acting_unit() == Some(i)
+                        && self.rules().turn_ticks_on_actor.contains(&self.rule_id(i)))
+        });
+        let notices = turn.map_or_else(crate::entries::Entries::default, |actor| {
+            self.advance_turn_clocks(actor)
+        });
+        self.advance_listener_clocks(event, subject);
+        if !entry.ticks_modifiers && turn.is_none() {
+            return Ok(Expirations::default());
+        }
+        let extra = turn.is_some() && event == Action::END;
         let mut batch = StatusBatch::default();
         let mut groups = Vec::new();
         #[cfg(feature = "diagnostics")]
@@ -250,6 +266,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(Expirations {
+            turn: notices,
             removals: batch.finish_group(self, groups)?,
             #[cfg(feature = "diagnostics")]
             expired,
