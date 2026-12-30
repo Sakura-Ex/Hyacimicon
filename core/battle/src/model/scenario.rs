@@ -722,6 +722,9 @@ define_mechanics! {
         pub target_scores: BTreeMap<UnitId, BTreeMap<UnitId, f64>>,
         /// Explicit initial actor variables; missing runtime reads are errors.
         pub dynamic_values: BTreeMap<UnitId, BTreeMap<ValueKey, f64>>,
+        /// 持久字段的取值范围。键、初值与余额沿用 [`Self::dynamic_values`]，同名计数器也受此约束。
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        pub resource_limits: BTreeMap<UnitId, BTreeMap<ValueKey, super::ResourceLimit>>,
         /// 各实例的私有变量布局。初值统一取自 dynamic_values，同一键的初值和局部槽共享数值。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub(crate) variable_keys: BTreeMap<UnitId, crate::variables::VariableLayout>,

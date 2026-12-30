@@ -37,6 +37,7 @@ mod primary_target;
 mod property_modifiers;
 #[cfg(feature = "diagnostics")]
 mod pursued_hits;
+mod resource_limits;
 mod script;
 mod shared_phase;
 mod skill_properties;

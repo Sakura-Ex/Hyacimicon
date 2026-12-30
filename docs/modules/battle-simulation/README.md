@@ -174,6 +174,12 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 `EnergyChanged` 在余额写入后按每笔非零请求或显式带标签的请求通知一次。监听器用 `EventFlag::EnergyTag` 匹配来源标签，用 `RequestedEnergy` 读取截断前的有符号点数，用 `EnergyDelta` 读取实际增减，用 `EnergyOverflowAmount` 读取本笔上溢量。三项读数在同一笔能量事件中保持不变。`ResourceAmount` 在收支事件中返回绝对值，在溢出事件中返回上溢量。随后按实际收支和溢出量分别通知。只有专属资源的单位也可响应普通能量请求，由监听器决定是否转换。通知顺序和零值处理按合成场景验证，见[能量事件测试](../../../core/battle/tests/effects/event_context/resources.rs)。
 
+### 为已有资源字段声明范围
+
+在 `Mechanics::dynamic_values` 或 `variables_for` 中登记初值，再按持有者和同一个键填写 `Mechanics::resource_limits`。[`ResourceLimit`](../../../core/battle/src/model/resource.rs) 指定下限、固定上限或作为上限的同一持有者字段，以及连续数值或整数点数。整数余额和端点的绝对值最多为 2^53 − 1。建场检查初值、端点、上限引用和循环依赖。上限字段和受限字段均须保留，不能清空或兼作计时条。
+
+动态上限下降时按依赖顺序收紧余额，再更新面板和行动资格，最后按写入顺序通知。提高上限保留当前余额。键、局部编号、参演者计数器和共用同一字段的专属终结技余额沿用同一范围，专属资源同时受自身实时上限约束。支付要求按原数额完成。参见[限域回归](../../../core/battle/tests/effects/resource_limits.rs)。
+
 ### 声明装配变量
 
 [`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。

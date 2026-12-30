@@ -41,6 +41,8 @@ pub mod performers;
 pub mod priority;
 mod profiles;
 pub use profiles::*;
+mod resource;
+pub use resource::*;
 mod result;
 mod scenario;
 pub mod script;

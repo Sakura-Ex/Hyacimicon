@@ -1050,6 +1050,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         rules.validate_positions(s.allies.len())?;
         rules.validate_action_targets(&s.allies)?;
         s.validate_ultimate_resources()?;
+        rules.validate_resource_limits()?;
         s.validate_basic_enhancements()?;
         let mut modifier_index = ModifierIndex::new(rules);
         let form_actions = Self::bind_transformations(s)?;

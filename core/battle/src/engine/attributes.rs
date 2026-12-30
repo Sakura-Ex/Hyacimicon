@@ -449,7 +449,7 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                     .ultimate_resource
                     .ok_or("target has no ultimate resource")?;
                 if matches!(node, TargetMaxUltimateResource { .. }) {
-                    balance.current_maximum(unit, || self.elation_promoted(id))
+                    self.ultimate_range(id, balance)?.maximum
                 } else {
                     balance.amount(unit)
                 }

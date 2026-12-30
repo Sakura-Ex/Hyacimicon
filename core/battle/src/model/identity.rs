@@ -34,6 +34,7 @@ macro_rules! unit_rule_fields {
             base_speed,
             base_defense,
             dynamic_values,
+            resource_limits,
             variable_keys,
             ally_target_actions,
             self_target_actions,

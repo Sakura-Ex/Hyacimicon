@@ -172,6 +172,50 @@ mod battle {
     }
 
     #[test]
+    fn payment_rejects_partial_debits_and_caps_written_in_either_order() {
+        let mut scene = duel();
+        let cap = ValueKey::from("capacity");
+        let stock = ValueKey::from("stock");
+        scene
+            .mechanics
+            .dynamic_values
+            .insert(OWNER, [(cap.clone(), 5.), (stock.clone(), 4.)].into());
+        scene
+            .mechanics
+            .resource_limits
+            .entry(OWNER)
+            .or_default()
+            .insert(
+                stock.clone(),
+                ResourceLimit {
+                    minimum: 1.,
+                    maximum: ResourceMaximum::Variable(cap.clone()),
+                    domain: ResourceDomain::Integer,
+                },
+            );
+        let mut state = start(&scene);
+        for writes in [
+            [(&cap, 2.), (&stock, 3.)],
+            [(&stock, 3.), (&cap, 2.)],
+            [(&stock, 0.), (&cap, 2.)],
+        ] {
+            assert!(state.prepare_payment_fields(OWNER, OWNER, writes).is_err());
+            assert_eq!(value(&state, "capacity"), Some(5.));
+            assert_eq!(value(&state, "stock"), Some(4.));
+        }
+        let fields = state
+            .prepare_payment_fields(OWNER, OWNER, [(&cap, 2.), (&stock, 1.)])
+            .unwrap();
+        state
+            .write_values(|write| {
+                fields.stage(write);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(value(&state, "stock"), Some(1.));
+    }
+
+    #[test]
     fn zero_cap_converts_only_for_dedicated_resources() {
         for dedicated in [false, true] {
             let mut scene = duel();

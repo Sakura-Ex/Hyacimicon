@@ -1,0 +1,261 @@
+//! 数值域与限幅。声明只引用已有余额，读、写和付款校验都从当前持有者解析上限。
+use super::*;
+use crate::engine::state::ValueField;
+
+/// 增减保留有符号的请求量。设值保留目标值，底层直接写端点。
+#[derive(Clone, Copy)]
+pub(in crate::engine) enum Request {
+    Delta(f64),
+    Set(f64),
+}
+
+impl Request {
+    pub(super) fn value(self) -> f64 {
+        match self {
+            Self::Delta(n) | Self::Set(n) => n,
+        }
+    }
+}
+
+/// 无界字段以无穷表示缺省端点，所有写入量、实际余额与报告值仍须有限。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct Range {
+    pub(super) minimum: f64,
+    pub(in crate::engine) maximum: f64,
+    domain: ResourceDomain,
+}
+
+impl Range {
+    pub(super) fn capped(maximum: f64) -> Self {
+        Self {
+            minimum: 0.,
+            maximum,
+            domain: ResourceDomain::Real,
+        }
+    }
+
+    pub(super) fn points(maximum: u8) -> Self {
+        Self {
+            domain: ResourceDomain::Integer,
+            ..Self::capped(f64::from(maximum))
+        }
+    }
+
+    fn field(
+        limit: Option<&ResourceLimit>,
+        ceiling: Option<f64>,
+        ultimate: Option<f64>,
+    ) -> Result<Self, String> {
+        let mut range = if let Some(limit) = limit {
+            let maximum = match limit.maximum {
+                ResourceMaximum::Fixed(n) => n,
+                ResourceMaximum::Variable(_) => ceiling.ok_or("missing resource maximum field")?,
+            };
+            let range = Self {
+                minimum: limit.minimum,
+                maximum,
+                domain: limit.domain,
+            };
+            range.balance(range.minimum)?;
+            range.balance(range.maximum)?;
+            range
+        } else {
+            Self {
+                minimum: f64::NEG_INFINITY,
+                maximum: f64::INFINITY,
+                domain: ResourceDomain::Real,
+            }
+        };
+        if let Some(maximum) = ultimate {
+            range.minimum = range.minimum.max(0.);
+            let maximum = if range.domain == ResourceDomain::Integer {
+                maximum.floor()
+            } else {
+                maximum
+            };
+            range.maximum = range.maximum.min(maximum);
+        }
+        if range.minimum > range.maximum {
+            return Err("resource maximum below minimum".into());
+        }
+        Ok(range)
+    }
+
+    fn balance(self, value: f64) -> Result<(), String> {
+        finite(value, "resource balance or limit")?;
+        if self.domain == ResourceDomain::Integer
+            && (value.fract() != 0. || value.abs() > 9_007_199_254_740_991.)
+        {
+            return Err("resource balance and limits must be safe integers".into());
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn settle(
+        self,
+        before: f64,
+        request: Request,
+        reason: ChangeReason,
+    ) -> Result<ValueChange, String> {
+        self.balance(before)?;
+        let amount = finite(request.value(), "resource request")?;
+        if self.domain == ResourceDomain::Integer && amount.fract() != 0. {
+            return Err("resource change must be an integer".into());
+        }
+        let change = ValueChange::bounded(before, request, self.minimum, self.maximum, reason);
+        self.balance(change.after)?;
+        for value in [change.actual, change.overflow, change.underflow] {
+            finite(value, "resource change")?;
+        }
+        Ok(change)
+    }
+}
+
+impl Mechanics {
+    pub(in crate::engine) fn validate_resource_limits(&self) -> Result<(), String> {
+        for (&owner, limits) in &self.resource_limits {
+            for (key, limit) in limits {
+                let validate = || {
+                    let amount = |key: &ValueKey| {
+                        self.dynamic_values
+                            .get(&owner)
+                            .and_then(|values| values.get(key))
+                            .copied()
+                            .filter(|_| !key.is_empty())
+                            .ok_or_else(|| format!("missing resource field {key:?}"))
+                    };
+                    let initial = amount(key)?;
+                    let ceiling = match &limit.maximum {
+                        ResourceMaximum::Fixed(_) => None,
+                        ResourceMaximum::Variable(cap) => {
+                            let mut parent = cap;
+                            let mut remaining = limits.len();
+                            while let Some(rule) = limits.get(parent) {
+                                if remaining == 0 || parent == key {
+                                    return Err("cyclic resource maximum".into());
+                                }
+                                remaining -= 1;
+                                let ResourceMaximum::Variable(next) = &rule.maximum else {
+                                    break;
+                                };
+                                parent = next;
+                            }
+                            Some(amount(cap)?)
+                        }
+                    };
+                    let ultimate = self
+                        .resources
+                        .get(&owner)
+                        .filter(|r| r.dynamic_key.as_ref() == Some(key))
+                        .map(|r| r.maximum);
+                    let range = Range::field(Some(limit), ceiling, ultimate)?;
+                    range.balance(initial)?;
+                    if !(range.minimum..=range.maximum).contains(&initial) {
+                        return Err("initial value outside resource limits".into());
+                    }
+                    Ok(())
+                };
+                validate().map_err(|e: String| format!("resource {owner}/{key:?}: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 限域字段和提供上限的字段必须始终有值，计时条也不能取得它们的写入权。
+    pub(in crate::engine) fn is_resource_field(&self, owner: UnitId, key: &ValueKey) -> bool {
+        self.rules()
+            .resource_limits
+            .get(&self.rule_id(owner))
+            .is_some_and(|limits| {
+                limits.contains_key(key)
+                    || limits.values().any(|rule| {
+                        matches!(&rule.maximum, ResourceMaximum::Variable(cap) if cap == key)
+                    })
+            })
+    }
+
+    /// 广度优先检查上限收缩。每个字段只有一个上限来源，循环已在装配时排除。
+    pub(in crate::engine) fn dependent_changes(
+        &self,
+        owner: UnitId,
+        mut field: ValueField,
+        mut change: ValueChange,
+        payments: &[(&ValueKey, ValueChange)],
+    ) -> Result<Vec<(ValueField, ValueChange)>, String> {
+        let mut pending = Vec::new();
+        let Some(limits) = self.rules().resource_limits.get(&self.rule_id(owner)) else {
+            return Ok(pending);
+        };
+        let unit = &self.units[owner];
+        let values = &unit.dynamic_values;
+        let mut next = 0;
+        loop {
+            let source = values.field_key(field);
+            for (key, limit) in limits {
+                if !matches!(&limit.maximum, ResourceMaximum::Variable(cap) if cap == source) {
+                    continue;
+                }
+                let target = values.field(key).ok_or("missing bounded resource field")?;
+                let before = values
+                    .read_field(target)
+                    .ok_or("missing bounded resource value")?;
+                let ultimate = unit
+                    .field_balance(target)
+                    .map(|balance| balance.current_maximum(unit, || self.elation_promoted(owner)));
+                let range = Range::field(Some(limit), Some(change.after), ultimate)?;
+                if let Some((_, payment)) = payments.iter().find(|(name, _)| *name == key) {
+                    if !(range.minimum..=range.maximum).contains(&payment.after) {
+                        return Err(format!("payment outside resource limits for {key:?}"));
+                    }
+                    continue;
+                }
+                let adjusted = range.settle(before, Request::Set(before), change.reason)?;
+                if adjusted.actual != 0. {
+                    pending.push((target, adjusted));
+                }
+            }
+            let Some(&entry) = pending.get(next) else {
+                break;
+            };
+            (field, change) = entry;
+            next += 1;
+        }
+        Ok(pending)
+    }
+
+    pub(in crate::engine) fn field_range(
+        &self,
+        owner: UnitId,
+        field: ValueField,
+    ) -> Result<Range, String> {
+        let unit = &self.units[owner];
+        let ultimate = unit
+            .field_balance(field)
+            .map(|balance| balance.current_maximum(unit, || self.elation_promoted(owner)));
+        let limit = self
+            .rules()
+            .resource_limits
+            .get(&self.rule_id(owner))
+            .and_then(|limits| limits.get(unit.dynamic_values.field_key(field)));
+        let ceiling = limit.and_then(|limit| match &limit.maximum {
+            ResourceMaximum::Fixed(_) => None,
+            ResourceMaximum::Variable(key) => unit.dynamic_values.get(key).copied(),
+        });
+        Range::field(limit, ceiling, ultimate)
+    }
+
+    pub(in crate::engine) fn ultimate_range(
+        &self,
+        owner: UnitId,
+        balance: UltimateBalance<'_>,
+    ) -> Result<Range, String> {
+        match balance.storage {
+            state::BalanceStorage::Field(field) => self.field_range(owner, field),
+            state::BalanceStorage::Direct(_) => Ok(Range::capped(
+                balance.current_maximum(&self.units[owner], || self.elation_promoted(owner)),
+            )),
+        }
+    }
+}

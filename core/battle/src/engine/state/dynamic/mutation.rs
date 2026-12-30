@@ -2,7 +2,7 @@
 //! 专属余额直接提交已结算的 [ValueChange]。回调始终读取写入后的值。
 
 use super::{DynamicValues, ResourceId, ValueKey, ValueSlot};
-use crate::engine::resources::{ChangeReason, ValueChange};
+use crate::engine::resources::{ChangeReason, Request, ValueChange};
 use crate::engine::state::ValueField;
 use crate::engine::*;
 use crate::entries::Entries;
@@ -23,11 +23,17 @@ impl DynamicValues {
         }
     }
 
-    fn field_key(&self, field: ValueField) -> &ValueKey {
+    pub(in crate::engine) fn field_key(&self, field: ValueField) -> &ValueKey {
         match field {
             ValueField::Slot(slot) => self.slot_key(slot),
             ValueField::Counter(id) => self.resource_key(id),
         }
+    }
+
+    pub(in crate::engine) fn field(&self, key: &ValueKey) -> Option<ValueField> {
+        self.resolve(key)
+            .map(ValueField::Counter)
+            .or_else(|| self.slot(key).map(ValueField::Slot))
     }
 }
 
@@ -36,22 +42,22 @@ impl DynamicValues {
 pub(in crate::engine) struct PaymentFields<'k> {
     pub(in crate::engine) actor: UnitId,
     recipient: UnitId,
-    writes: Entries<(&'k ValueKey, f64), 3>,
+    writes: Entries<(&'k ValueKey, ValueChange), 3>,
+    adjusted: Vec<(ValueField, ValueChange)>,
 }
 
 impl PaymentFields<'_> {
-    /// 助战标记与动作费用共用当前提交，前排保命由调用方开启独立提交。
+    /// 同笔费用在付款前已经核对完整限域。写入原请求，再写上限变化引起的连带调整。
     pub(in crate::engine) fn stage<F: DamageFormula>(self, write: &mut state::Writes<'_, '_, F>) {
-        for &(key, amount) in &self.writes {
+        for &(key, change) in &self.writes {
             let field = write.state.units[self.recipient]
                 .balances
                 .dynamic_values
                 .writable(key);
-            let change =
-                write
-                    .state
-                    .field_assignment(self.recipient, field, amount, ChangeReason::Assign);
-            write.field(self.actor, self.recipient, field, change);
+            write.stage_field(self.actor, self.recipient, field, change);
+        }
+        for (field, change) in self.adjusted {
+            write.stage_field(self.actor, self.recipient, field, change);
         }
     }
 }
@@ -115,7 +121,7 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
         self.assign_field(actor, recipient, field, amount, ChangeReason::Restore)
     }
 
-    /// 只有绑定为终结技余额的字段才按当前上限限幅。空槽首次写入建立比较基线。
+    /// 键、计数器和局部槽使用同一份限域。空槽首次写入建立比较基线。
     fn assign_field(
         &mut self,
         actor: UnitId,
@@ -129,9 +135,8 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
         }
         let change = self
             .state
-            .field_assignment(recipient, field, amount, reason);
-        self.field(actor, recipient, field, change);
-        Ok(())
+            .field_assignment(recipient, field, amount, reason)?;
+        self.field(actor, recipient, field, change)
     }
 
     /// 写入和追踪使用同一字段地址，回调开始前完成。
@@ -196,7 +201,31 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
         Ok(())
     }
 
-    fn field(&mut self, actor: UnitId, recipient: UnitId, field: ValueField, change: ValueChange) {
+    /// 先核对整条上限依赖链，再一次提交。首个通知即可观察最终余额。
+    pub(in crate::engine) fn field(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        field: ValueField,
+        change: ValueChange,
+    ) -> Result<(), String> {
+        let dependents = self
+            .state
+            .dependent_changes(recipient, field, change, &[])?;
+        self.stage_field(actor, recipient, field, change);
+        for (dependent, adjusted) in dependents {
+            self.stage_field(actor, recipient, dependent, adjusted);
+        }
+        Ok(())
+    }
+
+    fn stage_field(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        field: ValueField,
+        change: ValueChange,
+    ) {
         self.store_field(actor, recipient, field, change.after);
         if change.reason != ChangeReason::Restore {
             self.record_field(actor, recipient, field, change);
@@ -209,19 +238,20 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
         recipient: UnitId,
         mut balance: state::UltimateBalance<'a>,
         change: ValueChange,
-    ) {
+    ) -> Result<(), String> {
         match balance.storage {
-            state::BalanceStorage::Field(field) => self.field(actor, recipient, field, change),
+            state::BalanceStorage::Field(field) => self.field(actor, recipient, field, change)?,
             state::BalanceStorage::Direct(_) => {
                 balance.storage = state::BalanceStorage::Direct(change.after);
                 self.state.units[recipient].balances.ultimate_resource = Some(balance);
             }
         }
+        Ok(())
     }
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 付款前只检查键与计时条，等费用检查通过后再为新标记分配槽位。
+    /// 付款要求所有字段都能按原数额写入。整批检查通过后再为新标记分配槽位。
     pub(in crate::engine) fn prepare_payment_fields<'k>(
         &self,
         actor: UnitId,
@@ -233,19 +263,46 @@ impl<F: DamageFormula> State<'_, F> {
             if writes.iter().any(|&(saved, _)| saved == key) {
                 return Err(format!("duplicate payment field {key:?}"));
             }
-            if let Some(slot) = self.units[recipient].dynamic_values.slot(key) {
-                self.check_variable_slot(recipient, slot)?;
+            finite(amount, "payment field")?;
+            let change = if let Some(field) = self.units[recipient].dynamic_values.field(key) {
+                if let ValueField::Slot(slot) = field {
+                    self.check_variable_slot(recipient, slot)?;
+                }
+                let change =
+                    self.field_assignment(recipient, field, amount, ChangeReason::Assign)?;
+                if change.after != amount {
+                    return Err(format!("payment outside resource limits for {key:?}"));
+                }
+                change
+            } else {
+                ValueChange::assign(amount, amount, None, ChangeReason::Assign)
+            };
+            writes.push((key, change));
+        }
+        let mut adjusted = Vec::new();
+        for &(key, change) in &writes {
+            if let Some(field) = self.units[recipient].dynamic_values.field(key) {
+                adjusted.extend(self.dependent_changes(
+                    recipient,
+                    field,
+                    change,
+                    writes.as_slice(),
+                )?);
             }
-            writes.push((key, amount));
         }
         Ok(PaymentFields {
             actor,
             recipient,
             writes,
+            adjusted,
         })
     }
 
-    fn check_variable_slot(&self, recipient: UnitId, slot: ValueSlot) -> Result<(), String> {
+    pub(in crate::engine) fn check_variable_slot(
+        &self,
+        recipient: UnitId,
+        slot: ValueSlot,
+    ) -> Result<(), String> {
         if self.timer_owns_slot(recipient, slot) {
             return Err(format!("use SetTimer to change active timer {slot:?}"));
         }
@@ -310,14 +367,12 @@ impl<F: DamageFormula> State<'_, F> {
         field: ValueField,
         amount: f64,
         reason: ChangeReason,
-    ) -> ValueChange {
+    ) -> Result<ValueChange, String> {
         let unit = &self.units[recipient];
         // 空槽首次写入建立基线。专属余额和计数器在建场时已有初值。
         let before = unit.dynamic_values.read_field(field).unwrap_or(amount);
-        let maximum = unit
-            .field_balance(field)
-            .map(|balance| balance.current_maximum(unit, || self.elation_promoted(recipient)));
-        ValueChange::assign(before, amount, maximum, reason)
+        self.field_range(recipient, field)?
+            .settle(before, Request::Set(amount), reason)
     }
 
     /// 计时条只占普通槽。重设同一计时条时复用已有绑定。
@@ -326,10 +381,12 @@ impl<F: DamageFormula> State<'_, F> {
         owner: UnitId,
         key: &ValueKey,
     ) -> Result<TimerSlot, String> {
-        let unit = &mut self.units[owner];
-        if unit.dynamic_values.resolve(key).is_some() {
+        if self.is_resource_field(owner, key)
+            || self.units[owner].dynamic_values.resolve(key).is_some()
+        {
             return Err(format!("timer conflicts with resource {key:?}"));
         }
+        let unit = &mut self.units[owner];
         let slot = unit.balances.dynamic_values.reserve(key);
         if unit.slot_balance(slot).is_some() {
             return Err(format!("timer conflicts with resource {key:?}"));
@@ -403,7 +460,7 @@ impl<F: DamageFormula> State<'_, F> {
         key: &ValueKey,
     ) -> Result<(), String> {
         let unit = &self.units[owner];
-        if unit.dynamic_values.resolve(key).is_some() {
+        if unit.dynamic_values.resolve(key).is_some() || self.is_resource_field(owner, key) {
             return Err(format!("cannot clear bound resource {key:?}"));
         }
         let Some(slot) = unit.dynamic_values.slot(key) else {

@@ -1,6 +1,8 @@
 //! 行动费用在付款时检查，效果按余额截断。先写入余额，再按本次结算快照通知。
 //! 普通能量、专属余额和战技点共用 [ValueChange]，各自决定事件、追踪与回调时点。
 mod change;
+mod range;
+pub(super) use range::{Range, Request};
 #[cfg(test)]
 mod tests;
 pub(super) use change::{ChangeReason, ValueChange};
@@ -175,12 +177,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let change = if unit.spec.max_energy == 0. && unit.ultimate_resource.is_some() {
             ValueChange::conversion_only(unit.energy, amount, origin)
         } else {
-            ValueChange::delta(
+            Range::capped(unit.spec.max_energy).settle(
                 unit.energy,
-                amount,
-                unit.spec.max_energy,
+                Request::Delta(amount),
                 ChangeReason::Energy(origin),
-            )
+            )?
         };
         let event = EnergyChange::from_change(change);
         if matches!(change.reason, ChangeReason::ConversionOnly(_)) {
@@ -225,16 +226,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let unit = &self.units[recipient];
         if let Some(balance) = unit.ultimate_resource {
-            let maximum = balance.current_maximum(unit, || self.elation_promoted(recipient));
+            let range = self.ultimate_range(recipient, balance)?;
             let threshold = if fill {
-                maximum
+                range.maximum
             } else {
                 balance.threshold(unit)
             };
             let before = balance.amount(unit);
             if before < threshold {
-                let change =
-                    ValueChange::assign(before, threshold, Some(maximum), ChangeReason::Assign);
+                let change = range.settle(before, Request::Set(threshold), ChangeReason::Assign)?;
                 self.write_ultimate_resource(actor, recipient, action, balance, change)?;
             }
             return Ok(());
@@ -256,10 +256,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         balance: UltimateBalance<'a>,
         change: ValueChange,
     ) -> Result<(), String> {
-        self.write_values(|write| {
-            write.ultimate(actor, recipient, balance, change);
-            Ok(())
-        })?;
+        self.write_values(|write| write.ultimate(actor, recipient, balance, change))?;
         #[cfg(feature = "diagnostics")]
         if matches!(balance.storage, state::BalanceStorage::Direct(_)) {
             trace!(
@@ -293,13 +290,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     unit.spec.rule_id
                 ));
             };
-            let maximum = balance.current_maximum(unit, || self.elation_promoted(recipient));
-            let change = ValueChange::delta(
+            let change = self.ultimate_range(recipient, balance)?.settle(
                 balance.amount(unit),
-                amount,
-                maximum,
+                Request::Delta(amount),
                 ChangeReason::Ultimate,
-            );
+            )?;
             self.write_ultimate_resource(actor, recipient, action, balance, change)?;
         }
         Ok(())

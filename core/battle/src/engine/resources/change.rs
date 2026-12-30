@@ -3,7 +3,7 @@
 //! 增减按有符号点数请求，赋值按目标余额请求。达到缺口时直接采用已知的端点，
 //! 避免由差值反算余额。小额治疗按实收量、动作按完整费用、普通回能按余额差记账。
 
-use super::{ResourceOrigin, ShieldMode};
+use super::{Range, Request, ResourceOrigin, ShieldMode};
 
 /// 决定如何记账和通知。归还沿用赋值的限幅，已经结算的奖励和变量事件跳过。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,15 +69,31 @@ impl ValueChange {
         maximum: f64,
         reason: ChangeReason,
     ) -> Self {
-        let gap = maximum - before;
-        let after = if requested > 0. && requested >= gap {
-            maximum
-        } else {
-            (before + requested).clamp(0., maximum)
+        Self::bounded(before, Request::Delta(requested), 0., maximum, reason)
+    }
+
+    /// 赋值按端点直接裁剪。增减先比较与端点的距离，保留原请求和未入账的部分。
+    pub(super) fn bounded(
+        before: f64,
+        request: Request,
+        minimum: f64,
+        maximum: f64,
+        reason: ChangeReason,
+    ) -> Self {
+        let requested = request.value();
+        let (lower, upper) = match request {
+            Request::Set(_) => (minimum, maximum),
+            Request::Delta(_) => (minimum - before, maximum - before),
+        };
+        let after = match request {
+            Request::Set(value) => value.clamp(minimum, maximum),
+            Request::Delta(n) if n > 0. && n >= upper => maximum,
+            Request::Delta(n) if n < 0. && n <= lower => minimum,
+            Request::Delta(n) => (before + n).clamp(minimum, maximum),
         };
         Self {
-            overflow: (requested - gap).max(0.),
-            underflow: (-requested - before).max(0.),
+            overflow: (requested - upper).max(0.),
+            underflow: (lower - requested).max(0.),
             ..Self::measured(before, requested, after, reason)
         }
     }
@@ -114,7 +130,7 @@ impl ValueChange {
             ChangeReason::SetHp
             | ChangeReason::Capacity
             | ChangeReason::Shield(ShieldMode::Replace) => (requested.min(maximum), 0.),
-            _ => (requested.clamp(0., maximum), (-requested).max(0.)),
+            _ => return Self::bounded(before, Request::Set(requested), 0., maximum, reason),
         };
         Self {
             overflow: (requested - maximum).max(0.),
@@ -211,7 +227,8 @@ impl ValueChange<u8> {
         if reason == ChangeReason::Recovery && before > maximum {
             return Err("skill points exceed maximum".into());
         }
-        let result = ValueChange::delta(f64::from(before), requested, f64::from(maximum), reason);
+        let result =
+            Range::points(maximum).settle(f64::from(before), Request::Delta(requested), reason)?;
         Ok(Self {
             before,
             after: result.after as u8,
