@@ -1,6 +1,22 @@
 //! 同一次行动内的连续操作。每次提交仅执行所选效果，沿用外层行动和攻击帧。
 use super::*;
 use crate::engine::action::{BoundBreath, BoundCharge, BoundCombo};
+use crate::engine::effects::Script;
+
+impl BoundCombo<'_> {
+    /// 连击拥有起手绑定。开场、各次选段和尾击可在各自脚本中重选，返回时恢复外层目标。
+    fn run_part<F: DamageFormula>(
+        self,
+        state: &mut State<'_, F>,
+        actor: UnitId,
+        effects: &[Effect],
+        script: Script<'_>,
+    ) -> Result<(), String> {
+        state.with_bound_target(state.bound_target(), |state| {
+            state.run_script(actor, (&self.config.ultimate).into(), effects, script)
+        })
+    }
+}
 
 /// 本段的合法按钮和自动偏好同时派生。偏好只能在现有按钮之间切换。
 pub(super) struct SequenceOptions {
@@ -179,15 +195,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let start = self.try_begin_action(cast)?;
         if matches!(start, CastStart::Started) {
-            if !sequence {
-                self.advance_segments(segment, None)?;
-            } else {
+            if let Some(rule) = combo {
+                rule.run_part(self, actor, &skill.effects, Script::Sequence)?;
+                self.advance_combo(segment, rule)?;
+            } else if sequence {
                 self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
-                if let Some(rule) = combo {
-                    self.advance_combo(segment, rule)?;
-                } else {
-                    self.advance_sequence(segment)?;
-                }
+                self.advance_sequence(segment)?;
+            } else {
+                self.advance_segments(segment, None)?;
             }
         }
         Ok(start)
@@ -211,7 +226,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(rule) = table.combo(segment.action) {
             let child = table.get(id);
             let before = self.sequence_value(actor, rule.config.remaining)?;
-            self.apply_combo_segment(actor, (&rule.config.ultimate).into(), &child.effects)?;
+            rule.run_part(self, actor, &child.effects, Script::Combo)?;
             if self.sequence_value(actor, rule.config.remaining)? >= before {
                 return Err(format!("combo action {} consumed no segment", child.id));
             }
@@ -272,7 +287,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.segment = Some(segment);
                 return Ok(());
             }
-            self.apply_combo_segment(actor, (&skill.id).into(), &rule.config.finish)?;
+            rule.run_part(self, actor, &rule.config.finish, Script::Combo)?;
         }
         self.finish_action(actor, skill, None)
     }

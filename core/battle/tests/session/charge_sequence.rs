@@ -363,3 +363,43 @@ fn unknown_modifier_for_a_bound_action_is_rejected_at_setup() {
     );
     assert!(matches!(BattleSession::new(&s,42),Err(e) if e.contains("undeclared")));
 }
+
+#[test]
+fn combo_setup_can_choose_a_local_target_without_rebinding_later_steps() {
+    let mut s = locked_combo();
+    s.waves[0].push(unit(UnitId(2), 1.));
+    s.waves[0][0].initial_hp = 400.;
+    s.allies[0].actions[1].effects = vec![
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(2., Target::AbilityTarget),
+    ];
+    let mut session = BattleSession::new_player(&s, 42).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("expected the ultimate to be available");
+    };
+    let (id, op) = (d.id, d.legal[0].clone());
+    session.submit_targeted(id, op, UnitId(2)).unwrap();
+    choose(&mut session, DecisionPoint::SegmentTarget, 2).unwrap();
+    let BattleStep::Finished(result) = session.advance().unwrap() else {
+        panic!("expected the combo to finish");
+    };
+    assert_eq!(state(result, UnitId(1)).hp, 398.);
+    assert_eq!(state(result, UnitId(2)).hp, 989.);
+}
+
+#[test]
+fn a_child_reselection_cannot_redirect_the_locked_combo_finish() {
+    let mut s = locked_combo();
+    s.waves[0][0].initial_hp = 10.;
+    s.waves[0].push(unit(UnitId(2), 1.));
+    for step in &mut s.allies[0].actions[2..] {
+        step.effects.push(Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        });
+    }
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(state(&r, UnitId(1)).hp, 0.);
+    assert_eq!(state(&r, UnitId(2)).hp, 1000.);
+}
