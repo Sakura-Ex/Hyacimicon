@@ -74,12 +74,13 @@ impl HitTask {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    pub(in crate::engine) fn with_hit_boundary(
+    /// 扣盾、付款和代偿期间也可能发生嵌套命中。最外层队列等到结果和通知都确定后执行。
+    pub(in crate::engine) fn with_hit_boundary<T>(
         &mut self,
-        settle: impl FnOnce(&mut Self) -> Result<(), String>,
-    ) -> Result<(), String> {
+        settle: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
         self.hit_tasks.push(Default::default());
-        let result = settle(self).and_then(|()| {
+        let result = settle(self).and_then(|value| {
             // 派发中又登记到根命中的任务继续排在队尾。递归深度以外另限同一队列的工作量。
             let mut count = 0;
             while let Some(task) = self.hit_tasks.last_mut().and_then(|q| q.pop_front()) {
@@ -89,7 +90,7 @@ impl<F: DamageFormula> State<'_, F> {
                 count += 1;
                 task.execute(self)?;
             }
-            Ok(())
+            Ok(value)
         });
         self.hit_tasks.pop();
         result

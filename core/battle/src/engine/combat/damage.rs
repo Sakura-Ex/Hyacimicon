@@ -1019,25 +1019,25 @@ impl<F: DamageFormula> State<'_, F> {
         origin: DamageOrigin,
         hit: impl Into<DamageResult>,
     ) -> Result<Option<f64>, String> {
-        let life = self.damage_life(victim);
-        let Some(applied) = self.apply_hit(
-            actor.into(),
-            life,
-            action,
-            &mut hit.into(),
-            &origin,
-            &mut DamageSettlement::default(),
-        )?
-        else {
-            return Ok(None);
-        };
-        let report = applied.context.damage();
-        let amount = report.map(|hit| hit.amount);
-        if !life.in_segment(self) {
-            return Ok(amount);
-        }
-        let settle = |state: &mut Self| {
-            state.with_hit_boundary(|s| {
+        self.with_hit_boundary(|state| {
+            let life = state.damage_life(victim);
+            let Some(applied) = state.apply_hit(
+                actor.into(),
+                life,
+                action,
+                &mut hit.into(),
+                &origin,
+                &mut DamageSettlement::default(),
+            )?
+            else {
+                return Ok(None);
+            };
+            let report = applied.context.damage();
+            let amount = report.map(|hit| hit.amount);
+            if !life.in_segment(state) {
+                return Ok(amount);
+            }
+            let notify = |s: &mut Self| {
                 s.finish_prepared_loss(
                     applied.pool,
                     applied.context,
@@ -1045,15 +1045,15 @@ impl<F: DamageFormula> State<'_, F> {
                     &applied.broken,
                     applied.zero,
                 )
-            })
-        };
-        // 击破回调沿用当前元素，其余损血回调从独立的伤害上下文开始。
-        if report.is_some_and(|hit| hit.break_damage) {
-            settle(self)?;
-        } else {
-            self.with_damage_context(Default::default(), settle)?;
-        }
-        Ok(amount)
+            };
+            // 击破回调沿用当前元素，其余损血回调从独立的伤害上下文开始。
+            if report.is_some_and(|hit| hit.break_damage) {
+                notify(state)?;
+            } else {
+                state.with_damage_context(Default::default(), notify)?;
+            }
+            Ok(amount)
+        })
     }
 
     /// 在原始持续伤害扣血前通知监听者，分摊份额不重复派发。

@@ -1,6 +1,8 @@
 //! 付款回调可替换尚未扣血的生命。费用和已经结算的其他命中各自保留。
 use super::*;
 
+mod reentry;
+
 const ENEMY: UnitId = UnitId(2);
 
 fn revival() -> Revival {
