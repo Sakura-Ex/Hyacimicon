@@ -399,7 +399,7 @@ impl ActionTargets {
                     self.offensive(context.resolve(target));
                 }
                 Node::SplitAttack => self.offensive(Binding::ALL_ENEMIES),
-                Node::Support(target) | Node::Advance(target) => {
+                Node::Support(target, []) | Node::Advance(target) => {
                     self.effect_range(context.resolve(target))
                 }
                 Node::Modifier(target, options) => {
@@ -423,9 +423,11 @@ impl ActionTargets {
                         );
                     }
                 }
-                Node::Targeted(target, effects) => {
+                Node::Targeted(target, effects) | Node::Support(target, effects) => {
                     let binding = context.resolve(target);
-                    self.require_primary(binding.aim);
+                    if matches!(node, Node::Targeted(..)) {
+                        self.require_primary(binding.aim);
+                    }
                     self.effect_range(binding);
                     if target == Target::ContextTarget {
                         let skipped = self.paths;

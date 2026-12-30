@@ -45,6 +45,71 @@ fn grant() -> ElationTurnBonus {
 }
 
 #[test]
+fn generic_resource_receipts_preserve_temporary_credit_order_and_personal_cap() {
+    use ResourceChangeField::{After, Overflow};
+    use ResourceOperation::{Add, Set, Subtract};
+    let mut s = turn();
+    let personal = Resource::Target {
+        target: Target::SelfUnit,
+        kind: UnitResource::Banger,
+    };
+    let change = |resource, operation, value, on_result| Effect::ChangeResource {
+        resource,
+        operation,
+        amount: Expression::Constant { value },
+        on_result,
+    };
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::BattleStart,
+        vec![request(grant())],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        HOLDER,
+        BattleEvent::ExtraTurnStart,
+        vec![
+            change(
+                personal.clone(),
+                Add,
+                5.,
+                vec![record("overflow", Overflow.read())],
+            ),
+            change(
+                personal.clone(),
+                Subtract,
+                10.,
+                vec![record("retained", After.read())],
+            ),
+            change(
+                Resource::Punchlines,
+                Set,
+                8.,
+                vec![record("punchlines", After.read())],
+            ),
+            change(
+                Resource::Punchlines,
+                Add,
+                2.,
+                vec![record("added", After.read())],
+            ),
+            record("cap", personal.read(ResourceField::Maximum)),
+        ],
+    ));
+    let result = simulate(&s, 17).unwrap();
+    for (name, expected) in [
+        ("overflow", 5.),
+        ("retained", 30.),
+        ("punchlines", 8.),
+        ("added", 10.),
+        ("cap", 40.),
+        ("points", 3.),
+        ("banger", 20.),
+    ] {
+        close(read(&result, name), expected);
+    }
+}
+
+#[test]
 fn the_end_listener_sees_the_unspent_credit_and_normal_gains_survive_reclaim() {
     for promoted in [false, true] {
         let mut s = turn();

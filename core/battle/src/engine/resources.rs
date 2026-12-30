@@ -10,6 +10,7 @@ pub(super) use change::{ChangeReason, ValueChange};
 
 use super::*;
 use crate::variables::ValueKey;
+use access::Account;
 use state::UltimateBalance;
 use ResourceOrigin::FixedEffect;
 
@@ -174,17 +175,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         };
         finite(amount, "energy change")?;
-        let unit = &self.units[recipient];
-        let change = if unit.spec.max_energy == 0. && unit.ultimate_resource.is_some() {
-            ValueChange::conversion_only(unit.energy, amount, origin)
-        } else {
-            Range::capped(unit.spec.max_energy).settle(
-                unit.energy,
-                Request::Delta(amount),
-                ChangeReason::Energy(origin),
-            )?
+        self.apply_resource(
+            actor,
+            action,
+            Account::Energy(recipient),
+            Request::Delta(amount),
+            origin,
+        )?;
+        Ok(())
+    }
+
+    /// 结算结果保留设值目标，旧事件与参演者接口按请求增减量通知。
+    fn commit_energy(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        action: EffectOrigin<'_>,
+        change: ValueChange,
+        requested_delta: f64,
+    ) -> Result<(), String> {
+        let event = EnergyChange {
+            requested: requested_delta,
+            ..EnergyChange::from_change(change)
         };
-        let event = EnergyChange::from_change(change);
         if matches!(change.reason, ChangeReason::ConversionOnly(_)) {
             return self.notify_energy(actor, recipient, action, event);
         }
@@ -193,7 +206,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Ok(())
         })?;
         #[cfg(feature = "diagnostics")]
-        if origin != ResourceOrigin::Action {
+        if change.reason != ChangeReason::Energy(ResourceOrigin::Action) {
             trace!(
                 self,
                 "energy",
@@ -204,11 +217,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             );
         }
         self.notify_energy(actor, recipient, action, event)?;
-        if change.requested > 0. {
+        if requested_delta > 0. {
             self.unit_event(
                 None,
                 super::performers::Energy {
-                    amount: change.requested,
+                    amount: requested_delta,
                     overflow: change.overflow,
                 },
                 Some(recipient),
@@ -235,8 +248,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             };
             let before = balance.amount(unit);
             if before < threshold {
-                let change = range.settle(before, Request::Set(threshold), ChangeReason::Assign)?;
-                self.write_ultimate_resource(actor, recipient, action, balance, change)?;
+                self.apply_resource(
+                    actor,
+                    action,
+                    Account::Ultimate(recipient),
+                    Request::Set(threshold),
+                    FixedEffect,
+                )?;
             }
             return Ok(());
         }
@@ -280,25 +298,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
         amount: f64,
     ) -> Result<(), String> {
-        for recipient in self.targets(actor, action, target)? {
-            let unit = &self.units[recipient];
-            if !unit.alive() {
-                continue;
-            }
-            let Some(balance) = unit.ultimate_resource else {
+        self.for_each_effect_target(actor, action, target, |state, recipient| {
+            if state.units[recipient].ultimate_resource.is_none() {
                 return Err(format!(
                     "missing ultimate resource for {:?}",
-                    unit.spec.rule_id
+                    state.units[recipient].spec.rule_id
                 ));
-            };
-            let change = self.ultimate_range(recipient, balance)?.settle(
-                balance.amount(unit),
+            }
+            state.apply_resource(
+                actor,
+                action,
+                Account::Ultimate(recipient),
                 Request::Delta(amount),
-                ChangeReason::Ultimate,
+                FixedEffect,
             )?;
-            self.write_ultimate_resource(actor, recipient, action, balance, change)?;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// 读取已登记的战技点储备。储备和共享余额都以整数点计量。
@@ -335,7 +350,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let side = self.side(actor);
         let change = self.point_recovery(side, amount)?;
-        self.commit_points(actor, action, side, change)?;
+        self.commit_points(actor, action, side, change, change.requested)?;
         if change.overflow > 0. {
             let saved = self.reserved_points(actor, reserve)?;
             let stored = ValueChange::points(saved, change.overflow, cap, ChangeReason::Reserve)?;
@@ -374,17 +389,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         team: TargetSide,
         origin: ResourceOrigin,
     ) -> Result<(), String> {
-        let side = match team {
-            TargetSide::Friendly => self.side(actor),
-            TargetSide::Opposing => self.side(actor) ^ 1,
-        };
-        let change = ValueChange::points(
-            self.skill_points()[side],
-            points,
-            self.sp_max(side),
-            ChangeReason::SkillPoints(origin),
+        self.apply_resource(
+            actor,
+            action,
+            self.team_account(actor, team),
+            Request::Delta(points),
+            origin,
         )?;
-        self.commit_points(actor, action, side, change)
+        Ok(())
     }
 
     /// 先通知实得或实付，再按含溢出的请求量通知恢复。
@@ -394,8 +406,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         side: usize,
         change: ValueChange<u8>,
+        requested_delta: f64,
     ) -> Result<(), String> {
-        if change.requested == 0. {
+        if requested_delta == 0. && change.actual == 0. {
             return Ok(());
         }
         self.write_values(|write| {
@@ -422,12 +435,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.record_spent(actor, u32::from(change.before - change.after));
         }
         self.notify_points(event, actor, action, change.actual.abs(), side)?;
-        if change.requested > 0. {
+        if requested_delta > 0. {
             self.notify_points(
                 BattleEvent::SkillPointsRestored,
                 actor,
                 action,
-                change.requested,
+                requested_delta,
                 side,
             )?;
         }

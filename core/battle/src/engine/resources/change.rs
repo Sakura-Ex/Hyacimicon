@@ -49,6 +49,13 @@ pub(in crate::engine) struct ValueChange<T = f64> {
 }
 
 impl ValueChange {
+    /// 分批存储的笑点和好活按写入后的合计记账，先于所有收支通知。
+    pub(in crate::engine) fn capture(mut self, after: f64) -> Result<Self, String> {
+        self.after = super::finite(after, "resource balance")?;
+        self.actual = super::finite(after - self.before, "resource change")?;
+        Ok(self)
+    }
+
     /// 默认按最终余额差记账。按实收、实付记账的路径在构造时给出实际量。
     fn measured(before: f64, requested: f64, after: f64, reason: ChangeReason) -> Self {
         Self {
@@ -221,14 +228,32 @@ impl ValueChange<u8> {
         maximum: u8,
         reason: ChangeReason,
     ) -> Result<Self, String> {
+        Self::point_request(before, Request::Delta(requested), maximum, reason)
+    }
+
+    pub(super) fn point_request(
+        before: u8,
+        request: Request,
+        maximum: u8,
+        reason: ChangeReason,
+    ) -> Result<Self, String> {
+        let requested = request.value();
         if !requested.is_finite() || requested.fract() != 0. {
             return Err("skill point change must be an integer".into());
         }
         if reason == ChangeReason::Recovery && before > maximum {
             return Err("skill points exceed maximum".into());
         }
-        let result =
-            Range::points(maximum).settle(f64::from(before), Request::Delta(requested), reason)?;
+        // 开场可暂时超上限。零增减维持原余额，设值与容量变化仍按现有端点裁剪。
+        let maximum = if matches!(
+            (request, reason),
+            (Request::Delta(0.), ChangeReason::SkillPoints(_))
+        ) {
+            maximum.max(before)
+        } else {
+            maximum
+        };
+        let result = Range::points(maximum).settle(f64::from(before), request, reason)?;
         Ok(Self {
             before,
             after: result.after as u8,

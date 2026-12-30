@@ -275,6 +275,11 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                         AccumulatedHpLoss => unit.health.accumulated_hp_loss,
                     })
                 }
+                (Expression::ResourceChange { field }, ctx) => ctx
+                    .dynamic_scopes
+                    .resource
+                    .map(|receipt| receipt.value(*field))
+                    .ok_or_else(|| "no active resource result".into()),
                 (Expression::Resource { resource, field }, ctx) => {
                     ctx.query_resource(owner, resource, *field)
                 }

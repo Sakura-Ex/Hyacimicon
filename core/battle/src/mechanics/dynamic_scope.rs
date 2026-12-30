@@ -39,12 +39,16 @@ struct Frame {
 
 #[derive(Clone, Default)]
 /// 临时调用帧栈，最内层匹配帧遮蔽外层调用。
-pub(crate) struct ScopeFrames(Vec<Frame>);
+pub(crate) struct ScopeFrames {
+    variables: Vec<Frame>,
+    /// 仅在结果子列表中绑定，随命中收尾任务一起保存与恢复。
+    pub(crate) resource: Option<crate::model::ResourceReceipt>,
+}
 
 impl ScopeFrames {
     /// 为 owner 的本次 scope 调用创建空变量帧。
     pub fn push(&mut self, owner: UnitId, scope: DynamicScope) {
-        self.0.push(Frame {
+        self.variables.push(Frame {
             owner,
             scope,
             values: Vec::new(),
@@ -52,13 +56,13 @@ impl ScopeFrames {
     }
     /// 移除当前最内层调用帧。
     pub fn pop(&mut self) {
-        self.0.pop();
+        self.variables.pop();
     }
     /// 从最内层匹配 owner 与 scope 的帧中读取变量。
     pub fn get(&self, owner: UnitId, scope: DynamicScope, id: VariableId) -> Option<f64> {
         // 先确定调用帧，再查槽。内层帧未写入的槽也会遮蔽外层同号槽。
         let frame = self
-            .0
+            .variables
             .iter()
             .rfind(|f| f.owner == owner && f.scope == scope)?;
         *frame.values.get(id.index())?
@@ -72,7 +76,7 @@ impl ScopeFrames {
         value: f64,
     ) -> Result<(), String> {
         let frame = self
-            .0
+            .variables
             .iter_mut()
             .rfind(|f| f.owner == owner && f.scope == scope)
             .ok_or_else(|| format!("no active {scope:?} dynamic scope for owner"))?;

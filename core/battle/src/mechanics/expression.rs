@@ -44,6 +44,11 @@ use crate::{
 /// 带 `target` 的读取要求能解析到一个单位，例如 [`Target::SelfUnit`]、
 /// [`Target::AbilityTarget`] 或 [`Target::ContextTarget`]。群体选择器或缺失的绑定会报错。
 pub enum Expression {
+    /// 读取当前 [crate::model::Effect::ChangeResource] 的结算快照。离开结果列表后恢复外层绑定。
+    ResourceChange {
+        /// 需要保存或参与计算的字段。
+        field: crate::model::ResourceChangeField,
+    },
     /// 查询指定持有者的资源。条件比较和伤害等公式共用当前求值环境。
     Resource {
         /// 目标、阵营或全场共享余额。

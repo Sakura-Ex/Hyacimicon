@@ -15,7 +15,7 @@ pub(crate) enum EffectSemantics<'a> {
     Preparation,
     /// 选队员仅为子列表绑定上下文。重选敌人时没有子列表，后续效果改用新的敌方中心。
     TurnSelection(Option<&'a [Effect]>),
-    Support(Target),
+    Support(Target, &'a [Effect]),
     /// 目标来自当前选区时，可以与同批接收者一起登记就绪顺序。
     Advance(Target),
     /// 状态接收者同时参与支援与选敌。带选项时，结果分支绑定到接收者。
@@ -176,7 +176,16 @@ impl Effect {
             | AdvanceAxes { target, .. }
             | AdvanceWithSummons { target, .. }
             | AdvanceByTurn { target, .. } => S::Advance(*target),
-            TeamShield { .. } => S::Support(Target::AllAllies),
+            ChangeResource {
+                resource,
+                on_result,
+                ..
+            } => match resource {
+                crate::model::Resource::Target { target, .. } => S::Support(*target, on_result),
+                crate::model::Resource::Unit { .. } => S::NamedTarget(on_result, &[]),
+                _ => S::Sequence(on_result),
+            },
+            TeamShield { .. } => S::Support(Target::AllAllies, &[]),
             Heal { target, .. }
             | DynamicHeal { target, .. }
             | HealBy { target, .. }
@@ -195,7 +204,7 @@ impl Effect {
             | FillUltimate { target }
             | Speed { target, .. }
             | SetNextTurnDistance { target, .. }
-            | AdvanceNext { target, .. } => S::Support(*target),
+            | AdvanceNext { target, .. } => S::Support(*target, &[]),
             AddModifier { target, .. } => S::Modifier(*target, None),
             ApplyModifier {
                 target, options, ..
@@ -419,6 +428,7 @@ impl<'a> EffectSemantics<'a> {
         let (first, resisted, last): (&[Effect], &[Effect], &[Effect]) = match self {
             Self::Sequence(effects)
             | Self::OptionalSequence(effects)
+            | Self::Support(_, effects)
             | Self::Targeted(_, effects)
             | Self::TurnSelection(Some(effects))
             | Self::Instance(effects)
@@ -468,7 +478,7 @@ impl<'a> EffectSemantics<'a> {
     /// 施放对象推断与实际队友检查共用这组支援目标。
     pub(crate) fn support_target(self) -> Option<Target> {
         match self {
-            Self::Support(target) => Some(target),
+            Self::Support(target, _) => Some(target),
             _ => self
                 .added_modifier_target()
                 .or_else(|| self.batch_advance_target()),

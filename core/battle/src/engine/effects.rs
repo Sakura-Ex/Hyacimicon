@@ -213,7 +213,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 显式引用当前目标时沿用选人序号和中心。重新选人时独立编号。
-    fn selected_frame(
+    pub(in crate::engine) fn selected_frame(
         &self,
         selector: Target,
         primary: Option<UnitId>,
@@ -1747,6 +1747,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref value,
                 target,
             } => self.set_dynamic_value(actor, action, key, value, target)?,
+            ChangeResource {
+                ref resource,
+                operation,
+                ref amount,
+                ref on_result,
+            } => self.change_resource(actor, action, resource, operation, amount, on_result)?,
             TaggedEnergy {
                 ref amount,
                 target,

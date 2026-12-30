@@ -3,7 +3,7 @@
 use super::performers::{Banger, BangerExpired, Punchlines};
 use crate::engine::*;
 use crate::model::moment;
-use resources::ResourceOrigin::RegularEffect;
+use resources::{ChangeReason, Range, Request, ResourceOrigin::RegularEffect, ValueChange};
 
 mod guard;
 mod turn;
@@ -270,18 +270,39 @@ impl<'a, F: DamageFormula> State<'a, F> {
         retention: Option<f64>,
     ) -> Result<(), String> {
         check_nonnegative(amount, "invalid punchline gain")?;
-        if amount == 0. {
-            return Ok(());
+        self.change_punchlines(provider, action, Request::Delta(amount), retention)?;
+        Ok(())
+    }
+
+    pub(super) fn change_punchlines(
+        &mut self,
+        provider: Option<UnitId>,
+        action: EffectOrigin<'_>,
+        request: Request,
+        retention: Option<f64>,
+    ) -> Result<ValueChange, String> {
+        let before = self.punchlines();
+        let mut change =
+            Range::capped(f64::INFINITY).settle(before, request, ChangeReason::Assign)?;
+        let amount = request.signed(before);
+        if amount <= 0. {
+            if matches!(request, Request::Set(_)) && before == self.independents.punchlines {
+                self.independents.punchlines = change.after;
+            } else {
+                self.spend_punchlines(-change.actual);
+            }
+            return change.capture(self.punchlines());
         }
-        let total = finite(self.punchlines() + amount, "punchlines")?;
         if let Some(ratio) = retention {
             let Some(credit) = self.current_credit() else {
-                return Ok(());
+                return change.capture(before);
             };
             credit.punchlines.grant(amount, ratio);
         } else {
             self.independents.punchlines += amount;
         }
+        change = change.capture(self.punchlines())?;
+        let total = change.after;
         self.unit_event(Some(action), Punchlines(amount), None)?;
         if self.listeners.observes(BattleEvent::PunchlinesGained) {
             self.dispatch_event(
@@ -321,7 +342,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.apply_effects(owner, action, &reward.effects)?;
             }
         }
-        Ok(())
+        Ok(change)
     }
 
     /// 每次选取欢愉技或返还笑点前检查压轴持有者的状态和参演名单。
@@ -477,15 +498,42 @@ impl<'a, F: DamageFormula> State<'a, F> {
         amount: f64,
         retention: Option<f64>,
     ) -> Result<(), String> {
-        let rules = self.rules();
-        if !amount.is_finite() || amount < 0. || rules.aha_moment.is_none() {
+        if !amount.is_finite() || amount < 0. {
             return Err("invalid banger gain or missing moment".into());
         }
-        if amount == 0. {
-            return Ok(());
+        self.change_banger(actor, Request::Delta(amount), retention)?;
+        Ok(())
+    }
+
+    pub(super) fn banger_range(&self, actor: UnitId) -> Range {
+        let maximum = self
+            .rules()
+            .banger_guards
+            .get(&actor)
+            .map_or(f64::INFINITY, |guard| self.banger_cap(actor, guard));
+        Range::capped(maximum)
+    }
+
+    pub(super) fn change_banger(
+        &mut self,
+        actor: UnitId,
+        request: Request,
+        retention: Option<f64>,
+    ) -> Result<ValueChange, String> {
+        if self.rules().aha_moment.is_none() {
+            return Err("invalid banger gain or missing moment".into());
         }
+        let initial = self.banger(actor);
+        let mut amount = request.signed(initial);
+        if amount <= 0. {
+            let change = self
+                .banger_range(actor)
+                .settle(initial, request, ChangeReason::Assign)?;
+            self.spend_banger(actor, -change.actual);
+            return change.capture(self.banger(actor));
+        }
+        let original = amount;
         // 转入方向严格按参演编号递增。同一批好活仅对留在持有者身上的份额触发获得事件。
-        let mut amount = amount;
         let performers = &self.listeners.performers;
         if let Some(from) = performers.personal(actor).number {
             for i in 0..performers.transfers.len() {
@@ -502,24 +550,35 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
         }
+        // 分流回调可能再次修改接收者。本笔按轮到本人时的余额和上限入账。
         let before = self.banger(actor);
-        if let Some(guard) = rules.banger_guards.get(&actor) {
-            amount = amount.min((self.banger_cap(actor, guard) - before).max(0.));
+        let retained = if amount == original && initial == before {
+            request
+        } else {
+            Request::Delta(amount)
+        };
+        let mut change = self
+            .banger_range(actor)
+            .settle(before, retained, ChangeReason::Assign)?;
+        change.requested = request.value();
+        if change.overflow > 0. {
+            amount = change.actual.max(0.);
         }
         if amount == 0. {
-            return Ok(());
+            return change.capture(before);
         }
-        let _total = finite(before + amount, "banger")?;
         if let Some(ratio) = retention {
             let Some(credit) = self.current_credit() else {
-                return Ok(());
+                return change.capture(before);
             };
             credit.banger.grant(amount, ratio);
         } else {
             self.store_banger(actor, amount);
         }
-        trace!(self, "banger", actor, None, None, _total);
-        self.unit_event(None, Banger(amount), Some(actor))
+        let change = change.capture(self.banger(actor))?;
+        trace!(self, "banger", actor, None, None, change.after);
+        self.unit_event(None, Banger(amount), Some(actor))?;
+        Ok(change)
     }
 
     fn store_banger(&mut self, actor: UnitId, amount: f64) {

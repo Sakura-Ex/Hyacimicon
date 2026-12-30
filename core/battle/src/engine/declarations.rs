@@ -24,6 +24,7 @@ pub(super) struct References<'a, 'i> {
     rules: &'a Mechanics,
     declared: usize,
     invalid_resource: Option<String>,
+    resource_depth: u32,
     local: Vec<&'a str>,
     modifiers: Vec<(&'a str, bool)>,
     implants: Vec<(&'a [String], u32, u32)>,
@@ -40,6 +41,7 @@ impl<'a, 'i> References<'a, 'i> {
             declared,
             rules: &s.mechanics,
             invalid_resource: None,
+            resource_depth: 0,
             index,
             modifiers: vec![],
             implants: vec![],
@@ -182,6 +184,10 @@ impl<'a, 'i> References<'a, 'i> {
     fn expression(&mut self, e: &'a Expression) {
         use Expression::*;
         match e {
+            ResourceChange { .. } if self.resource_depth == 0 => {
+                self.invalid_resource
+                    .get_or_insert_with(|| "no active resource result".into());
+            }
             Resource { resource, .. } => {
                 if let Err(e) = resource.validate_query(self.rules, self.declared) {
                     self.invalid_resource.get_or_insert(e);
@@ -255,6 +261,29 @@ impl<'a, 'i> References<'a, 'i> {
         use Effect::*;
         for e in list {
             match e {
+                ChangeResource {
+                    resource,
+                    operation,
+                    amount,
+                    on_result,
+                } => {
+                    if let Err(e) =
+                        resource.validate_update(self.rules, self.declared, *operation, amount)
+                    {
+                        self.invalid_resource.get_or_insert(e);
+                    }
+                    self.expression(amount);
+                    if self.resource_depth >= Effect::MAX_DEPTH {
+                        self.invalid_resource.get_or_insert_with(|| {
+                            "resource result nesting exceeds effect budget".into()
+                        });
+                        return;
+                    }
+                    self.resource_depth += 1;
+                    self.effects(on_result);
+                    self.resource_depth -= 1;
+                    continue;
+                }
                 EventSourceTrueDamage { amount: value, .. }
                 | TrueDamage { amount: value, .. }
                 | DerivedDamage { amount: value, .. }

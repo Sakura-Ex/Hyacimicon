@@ -162,6 +162,27 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 [合成用例](../../../core/battle/tests/effects/resource_access.rs) 覆盖敌方读取我方变量和能量、同侧余额、显式选人和无效引用。
 
+### 结算一笔资源变更
+
+`Effect::ChangeResource` 使用[同一份定位](#读资源和实时范围)。`Add` 和 `Subtract` 接受非负点数，`Set` 接受目标余额。读取当前余额、扣除费用和通知监听器时，各方都访问[同一个字段](../../../core/battle/src/engine/resources/access.rs)。生命、护盾、伤害与行动计时沿用各自的结算流程。
+
+单位定位按有效目标逐人处理。金额表达式中的 `SelfUnit` 指执行者，`ContextTarget` 指当前接收者。上一人的通知和结果列表全部结束后，才为下一人求值。一个 `ChangeResource` 命中同一阵营多人时，战技点按首个有效接收者结算一次。按阵营直接定位和全场笑点都只结算一次，沿用外层目标上下文。若把效果放进 `WithTargets` 等显式循环，每轮都构成新请求。
+
+每笔结算在派发通知前保存结果，通知结束后执行 `on_result`，实际变化为零时也执行。用 [`ResourceChangeField::read`](../../../core/battle/src/model/resource.rs) 生成表达式，配合条件、`SetDynamicValue`、局部变量或另一笔 `ChangeResource` 使用。离开内层结果列表后恢复外层快照，`AtHitEnd` 随任务保留登记时的快照。脱离结果列表读这些字段会报错。
+
+| 字段 | 本笔读数 |
+| --- | --- |
+| `Before`、`After` | 本笔写入前、写入后的余额 |
+| `Requested` | 增加取正值，扣除取负值，设值取目标余额 |
+| `Actual` | 本笔实际增减量，扣除为负 |
+| `Overflow`、`Underflow` | 超出上限的点数、低于下限的缺口，都取非负值 |
+
+例如能量为 97/100，申请设为 108。快照依次给出 97、100、108、3、8、0。旧事件按本次申请增加的 11 点通知。若监听器立即扣掉 20 点，结果列表内查询当前能量得到 80，`After` 仍是 100。可以直接把 `Overflow` 存到持久变量，或把它作为另一种资源的增量。见[跨入口与嵌套回调测试](../../../core/battle/tests/effects/resource_access.rs)。
+
+普通能量走固定点数，按恢复效率回能仍用 `RegenerateEnergy`。普通能量上限为零且持有专属余额的单位只接收普通能量请求，实收、上溢、下限缺口都为零。专属余额使用 `UnitResource::Ultimate`。战技点按整数结算，设值时恢复事件使用目标与原余额之差。正式动作付款要求足额支付。
+
+笑点和好活保留[临时额度](../../../core/battle/tests/effects/elation/turn.rs)的消费顺序。好活的正向申请先按原规则分流，再按本人当时的上限入账，分出的份额不计入个人溢出。扣减沿用原消费流程。
+
 ### 阵容身份与队伍资源
 
 [战斗身份](../../../core/battle/src/model/profiles.rs)通过 `Mechanics::battle_profiles` 按单位登记。建场时按每套动作表绑定强化普攻和施放目标，运行时直接读取动作槽中的分类。召唤物和心控另存无槽动作的分类。施放目标先查显式覆盖，再看友方单体绑定、直接攻击、团队支援与自身效果。复合技能和强化普攻由组装者补充明确的动作名。按命途统计参战角色时排除召唤物，按属性结算伤害时优先使用该实体自己的属性，未单独设置的忆灵可沿用主人的属性。

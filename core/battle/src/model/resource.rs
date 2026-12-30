@@ -105,6 +105,109 @@ impl Resource {
     }
 }
 
+/// 增减使用非负点数，设值使用目标余额。三种操作都按当前端点结算。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum ResourceOperation {
+    /// 申请增加指定点数。
+    Add,
+    /// 申请扣除指定点数，最低扣到下限。
+    Subtract,
+    /// 直接指定目标余额，可传负值。
+    Set,
+}
+
+/// 每笔结算的快照字段，在 [Effect::ChangeResource](super::Effect::ChangeResource) 的结果列表中读取。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum ResourceChangeField {
+    /// 本笔变更前的余额。
+    Before,
+    /// 本笔入账后的余额，保留通知前的值。
+    After,
+    /// 增减取有符号请求量，设值取目标余额。
+    Requested,
+    /// 实际余额变化量，扣除时为负。
+    Actual,
+    /// 高于上限的部分，取非负点数。
+    Overflow,
+    /// 低于下限的缺口，取非负点数。
+    Underflow,
+}
+
+impl ResourceChangeField {
+    /// 读取当前结算结果。可以直接参与下一笔计算，也可以用变量保存到后续动作。
+    ///
+    /// 满能量时再申请 8 点，记录当笔未能入账的 8 点。
+    ///
+    /// ```
+    /// use battle_core::{engine::simulate, expression::Expression, model::*};
+    /// # let unit = |id: battle_core::model::UnitId, speed: f64| Unit {
+    /// #     id, initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+    /// #     stats: Stats {
+    /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
+    /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+    /// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0.,
+    /// #         vulnerability: 0., damage_reduction: 0., independent_multiplier: 1.,
+    /// #         toughness_broken: true, healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+    /// #     },
+    /// #     actions: vec![Action {
+    /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+    /// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+    /// #     }],
+    /// # };
+    /// # let mut scene = Scenario {
+    /// #     mechanics: Mechanics::default(), max_av: 125., max_actions: 10,
+    /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     allies: vec![unit(battle_core::model::UnitId(0), 100.)], waves: vec![vec![unit(battle_core::model::UnitId(1), 50.)]],
+    /// # };
+    /// scene.allies[0].initial_energy = 100.;
+    /// scene.max_actions = 1;
+    /// scene.allies[0].actions[0].effects = vec![Effect::ChangeResource {
+    ///     resource: Resource::Target { target: Target::SelfUnit, kind: UnitResource::Energy },
+    ///     operation: ResourceOperation::Add,
+    ///     amount: Expression::Constant { value: 8. },
+    ///     on_result: vec![Effect::SetDynamicValue {
+    ///         target: Target::ContextTarget, key: "excess".into(),
+    ///         value: ResourceChangeField::Overflow.read(),
+    ///     }],
+    /// }];
+    /// let result = simulate(&scene, 7).unwrap();
+    /// let hero = result.units.iter().find(|u| u.id == UnitId(0)).unwrap();
+    /// assert_eq!((hero.energy, hero.dynamic_values[&"excess".into()]), (100., 8.));
+    /// ```
+    pub fn read(self) -> Expression {
+        Expression::ResourceChange { field: self }
+    }
+}
+
+/// 只把脚本能读的六个标量随作用域保存。费用来源和内部存储类型留在结算层。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ResourceReceipt {
+    pub before: f64,
+    pub after: f64,
+    pub requested: f64,
+    pub actual: f64,
+    pub overflow: f64,
+    pub underflow: f64,
+}
+
+impl ResourceReceipt {
+    pub(crate) fn value(self, field: ResourceChangeField) -> f64 {
+        match field {
+            ResourceChangeField::Before => self.before,
+            ResourceChangeField::After => self.after,
+            ResourceChangeField::Requested => self.requested,
+            ResourceChangeField::Actual => self.actual,
+            ResourceChangeField::Overflow => self.overflow,
+            ResourceChangeField::Underflow => self.underflow,
+        }
+    }
+}
+
 /// 连续值使用有限浮点数。整数余额限制在能逐点表示的区间内。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]

@@ -10,7 +10,7 @@ pub(in crate::engine) enum Request {
 }
 
 impl Request {
-    pub(super) fn value(self) -> f64 {
+    pub(in crate::engine) fn value(self) -> f64 {
         match self {
             Self::Delta(n) | Self::Set(n) => n,
         }
@@ -26,7 +26,7 @@ pub(in crate::engine) struct Range {
 }
 
 impl Range {
-    pub(super) fn capped(maximum: f64) -> Self {
+    pub(in crate::engine) fn capped(maximum: f64) -> Self {
         Self {
             minimum: 0.,
             maximum,

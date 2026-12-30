@@ -130,9 +130,6 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
         amount: f64,
         reason: ChangeReason,
     ) -> Result<(), String> {
-        if let ValueField::Slot(slot) = field {
-            self.state.check_variable_slot(recipient, slot)?;
-        }
         let change = self
             .state
             .field_assignment(recipient, field, amount, reason)?;
@@ -209,6 +206,9 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
         field: ValueField,
         change: ValueChange,
     ) -> Result<(), String> {
+        if let ValueField::Slot(slot) = field {
+            self.state.check_variable_slot(recipient, slot)?;
+        }
         let dependents = self
             .state
             .dependent_changes(recipient, field, change, &[])?;
@@ -494,6 +494,83 @@ mod value_tests {
         ))
         .unwrap()
         .battle
+    }
+
+    #[test]
+    fn generic_access_to_registered_counters_preserves_rewards_and_timer_ownership() {
+        use crate::expression::Expression;
+        let mut scene = duel();
+        let owner = UnitId(0);
+        scene
+            .mechanics
+            .dynamic_values
+            .entry(owner)
+            .or_default()
+            .insert("stock".into(), 1.);
+        scene
+            .mechanics
+            .resource_limits
+            .entry(owner)
+            .or_default()
+            .insert(
+                "stock".into(),
+                ResourceLimit {
+                    minimum: 0.,
+                    maximum: ResourceMaximum::Fixed(4.),
+                    domain: ResourceDomain::Integer,
+                },
+            );
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        let unit = &mut state.units[owner];
+        unit.balances
+            .dynamic_values
+            .bind(owner, Counters::new(&["stock"]))
+            .unwrap();
+        static RULES: &[DynamicValueRule] = &[DynamicValueRule {
+            id: ResourceId::new(0),
+            ultimate_balance: false,
+            damage_bonus: true,
+            extend_buffs: None,
+            on_gain: Some(|_, before, after| {
+                vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: after - before,
+                }]
+            }),
+        }];
+        unit.value_rules = RULES;
+        let revision = unit.modifiers.currency_wars_revision;
+        let before = unit.energy;
+        let add = |key: &str| Effect::ChangeResource {
+            resource: Resource::Unit {
+                unit: owner,
+                kind: UnitResource::Variable { key: key.into() },
+            },
+            operation: ResourceOperation::Add,
+            amount: Expression::Constant { value: 5. },
+            on_result: vec![Effect::SetDynamicValue {
+                target: Target::SelfUnit,
+                key: "excess".into(),
+                value: ResourceChangeField::Overflow.read(),
+            }],
+        };
+        state.apply(owner, "reward", None, add("stock")).unwrap();
+        assert_eq!(state.value(owner, &"stock".into()), Some(4.));
+        assert_eq!(state.value(owner, &"excess".into()), Some(2.));
+        assert_eq!(
+            state.units[owner].modifiers.currency_wars_revision,
+            revision + 1
+        );
+        assert_eq!(state.units[owner].energy, before + 3.);
+        state
+            .set_timer(owner, &"clock".into(), 100., 50., None)
+            .unwrap();
+        assert!(state
+            .apply(owner, "clock", None, add("clock"))
+            .unwrap_err()
+            .contains("SetTimer"));
+        assert_eq!(state.value(owner, &"clock".into()), Some(50.));
+        assert!(state.dynamic_scopes.resource.is_none());
     }
 
     #[test]

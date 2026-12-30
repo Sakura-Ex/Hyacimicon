@@ -144,6 +144,7 @@
 | 技能持续伤害 | 各目标在成功获得状态时分别保存。独立实例各自取值。同源刷新对任务槽和固定基础量的处理见 [`PropertyChange`](../../../core/battle/src/mechanics/modifiers.rs) |
 | 持续治疗和受击治疗 | 保存施加时的基础量和治疗者面板。逐次读取受治疗量加成和生命缺口。回合治疗乘当前层数。[受击治疗](../../../core/battle/tests/timeline/attack_instances.rs)在持有者实际受击的每一组结算，每个有效实例回复一次，同组多段命中合并处理 |
 | 持久变量 | `SetDynamicValue` 按接收者求值。直接传 `Expression::Event` 时，首次写入前读取一次并供整批使用。详见[接收者和字段检查](README.md#接收者和字段检查) |
+| 资源增减与设值 | `ChangeResource` 为每个有效余额计算一次请求。`on_result` 中的 `ResourceChange` 读取本笔快照，`Resource` 读取实时余额。详见[结算一笔资源变更](README.md#结算一笔资源变更) |
 
 例如给两名单位同时施加状态，来源变量起初为 7，第一人成功后改为 11，整次施加结束后改为 13。普通属性快照都保存 7，按来源实时转化时都读到 13。若同一状态还用该变量声明 `BaseDamageDot`，两人首次取得的每层基础伤害分别是 7 和 11。见[取值时机回归](../../../core/battle/src/engine/attributes/binding_tests.rs)。
 

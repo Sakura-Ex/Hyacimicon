@@ -2,7 +2,7 @@
 use super::*;
 
 impl<F: DamageFormula> State<'_, F> {
-    pub(in crate::engine) fn banger_cap(&self, owner: UnitId, guard: &BangerGuard) -> f64 {
+    pub(super) fn banger_cap(&self, owner: UnitId, guard: &BangerGuard) -> f64 {
         if self.elation_promoted(owner) {
             guard.promoted_max_banger
         } else {
@@ -19,7 +19,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    fn spend_banger(&mut self, owner: UnitId, mut amount: f64) {
+    pub(super) fn spend_banger(&mut self, owner: UnitId, mut amount: f64) {
         for (actor, bonus) in self.turns.credits_mut().rev() {
             if actor == owner {
                 if let Some(credit) = bonus {

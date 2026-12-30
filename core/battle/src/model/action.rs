@@ -1365,6 +1365,21 @@ pub enum Effect {
         /// 仅当键存在时在执行者的上下文中求值。
         value: Expression,
     },
+    /// 按余额逐笔求值并结算。单位定位绑定 [Target::ContextTarget]，执行者仍为 [Target::SelfUnit]。
+    /// 同一效果选到同阵营多人时，战技点只按首个有效接收者计算一次。
+    /// 每笔收到收支通知后执行结果列表，实得为零时也可以保存溢出。
+    /// 嵌套写入拥有自己的快照。用 [ResourceChangeField::read] 读取本笔结果。
+    ChangeResource {
+        /// 与 [Expression::Resource] 共用的定位，单位目标也可选择多人。
+        resource: Resource,
+        /// 增加、扣除或设值。普通能量使用固定点数。
+        operation: ResourceOperation,
+        /// 每个有效余额按当前状态计算一次。
+        amount: Expression,
+        /// 结算后的子效果。需跨动作保留的值可以用 [Self::SetDynamicValue] 保存。
+        #[cfg_attr(feature = "diagnostics", serde(default, skip_serializing_if = "Vec::is_empty"))]
+        on_result: Vec<Effect>,
+    },
     /// 按接收者的变量环境计算并按共享键写入持久变量。
     /// 直接传入 [`Expression::Event`] 时，首位接收者写入前读取一次，整份名单共用该值。
     /// 变量、属性和组合表达式逐人求值，后续接收者可读到前一次写入及其回调的结果。

@@ -198,3 +198,509 @@ fn resource_expression_round_trips_and_rejects_unknown_keys() {
     json["resource"]["kind"]["hp"] = true.into();
     assert!(serde_json::from_value::<E>(json).is_err());
 }
+
+use ResourceChangeField::{Actual, After, Before, Overflow, Requested, Underflow};
+use ResourceField::{Amount, Maximum};
+use ResourceOperation::{Add, Set, Subtract};
+
+fn write(
+    resource: Resource,
+    operation: ResourceOperation,
+    amount: E,
+    on_result: Vec<Effect>,
+) -> Effect {
+    Effect::ChangeResource {
+        resource,
+        operation,
+        amount,
+        on_result,
+    }
+}
+fn record(key: &str, field: ResourceChangeField) -> Effect {
+    save(key, field.read())
+}
+fn inspect(prefix: &str) -> Vec<Effect> {
+    [Before, After, Requested, Actual, Overflow, Underflow]
+        .map(|field| record(&format!("{prefix}{field:?}"), field))
+        .into()
+}
+fn receipt(result: &BattleResult, prefix: &str) -> [f64; 6] {
+    [Before, After, Requested, Actual, Overflow, Underflow]
+        .map(|field| value(result, HERO, &format!("{prefix}{field:?}")))
+}
+fn points() -> Resource {
+    Resource::SkillPoints {
+        side: TargetSide::Friendly,
+    }
+}
+fn energy() -> Resource {
+    on(Target::SelfUnit, UnitResource::Energy)
+}
+fn listen(s: &mut Scenario, event: BattleEvent, effects: Vec<Effect>) {
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(HERO, event, effects)
+    });
+}
+
+#[test]
+fn assignment_keeps_its_snapshot_across_listener_and_result_writes() {
+    let mut after = inspect("outer");
+    after.extend([
+        save("live", energy().read(Amount)),
+        write(points(), Add, Overflow.read(), inspect("points")),
+        record("again", Overflow),
+    ]);
+    let mut s = scene(vec![write(energy(), Set, fixed(108.), after)]);
+    s.allies[0].initial_energy = 97.;
+    listen(
+        &mut s,
+        BattleEvent::EnergyChanged,
+        vec![
+            save(
+                "intent",
+                E::Event {
+                    field: EventValue::RequestedEnergy,
+                },
+            ),
+            write(energy(), Subtract, fixed(20.), inspect("listener")),
+        ],
+    );
+    listen(
+        &mut s,
+        BattleEvent::EnergyOverflow,
+        vec![save(
+            "overflowEvent",
+            E::Event {
+                field: EventValue::EnergyOverflowAmount,
+            },
+        )],
+    );
+    let result = simulate(&s, 7).unwrap();
+    assert_eq!(receipt(&result, "outer"), [97., 100., 108., 3., 8., 0.]);
+    assert_eq!(
+        receipt(&result, "listener"),
+        [100., 80., -20., -20., 0., 0.]
+    );
+    assert_eq!(receipt(&result, "points"), [0., 5., 8., 5., 3., 0.]);
+    assert_eq!(state(&result, HERO).energy, 80.);
+    assert_eq!(result.ally_skill_points, 5);
+    for (key, amount) in [
+        ("live", 80.),
+        ("intent", 11.),
+        ("again", 8.),
+        ("overflowEvent", 8.),
+    ] {
+        assert_eq!(value(&result, HERO, key), amount);
+    }
+}
+
+#[test]
+fn full_balance_still_reports_overflow_and_set_zero_spends_points() {
+    let mut s = scene(vec![
+        write(energy(), Add, fixed(6.), inspect("full")),
+        write(points(), Set, fixed(9.), inspect("high")),
+        write(points(), Set, fixed(0.), inspect("spent")),
+        write(points(), Subtract, fixed(8.), inspect("empty")),
+        write(energy(), Set, fixed(-5.), inspect("low")),
+    ]);
+    s.allies[0].initial_energy = 100.;
+    s.ally_skill_points.initial = 5;
+    listen(
+        &mut s,
+        BattleEvent::SkillPointsRestored,
+        vec![save(
+            "restored",
+            E::Event {
+                field: EventValue::ResourceAmount,
+            },
+        )],
+    );
+    listen(
+        &mut s,
+        BattleEvent::SkillPointsSpent,
+        vec![save(
+            "paid",
+            E::Event {
+                field: EventValue::ResourceAmount,
+            },
+        )],
+    );
+    listen(
+        &mut s,
+        BattleEvent::EnergyGained,
+        vec![save("unexpected", fixed(1.))],
+    );
+    let result = simulate(&s, 7).unwrap();
+    assert_eq!(receipt(&result, "full"), [100., 100., 6., 0., 6., 0.]);
+    assert_eq!(receipt(&result, "high"), [5., 5., 9., 0., 4., 0.]);
+    assert_eq!(receipt(&result, "spent"), [5., 0., 0., -5., 0., 0.]);
+    assert_eq!(receipt(&result, "empty"), [0., 0., -8., 0., 0., 8.]);
+    assert_eq!(receipt(&result, "low"), [100., 0., -5., -100., 0., 5.]);
+    assert_eq!(value(&result, HERO, "restored"), 4.);
+    assert_eq!(value(&result, HERO, "paid"), 5.);
+    assert!(!state(&result, HERO)
+        .dynamic_values
+        .contains_key(&"unexpected".into()));
+    assert_eq!(result.ally_skill_points, 0);
+}
+
+#[test]
+fn one_result_per_balance_and_amount_per_recipient_including_enemies() {
+    let current = Target::ContextTarget;
+    let mut s = scene(vec![
+        write(
+            on(Target::AllAllies, UnitResource::Energy),
+            Add,
+            on(current, field("gain")).read(Amount),
+            vec![Effect::SetDynamicValue {
+                key: "extra".into(),
+                target: current,
+                value: Overflow.read(),
+            }],
+        ),
+        write(
+            on(Target::AllAllies, UnitResource::SkillPoints),
+            Add,
+            fixed(2.),
+            vec![record("team", After)],
+        ),
+        write(
+            on(Target::AllEnemies, UnitResource::SkillPoints),
+            Subtract,
+            fixed(1.),
+            inspect("foe"),
+        ),
+        write(
+            on(Target::AllEnemies, UnitResource::Energy),
+            Set,
+            of(ALLY, UnitResource::Energy).read(Amount),
+            vec![],
+        ),
+    ]);
+    s.waves[0].push(unit(UnitId(3), 1.));
+    s.enemy_skill_points.initial = 3;
+    s.allies[0].initial_energy = 99.;
+    s.mechanics
+        .variables_for(HERO)
+        .variable("gain", 11.)
+        .unwrap();
+    s.mechanics
+        .variables_for(ALLY)
+        .variable("gain", 15.)
+        .unwrap();
+    let result = simulate(&s, 7).unwrap();
+    assert_eq!(value(&result, HERO, "extra"), 10.);
+    assert_eq!(value(&result, ALLY, "extra"), 0.);
+    assert_eq!(state(&result, HERO).energy, 100.);
+    for owner in [ALLY, FOE, UnitId(3)] {
+        assert_eq!(state(&result, owner).energy, 15.);
+    }
+    assert_eq!(value(&result, HERO, "team"), 2.);
+    assert_eq!(receipt(&result, "foe"), [3., 2., -1., -1., 0., 0.]);
+    assert_eq!(
+        (result.ally_skill_points, result.enemy_skill_points),
+        (2, 2)
+    );
+}
+
+#[test]
+fn conversion_only_energy_notifies_without_storing_or_fabricating_overflow() {
+    let mut s = scene(vec![write(energy(), Add, fixed(13.), inspect("ordinary"))]);
+    s.allies[0].max_energy = 0.;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        ..action("burst", vec![damage(1., Target::AbilityTarget)])
+    });
+    s.mechanics
+        .resources
+        .insert(HERO, ResourceDefinition::paid(2., 8., 8.));
+    listen(
+        &mut s,
+        BattleEvent::EnergyChanged,
+        vec![
+            save(
+                "request",
+                E::Event {
+                    field: EventValue::RequestedEnergy,
+                },
+            ),
+            write(
+                on(Target::EventTarget, UnitResource::Ultimate),
+                Add,
+                fixed(3.),
+                inspect("dedicated"),
+            ),
+        ],
+    );
+    let result = simulate(&s, 7).unwrap();
+    assert_eq!(receipt(&result, "ordinary"), [0., 0., 13., 0., 0., 0.]);
+    assert_eq!(receipt(&result, "dedicated"), [2., 5., 3., 3., 0., 0.]);
+    assert_eq!(value(&result, HERO, "request"), 13.);
+    assert_eq!(state(&result, HERO).ultimate_resource, Some(5.));
+}
+
+#[test]
+fn variable_alias_and_dynamic_cap_use_one_balance_and_result_scope() {
+    let stock = of(ALLY, field("stock"));
+    let mut s = scene(vec![
+        write(stock.clone(), Add, fixed(6.), inspect("add")),
+        write(
+            of(ALLY, field("cap")),
+            Set,
+            fixed(3.),
+            vec![save("live", stock.clone().read(Amount))],
+        ),
+        write(
+            of(
+                ALLY,
+                UnitResource::Local {
+                    id: VariableId::new(0),
+                },
+            ),
+            Subtract,
+            fixed(6.),
+            inspect("debit"),
+        ),
+        save("cap", stock.clone().read(Maximum)),
+        write(stock, Set, fixed(8.), inspect("set")),
+    ]);
+    s.mechanics
+        .variables_for(ALLY)
+        .variable("stock", 2.)
+        .unwrap();
+    s.mechanics.variables_for(ALLY).variable("cap", 5.).unwrap();
+    s.mechanics.resource_limits.entry(ALLY).or_default().insert(
+        "stock".into(),
+        ResourceLimit {
+            minimum: 1.,
+            maximum: ResourceMaximum::Variable("cap".into()),
+            domain: ResourceDomain::Integer,
+        },
+    );
+    let result = simulate(&s, 7).unwrap();
+    assert_eq!(receipt(&result, "add"), [2., 5., 6., 3., 3., 0.]);
+    assert_eq!(value(&result, HERO, "live"), 3.);
+    assert_eq!(value(&result, HERO, "cap"), 3.);
+    assert_eq!(receipt(&result, "debit"), [3., 1., -6., -2., 0., 4.]);
+    assert_eq!(receipt(&result, "set"), [1., 3., 8., 2., 5., 0.]);
+    assert_eq!(value(&result, ALLY, "stock"), 3.);
+}
+
+#[test]
+fn old_and_new_points_effects_agree_with_a_nested_spend() {
+    for effect in [
+        Effect::TeamSkillPoints {
+            side: TargetSide::Friendly,
+            amount: fixed(3.),
+        },
+        write(points(), Add, fixed(3.), vec![record("extra", Overflow)]),
+    ] {
+        let generic = matches!(effect, Effect::ChangeResource { .. });
+        let mut s = scene(vec![effect]);
+        s.ally_skill_points.initial = 4;
+        listen(
+            &mut s,
+            BattleEvent::SkillPointsGained,
+            vec![
+                save(
+                    "gain",
+                    E::Event {
+                        field: EventValue::ResourceAmount,
+                    },
+                ),
+                write(points(), Subtract, fixed(2.), inspect("spend")),
+            ],
+        );
+        listen(
+            &mut s,
+            BattleEvent::SkillPointsRestored,
+            vec![save(
+                "restore",
+                E::Event {
+                    field: EventValue::ResourceAmount,
+                },
+            )],
+        );
+        let result = simulate(&s, 7).unwrap();
+        assert_eq!(result.ally_skill_points, 3);
+        assert_eq!(receipt(&result, "spend"), [5., 3., -2., -2., 0., 0.]);
+        assert_eq!(value(&result, HERO, "gain"), 1.);
+        assert_eq!(value(&result, HERO, "restore"), 3.);
+        if generic {
+            assert_eq!(value(&result, HERO, "extra"), 2.);
+        }
+    }
+}
+
+#[test]
+fn results_require_an_explicit_binding_and_amounts_obey_numeric_rules() {
+    for (effect, error) in [
+        (record("lost", Overflow), "no active resource result"),
+        (
+            write(points(), Set, After.read(), vec![]),
+            "no active resource result",
+        ),
+        (write(points(), Add, fixed(1.2), vec![]), "integer"),
+        (write(energy(), Subtract, fixed(-1.), vec![]), "nonnegative"),
+        (write(energy(), Add, fixed(f64::NAN), vec![]), "nonfinite"),
+        (
+            write(energy(), Set, fixed(f64::NEG_INFINITY), vec![]),
+            "nonfinite",
+        ),
+        (
+            write(
+                on(Target::ParticipantRoster, UnitResource::Energy),
+                Add,
+                fixed(1.),
+                vec![],
+            ),
+            "modifier",
+        ),
+    ] {
+        let mut s = scene(vec![save("idle", fixed(0.))]);
+        s.allies[1].actions = vec![action("unused", vec![effect])];
+        let message = simulate(&s, 7).unwrap_err();
+        assert!(message.contains(error), "{message}");
+    }
+
+    let resource = of(ALLY, field("tokens"));
+    let mut s = scene(vec![write(resource, Set, energy().read(Amount), vec![])]);
+    s.mechanics
+        .variables_for(ALLY)
+        .variable("tokens", 2.)
+        .unwrap();
+    s.mechanics.resource_limits.entry(ALLY).or_default().insert(
+        "tokens".into(),
+        ResourceLimit {
+            minimum: 0.,
+            maximum: ResourceMaximum::Fixed(5.),
+            domain: ResourceDomain::Integer,
+        },
+    );
+    s.allies[0].initial_energy = 2.5;
+    assert!(simulate(&s, 7).unwrap_err().contains("integer"));
+}
+
+#[test]
+fn integer_receipts_do_not_narrow_requests_to_the_balance_type() {
+    let mut s = scene(vec![
+        write(points(), Add, fixed(1000.), inspect("gain")),
+        write(points(), Subtract, fixed(1000.), inspect("loss")),
+        write(points(), Set, fixed(f64::MAX), inspect("max")),
+    ]);
+    s.ally_skill_points.maximum = u8::MAX;
+    let result = simulate(&s, 7).unwrap();
+    assert_eq!(receipt(&result, "gain"), [0., 255., 1000., 255., 745., 0.]);
+    assert_eq!(
+        receipt(&result, "loss"),
+        [255., 0., -1000., -255., 0., 745.]
+    );
+    assert_eq!(
+        receipt(&result, "max"),
+        [0., 255., f64::MAX, 255., f64::MAX, 0.]
+    );
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn resource_effect_json_preserves_binding_and_rejects_unknown_operations() {
+    let effect = write(points(), Add, fixed(6.), vec![record("excess", Overflow)]);
+    let mut json = serde_json::to_value(&effect).unwrap();
+    let decoded = serde_json::from_value::<Effect>(json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), json);
+    assert_eq!(
+        value(&simulate(&scene(vec![decoded]), 1).unwrap(), HERO, "excess"),
+        1.
+    );
+    json["operation"] = "pay".into();
+    assert!(serde_json::from_value::<Effect>(json).is_err());
+}
+
+#[test]
+fn hit_end_keeps_the_result_while_live_balances_move_on() {
+    for root in [false, true] {
+        let mut s = scene(vec![damage(10., Target::AllEnemies)]);
+        s.allies[0].initial_energy = 99.;
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(HERO.into()),
+            ..Trigger::new(
+                HERO,
+                BattleEvent::Hit,
+                vec![
+                    write(
+                        energy(),
+                        Add,
+                        fixed(4.),
+                        vec![Effect::AtHitEnd {
+                            root,
+                            effects: vec![
+                                record("pending", Overflow),
+                                save("later", energy().read(Amount)),
+                            ],
+                        }],
+                    ),
+                    write(energy(), Set, fixed(40.), vec![record("local", Overflow)]),
+                ],
+            )
+        });
+        let result = simulate(&s, 7).unwrap();
+        assert_eq!(value(&result, HERO, "pending"), 3.);
+        assert_eq!(value(&result, HERO, "local"), 0.);
+        assert_eq!(value(&result, HERO, "later"), 40.);
+    }
+}
+
+#[test]
+fn result_children_share_effect_depth_limits() {
+    let mut effects = vec![record("leaf", After)];
+    for _ in 0..65 {
+        effects = vec![write(energy(), Add, fixed(0.), effects)];
+    }
+    let message = simulate(&scene(effects), 7).unwrap_err();
+    assert!(message.contains("budget"), "{message}");
+}
+
+#[test]
+fn typed_ultimate_and_variable_alias_apply_the_tightest_bound() {
+    let mut s = scene(vec![
+        write(of(HERO, field("special")), Add, fixed(8.), inspect("alias")),
+        write(
+            of(HERO, UnitResource::Ultimate),
+            Set,
+            fixed(-5.),
+            inspect("special"),
+        ),
+        save("low", of(HERO, field("special")).read(Amount)),
+    ]);
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        ..action("burst", vec![damage(1., Target::AbilityTarget)])
+    });
+    s.mechanics
+        .dynamic_values
+        .entry(HERO)
+        .or_default()
+        .insert("special".into(), 2.);
+    s.mechanics.resources.insert(
+        HERO,
+        ResourceDefinition {
+            dynamic_key: Some("special".into()),
+            cost: None,
+            ..ResourceDefinition::paid(0., 6., 6.)
+        },
+    );
+    s.mechanics.resource_limits.entry(HERO).or_default().insert(
+        "special".into(),
+        ResourceLimit {
+            minimum: 1.,
+            maximum: ResourceMaximum::Fixed(10.),
+            domain: ResourceDomain::Integer,
+        },
+    );
+    let result = simulate(&s, 7).unwrap();
+    assert_eq!(receipt(&result, "alias"), [2., 6., 8., 4., 4., 0.]);
+    assert_eq!(receipt(&result, "special"), [6., 1., -5., -5., 0., 6.]);
+    assert_eq!(value(&result, HERO, "low"), 1.);
+    assert_eq!(state(&result, HERO).ultimate_resource, Some(1.));
+}
