@@ -32,9 +32,16 @@ impl Source {
 }
 
 /// 事件内容和监听主体在回调前一起确定。可控召唤物按轴触发监听，来源仍为单位。
-pub(super) struct AttackIdentity {
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct AttackIdentity {
     pub(super) source: Source,
     pub(super) subject: Source,
+}
+
+impl AttackIdentity {
+    pub(in crate::engine) fn source(self) -> Source {
+        self.source
+    }
 }
 
 /// 同步子任务可继承上层面板，或以单位身份指定本次状态面板。
@@ -61,12 +68,8 @@ impl<F: DamageFormula> State<'_, F> {
             .map(|cast| self.axes[self.summons[cast.id().0].axis].unit())
     }
 
-    /// 伤害和受击事件沿用攻击的来源。可控轴的攻击起止另按轴名匹配监听。
-    pub(in crate::engine) fn attack_source(&self, actor: UnitId) -> Source {
-        self.attack_identity(actor).source
-    }
-
-    pub(super) fn attack_identity(&self, actor: UnitId) -> AttackIdentity {
+    /// 开启攻击或独立效果时解析一次。帧内直接命中、收组和攻击起止共用本次身份。
+    pub(in crate::engine) fn attack_identity(&self, actor: UnitId) -> AttackIdentity {
         let unit = Source::Unit(actor);
         if let Some(cast) = self.current_summon {
             let summon = &self.summons[cast.id().0];

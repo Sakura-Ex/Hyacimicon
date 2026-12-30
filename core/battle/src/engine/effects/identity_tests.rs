@@ -591,12 +591,12 @@ fn failed_deferred_response_restores_the_parent_frame_and_inputs() {
     let scene = duel();
     let mut state = prepare(&scene);
     state.attack.begin_cast(OWNER);
-    state.attack.start(Some(FOE));
+    state.start_unit_attack(Some(FOE)).unwrap();
     state.fixture_primary(Some(FOE));
     state.damage_context.tag = Some(3);
     let result = state.with_hit_boundary(|state| {
         state.with_unit_attack(OWNER, false, state::AttackBoundary::Instance, |state| {
-            state.attack.start(Some(OWNER));
+            state.start_unit_attack(Some(OWNER))?;
             let event = state.attack_event_context(OWNER.into(), Some(FOE));
             state.with_event_context(event, 1, None, |state| {
                 state.with_bound_target(Some(OWNER), |state| {
@@ -666,5 +666,96 @@ fn deferred_summon_response_requires_the_registered_deployment() {
             .unwrap();
         assert_eq!(state.units[FOE].hp, if replaced { hp } else { hp - 1. });
         assert!(state.current_summon.is_none());
+    }
+}
+
+/// 付款和响应可以暂时借走施放上下文。已开启的攻击仍按原来的轴发送命中和收尾。
+#[test]
+fn a_started_summon_attack_keeps_its_subject_and_source_outside_the_cast_scope() {
+    use BattleEvent::{AfterBeingAttacked, AttackCompleted, Hit};
+    for (index, axis, event_unit) in [(0, "controlled", true), (2, "single", false)] {
+        let mut scene = summon_scene();
+        for (event, subject, amount) in [
+            (
+                Hit,
+                if event_unit {
+                    OWNER.into()
+                } else {
+                    EventId::Axis(axis.into())
+                },
+                1.,
+            ),
+            (AfterBeingAttacked, FOE.into(), 2.),
+            (AttackCompleted, EventId::Axis(axis.into()), 4.),
+        ] {
+            scene.mechanics.register_trigger(Trigger {
+                subject: Some(subject),
+                ..Trigger::new(
+                    FOE,
+                    event,
+                    vec![
+                        Effect::Energy {
+                            amount,
+                            target: Target::SelfUnit,
+                        },
+                        Effect::Energy {
+                            amount,
+                            target: Target::EventSource,
+                        },
+                    ],
+                )
+            });
+        }
+        if !event_unit {
+            scene.mechanics.register_trigger(Trigger {
+                subject: Some(OWNER.into()),
+                ..Trigger::new(
+                    FOE,
+                    Hit,
+                    vec![Effect::Energy {
+                        amount: 8.,
+                        target: Target::SelfUnit,
+                    }],
+                )
+            });
+        }
+        let mut state = prepare(&scene);
+        state.spawn_opening_summons().unwrap();
+        let cast = state.summon_listener(SummonId(index));
+        state.attack.begin_cast(OWNER);
+        let cast_roles = state
+            .with_source_scope(SourceScope::InheritPanel(Some(cast)), |state| {
+                state.ensure_attack(OWNER, ACTION)?;
+                Ok(state.unit_participants(OWNER))
+            })
+            .unwrap();
+        assert!(state.current_summon.is_none());
+        let actor_energy = state.units[OWNER].energy;
+        let target_energy = state.units[FOE].energy;
+        // 首击沿用原召唤物。第二击按付款者身份在同一帧出手，收尾仍按原轴通知。
+        for roles in [cast_roles, state.unit_participants(OWNER)] {
+            let pending = state
+                .reserve_attack_hit(
+                    roles,
+                    FOE,
+                    ACTION,
+                    None,
+                    &mut combat::DamageBatch::default(),
+                )
+                .unwrap()
+                .unwrap();
+            state
+                .resolve_direct_hit(pending, Target::AllEnemies, ACTION, 1.)
+                .unwrap();
+        }
+        state.finish_attack(OWNER, ACTION).unwrap();
+        assert_eq!(
+            state.units[FOE].energy - target_energy,
+            if event_unit { 8. } else { 15. }
+        );
+        assert_eq!(
+            state.units[OWNER].energy - actor_energy,
+            if event_unit { 8. } else { 0. }
+        );
     }
 }

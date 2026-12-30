@@ -7,14 +7,14 @@ use super::*;
 #[derive(Clone, Copy)]
 enum Binding {
     /// 沿用执行者的资格，包括亡语与反伤。
-    Inherited,
+    Inherited(Source),
     /// 只指定面板，出手资格仍由外层攻击管理。
-    Panel,
+    Panel(Source),
     /// 显式指定的出手者和面板都须存活，即使二者恰好指向同一单位。
     Assigned,
     /// 上下文单位同时提供倍率变量、出手身份和面板。
     Context,
-    /// 委托治疗和衍生伤害由施放者计算基础量，指定单位提供面板和事件来源。
+    /// 委托治疗和令使伤害沿用各自的执行资格，由指定单位提供面板和事件来源。
     Delegated,
 }
 
@@ -45,6 +45,14 @@ impl Participants {
         self.panel.victim
     }
 
+    /// 本次效果选人时就固定来源，显式指定出手者时沿用单位身份。
+    pub(in crate::engine) fn event_source(self) -> Source {
+        match self.binding {
+            Binding::Inherited(source) | Binding::Panel(source) => source,
+            Binding::Assigned | Binding::Context | Binding::Delegated => self.actor().into(),
+        }
+    }
+
     /// 进入出手流程时复查执行者身份。亡语与反伤可沿用同一条已归零的生命。
     pub(in crate::engine) fn available<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
         self.actor.same_life(state) && self.retains_roles(state)
@@ -56,8 +64,8 @@ impl Participants {
         let live =
             |life: combat::DamageLife| life.same_life(state) && state.units[life.victim].alive();
         match self.binding {
-            Binding::Inherited => true,
-            Binding::Panel => live(self.panel),
+            Binding::Inherited(_) => true,
+            Binding::Panel(_) => live(self.panel),
             Binding::Assigned => live(self.actor) && live(self.panel),
             Binding::Context | Binding::Delegated => self.actor.same_life(state),
         }
@@ -72,7 +80,7 @@ impl Participants {
 
     /// 显式借用的面板按本击读取。出手者也绑定到该单位时，仍保留借用语义。
     pub(in crate::engine) fn has_explicit_panel(self) -> bool {
-        matches!(self.binding, Binding::Panel | Binding::Assigned)
+        matches!(self.binding, Binding::Panel(_) | Binding::Assigned)
     }
 }
 
@@ -90,7 +98,7 @@ impl<F: DamageFormula> operations::ValueContext<'_, '_, F> {
             };
             (actor, Binding::Assigned)
         } else {
-            (caster, Binding::Panel)
+            (caster, Binding::Panel(self.attack_identity(caster).source))
         };
         Ok(self
             .condition_binding(caster, &panel, "damage panel")?
@@ -106,7 +114,11 @@ impl<F: DamageFormula> operations::ValueContext<'_, '_, F> {
 impl<F: DamageFormula> State<'_, F> {
     /// 自身出手与面板共用同一生命。亡语、反伤和周期伤害可从已归零的单位发出。
     pub(in crate::engine) fn unit_participants(&self, actor: UnitId) -> Participants {
-        Participants::single(actor, self.damage_life(actor), Binding::Inherited)
+        Participants::single(
+            actor,
+            self.damage_life(actor),
+            Binding::Inherited(self.attack_identity(actor).source),
+        )
     }
 
     pub(super) fn delegated_participants(&self, caster: UnitId, actor: UnitId) -> Participants {
@@ -120,7 +132,9 @@ impl<F: DamageFormula> State<'_, F> {
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
         let scope = match source.binding {
-            Binding::Inherited | Binding::Panel => SourceScope::InheritPanel(self.current_summon),
+            Binding::Inherited(_) | Binding::Panel(_) => {
+                SourceScope::InheritPanel(self.current_summon)
+            }
             Binding::Assigned | Binding::Context | Binding::Delegated => SourceScope::Unit(None),
         };
         self.with_source_scope(scope, run)
@@ -158,7 +172,10 @@ impl<F: DamageFormula> State<'_, F> {
                 let (actor, binding) = if additional && source == Target::EventSource {
                     (panel, Binding::Assigned)
                 } else {
-                    (caster, Binding::Panel)
+                    (
+                        caster,
+                        Binding::Panel(values.attack_identity(caster).source),
+                    )
                 };
                 Participants {
                     caster,
@@ -182,7 +199,7 @@ impl<F: DamageFormula> State<'_, F> {
                 else {
                     return Ok(None);
                 };
-                values.delegated_participants(caster, actor)
+                Participants::single(caster, values.damage_life(actor), Binding::Assigned)
             }
             HealBy { healer, .. } => {
                 let actor = values.expression_target(caster, healer)?;

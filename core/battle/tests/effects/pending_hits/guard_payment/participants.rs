@@ -78,6 +78,9 @@ fn borrowed(hit: Effect, hp: f64, guard: Option<f64>, revive: bool) -> Scenario 
     partner.revival = revive.then(revival);
     s.waves[0].push(partner);
     for u in s.allies.iter().chain(&s.waves[0]) {
+        s.mechanics
+            .battle_profiles
+            .insert(u.id, BattleProfile::new(1, None, Element::Ice));
         s.mechanics.element_profiles.insert(
             u.id,
             ElementProfile {
@@ -113,6 +116,12 @@ fn a_replacement_cannot_finish_the_old_hit_even_when_its_id_and_panel_match() {
     for revive in [false, true] {
         for hit in [
             by_panel(),
+            Effect::DerivedDamage {
+                source: Target::ContextTarget,
+                amount: Expression::Constant { value: 100. },
+                final_formula: FinalFormulaType::ByBaseDamage,
+                target: Target::AllEnemies,
+            },
             by_attacker(Target::SelfUnit, Target::ContextTarget),
             by_attacker(Target::ContextTarget, Target::SelfUnit),
             extra_break(Target::SelfUnit, Target::ContextTarget),

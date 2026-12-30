@@ -134,10 +134,17 @@ enum FrontGuard {
     Accepted(UnitId),
 }
 
+/// 开始时同时固定监听主体和伤害来源。切换付款者或监听者时，原帧仍沿用出手身份。
+#[derive(Clone, Copy)]
+struct UnitAttack {
+    identity: effects::AttackIdentity,
+    snapshot: AttackSnapshot,
+}
+
 /// 嵌套攻击整帧切换。计数器按整场分配，命中与实际损血分别去重。
 #[derive(Clone, Default)]
 pub(in crate::engine) struct AttackFrame {
-    snapshot: Option<AttackSnapshot>,
+    unit: Option<UnitAttack>,
     axis: Option<usize>,
     track_groups: bool,
     group: HitGroup,
@@ -182,7 +189,7 @@ impl AttackFrame {
     fn key(&self) -> Option<AttackKey> {
         self.axis
             .map(AttackKey::Axis)
-            .or_else(|| Some(AttackKey::Unit(self.owner?, self.snapshot?.id)))
+            .or_else(|| Some(AttackKey::Unit(self.owner?, self.unit?.snapshot.id)))
     }
 
     pub(in crate::engine) fn owner(&self) -> Option<UnitId> {
@@ -246,7 +253,11 @@ impl AttackFrame {
     }
 
     pub(in crate::engine) fn snapshot(&self) -> Option<AttackSnapshot> {
-        self.snapshot
+        self.unit.map(|u| u.snapshot)
+    }
+
+    pub(in crate::engine) fn identity(&self) -> Option<effects::AttackIdentity> {
+        self.unit.map(|u| u.identity)
     }
 
     pub(in crate::engine) fn targets(&self) -> &[UnitId] {
@@ -263,7 +274,7 @@ impl AttackFrame {
         batch: &DamageBatch,
         current: Option<&PendingHit>,
     ) -> Option<(AttackSnapshot, Vec<UnitId>)> {
-        let mut snapshot = self.snapshot?;
+        let mut snapshot = self.snapshot()?;
         let mut targets = self.targets.clone();
         for pending in batch.pending_hits().chain(current) {
             if pending.belongs_to(self) {
@@ -389,7 +400,7 @@ impl DamageSettlement {
             frame.group.marks.record_once(mark);
         }
         // 独立轴没有单位攻击快照，沿用轴上的事件来源和标记。
-        if let Some(snapshot) = &mut frame.snapshot {
+        if let Some(UnitAttack { snapshot, .. }) = &mut frame.unit {
             if count_hit(snapshot, &mut frame.targets, victim) {
                 #[cfg(feature = "diagnostics")]
                 if state.interval_trace && state.trace {
@@ -432,7 +443,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(f64, bool), String> {
         let victim = life.victim;
         let mut target_total = amount;
-        let in_attack = self.attack.snapshot.is_some()
+        let in_attack = self.attack.unit.is_some()
             && self
                 .attack
                 .owner
@@ -450,8 +461,8 @@ impl<F: DamageFormula> State<'_, F> {
                 target_total = *total;
             }
             if !matches!(kind, HitKind::Attack(AttackType::Dot)) {
-                if let Some(snapshot) = self.attack.active_mut().snapshot.as_mut() {
-                    snapshot.damage_total += amount;
+                if let Some(unit) = &mut self.attack.active_mut().unit {
+                    unit.snapshot.damage_total += amount;
                 }
             }
         }

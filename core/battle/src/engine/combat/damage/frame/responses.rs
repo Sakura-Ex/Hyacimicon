@@ -32,13 +32,13 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(None);
         }
         let actor = roles.actor();
-        let source = HitSource::attack(self, roles);
-        let Some(attack) = self.attack.snapshot() else {
-            return Err("direct hit requires an active attack".into());
-        };
+        let unit = self
+            .attack
+            .unit
+            .ok_or("direct hit requires an active attack")?;
         self.reserve_direct(
-            AttackKey::Unit(actor, attack.id),
-            source,
+            AttackKey::Unit(actor, unit.snapshot.id),
+            HitSource::effect(roles),
             victim,
             action,
             guard,
@@ -206,9 +206,13 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        let source = match self.attack.key().ok_or("missing attack for group finish")? {
-            AttackKey::Unit(actor, _) => self.attack_source(actor),
-            AttackKey::Axis(axis) => Source::Axis(axis),
+        let source = match self.attack.axis {
+            Some(axis) => Source::Axis(axis),
+            None => self
+                .attack
+                .identity()
+                .ok_or("missing attack for group finish")?
+                .source(),
         };
         self.attack.active_mut().group.primary = None;
         let receipts = self.attack.receipts();

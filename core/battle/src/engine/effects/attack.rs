@@ -127,7 +127,8 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.listeners.observes(event) {
             return Ok(());
         }
-        let AttackIdentity { source, subject } = self.attack_identity(actor);
+        let AttackIdentity { source, subject } =
+            self.attack.identity().ok_or("missing attack identity")?;
         let front_hit = event == BattleEvent::AttackCompleted
             && !self.units[actor].ally
             && self.attack.targets().iter().any(|&i| {
@@ -147,7 +148,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(id) = action.action().filter(|_| self.event_depth == 0) {
             self.companions.attack_start(actor, id, self.bound_target());
         }
-        self.attack.start(self.bound_target());
+        self.start_unit_attack(self.bound_target())?;
         self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target())?;
         if self.observes_selection() && self.event_depth == 0 && !self.attack.listener() {
             self.announce_attack_selection(actor, action)?;

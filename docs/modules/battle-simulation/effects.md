@@ -112,6 +112,8 @@
 
 可控召唤物攻击时，`EventSource` 选取出手时的主人。忆灵攻击时选取忆灵自身。[一次性召唤物](../../../core/battle/tests/timeline/traditional_summons/attack_source.rs)的普通攻击、分摊和主动真伤沿用独立轴来源。用轴名监听 `Hit` 和 `DamageResolved`，用受击者监听 `AfterBeingAttacked`。这些事件中的 `EventSource` 没有可选的单位。攻击属性和命中别名仍按出手时的主人与招式声明读取。
 
+攻击开始时把攻击事件的监听主体和来源与编号一起保存，组末受击、`AfterAttack` 和 `AttackCompleted` 都按这次出手通知。每个命中沿用所属效果绑定的来源。同一帧中，付款者以自己的单位身份出手，原召唤物的命中和收尾仍按原来的轴身份通知。见[召唤身份与作用域回归](../../../core/battle/src/engine/effects/identity_tests.rs)。
+
 传统召唤物的 `ActionStart`、`BeforeSkillUse` 和 `ActionEnd` 以主人为单位主体。登记 `Mechanics::battle_event_ids` 后也能按轴名监听这次施放。计时条和倒计时的来源没有对应的战斗单位。
 
 | 效果 | 基础量或倍率由谁求值 | 面板与事件归属 |
@@ -124,7 +126,7 @@
 
 附伤和额外击破显式指定出手者后，按该单位和指定面板结算。外层召唤轴专属加成和监听状态的攻击快照留给原效果。该次命中结束后，后续效果恢复原出手身份。
 
-例如敌方部件以 `Target::EnemySummoner` 借用本波直接召唤者的面板，部件仍可用自己的变量计算倍率。借用时记录出手者、面板提供者各自的生命版本和共享生命池。普通借用要求原面板提供者存活。显式指定出手者的附伤和额外击破要求两者都存活，即使二者都选中了执行者。参见[伤害来源回归](../../../core/battle/tests/effects/damage_resolved/sources.rs)和[欢愉伤害的面板与归属](README.md#指定欢愉伤害面板)。
+例如敌方部件以 `Target::EnemySummoner` 借用本波直接召唤者的面板，部件仍可用自己的变量计算倍率。借用时记录出手者、面板提供者各自的生命版本和共享生命池。普通借用要求原面板提供者存活。`DerivedDamage` 继续要求所选的来源存活。显式指定出手者的附伤和额外击破要求两者都存活，即使二者都选中了执行者。参见[伤害来源回归](../../../core/battle/tests/effects/damage_resolved/sources.rs)和[欢愉伤害的面板与归属](README.md#指定欢愉伤害面板)。
 
 攻击开始、受击响应和伤害预览返回后复查绑定。每份实扣前以及计算监听、保命付款返回后，原命中和分摊沿用同一份绑定。被借用的单位退场、复活、转阶段或改绑生命池时，取消仍依赖该角色的份额，保留已付费用、已扣的盾和已经结算的份额。自身出手沿用原有效果的执行资格，亡语、反伤与已提交削韧的转化可以继续结算。见[付款期间替换参与者的回归](../../../core/battle/tests/effects/pending_hits/guard_payment/participants.rs)。
 

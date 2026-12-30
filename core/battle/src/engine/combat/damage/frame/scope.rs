@@ -43,7 +43,7 @@ impl Attacks {
     /// 动作付款前固定所属单位，后续子攻击通过独立帧切换来源。
     pub(in crate::engine) fn begin_cast(&mut self, actor: UnitId) {
         let frame = self.active_mut();
-        debug_assert!(frame.snapshot.is_none() && frame.axis.is_none());
+        debug_assert!(frame.unit.is_none() && frame.axis.is_none());
         frame.owner = Some(actor);
     }
 
@@ -55,7 +55,7 @@ impl Attacks {
     /// 弹射先开段再执行子效果。首次命中前的隐式攻击仍由动作负责收尾。
     pub(in crate::engine) fn mark_group_end(&mut self) -> bool {
         let frame = self.active_mut();
-        let Some(attack) = frame.snapshot else {
+        let Some(attack) = frame.snapshot() else {
             return false;
         };
         if frame.boundary == AttackBoundary::Instance
@@ -117,23 +117,26 @@ impl Attacks {
         std::mem::take(&mut frame.group_super_breaks)
     }
 
-    pub(in crate::engine) fn start(&mut self, original: Option<UnitId>) {
+    fn start(&mut self, original: Option<UnitId>, identity: effects::AttackIdentity) {
         self.serial += 1;
         let id = self.serial;
         let frame = self.active_mut();
         debug_assert!(frame.key().is_none());
         frame.original_target = original;
-        frame.snapshot = Some(AttackSnapshot {
-            id,
-            toughness_loss: std::mem::take(&mut frame.opening_toughness_loss),
-            ..Default::default()
+        frame.unit = Some(UnitAttack {
+            identity,
+            snapshot: AttackSnapshot {
+                id,
+                toughness_loss: std::mem::take(&mut frame.opening_toughness_loss),
+                ..Default::default()
+            },
         });
     }
 
     pub(in crate::engine) fn record_toughness(&mut self, loss: f64) -> Result<(), String> {
         let frame = self.active_mut();
-        let total = match &mut frame.snapshot {
-            Some(snapshot) => &mut snapshot.toughness_loss,
+        let total = match &mut frame.unit {
+            Some(unit) => &mut unit.snapshot.toughness_loss,
             None => &mut frame.opening_toughness_loss,
         };
         *total = finite(*total + loss, "attack toughness loss")?;
@@ -146,10 +149,11 @@ impl Attacks {
         if frame.in_segment {
             return false;
         }
-        let attack = frame
-            .snapshot
+        let attack = &mut frame
+            .unit
             .as_mut()
-            .expect("attack started before segment");
+            .expect("attack started before segment")
+            .snapshot;
         attack.segment_index += 1;
         frame.in_segment = true;
         true
@@ -167,7 +171,7 @@ impl Attacks {
     ) -> bool {
         let frame = self.active_mut();
         if attack
-            .zip(frame.snapshot)
+            .zip(frame.snapshot())
             .is_some_and(|(a, b)| a.id == b.id)
         {
             frame.hp_loss_targets.record_once(pool)
@@ -201,7 +205,7 @@ impl Attacks {
         frame.next_group();
         frame.group.number = 0;
         frame.owner = None;
-        frame.snapshot = None;
+        frame.unit = None;
         frame.original_target = None;
         frame.original_hit = false;
         frame.completed = false;
@@ -222,6 +226,17 @@ impl Attacks {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 帧的施放者在动作或子攻击开始时绑定。首次出手时同时签发编号和事件身份。
+    pub(in crate::engine) fn start_unit_attack(
+        &mut self,
+        original: Option<UnitId>,
+    ) -> Result<(), String> {
+        let actor = self.attack.owner().ok_or("missing attack owner")?;
+        let identity = self.attack_identity(actor);
+        self.attack.start(original, identity);
+        Ok(())
+    }
+
     /// 保存当前命中的归属。直接效果和付款沿用出手帧，监听器按触发事件认领。
     pub(in crate::engine) fn capture_attack(&mut self, event: EventContext) -> AttackRef {
         let frame = &self.attack;

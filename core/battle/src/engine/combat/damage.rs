@@ -524,7 +524,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let attack_type = self.hit_attack_type(actor);
                 let binding = pending
                     .as_ref()
-                    .map_or_else(|| HitSource::attack(self, source), PendingHit::binding);
+                    .map_or_else(|| HitSource::effect(source), PendingHit::binding);
                 let preview = match &pending {
                     None => DamagePreview::Additional(attack_type, binding),
                     Some(_) if attack_type == AttackType::Dot => DamagePreview::Periodic(binding),

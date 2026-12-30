@@ -269,7 +269,7 @@ mod tests {
         state.interval_trace = true;
         state.attack = Attacks::new(true);
         state.attack.begin_cast(ACTOR);
-        state.attack.start(target);
+        state.start_unit_attack(target).unwrap();
         state
     }
 

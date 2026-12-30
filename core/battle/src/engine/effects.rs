@@ -20,7 +20,7 @@ mod identity_tests;
 mod participants;
 mod status;
 mod step;
-use context::AttackIdentity;
+pub(super) use context::AttackIdentity;
 pub(super) use context::{EventContext, EventLimits, EventResult, HitType, Source, SourceScope};
 use step::Entered;
 pub(super) use step::Script;
@@ -555,7 +555,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if amount > 0. {
                     let (source, target) = if let TrueDamage { target, .. } = effect {
                         (
-                            combat::HitSource::attack(self, self.unit_participants(actor)),
+                            combat::HitSource::effect(self.unit_participants(actor)),
                             *target,
                         )
                     } else {

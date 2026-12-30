@@ -15,13 +15,11 @@ enum Dealer {
 }
 
 impl HitSource {
-    pub(in crate::engine) fn attack<F: DamageFormula>(
-        state: &State<'_, F>,
-        roles: DamageSource,
-    ) -> Self {
+    /// 命中继承效果绑定的来源，付款和独立监听可在同一帧内切换出手身份。
+    pub(in crate::engine) fn effect(roles: DamageSource) -> Self {
         Self {
             dealer: Dealer::Unit(roles),
-            event: state.attack_source(roles.actor()),
+            event: roles.event_source(),
         }
     }
 
