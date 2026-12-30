@@ -209,7 +209,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         {
             if let Some(cast) = assist.filter(|_| !mode.is_extra_skill()) {
-                trace!(self, "assist", cast.user, actor, action.id.as_str());
+                trace!(self, "assist", cast.user(), actor, action.id.as_str());
             }
             if let Some((event, change)) = debit {
                 trace!(
@@ -233,15 +233,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             );
             self.notify_modifier_removed(actor, key, actor)?;
         }
-        if let Some(cast) = assist.filter(|cast| cast.user != actor && cast.rule.user_energy != 0.)
-        {
-            self.change_energy(
-                actor,
-                cast.user,
-                (&cast.rule.action).into(),
-                cast.rule.user_energy,
-                resources::ResourceOrigin::RegularEffect,
-            )?;
+        if let Some(cast) = assist {
+            cast.credit_user(self)?;
         }
         // 专属终结技消耗独立余额。建场已排除它与普通能量的双重费用。
         let energy = debit

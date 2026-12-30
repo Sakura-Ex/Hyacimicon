@@ -333,6 +333,99 @@ fn segmented_assist() -> Scenario {
     s
 }
 
+fn replace_assist_role(s: &mut Scenario, id: usize) -> Effect {
+    s.allies[id].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+    Effect::ConsumeHp {
+        target: Target::SelfUnit,
+        cost: HpCost::Max { ratio: 1. },
+        minimum_hp: 0.,
+    }
+}
+
+#[test]
+fn assist_completion_keeps_bonus_scripts_with_the_original_caster() {
+    for during_bonus in [false, true] {
+        let mut s = assist_scene();
+        s.mechanics.triggers.clear();
+        let revive = replace_assist_role(&mut s, 1);
+        let rule = s.mechanics.assist_skills.get_mut(&UnitId(1)).unwrap();
+        rule.other_effects = vec![Effect::Energy {
+            target: Target::AllEnemies,
+            amount: 3.,
+        }];
+        rule.partner_effects = vec![Effect::Energy {
+            target: Target::AllEnemies,
+            amount: 11.,
+        }];
+        if during_bonus {
+            rule.other_effects.push(revive);
+        } else {
+            s.allies[1].actions[1].effects.push(revive);
+        }
+        let result = simulate(&s, 42).unwrap();
+        assert_eq!((result.ally_skill_points, result.actions), (0, 1));
+        close(state(&result, UnitId(1)).hp, 500.);
+        close(state(&result, UnitId(2)).hp, 990.);
+        close(
+            state(&result, UnitId(2)).energy,
+            if during_bonus { 3. } else { 0. },
+        );
+    }
+}
+
+#[test]
+fn assist_completion_cannot_pay_handover_energy_to_the_next_life() {
+    let mut s = assist_scene();
+    let revive = replace_assist_role(&mut s, 0);
+    s.mechanics.triggers = vec![Trigger {
+        subject: Some(UnitId(1).into()),
+        uses: 1,
+        ..Trigger::new(UnitId(0), BattleEvent::DynamicValueChanged, vec![revive])
+    }];
+    let result = simulate(&s, 42).unwrap();
+    close(state(&result, UnitId(0)).hp, 500.);
+    close(state(&result, UnitId(0)).energy, 0.);
+    close(state(&result, UnitId(2)).hp, 990.);
+}
+
+#[test]
+fn assist_completion_keeps_the_paid_cast_but_releases_a_replaced_users_turn() {
+    let mut s = segmented_assist();
+    s.max_actions = 3;
+    s.max_av = 105.;
+    s.mechanics
+        .assist_skills
+        .get_mut(&UnitId(1))
+        .unwrap()
+        .extra_turn = true;
+    let revive = replace_assist_role(&mut s, 0);
+    s.mechanics.triggers[0].effects = vec![revive];
+    let mut manual = BattleSession::new(&s, 42).unwrap();
+    while let BattleStep::Decision(d) = manual.advance().unwrap() {
+        let (id, op) = match d.point {
+            DecisionPoint::Insert => (d.id, None),
+            DecisionPoint::NormalTurn => (
+                d.id,
+                Some(d.legal.iter().find(|op| op.actor == 1).unwrap().clone()),
+            ),
+            other => panic!("stale control after revival: {other:?}"),
+        };
+        manual.submit(id, op).unwrap();
+    }
+    for result in [manual.into_result().unwrap(), simulate(&s, 42).unwrap()] {
+        assert_eq!((result.ally_skill_points, result.actions), (0, 1));
+        close(state(&result, UnitId(0)).hp, 500.);
+        close(state(&result, UnitId(1)).energy, 12.);
+        close(state(&result, UnitId(2)).hp, 760.);
+        close(state(&result, UnitId(3)).hp, 990.);
+    }
+}
+
 #[test]
 fn an_assist_allows_manual_retargeting_and_applies_the_reward_once() {
     let mut s = segmented_assist();

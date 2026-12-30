@@ -216,6 +216,10 @@ pub struct ComboSequence {
 /// 回合所有者交出本次行动，登记者以自身属性施放指定战技。
 /// 登记者先结清费用并写入全部标记，再依次通知本人标记、搭档下标和次数的变化。
 /// 交权者回能后，动作开始时按已支付的费用派发战技点和能量事件。
+///
+/// 交权时分别记录两人的生命及共享生命池。交权者离场或复活后，保留已经支付的施放，
+/// 剩余选敌按默认规则完成，原交权者的回能和返还回合跳过。登记者在领取奖励前
+/// 离场或复活时，尚未开始的那组奖励随原生命结束。
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]

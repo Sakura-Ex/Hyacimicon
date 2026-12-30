@@ -1220,10 +1220,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         let segment = self.state.segment.ok_or("missing target segment")?;
         if entering && !automatic {
-            // 助战的施放者仍负责伤害和支付，选择队员的窗口保留手动输入。
-            let user = self.pending_assist.map_or(segment.actor, |cast| cast.user);
+            // 已付款的助战继续施放。原队员失去控制权时由默认选人完成剩余段。
+            let user = self
+                .pending_assist
+                .map_or(Some(segment.actor), |cast| cast.controller(&self.state));
             if self.state.choosing_party_member()
-                || (!self.state.is_automatic_actor(user) && self.state.units[user].ally)
+                || user.is_some_and(|id| {
+                    !self.state.is_automatic_actor(id) && self.state.units[id].ally
+                })
             {
                 return self.new_decision(DecisionPoint::SegmentTarget);
             }
