@@ -84,6 +84,9 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
     ) -> Result<(), String> {
         let action = self.action;
         let i = self.owner;
+        if !self.state.attack_source_current() {
+            return Ok(());
+        }
         let target = self
             .state
             .targets(i, action, Target::EnemyRandomUniform)?

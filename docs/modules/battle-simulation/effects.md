@@ -177,13 +177,19 @@
 - **召唤部署**。传统召唤物的轴名可以复用。撤下重召会更新部署，原施放和依赖它的[命中结束任务](README.md#在命中结束时执行子效果)随旧部署失效。单纯延后行动保留部署。见[召唤物回归](../../../core/battle/tests/timeline/traditional_summons.rs)。
 - **状态**。同源累加和续期沿用原实例。原位替换、转入或移除后重施会产生新实例。回调期间替换的状态不能接手旧实例尚未执行的响应。技能持续伤害另行保留同源刷新时的伤害快照。单位和独立召唤轴各自维护状态与计时。见[状态传递](timing.md#忆灵如何接收状态)、[状态变量](README.md#状态实例变量)和[驱散计数](README.md#筛选驱散实例并读取结果)。
 
+### 攻击中途换命
+
+隐式攻击和显式 `AttackInstance` 在 `AttackStart` 前绑定出手者和共享生命池。同一攻击内的连续伤害、`AttackSegment` 和弹射沿用这份绑定。活着出手的单位倒下、离场或换命后，跳过同段剩余目标和后续段。后续段不再选人、抽取元素或派发段末事件。亡语和反伤可以从已经倒下的原生命发起。
+
+已开的段照常派发一次 `AttackSegmentEnd`。已完成的命中保留在原攻击中，按原有顺序收组并通知 `AttackCompleted`。例如两段群攻在首位敌人受伤后触发出手者复活，只有这次命中计入原攻击。后续独立的 `AttackInstance` 可绑定复活后的生命。见[分段与收尾测试](../../../core/battle/tests/effects/damage_resolved/segments.rs)和[元素抽取回放](../../../core/battle/tests/diagnostics/recorded_random/elements.rs)。
+
 ## 数值何时确定
 
 同一个 [`Expression`](../../../core/battle/src/mechanics/expression.rs) 可以用于不同效果。按需要的求值单位和时机选择对应写法。
 
 | 需要的读数 | 写法和取值时机 |
 | --- | --- |
-| 动作内固定基础量或逐段重算 | `Damage` 共用初始基础量。`DynamicDamage` 每段选人后逐目标求值。逐击攻击力修正见[实时属性](README.md#实时属性与场上数据) |
+| 动作内固定基础量或逐段重算 | `Damage` 共用初始基础量。`DynamicDamage` 和 `DynamicElementalDamage` 每段选人后逐目标求值，段内共用从 1 开始的段序号。后者在每段选人前确定一次元素，段末通知恢复外层元素。逐击攻击力修正见[实时属性](README.md#实时属性与场上数据) |
 | 施加时的普通属性 | `Property::Snapshot` 等在一次施加前按来源求值，所有接收者共用。把 `AddModifier` 放进 `WithTargets` 可逐人重新施加 |
 | 当前面板或当前命中 | `Conversion` 在属性查询时读来源，`HolderConversion` 读持有者。`HitBonus` 在筛选通过后按本击计算 |
 | 技能持续伤害 | 各目标在成功获得状态时分别保存。独立实例各自取值。同源刷新对任务槽和固定基础量的处理见 [`PropertyChange`](../../../core/battle/src/mechanics/modifiers.rs) |

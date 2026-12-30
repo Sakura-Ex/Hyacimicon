@@ -1258,38 +1258,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if hits != 0 && !self.begin_effect_attack(actor, action)? {
                     return Ok(());
                 }
-                let base = |first_hit| combat::DamageAmount::Dynamic {
+                let base = combat::DamageAmount::Dynamic {
                     scale,
                     ratio,
                     flat,
-                    first_hit,
+                    elemental,
                 };
                 let roll = DamageRoll::Normal { can_crit };
-                let Some((element, kind)) = elemental else {
-                    return self.damage_hits(
-                        self.unit_participants(actor),
-                        action,
-                        base(1),
-                        roll,
-                        DamageSequence::Attack(target, hits),
-                    );
-                };
-                // 元素逐段确定，段末通知在恢复外层元素后派发。
-                self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
-                    let segment = state.begin_segment(action);
-                    let source = state.unit_participants(actor);
-                    let element = state.resolve_hit_element(source, action, element)?;
-                    state.with_damage_element(actor, action, element, kind, |state| {
-                        state.damage_hits(
-                            source,
-                            action,
-                            base(hit),
-                            roll,
-                            DamageSequence::Attack(target, 1),
-                        )
-                    })?;
-                    state.end_segment(segment, None)
-                })?;
+                self.damage_hits(
+                    self.unit_participants(actor),
+                    action,
+                    base,
+                    roll,
+                    DamageSequence::Attack(target, hits),
+                )?;
             }
             AttackFinish => self.finish_attack_marker(actor, action)?,
             AttackSegment { ref effects } => {

@@ -274,19 +274,21 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         effect: &Effect,
     ) -> Result<Option<Participants>, String> {
+        let direct = effect.semantics().direct_attack_target().is_some();
+        if direct && !self.attack_source_current() {
+            return Ok(None);
+        }
         let Some(source) = self.bind_participants(caster, action, effect)? else {
             return Ok(None);
         };
-        if effect.semantics().direct_attack_target().is_some()
-            && (!self.begin_effect_attack(caster, action)? || !source.available(self))
-        {
+        if direct && (!self.begin_effect_attack(caster, action)? || !source.available(self)) {
             return Ok(None);
         }
         Ok(Some(source))
     }
 
     /// 元素取值按出手单位解析自身，按施放者的动作槽绑定主目标。
-    pub(super) fn resolve_hit_element(
+    pub(in crate::engine) fn resolve_hit_element(
         &mut self,
         source: Participants,
         action: EffectOrigin<'_>,
@@ -305,7 +307,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 同一段共用已确定的元素，出错也恢复原攻击类别。
-    pub(super) fn with_damage_element(
+    pub(in crate::engine) fn with_damage_element(
         &mut self,
         _actor: UnitId,
         _action: EffectOrigin<'_>,
@@ -338,7 +340,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let mut targets = BounceTargets::new(selection, self.target_scope(self.bound_target(), 1));
         for index in 1..=hits {
-            if !self.can_resume_effects(actor) {
+            if !self.attack_source_current() || !self.can_resume_effects(actor) {
                 break;
             }
             let Some(occurrence) = targets.next(self, actor, action, index, repeat_factor)? else {

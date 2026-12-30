@@ -345,12 +345,13 @@ fn repeated_payment_hits_keep_their_group_totals_and_first_target() {
     ));
     let r = simulate(&s, 42).unwrap();
     assert_payment(&r);
-    assert_completed(&r, HERO, 4., 1., 30.);
+    // 付款中完成的两击保留。复活取消原自伤和后续 5 点伤害。
+    assert_completed(&r, HERO, 3., 1., 25.);
     let hero = state(&r, HERO);
     assert_eq!((hero.hp, hero.energy), (500., 2.));
     let enemy = state(&r, OWNER);
-    assert_eq!((enemy.hp, enemy.energy), (960., 1.));
-    assert_eq!(enemy.dynamic_values[&"received".into()], 30.);
+    assert_eq!((enemy.hp, enemy.energy), (965., 1.));
+    assert_eq!(enemy.dynamic_values[&"received".into()], 25.);
 }
 
 fn share_enemy_damage(s: &mut Scenario, guard: UnitId) {

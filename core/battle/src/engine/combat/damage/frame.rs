@@ -149,6 +149,8 @@ enum FrontGuard {
 /// 开始时同时固定监听主体和伤害来源。切换付款者或监听者时，原帧仍沿用出手身份。
 #[derive(Clone, Copy)]
 struct UnitAttack {
+    life: UnitLife,
+    started_alive: bool,
     identity: effects::AttackIdentity,
     snapshot: AttackSnapshot,
     phase: AttackPhase,
@@ -557,5 +559,14 @@ impl AttackFrame {
             })
             .map(|(_, entry)| (entry.life, entry.damage))
             .collect()
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 活着出手须保持存活。亡语和反伤可由已倒下的原生命发起。
+    pub(in crate::engine) fn attack_source_current(&self) -> bool {
+        self.attack.unit.is_none_or(|unit| {
+            unit.life.same_life(self) && (!unit.started_alive || self.units[unit.life.id()].alive())
+        })
     }
 }

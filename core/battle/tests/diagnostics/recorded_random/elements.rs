@@ -352,3 +352,42 @@ fn anaxa_replays_both_skills_and_their_additional_hits_before_one_ally_follow_up
     kinds.push("direct");
     assert_eq!(fields("damage", "attack_type"), kinds);
 }
+
+#[test]
+fn revival_stops_element_and_target_draws_before_the_next_segment() -> Result<(), String> {
+    let mut battle = scene(
+        vec![
+            Effect::DynamicElementalDamage {
+                scale: Scale::Attack,
+                ratio: Expression::Constant { value: 1. },
+                flat: Expression::Constant { value: 0. },
+                hits: 2,
+                element: DamageElement::RandomAll,
+                attack_type: AttackType::Direct,
+                can_crit: false,
+                target: Target::EnemyRandomUniform,
+            },
+            hit(DamageElement::RandomAll),
+        ],
+        vec![],
+    );
+    battle.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    battle.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+    battle.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::AttackSegmentEnd,
+            vec![Effect::ForceDefeatSelf],
+        )
+    });
+    let outcomes = vec![element("fire"), target("uniform_enemy", UnitId(1))];
+    let report = run(&battle, normal_script(None, outcomes.clone()), 42)?;
+    assert_eq!(report["random_outcomes"], json!(outcomes));
+    assert_eq!(damage_events(&report), [(UnitId(1), 20., false)]);
+    Ok(())
+}

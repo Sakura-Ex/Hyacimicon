@@ -95,13 +95,21 @@ impl Attacks {
         &mut pending[index]
     }
 
-    fn start(&mut self, original: Option<UnitId>, identity: effects::AttackIdentity) {
+    fn start(
+        &mut self,
+        original: Option<UnitId>,
+        identity: effects::AttackIdentity,
+        life: UnitLife,
+        started_alive: bool,
+    ) {
         self.serial += 1;
         let id = self.serial;
         let frame = self.active_mut();
         debug_assert!(frame.key().is_none());
         frame.original_target = original;
         frame.unit = Some(UnitAttack {
+            life,
+            started_alive,
             identity,
             phase: AttackPhase::Group,
             snapshot: AttackSnapshot {
@@ -185,7 +193,12 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let actor = self.attack.owner().ok_or("missing attack owner")?;
         let identity = self.attack_identity(actor);
-        self.attack.start(original, identity);
+        self.attack.start(
+            original,
+            identity,
+            self.unit_life(actor),
+            self.units[actor].alive(),
+        );
         Ok(())
     }
 

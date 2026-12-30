@@ -185,7 +185,11 @@ impl<F: DamageFormula> State<'_, F> {
         }
         self.start_unit_attack(self.bound_target())?;
         self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target())?;
-        if self.observes_selection() && self.event_depth == 0 && !self.attack.listener() {
+        if self.attack_source_current()
+            && self.observes_selection()
+            && self.event_depth == 0
+            && !self.attack.listener()
+        {
             self.announce_attack_selection(actor, action)?;
         }
         Ok(())
@@ -201,7 +205,7 @@ impl<F: DamageFormula> State<'_, F> {
         if self.attack.snapshot().is_none() {
             self.start_attack(actor, action)?;
         }
-        Ok(executor.can_continue(self))
+        Ok(self.attack_source_current() && executor.can_continue(self))
     }
 
     pub(in crate::engine) fn notify_segment_end(

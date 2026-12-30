@@ -990,9 +990,11 @@ pub enum Effect {
     /// [`Self::AttackInstance`] 在子效果结束时自行收尾。
     #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AttackFinish,
+    /// 沿用当前攻击的出手生命，失效后跳过整段。
     /// 让子效果共用一个攻击段。结束时分派一次 [`BattleEvent::AttackSegmentEnd`]。要让整个选区共用段号，
     /// 把 [`Self::WithTargets`] 放在段内。要让每位接收者各有一段，按相反顺序嵌套。
     AttackSegment { effects: Vec<Effect> },
+    /// 在开始事件前重新绑定出手生命，各段共用这份绑定。
     /// 独立统计命中和受击名单。进入时分派 [`BattleEvent::AttackStart`]，退出时自动收尾并恢复外层攻击。
     /// 按组与按整次攻击统计的时点见 [`BattleEvent::AfterAttack`] 与 [`BattleEvent::AttackCompleted`]。
     AttackInstance { effects: Vec<Effect> },
@@ -1506,7 +1508,7 @@ pub enum Effect {
         can_crit: bool,
         target: Target,
     },
-    /// 每段确定一次元素，再按 [`Self::DynamicDamage`] 的选人和求值规则结算。
+    /// 每段先复查攻击开始时绑定的生命，再确定一次元素，按 [`Self::DynamicDamage`] 的选人和求值规则结算。
     DynamicElementalDamage {
         scale: Scale,
         ratio: Expression,
@@ -1517,6 +1519,7 @@ pub enum Effect {
         can_crit: bool,
         target: Target,
     },
+    /// 活着出手的单位倒下或换命后，保留已完成的命中，跳过同段剩余目标和后续段。
     /// 各段共用初始基础量，每段按 `target` 选择受击者。
     /// 选定后新增的禁选在下次选人时生效，同段逐人检查能否继续命中。按攻击力计算时，
     /// [`crate::modifiers::Property::HitAttackAddedRatio`] 的变化仍在命中前回调结束后逐击计入。

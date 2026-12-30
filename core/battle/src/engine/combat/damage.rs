@@ -109,7 +109,7 @@ pub(in crate::engine) enum DamageAmount<'a> {
         scale: Scale,
         ratio: &'a crate::expression::Expression,
         flat: &'a crate::expression::Expression,
-        first_hit: usize,
+        elemental: Option<(DamageElement, AttackType)>,
     },
 }
 
@@ -510,8 +510,10 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             1.0
         };
-        for offset in 0..hits {
-            // 公式伤害先选人，再在逐目标回调前复查联动出手者。
+        for hit in 1..=hits {
+            if !additional && (!self.attack_source_current() || !source.available(self)) {
+                break;
+            }
             if standard && !self.can_resume_effects(actor) {
                 break;
             }
@@ -520,71 +522,100 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 self.begin_segment(action)
             };
-            let mut victims = self.impact_targets(actor, action, target)?;
-            let primary = self.bound_target();
-            let count = victims.selection_count();
-            let guard = if additional {
-                None
-            } else {
-                self.before_attack_hits(actor, action, victims.as_mut_slice())?;
-                self.guard_candidate(actor, target, victims.as_mut_slice())
-            };
-            let mut local = DamageBatch::default();
-            let batch = match &mut sequence {
-                DamageSequence::LinkedAdditional(batch) => &mut **batch,
-                _ => {
-                    local = self.damage_batch(victims.as_mut_slice());
-                    &mut local
-                }
-            };
             let strike = DamageStrike {
                 source,
                 roll,
                 target,
-                guard,
+                guard: None,
                 additional,
                 counts_as_hit,
                 nonlethal,
                 factor,
             };
-            for (index, victim) in victims.enumerate() {
-                self.recheck_damage_batch(batch);
-                if !self.can_resume_effects(actor) || !source.available(self) {
-                    break;
-                }
-                // 本段已完成选人。先前回调可能让后续目标退场，新增禁选在下次选人时生效。
-                if !self.can_hit(victim) {
-                    continue;
-                }
-                let mut resolve = |state: &mut Self, value| {
-                    state.resolve_damage_hit(action, &strike, victim, value, batch)
-                };
-                match base {
-                    DamageAmount::Fixed(value) => resolve(self, value)?,
-                    DamageAmount::Dynamic {
-                        scale,
-                        ratio,
-                        flat,
-                        first_hit,
-                    } => {
-                        // 绑定表达式的接收者，保留显式 ContextTarget 的外层序号与分母。
-                        let mut frame = self.selected_frame(target, primary, index + 1);
-                        frame.selection_count = frame.selection_count.or(count);
-                        frame.hit_index = Some(first_hit + usize::from(offset));
-                        self.with_target_scope(victim, frame, |state| {
-                            let (ratio, flat) = state
-                                .effect_values(actor, action)
-                                .damage_coefficients(actor, ratio, flat)?;
-                            let value = state.scaled_damage_base(actor, scale, ratio, flat)?;
-                            resolve(state, value)
-                        })?;
-                    }
-                }
+            let resolve_segment =
+                |state: &mut Self| state.damage_segment(action, strike, base, hit, &mut sequence);
+            // 元素只覆盖本段命中，段末事件沿用外层上下文。
+            if let DamageAmount::Dynamic {
+                elemental: Some((element, kind)),
+                ..
+            } = base
+            {
+                let element = self.resolve_hit_element(source, action, element)?;
+                self.with_damage_element(actor, action, element, kind, resolve_segment)?;
+            } else {
+                resolve_segment(self)?;
             }
-            self.finish_damage_batch(action, local)?;
             self.end_segment(segment, None)?;
         }
         Ok(())
+    }
+
+    /// 先固定本段名单和护卫，再逐人求值。所有受击者共用这次分摊批次。
+    fn damage_segment(
+        &mut self,
+        action: EffectOrigin<'_>,
+        mut strike: DamageStrike,
+        base: DamageAmount<'_>,
+        hit: u8,
+        sequence: &mut DamageSequence<'_>,
+    ) -> Result<(), String> {
+        let DamageStrike {
+            source,
+            target,
+            additional,
+            ..
+        } = strike;
+        let actor = source.actor();
+        let mut victims = self.impact_targets(actor, action, target)?;
+        let primary = self.bound_target();
+        let count = victims.selection_count();
+        if !additional {
+            self.before_attack_hits(actor, action, victims.as_mut_slice())?;
+            strike.guard = self.guard_candidate(actor, target, victims.as_mut_slice());
+        }
+        let mut local = DamageBatch::default();
+        let batch = match sequence {
+            DamageSequence::LinkedAdditional(batch) => &mut **batch,
+            _ => {
+                local = self.damage_batch(victims.as_mut_slice());
+                &mut local
+            }
+        };
+        for (index, victim) in victims.enumerate() {
+            self.recheck_damage_batch(batch);
+            if (!additional && !self.attack_source_current())
+                || !self.can_resume_effects(actor)
+                || !source.available(self)
+            {
+                break;
+            }
+            // 本段已完成选人。先前回调可能让后续目标退场，新增禁选在下次选人时生效。
+            if !self.can_hit(victim) {
+                continue;
+            }
+            let mut resolve = |state: &mut Self, value| {
+                state.resolve_damage_hit(action, &strike, victim, value, batch)
+            };
+            match base {
+                DamageAmount::Fixed(value) => resolve(self, value)?,
+                DamageAmount::Dynamic {
+                    scale, ratio, flat, ..
+                } => {
+                    // 绑定表达式的接收者，保留显式 ContextTarget 的外层序号与分母。
+                    let mut frame = self.selected_frame(target, primary, index + 1);
+                    frame.selection_count = frame.selection_count.or(count);
+                    frame.hit_index = Some(usize::from(hit));
+                    self.with_target_scope(victim, frame, |state| {
+                        let (ratio, flat) = state
+                            .effect_values(actor, action)
+                            .damage_coefficients(actor, ratio, flat)?;
+                        let value = state.scaled_damage_base(actor, scale, ratio, flat)?;
+                        resolve(state, value)
+                    })?;
+                }
+            }
+        }
+        self.finish_damage_batch(action, local)
     }
 
     /// 名单已选定。预览和实扣继续核对本击绑定的生命与来源。
