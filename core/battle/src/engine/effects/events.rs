@@ -920,9 +920,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 unit.health.accumulated_hp_loss + loss,
                 "accumulated HP loss",
             )?;
-            if !self.speed_targets.is_empty() {
-                self.sync_speeds()?;
-            }
+        }
+        // 同一次命中按扣盾扣血后的读数结算。全额吸收时护盾也会改变实时速度。
+        let absorbed = context.damage().is_some_and(|report| report.absorbed > 0.);
+        if (loss > 0. || absorbed) && !self.speed_targets.is_empty() {
+            self.sync_speeds()?;
         }
         let zero = loss > 0.0 && self.units[target].hp == 0.0;
         if zero {
@@ -1118,8 +1120,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.units[actor].hp = 0.;
         self.sync_shared_hp(actor);
         self.sync_sprite_hp(actor);
-        self.refresh_ordered()?;
         self.sync_speeds()?;
+        self.refresh_ordered()?;
         let context = EventContext {
             target: Some(actor),
             ..Default::default()
@@ -1154,6 +1156,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         self.units[target].shields = Default::default();
         self.clear_team_shields(target);
+        self.settle_live_panel()?;
         if self.units[target].revivals_left > 0 && !self.units[target].alive() {
             if !self.notify_independent_death(target, action)? {
                 self.restore_reviving_unit(target, action)?;

@@ -22,6 +22,10 @@
 
 前排保命和[助战](../../../core/battle/tests/session/assist/payment.rs)先写完整笔费用和标记，再结算面板，按字段声明顺序通知。回调内再次写入时先结清嵌套变化。余下通知沿用原付款的前后值，直接读取的面板和余额包含嵌套变化。`after_payment` 和 `ActionStart` 使用当时的面板。[变身归队](../../../core/battle/tests/session/extra_turn/returned_values.rs)时，全部变量交还后统一更新面板。
 
+## 护盾变化后的面板与通知
+
+[个人盾和队伍盾](../../../core/battle/src/engine/shield.rs)按写入后的盾量更新实时速度与生命上限，净增加时派发 `ShieldGained`。替换成较小的盾也会更新面板。同批到期的盾层一起移除，再按原顺序派发 `ShieldExpired`。持有者死亡清理个人盾和本人的队伍盾后，按剩余盾量更新面板。命中按本次扣盾扣血后的面板结算，伤害被全额吸收时，命中和破盾回调也能读到新的上限。见[护盾与速度回归](../../../core/battle/tests/effects/attributes/health/shields.rs)。
+
 ## 到期前后能读到什么
 
 一次事件按[同一套时钟规则](../../../core/battle/src/engine/effects/expiry.rs)结算。仅登记了到期、阶段或状态响应的事件也要进入这条路径。

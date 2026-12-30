@@ -228,6 +228,8 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: UnitId,
         gained: Layer,
     ) -> Result<(), String> {
+        // 整层替换也可能降低盾量。按写入后的余额更新面板，再判断是否有净增量。
+        self.settle_live_panel()?;
         let amount = gained.amount;
         trace!(self, "shield", _actor, recipient, action.label(), amount);
         if amount > 0.0 {
@@ -330,7 +332,11 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(super) fn tick_shields(&mut self, actor: UnitId) -> Result<(), String> {
-        for &expired in &self.units[actor].shields.tick() {
+        let layers = self.units[actor].shields.tick();
+        if !layers.as_slice().is_empty() {
+            self.settle_live_panel()?;
+        }
+        for &expired in &layers {
             trace!(self, "shield_expired", actor, actor, None, expired.amount);
             self.shield_event(BattleEvent::ShieldExpired, actor, expired, None)?;
         }
