@@ -2,7 +2,7 @@
 use super::*;
 
 impl<F: DamageFormula> State<'_, F> {
-    pub(super) fn banger_cap(&self, owner: UnitId, guard: &BangerGuard) -> f64 {
+    pub(in crate::engine) fn banger_cap(&self, owner: UnitId, guard: &BangerGuard) -> f64 {
         if self.elation_promoted(owner) {
             guard.promoted_max_banger
         } else {

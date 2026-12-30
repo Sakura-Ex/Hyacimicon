@@ -1,5 +1,109 @@
 //! 资源的取值范围绑定到持有者的原有字段。普通变量、局部编号和计数器共用该字段。
-use crate::variables::ValueKey;
+use super::{Target, TargetSide, UnitId};
+use crate::{
+    expression::Expression,
+    variables::{ValueKey, VariableId},
+};
+
+/// 通过持有者访问的余额。具名变量和局部编号共用持有者的登记表。
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "diagnostics",
+    serde(tag = "kind", deny_unknown_fields, rename_all = "snake_case")
+)]
+pub enum UnitResource {
+    /// 普通能量。即使有专属资源，也读取独立的普通能量槽。
+    Energy,
+    /// 专属终结技余额。按当前形态和状态解析上限。
+    Ultimate,
+    /// 持有者所在阵营共用的战技点。
+    SkillPoints,
+    /// 已有变量或参演者计数器。
+    Variable {
+        /// 持有者登记的字段名。
+        key: ValueKey,
+    },
+    /// 持有者登记的局部变量。
+    Local {
+        /// 在持有者的布局中解析，须与登记字段匹配。
+        id: VariableId,
+    },
+    /// 持有者现有的好活，包含临时授信。
+    Banger,
+}
+
+/// 在表达式中定位一个余额。按阵营或全场共享的资源直接使用对应作用域。
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "diagnostics",
+    serde(tag = "scope", deny_unknown_fields, rename_all = "snake_case")
+)]
+pub enum Resource {
+    /// 沿用当前表达式或效果的目标绑定。标量查询要求单个已绑定的单位。
+    Target {
+        /// 表达式中的自己指求值者，当前选人结果用 [Target::ContextTarget]。
+        target: Target,
+        /// 要访问的余额。
+        kind: UnitResource,
+    },
+    /// 指定场景声明的实例，按 [Scenario::validate_declared_order](super::Scenario::validate_declared_order) 编号。
+    Unit {
+        /// 查询时须已入场。替换实例或新召唤物应使用当前绑定。
+        unit: UnitId,
+        /// 要访问的余额。
+        kind: UnitResource,
+    },
+    /// 相对于求值者的阵营。
+    SkillPoints {
+        /// 阵营方向。
+        side: TargetSide,
+    },
+    /// 全场共享笑点，包含临时授信。
+    Punchlines,
+}
+
+/// 余额和实时端点。查询未声明的端点会返回错误。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum ResourceField {
+    /// 当前余额，包含本次求值前已完成的变更。
+    #[default]
+    Amount,
+    /// 有效下限。
+    Minimum,
+    /// 有效上限。
+    Maximum,
+}
+
+impl Resource {
+    /// 创建可用于公式和条件比较的余额读取表达式。
+    ///
+    /// ```
+    /// use battle_core::{expression::Expression, model::*};
+    /// let enemy = Resource::Target { target: Target::AbilityTarget, kind: UnitResource::Energy };
+    /// let missing = Expression::Subtract {
+    ///     left: Box::new(enemy.clone().read(ResourceField::Maximum)),
+    ///     right: Box::new(enemy.read(ResourceField::Amount)),
+    /// };
+    /// assert!(matches!(missing, Expression::Subtract { .. }));
+    /// ```
+    pub fn read(self, field: ResourceField) -> Expression {
+        Expression::Resource {
+            resource: self,
+            field,
+        }
+    }
+
+    pub(crate) fn target(&self) -> Option<Target> {
+        match self {
+            Self::Target { target, .. } => Some(*target),
+            _ => None,
+        }
+    }
+}
 
 /// 连续值使用有限浮点数。整数余额限制在能逐点表示的区间内。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

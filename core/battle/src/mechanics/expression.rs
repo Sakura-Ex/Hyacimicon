@@ -44,6 +44,14 @@ use crate::{
 /// 带 `target` 的读取要求能解析到一个单位，例如 [`Target::SelfUnit`]、
 /// [`Target::AbilityTarget`] 或 [`Target::ContextTarget`]。群体选择器或缺失的绑定会报错。
 pub enum Expression {
+    /// 查询指定持有者的资源。条件比较和伤害等公式共用当前求值环境。
+    Resource {
+        /// 目标、阵营或全场共享余额。
+        resource: crate::model::Resource,
+        /// 省略时读取当前值。
+        #[cfg_attr(feature = "diagnostics", serde(default))]
+        field: crate::model::ResourceField,
+    },
     /// 命中加成中先判断条件，成立才计算每层数值，否则取零。
     /// 支持 All、Any、Not、Compare、Slowed、HasDot、HasModifierGroup、HasModifierFrom、
     /// OnBattleSide、ContextTargetHasWeakness 和 HasWeakness。
@@ -542,6 +550,7 @@ impl Expression {
         }
 
         match self {
+            Self::Resource { resource, .. } => resource.target().map_or(Ok(()), check_target),
             Self::Constant { value } if value.is_finite() => Ok(()),
             Self::Hit { .. }
             | Self::Attribute {

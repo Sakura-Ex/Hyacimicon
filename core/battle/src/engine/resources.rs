@@ -1,5 +1,6 @@
 //! 行动费用在付款时检查，效果按余额截断。先写入余额，再按本次结算快照通知。
 //! 普通能量、专属余额和战技点共用 [ValueChange]，各自决定事件、追踪与回调时点。
+mod access;
 mod change;
 mod range;
 pub(super) use range::{Range, Request};

@@ -1244,7 +1244,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             units.push(unit);
         }
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
-        super::declarations::References::bind(s, &mut modifier_index)?;
+        super::declarations::References::bind(s, declared, &mut modifier_index)?;
         let mut action_ids = 1u32..;
         let mut bind_actions = |id, table: &mut ActionTable<'a>| {
             table.bind(

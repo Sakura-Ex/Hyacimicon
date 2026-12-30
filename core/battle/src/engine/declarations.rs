@@ -21,6 +21,9 @@ impl Hash for Declaration<'_> {
 
 pub(super) struct References<'a, 'i> {
     index: &'i mut modifier_index::ModifierIndex<'a>,
+    rules: &'a Mechanics,
+    declared: usize,
+    invalid_resource: Option<String>,
     local: Vec<&'a str>,
     modifiers: Vec<(&'a str, bool)>,
     implants: Vec<(&'a [String], u32, u32)>,
@@ -30,9 +33,13 @@ impl<'a, 'i> References<'a, 'i> {
     /// 同一次遍历收集需要的状态特性与声明，检查完动作引用后再统一绑定。
     pub fn bind(
         s: &'a Scenario,
+        declared: usize,
         index: &'i mut modifier_index::ModifierIndex<'a>,
     ) -> Result<(), String> {
         let mut refs = Self {
+            declared,
+            rules: &s.mechanics,
+            invalid_resource: None,
             index,
             modifiers: vec![],
             implants: vec![],
@@ -58,7 +65,6 @@ impl<'a, 'i> References<'a, 'i> {
                             return Err("break hits only support defense ignore".into());
                         }
                         change.value.validate_hit()?;
-                        continue;
                     }
                     _ => {}
                 }
@@ -155,6 +161,9 @@ impl<'a, 'i> References<'a, 'i> {
         if let Some(r) = m.finale.as_ref().and_then(|f| f.reward.as_ref()) {
             refs.effects(&r.effects);
         }
+        if let Some(error) = refs.invalid_resource {
+            return Err(error);
+        }
         refs.index.bind(&refs.modifiers, &refs.implants)
     }
 
@@ -173,6 +182,15 @@ impl<'a, 'i> References<'a, 'i> {
     fn expression(&mut self, e: &'a Expression) {
         use Expression::*;
         match e {
+            Resource { resource, .. } => {
+                if let Err(e) = resource.validate_query(self.rules, self.declared) {
+                    self.invalid_resource.get_or_insert(e);
+                }
+            }
+            When { condition, value } => {
+                self.condition(condition);
+                self.expression(value);
+            }
             Event {
                 field: EventValue::TargetAttackDamage,
             } => self.index.target_attack_damage = true,

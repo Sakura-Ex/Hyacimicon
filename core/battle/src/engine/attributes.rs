@@ -275,9 +275,23 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                         AccumulatedHpLoss => unit.health.accumulated_hp_loss,
                     })
                 }
-                (TargetEnergy { target }, ctx) => Ok(ctx.bound_unit(owner, *target)?.energy),
-                (TargetMaxEnergy { target }, ctx) => {
-                    Ok(ctx.bound_unit(owner, *target)?.spec.max_energy)
+                (Expression::Resource { resource, field }, ctx) => {
+                    ctx.query_resource(owner, resource, *field)
+                }
+                (TargetEnergy { target } | TargetMaxEnergy { target }, ctx) => {
+                    let field = if matches!(node, TargetMaxEnergy { .. }) {
+                        ResourceField::Maximum
+                    } else {
+                        ResourceField::Amount
+                    };
+                    ctx.query_resource(
+                        owner,
+                        &Resource::Target {
+                            target: *target,
+                            kind: UnitResource::Energy,
+                        },
+                        field,
+                    )
                 }
                 (WeaknessCount { target }, ctx) => {
                     let id = ctx.expression_target(owner, *target)?;
@@ -443,21 +457,28 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                 }
             }
             TargetMaxUltimateResource { target } | TargetUltimateResource { target } => {
-                let id = self.expression_target(owner, target)?;
-                let unit = &self.units[id];
-                let balance = unit
-                    .ultimate_resource
-                    .ok_or("target has no ultimate resource")?;
-                if matches!(node, TargetMaxUltimateResource { .. }) {
-                    self.ultimate_range(id, balance)?.maximum
+                let field = if matches!(node, TargetMaxUltimateResource { .. }) {
+                    ResourceField::Maximum
                 } else {
-                    balance.amount(unit)
-                }
+                    ResourceField::Amount
+                };
+                self.query_resource(
+                    owner,
+                    &crate::model::Resource::Target {
+                        target,
+                        kind: UnitResource::Ultimate,
+                    },
+                    field,
+                )?
             }
-            TargetBanger { target } => {
-                let id = self.expression_target(owner, target)?;
-                self.banger(id)
-            }
+            TargetBanger { target } => self.query_resource(
+                owner,
+                &crate::model::Resource::Target {
+                    target,
+                    kind: UnitResource::Banger,
+                },
+                ResourceField::Amount,
+            )?,
             TargetToughnessBars { target } => {
                 f64::from(self.bound_unit(owner, target)?.toughness_bars)
             }
