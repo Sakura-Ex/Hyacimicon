@@ -199,6 +199,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 && self.memosprite_owner(actor).is_some())
     }
 
+    /// 队友和前排限制可独立用于选招，也适用于已提交的友方主目标。
+    pub(super) fn requires_eligible_ally(&self, actor: UnitId, id: ActionId) -> bool {
+        self.selection(actor, id).requires_teammate() || self.front_only(actor, id)
+    }
+
     /// 先验证显式绑定的标记目标。其余已绑定目标沿用动作入口的复查时机。
     pub(in crate::engine) fn accepts_primary(
         &self,
@@ -211,8 +216,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.action_targets(actor, id).selectable(target)
         } else {
             // 普通绑定沿用原目标。明确要求另一名队员或前排时才复查当前可选性。
-            !(selection.requires_teammate() || self.front_only(actor, id))
-                || self.selectable(actor, target)
+            !self.requires_eligible_ally(actor, id) || self.selectable(actor, target)
         };
         eligible && self.primary_rule_matches(actor, id, target)
     }

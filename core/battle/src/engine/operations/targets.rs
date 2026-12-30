@@ -168,7 +168,15 @@ impl<F: DamageFormula> State<'_, F> {
                     .get(id)
                     .next_target_segment(0)
                     .is_none());
-        !required || self.window_candidates(actor, id, None).next().is_some()
+        if required {
+            return self.window_candidates(actor, id, None).next().is_some();
+        }
+        // 动作可单独要求队友或前排在场，仍按原声明决定是否开放点名。
+        !self.requires_eligible_ally(actor, id)
+            || self
+                .action_candidates(actor, id, self.units[actor].ally)
+                .next()
+                .is_some()
     }
 
     /// 已通过操作校验的动作可手动指定的实例，含分段与嘲讽限制。

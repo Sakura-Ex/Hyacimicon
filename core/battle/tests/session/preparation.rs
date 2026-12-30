@@ -256,6 +256,99 @@ fn input_binds_the_selected_enemy_through_a_repeated_or_conditional_effect() {
     }
 }
 
+fn check_ally_requirement(preparing: bool, bind_ally: bool, other: bool, teammate: bool) {
+    let mut s = setup();
+    s.mechanics.triggers.clear();
+    s.ally_skill_points.initial = 1;
+    let skill = &mut s.allies[0].actions[0];
+    skill.effects.truncate(usize::from(preparing));
+    skill.effects.push(Effect::Conditional {
+        condition: Condition::HasLivingEnemy,
+        then_effects: vec![gain(7.)],
+        else_effects: vec![],
+    });
+    if bind_ally {
+        s.mechanics
+            .ally_target_actions
+            .insert(USER, ["setup".into()].into());
+    }
+    let rule = AllyActionRule {
+        other_character: other,
+        front_only: !other,
+        ..Default::default()
+    };
+    s.mechanics
+        .ally_action_rules
+        .insert(USER, [("setup".into(), rule)].into());
+    s.mechanics.ally_positions = vec![BattlePosition::Line {
+        row: BattleRow::Back,
+        slot: 0,
+    }];
+    if teammate {
+        s.allies.push(unit(UnitId(1), 1.));
+        s.mechanics.ally_positions.push(BattlePosition::Line {
+            row: BattleRow::Front,
+            slot: 0,
+        });
+        number_enemies(&mut s);
+    }
+
+    let mut menus = vec![];
+    let manual = BattleSession::new(&s, 42)
+        .unwrap()
+        .run_with_choices(&mut || false, &mut |point, legal| {
+            if point == DecisionPoint::Insert {
+                return None;
+            }
+            assert_eq!(point, DecisionPoint::NormalTurn);
+            menus.push(legal.iter().map(|op| op.action).collect::<Vec<_>>());
+            legal.first().cloned()
+        })
+        .unwrap();
+    let expected = match (teammate, preparing) {
+        (false, _) => vec![vec![1]],
+        (true, false) => vec![vec![0, 1]],
+        (true, true) => vec![vec![0, 1], vec![1]],
+    };
+    assert_eq!(
+        menus, expected,
+        "preparing={preparing}, bind_ally={bind_ally}, other={other}, teammate={teammate}"
+    );
+    for result in [manual, simulate(&s, 42).unwrap()] {
+        assert_eq!(result.ally_skill_points, u8::from(!teammate));
+        let expected_energy = if !teammate {
+            10.
+        } else if preparing {
+            17.
+        } else {
+            7.
+        };
+        assert_eq!(state(&result, USER).energy, expected_energy);
+    }
+}
+
+#[test]
+fn explicit_friendly_choices_filter_teammates_and_front_positions_before_casting() {
+    for preparing in [false, true] {
+        for other in [true, false] {
+            for teammate in [false, true] {
+                check_ally_requirement(preparing, true, other, teammate);
+            }
+        }
+    }
+}
+
+#[test]
+fn ally_requirements_apply_even_when_the_action_has_no_primary_target() {
+    for preparing in [false, true] {
+        for other in [true, false] {
+            for teammate in [false, true] {
+                check_ally_requirement(preparing, false, other, teammate);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_preparation_needs_a_selectable_friendly_center_even_in_a_branch() {
     for pattern in [TargetPattern::Single, TargetPattern::Blast] {
