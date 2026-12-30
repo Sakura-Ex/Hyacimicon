@@ -17,6 +17,63 @@ enum Primary {
     Tauntable,
 }
 
+/// 进入后续效果的两类路径。每类分别保留对起手目标的要求，避免空分支被合并掉。
+#[derive(Clone, Copy)]
+struct PrimaryPaths {
+    original: Option<Primary>,
+    reselected: Option<Primary>,
+}
+
+impl Default for PrimaryPaths {
+    fn default() -> Self {
+        Self {
+            original: Some(Primary::None),
+            reselected: None,
+        }
+    }
+}
+
+impl PrimaryPaths {
+    fn require(&mut self, rule: Primary) {
+        if let Some(primary) = &mut self.original {
+            *primary = rule.max(*primary);
+        }
+        // 后段使用主目标时仍接受旧脚本的起手点名。
+        if let Some(primary) = &mut self.reselected {
+            *primary = rule.min(Primary::Optional).max(*primary);
+        }
+    }
+
+    fn combine(a: Option<Primary>, b: Option<Primary>, preparing: bool) -> Option<Primary> {
+        match (a, b) {
+            (Some(a), Some(b)) => Some(if preparing { a.max(b) } else { a.min(b) }),
+            _ => a.or(b),
+        }
+    }
+
+    fn merge(&mut self, other: Self, preparing: bool) {
+        self.original = Self::combine(self.original, other.original, preparing);
+        self.reselected = Self::combine(self.reselected, other.reselected, preparing);
+    }
+
+    fn requirement(self, preparing: bool) -> Primary {
+        // 初始只有原绑定。重选将全部路径转到新绑定，合并只会增加可达路径。
+        Self::combine(self.original, self.reselected, preparing)
+            .expect("at least one path reaches the end of the effect list")
+    }
+
+    fn optional(&mut self, mut skipped: Self, preparing: bool) {
+        // 概率和次数受限的任务保留原来的选招要求，但只有执行路径会替换主目标。
+        skipped.require(self.requirement(preparing));
+        self.merge(skipped, preparing);
+    }
+
+    fn reselect(&mut self, preparing: bool) {
+        self.reselected = Some(self.requirement(preparing));
+        self.original = None;
+    }
+}
+
 /// 动作槽缓存的对敌资格。施放时的主目标要求与整招的对敌、群攻分类分别计算。
 #[derive(Clone, Copy, Default)]
 pub(crate) struct EnemyTargets {
@@ -62,6 +119,7 @@ impl<T: PartialEq> Declared<T> {
 #[derive(Default)]
 pub(crate) struct ActionTargets {
     pub enemy: EnemyTargets,
+    paths: PrimaryPaths,
     center: Declared<TargetSide>,
     attack: Declared<TargetPattern>,
     support: Declared<TargetPattern>,
@@ -236,14 +294,19 @@ impl ActionTargets {
         let preparing = effects
             .first()
             .is_some_and(|e| matches!(e.semantics(), Node::Preparation));
+        Self::analyze_scope(effects, Binding::UNBOUND, 0, preparing)
+    }
+
+    fn analyze_scope(effects: &[Effect], binding: Binding, depth: u32, preparing: bool) -> Self {
         let mut result = Self::default();
-        result.visit(effects, Binding::UNBOUND, 0, preparing);
+        result.visit(effects, binding, depth, preparing);
+        result.enemy.primary = result.paths.requirement(preparing);
         result
     }
 
     fn require_primary(&mut self, aim: Aim) {
         if aim == Aim::Primary {
-            self.enemy.primary = Primary::Tauntable;
+            self.paths.require(Primary::Tauntable);
         }
     }
 
@@ -257,25 +320,60 @@ impl ActionTargets {
     fn effect_range(&mut self, binding: Binding) {
         match binding.aim {
             Aim::Other => self.support.merge(binding.range),
-            Aim::Primary => self.primary_range.merge(binding.range),
+            Aim::Primary => self.merge_primary_range(binding.range),
             Aim::Opposing | Aim::AllEnemies => self.attack.merge(binding.range),
         }
     }
 
-    /// 普通攻击仅在所有分支都需要时预先选敌。选友入口在施放时确定，须覆盖任一可能的友方中心。
-    fn alternatives(&mut self, yes: Self, no: Self, preparing: bool) {
-        let (a, b) = (yes.enemy.primary, no.enemy.primary);
-        let branch = if preparing { a.max(b) } else { a.min(b) };
-        self.enemy.primary = self.enemy.primary.max(branch);
+    /// 预告只能沿用确定未被替换的主目标。独立选区内的重选在返回时已释放。
+    pub(crate) fn may_reselect(&self) -> bool {
+        self.paths.reselected.is_some()
+    }
 
-        self.enemy.cast |= yes.enemy.cast || no.enemy.cast;
-        self.enemy.area |= yes.enemy.area || no.enemy.area;
-        for branch in [yes, no] {
-            self.center.merge(branch.center);
-            self.attack.merge(branch.attack);
-            self.support.merge(branch.support);
-            self.primary_range.merge(branch.primary_range);
+    fn merge_center(&mut self, side: Declared<TargetSide>) {
+        if self.paths.original.is_some() {
+            self.center.merge(side);
         }
+        if self.may_reselect()
+            && matches!(
+                side,
+                Declared::Known(TargetSide::Friendly) | Declared::Mixed
+            )
+        {
+            self.center = Declared::Mixed;
+        }
+    }
+
+    fn merge_primary_range(&mut self, range: Declared<TargetPattern>) {
+        if self.paths.original.is_some() {
+            self.primary_range.merge(range);
+        }
+        if self.may_reselect() {
+            self.attack.merge(range);
+        }
+    }
+
+    /// 逐人任务和空名单分支都恢复外层绑定，只有它们对入口的要求与作用范围传给外层。
+    fn scoped(&mut self, child: Self) {
+        self.paths.require(child.enemy.primary);
+        self.merge_ranges(child);
+    }
+
+    fn merge_ranges(&mut self, child: Self) {
+        self.enemy.cast |= child.enemy.cast;
+        self.enemy.area |= child.enemy.area;
+        self.merge_center(child.center);
+        self.attack.merge(child.attack);
+        self.support.merge(child.support);
+        self.merge_primary_range(child.primary_range);
+    }
+
+    fn scoped_alternatives(&mut self, yes: Self, no: Self, preparing: bool) {
+        let (a, b) = (yes.enemy.primary, no.enemy.primary);
+        self.paths
+            .require(if preparing { a.max(b) } else { a.min(b) });
+        self.merge_ranges(yes);
+        self.merge_ranges(no);
     }
 
     fn visit(&mut self, effects: &[Effect], context: Binding, depth: u32, preparing: bool) {
@@ -286,11 +384,8 @@ impl ActionTargets {
             summary.visit(effects, binding, depth + 1, preparing);
         };
         let branch = |effects: &[Effect], binding| {
-            let mut result = Self::default();
-            result.visit(effects, binding, depth + 1, preparing);
-            result
+            Self::analyze_scope(effects, binding, depth + 1, preparing)
         };
-        let mut opening = None;
         for node in effects.iter().map(Effect::semantics) {
             match node {
                 Node::Direct(target) | Node::Borrowed(target) | Node::Additional(target) => {
@@ -315,13 +410,13 @@ impl ActionTargets {
                     if let Some(options) = options {
                         // 抵抗是失败的子集，只有准备技会在执行前取抵抗分支独有的目标。
                         if !options.on_resisted.is_empty() {
-                            self.alternatives(
+                            self.scoped_alternatives(
                                 branch(&options.on_resisted, binding),
                                 Self::default(),
                                 preparing,
                             );
                         }
-                        self.alternatives(
+                        self.scoped_alternatives(
                             branch(&options.on_success, binding),
                             branch(&options.on_failure, binding),
                             preparing,
@@ -332,13 +427,24 @@ impl ActionTargets {
                     let binding = context.resolve(target);
                     self.require_primary(binding.aim);
                     self.effect_range(binding);
-                    visit(self, effects, binding);
+                    if target == Target::ContextTarget {
+                        let skipped = self.paths;
+                        visit(self, effects, binding);
+                        self.paths.optional(skipped, preparing);
+                    } else {
+                        self.scoped(branch(effects, binding));
+                    }
                 }
                 Node::Conditional(yes, no) => {
-                    self.alternatives(branch(yes, context), branch(no, context), preparing);
+                    // 两条路径都从同一绑定出发，分支执行的重选会影响后续同层效果。
+                    let before = self.paths;
+                    visit(self, yes, context);
+                    let taken = std::mem::replace(&mut self.paths, before);
+                    visit(self, no, context);
+                    self.paths.merge(taken, preparing);
                 }
                 Node::NamedTarget(yes, no) => {
-                    self.alternatives(
+                    self.scoped_alternatives(
                         branch(yes, Binding::UNBOUND),
                         branch(no, context),
                         preparing,
@@ -351,17 +457,16 @@ impl ActionTargets {
                 } => {
                     let binding = Binding::selection(selection, empty.is_some());
                     if let Some(side) = node.primary_side() {
-                        self.center.merge(Declared::Known(side));
+                        self.merge_center(Declared::Known(side));
                         if side == TargetSide::Opposing {
-                            self.enemy.primary = self.enemy.primary.max(Primary::Center);
+                            self.paths.require(Primary::Center);
                             self.require_primary(binding.aim);
                         }
                     }
                     self.effect_range(binding);
-                    visit(self, effects, binding);
+                    self.scoped(branch(effects, binding));
                     if let Some(empty) = empty {
-                        // 空集分支没有重绑，沿用外层目标。
-                        visit(self, empty, context);
+                        self.scoped(branch(empty, context));
                     }
                 }
                 Node::Enemies(selection, effects) => {
@@ -369,20 +474,20 @@ impl ActionTargets {
                         EnemyTargetSelection::All => Binding::ALL_ENEMIES,
                         EnemyTargetSelection::RandomUniform => Binding::OPPONENT,
                     };
-                    visit(self, effects, binding);
+                    self.scoped(branch(effects, binding));
                 }
                 Node::ScoredEnemy { manual, effects } => {
                     if manual && depth == 0 && !preparing {
                         self.require_primary(Aim::Primary);
                     }
-                    visit(self, effects, Binding::OPPONENT);
+                    self.scoped(branch(effects, Binding::OPPONENT));
                 }
                 Node::Bounce(_, effects) => {
                     if node.uses_primary_now() {
-                        self.enemy.primary = self.enemy.primary.max(Primary::Center);
+                        self.paths.require(Primary::Center);
                     }
                     self.attack = Declared::Mixed;
-                    visit(self, effects, Binding::OPPONENT);
+                    self.scoped(branch(effects, Binding::OPPONENT));
                 }
                 Node::Volley {
                     count,
@@ -392,24 +497,21 @@ impl ActionTargets {
                     visit(self, opening, context);
                     if !matches!(count, Expression::Constant { value: 0. }) {
                         self.attack = Declared::Mixed;
-                        visit(self, effects, Binding::OPPONENT);
+                        self.scoped(branch(effects, Binding::OPPONENT));
                     }
                 }
                 Node::Retarget(effects, empty) => {
-                    visit(self, effects, Binding::UNBOUND);
-                    visit(self, empty, context);
+                    self.scoped(branch(effects, Binding::UNBOUND));
+                    self.scoped(branch(empty, context));
                 }
-                Node::TurnSelection(Some(effects)) => visit(self, effects, Binding::UNBOUND),
-                Node::TurnSelection(None) => {
-                    // 首次重选后，后段只影响整招分类和起手能否接受点名。
-                    if opening.is_none() {
-                        opening = Some((
-                            self.center,
-                            std::mem::take(&mut self.primary_range),
-                            std::mem::take(&mut self.enemy.primary),
-                        ));
-                        self.center = Declared::Known(TargetSide::Opposing);
-                    }
+                Node::TurnSelection(Some(effects)) => {
+                    self.scoped(branch(effects, Binding::UNBOUND))
+                }
+                Node::TurnSelection(None) => self.paths.reselect(preparing),
+                Node::OptionalSequence(effects) => {
+                    let skipped = self.paths;
+                    visit(self, effects, context);
+                    self.paths.optional(skipped, preparing);
                 }
                 Node::Instance(effects)
                 | Node::Segment(effects)
@@ -421,15 +523,6 @@ impl ActionTargets {
                 | Node::ZeroHits
                 | Node::ContinueFrame
                 | Node::ZeroRepeat(_) => {}
-            }
-        }
-        if let Some((initial, primary_range, primary)) = opening {
-            let later = self.enemy.primary.min(Primary::Optional);
-            self.enemy.primary = primary.max(later);
-            self.attack.merge(self.primary_range);
-            self.primary_range = primary_range;
-            if self.center != Declared::Mixed {
-                self.center = initial;
             }
         }
     }

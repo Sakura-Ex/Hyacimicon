@@ -67,6 +67,8 @@ pub(crate) enum EffectSemantics<'a> {
     Retarget(&'a [Effect], &'a [Effect]),
     /// 声明检查和收尾仍需遍历，选敌时可以跳过。
     ZeroRepeat(&'a [Effect]),
+    /// 条件允许时在当前绑定下执行，跳过时保留原主目标。
+    OptionalSequence(&'a [Effect]),
     Sequence(&'a [Effect]),
 }
 
@@ -280,14 +282,18 @@ impl Effect {
                 count: Expression::Constant { value: 0. },
                 effects,
             } => S::ZeroRepeat(effects),
-            DynamicChance { effects, .. }
-            | Limited { effects, .. }
-            | WithAttachedAbility { effects, .. }
+            Repeat {
+                count: Expression::Constant { .. },
+                effects,
+            }
             | WithDynamicScope { effects, .. }
             | DeferDeathSettlement { effects }
             | AtHitEnd { effects, .. }
             | WithDamageTag { effects, .. }
-            | WithAttackTypeAlias { effects, .. }
+            | WithAttackTypeAlias { effects, .. } => S::Sequence(effects),
+            DynamicChance { effects, .. }
+            | Limited { effects, .. }
+            | WithAttachedAbility { effects, .. }
             | RepeatWhile { effects, .. }
             | Repeat { effects, .. }
             | RequestCounterOnAllyAttacked {
@@ -295,7 +301,7 @@ impl Effect {
             }
             | RequestFrontCounterOnAllyAttacked {
                 on_queued: effects, ..
-            } => S::Sequence(effects),
+            } => S::OptionalSequence(effects),
 
             PendingTask { .. }
             | GuardAttackTarget
@@ -412,6 +418,7 @@ impl<'a> EffectSemantics<'a> {
     pub(crate) fn children(self) -> impl Iterator<Item = &'a [Effect]> {
         let (first, resisted, last): (&[Effect], &[Effect], &[Effect]) = match self {
             Self::Sequence(effects)
+            | Self::OptionalSequence(effects)
             | Self::Targeted(_, effects)
             | Self::TurnSelection(Some(effects))
             | Self::Instance(effects)

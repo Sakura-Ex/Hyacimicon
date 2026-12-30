@@ -209,9 +209,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             q.validate()?;
             let plan = GroupPlan::new(*q, None, None);
-            let area = self.resolve_area(caster, (&active.definition.id).into(), &plan)?;
-            let candidates = self.area_candidates(caster, &plan, &area)?;
-            let mut pool = self.ordered_group(*q, &area, candidates)?;
+            let mut pool = self.preview_group(caster, (&active.definition.id).into(), plan)?;
             if self
                 .group_pool(caster, q.order, pool.as_mut_slice())?
                 .contains(recipient)
@@ -239,59 +237,89 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }) else {
             return Ok(());
         };
-        for node in effects.iter().map(Effect::semantics) {
-            // 之后的主目标尚未提交，后续段实际命中时再通知。
+        let mut known_primary = self.bound_target.is_some();
+        for effect in effects {
+            let node = effect.semantics();
+            // 顶层选人会暂停动作，下一段由执行时的命中通知。
             if matches!(node, EffectSemantics::TurnSelection(_)) {
                 break;
             }
-            let mut victims = if let EffectSemantics::Selection {
+            // 分支尚未执行。任一路径可能重选时，后续依赖中心的落点都要等实际选择。
+            if known_primary && ActionTargets::analyze(std::slice::from_ref(effect)).may_reselect()
+            {
+                known_primary = false;
+            }
+            let Some(victims) = self.preview_attack_targets(actor, action, node, known_primary)?
+            else {
+                continue;
+            };
+            self.before_attack_hits(actor, action, victims.as_slice())?;
+        }
+        Ok(())
+    }
+
+    /// 预告只读现有绑定和固定阵位。随机选区、带条件的名单和未确定的中心交给执行器。
+    fn preview_attack_targets(
+        &self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        node: EffectSemantics<'_>,
+        known_primary: bool,
+    ) -> Result<Option<Targets>, String> {
+        let plan = match node {
+            EffectSemantics::Selection {
                 selection,
                 effects,
                 empty: None,
-            } = node
+            } if selection.side == TargetSide::Opposing
+                && (known_primary || node.primary_side().is_none())
+                && matches!(
+                    selection.area,
+                    TargetArea::Primary
+                        | TargetArea::Blast
+                        | TargetArea::Splash
+                        | TargetArea::All
+                        | TargetArea::AllIncludingPendingDeath {
+                            include_unselectable: false
+                        }
+                        | TargetArea::Row(_)
+                        | TargetArea::Slot { .. }
+                )
+                && selection.order == TargetOrder::Formation
+                && effects.iter().any(|e| {
+                    e.semantics().direct_attack_target() == Some(Target::ContextTarget)
+                }) =>
             {
-                if selection.side != TargetSide::Opposing
-                    || (selection.area == TargetArea::Primary && self.bound_target.is_none())
-                    || !matches!(
-                        selection.area,
-                        TargetArea::Primary
-                            | TargetArea::Blast
-                            | TargetArea::Splash
-                            | TargetArea::All
-                            | TargetArea::AllIncludingPendingDeath {
-                                include_unselectable: false
-                            }
-                            | TargetArea::Row(_)
-                            | TargetArea::Slot { .. }
-                    )
-                    || selection.order != TargetOrder::Formation
-                    || !effects.iter().any(|e| {
-                        e.semantics().direct_attack_target() == Some(Target::ContextTarget)
-                    })
-                {
-                    continue;
+                selection.validate()?;
+                GroupPlan::new(*selection, None, None)
+            }
+            EffectSemantics::Bounce(..) | EffectSemantics::Volley { .. } => {
+                GroupPlan::all(TargetSide::Opposing, TargetValidity::Living)
+            }
+            _ => match node.direct_attack_target() {
+                Some(Target::AbilityTarget) if known_primary => {
+                    return Ok(self
+                        .effect_primary(actor, action, TargetValidity::Impact)
+                        .map(Targets::one));
                 }
-                self.select_group(actor, action, *selection)?.0
-            } else if matches!(
-                node,
-                EffectSemantics::Bounce(..) | EffectSemantics::Volley { .. }
-            ) {
-                // 弹射和齐射按可选范围预告，段数求值和落点抽取留给实际执行。
-                self.targets(actor, action, Target::AllEnemies)?
-            } else if let Some(target @ (Target::AbilityTarget | Target::AllEnemies)) =
-                node.direct_attack_target()
-            {
-                // 预告只读取已绑定的主目标。分支内选敌后由实际命中通知。
-                if target == Target::AbilityTarget && self.bound_target.is_none() {
-                    continue;
+                Some(Target::AllEnemies) => {
+                    GroupPlan::all(TargetSide::Opposing, TargetValidity::Impact)
                 }
-                self.impact_targets(actor, action, target)?
-            } else {
-                continue;
-            };
-            self.before_attack_hits(actor, action, victims.as_mut_slice())?;
-        }
-        Ok(())
+                _ => return Ok(None),
+            },
+        };
+        self.preview_group(actor, action, plan).map(Some)
+    }
+
+    fn preview_group(
+        &self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        plan: GroupPlan<'_>,
+    ) -> Result<Targets, String> {
+        let area = self.resolve_area(actor, action, &plan)?;
+        let candidates = self.area_candidates(actor, &plan, &area)?;
+        self.ordered_group(plan.selection, &area, candidates)
     }
 
     pub(in crate::engine) fn select_group(

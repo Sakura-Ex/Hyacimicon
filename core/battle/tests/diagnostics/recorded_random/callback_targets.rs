@@ -116,6 +116,171 @@ fn empty_selections_borrow_the_parent_context_and_return_its_primary() {
 }
 
 #[test]
+fn a_submitted_primary_survives_optional_and_filtered_effects() {
+    let hit = damage(10., Target::AbilityTarget);
+    for effect in [
+        Effect::DynamicChance {
+            probability: Expression::Constant { value: 1. },
+            effects: vec![hit.clone()],
+        },
+        Effect::WithFilteredTargets {
+            selection: TargetSelection::new(TargetSide::Friendly),
+            condition: Condition::AfterFirstWave,
+            effects: vec![],
+            empty_effects: vec![hit],
+        },
+    ] {
+        let report = run(
+            &input(vec![effect]),
+            normal_script(Some(UnitId(2)), vec![]),
+            42,
+        )
+        .unwrap();
+        assert_eq!(damage_events(&report), [(UnitId(2), 10., false)]);
+    }
+}
+
+fn observe_targets(s: &mut Scenario) {
+    for (event, amount) in [
+        (BattleEvent::BeforeAttackHit, 1.),
+        (BattleEvent::ActionTargetResolved, 5.),
+    ] {
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            event,
+            vec![Effect::Energy {
+                amount,
+                target: Target::EventTarget,
+            }],
+        ));
+    }
+}
+
+#[test]
+fn an_attack_announces_only_the_center_and_neighbors_chosen_after_nested_branches() {
+    let choose = Effect::Conditional {
+        condition: Condition::HasLivingEnemy,
+        then_effects: vec![Effect::Repeat {
+            count: Expression::Constant { value: 1. },
+            effects: vec![select()],
+        }],
+        else_effects: vec![select()],
+    };
+    for pattern in [TargetPattern::Single, TargetPattern::Blast] {
+        let mut s = input(vec![Effect::AttackInstance {
+            effects: vec![
+                choose.clone(),
+                pattern.with_effects(
+                    TargetSide::Opposing,
+                    vec![damage(10., Target::ContextTarget)],
+                ),
+            ],
+        }]);
+        s.waves[0].push(unit(UnitId(3), 1.));
+        observe_targets(&mut s);
+        let report = run(&s, normal_script(Some(UnitId(3)), vec![]), 42).unwrap();
+        let mut hits = vec![(UnitId(1), 10., false)];
+        if pattern == TargetPattern::Blast {
+            hits.push((UnitId(2), 10., false));
+        }
+        assert_eq!(damage_events(&report), hits);
+        assert_eq!(report["units"][1]["energy"], 6.);
+        assert_eq!(
+            report["units"][2]["energy"],
+            if pattern == TargetPattern::Blast {
+                6.
+            } else {
+                0.
+            }
+        );
+        assert_eq!(report["units"][3]["energy"], 0.);
+    }
+}
+
+#[test]
+fn a_random_branch_preserves_draw_order_and_announces_only_the_executed_hit() {
+    let effects = vec![Effect::AttackInstance {
+        effects: vec![
+            Effect::DynamicChance {
+                probability: Expression::Constant { value: 0.5 },
+                effects: vec![Effect::SelectNextEnemy {
+                    target: Target::EnemyRandomUniform,
+                }],
+            },
+            damage(10., Target::AbilityTarget),
+            damage(2., Target::EnemyRandomUniform),
+        ],
+    }];
+    for success in [true, false] {
+        let chosen = if success { UnitId(1) } else { UnitId(2) };
+        for controlled in [false, true] {
+            let (mut s, mut script, step) = if controlled {
+                (
+                    controlled_strike(effects.clone()),
+                    controlled_script(&[chosen, chosen]),
+                    0,
+                )
+            } else {
+                let draws = vec![target("uniform_enemy", chosen); if success { 2 } else { 1 }];
+                (
+                    input(effects.clone()),
+                    normal_script(Some(UnitId(2)), draws),
+                    1,
+                )
+            };
+            observe_targets(&mut s);
+            script["random_outcomes"].as_array_mut().unwrap().insert(
+                0,
+                draw(
+                    Some(step),
+                    "strike",
+                    json!({"kind":"effect_chance", "target":0, "success":success}),
+                ),
+            );
+            let report = run(&s, script, 42).unwrap();
+            assert_eq!(
+                damage_events(&report),
+                [(chosen, 10., false), (chosen, 2., false)]
+            );
+            assert_eq!(report["units"][1]["energy"], if success { 6. } else { 0. });
+            assert_eq!(report["units"][2]["energy"], if success { 0. } else { 6. });
+        }
+    }
+}
+
+#[test]
+fn local_reselection_in_a_selected_or_empty_list_keeps_the_outer_preview() {
+    for condition in [Condition::HasLivingEnemy, Condition::AfterFirstWave] {
+        let mut s = input(vec![Effect::AttackInstance {
+            effects: vec![
+                Effect::WithFilteredTargets {
+                    selection: TargetSelection::new(TargetSide::Friendly),
+                    condition,
+                    effects: vec![select()],
+                    empty_effects: vec![select()],
+                },
+                damage(2., Target::SelfUnit),
+                damage(10., Target::AbilityTarget),
+            ],
+        }]);
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(0),
+            BattleEvent::BeforeAttackHit,
+            vec![damage(1., Target::EventTarget)],
+        ));
+        let report = run(&s, normal_script(Some(UnitId(2)), vec![]), 42).unwrap();
+        assert_eq!(
+            damage_events(&report),
+            [
+                (UnitId(2), 1., false),
+                (UnitId(0), 2., false),
+                (UnitId(2), 10., false),
+            ]
+        );
+    }
+}
+
+#[test]
 fn a_nested_selection_restores_the_controlled_center_after_its_first_read() {
     let group = Effect::WithTargets {
         selection: TargetSelection::new(TargetSide::Opposing),

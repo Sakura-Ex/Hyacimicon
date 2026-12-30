@@ -35,6 +35,8 @@
 
 [受控普攻](README.md#控制状态指定动作)在选队员后仍按首次读取的时点选敌。队员的子效果首次读取 `AbilityTarget` 时，后续效果沿用这次抽取。子效果内的 `SelectNextEnemy` 在返回时释放，外层仍保留原绑定或等待首次读取。
 
+攻击开始时，预告会读取当前已确定的落点。条件分支中只要有一条路径可能重选，后续依赖主目标的命中就等到实际选中后再通知。逐人效果和空名单分支中的局部重选保留外层预告。预告本身不抽取随机目标。见[预告与选人回放](../../../core/battle/tests/diagnostics/recorded_random/callback_targets.rs)。
+
 ### 提交主目标
 
 1. 调用 `BattleSession::advance`，从当前决策的 `legal` 中选取操作。`Operation::actor` 是观测位置，主目标使用 [`UnitId`](README.md#实例号与操作位置)。

@@ -409,6 +409,75 @@ fn conditional_and_party_selections_keep_their_own_primary_requirements() {
 }
 
 #[test]
+fn a_shared_hit_uses_only_the_paths_that_still_hold_the_opening_center() {
+    let prepare = Effect::PrepareSkill {
+        max_uses_per_turn: 1,
+        count_free_sp: false,
+    };
+    let select = Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    };
+    let primary = hit(Target::AbilityTarget);
+    for (taken, skipped, required, prepared) in [
+        (vec![select.clone()], vec![select.clone()], false, false),
+        (vec![select.clone()], vec![], false, true),
+        (vec![primary.clone(), select.clone()], vec![], true, true),
+        (vec![], vec![], true, true),
+    ] {
+        let branch = Effect::Conditional {
+            condition: Condition::HasLivingEnemy,
+            then_effects: taken,
+            else_effects: skipped,
+        };
+        let effects = [branch, primary.clone()];
+        let plan = ActionTargets::analyze(&effects);
+        assert!(plan.enemy.accepts_primary());
+        assert_eq!(plan.enemy.requires_primary(), required);
+        assert_eq!(plan.enemy.tauntable(), required);
+        let inputs = [
+            prepare.clone(),
+            Effect::AttackInstance {
+                effects: effects.to_vec(),
+            },
+        ];
+        assert_eq!(
+            ActionTargets::analyze(&inputs).enemy.requires_primary(),
+            prepared
+        );
+    }
+}
+
+#[test]
+fn an_enemy_center_after_a_branch_is_independent_only_when_all_paths_reselect() {
+    let ally = TargetPattern::Blast
+        .with_effects(TargetSide::Friendly, vec![energy(Target::ContextTarget)]);
+    let enemy =
+        TargetPattern::Single.with_effects(TargetSide::Opposing, vec![hit(Target::ContextTarget)]);
+    let choose = Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    };
+    let split = |other| {
+        ActionTargets::analyze(&[
+            ally.clone(),
+            Effect::Conditional {
+                condition: Condition::HasLivingEnemy,
+                then_effects: vec![choose.clone()],
+                else_effects: other,
+            },
+            enemy.clone(),
+        ])
+    };
+    assert_eq!(
+        split(vec![choose.clone()]).primary_side(),
+        Ok(Some(TargetSide::Friendly))
+    );
+    assert_eq!(
+        split(vec![]).primary_side(),
+        Err("conflicting primary target sides")
+    );
+}
+
+#[test]
 fn ability_support_follows_the_friendly_center_until_the_next_enemy_segment() {
     let friends = TargetPattern::Blast
         .with_effects(TargetSide::Friendly, vec![energy(Target::ContextTarget)]);
