@@ -708,16 +708,14 @@ impl<F: DamageFormula> State<'_, F> {
             let rule = &self.modifier_index[id];
             let guard = &self.units[source];
             if let Some(ratio) = rule.share {
-                // 原命中正在分配份额。附伤须已在本次攻击的名单中，收尾时沿用冻结的前缀。
-                let targets = &self.attack.targets;
-                let count = self.attack.finished_len.unwrap_or(targets.len());
+                // 直接命中正在分配份额。附伤须已在本次攻击的正式名单中。
                 let eligible = rule.attack_share.is_none()
                     || (self.damage_context.attack_type != Some(AttackType::Dot)
                         && self.attack.owner == Some(attacker)
                         && self.damage_attack_snapshot(additional).is_some()
                         && !self.attack.completed
                         && attacker != victim
-                        && (!additional || targets[..count].contains(&victim)));
+                        && (!additional || self.attack.targets.contains(&victim)));
                 if victim != source && eligible && guard.can_receive_share(rule.attack_share) {
                     return vec![(source, ratio, rule.attack_share)];
                 }
@@ -841,11 +839,11 @@ impl<F: DamageFormula> State<'_, F> {
                 .is_some_and(|f| f.from_primary && f.primary == Some(victim)),
             _ => false,
         };
-        credit.primary = primary && self.attack.finished_len.is_none();
+        credit.primary = primary && !self.attack.finishing();
         if self
             .listeners
             .observes_any([BattleEvent::AfterAttack, BattleEvent::AttackCompleted])
-            && self.attack.finished_len.is_none()
+            && !self.attack.finishing()
             && self.units[actor].ally
             && !self.is_opening_event(actor)
             && !self.units[victim].ally

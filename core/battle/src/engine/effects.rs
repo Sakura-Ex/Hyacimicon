@@ -271,15 +271,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 队友仅在本次攻击的直接收尾回调中共享名单。嵌套附伤也可能携带原攻击编号。
-    fn attack_recipients(&self, actor: UnitId, effect: &Effect) -> Result<&[UnitId], String> {
-        let frame = &self.attack;
-        let finished = frame.finished_len.map(|len| &frame.targets[..len]);
-        if frame.owner == Some(actor) {
-            // 攻击者随机改选时可选中收尾回调追加命中的单位。
-            return Ok(match effect {
-                Effect::RetargetAttackRandom { .. } => &frame.targets,
-                _ => finished.unwrap_or(&frame.targets),
-            });
+    fn attack_recipients(&self, actor: UnitId) -> Result<&[UnitId], String> {
+        if self.attack.owner == Some(actor) {
+            return Ok(&self.attack.targets);
         }
         self.finished_attack_recipients(actor)
             .ok_or_else(|| "attack target list does not belong to callback owner".into())
@@ -298,7 +292,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.attack.owner != Some(actor) && self.finished_attack_hit_enemy(actor)
     }
 
-    /// 攻击者和同侧监听者共用直接收尾时冻结的前缀，排除回调内临时追加的命中。
+    /// 攻击者和同侧监听者共用直接收尾时的正式命中名单。
     pub(super) fn finished_attack_recipients(&self, actor: UnitId) -> Option<&[UnitId]> {
         let source = self.event.source.and_then(Source::unit)?;
         if self.attack.owner != Some(source) || self.units[source].ally != self.units[actor].ally {
@@ -309,15 +303,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     fn finished_hit_list(&self) -> Option<&[UnitId]> {
         let frame = &self.attack;
-        let len = frame.finished_len?;
         let EventResult::Attack(attack) = self.event.change else {
             return None;
         };
-        (self.event_depth == frame.depth + 1
+        (frame.finishing()
+            && self.event_depth == frame.depth + 1
             && frame
                 .snapshot
                 .is_some_and(|current| current.id == attack.id))
-        .then_some(&frame.targets[..len])
+        .then_some(frame.targets.as_slice())
     }
 
     /// 真伤按已选名单逐人结算，先前的回调可能让后续目标退场。
@@ -1517,11 +1511,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     TargetPlan::effect(selector, TargetValidity::Impact)?
                         .select(self, actor, action)?
                 } else {
-                    let targets = self
-                        .attack_recipients(actor, effect)?
-                        .iter()
-                        .copied()
-                        .collect();
+                    let targets = self.attack_recipients(actor)?.iter().copied().collect();
                     (targets, self.target_scope(self.bound_target, 1))
                 };
                 self.apply_selected_targets(actor, action, targets, frame, effects)?;
@@ -1664,8 +1654,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref empty_effects,
             } => {
                 let choices: Targets = self
-                    .attack_recipients(actor, effect)?
+                    .attack_recipients(actor)?
                     .iter()
+                    .chain(self.attack.listener_targets(actor))
                     .copied()
                     .filter(|&i| self.units[i].alive())
                     .collect();

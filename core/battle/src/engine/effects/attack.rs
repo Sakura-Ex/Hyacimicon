@@ -1,7 +1,7 @@
 //! 动作按需建立隐式攻击。显式攻击和监听器产生的伤害分别保存自己的命中名单。
 use super::*;
 use crate::engine::resolution_batch::BatchEntries;
-use state::{AttackBoundary, AttackFrame};
+use state::AttackBoundary;
 
 mod performers;
 
@@ -415,18 +415,12 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        // 嵌套攻击切换整帧。当前帧仅允许追加，故原始名单始终是这段前缀。
-        let count = self.attack.targets.len();
-        self.attack.finished_len = Some(count);
         let target = if event == BattleEvent::AttackCompleted {
             self.attack.original_target
         } else {
             self.bound_target
         };
-        let result = self.attack_event(event, actor, action, target);
-        self.attack.targets.truncate(count);
-        self.attack.finished_len = None;
-        result
+        self.with_finish_targets(|state| state.attack_event(event, actor, action, target))
     }
 
     /// 每组先结算超击破和角色奖励，再通知 AfterAttack 和本组受击者。
@@ -436,7 +430,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
-        debug_assert!(self.attack.snapshot.is_some() && self.attack.finished_len.is_none());
+        debug_assert!(self.attack.snapshot.is_some() && !self.attack.finishing());
         self.finish_group_super_breaks(actor, action)?;
         if let Some(id) = action.action().filter(|_| self.event_depth == 0) {
             Links::dispatch(self, LinkEvent::GroupEnd(actor, id))?;
@@ -495,39 +489,26 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         mode: Scope<'_>,
     ) -> Result<(), String> {
-        let frame = AttackFrame {
-            owner: Some(actor),
-            depth: self.event_depth,
-            linked: matches!(mode, Scope::Linked(_)) || self.is_linked_actor(actor),
-            boundary: match mode {
-                Scope::Explicit(_) | Scope::Linked(_) => AttackBoundary::Instance,
-                Scope::Listener(_) => AttackBoundary::Listener,
-            },
-            segment_targets: self.attack.segment_targets.as_ref().map(|_| Vec::new()),
-            ..Default::default()
+        let boundary = match mode {
+            Scope::Explicit(_) | Scope::Linked(_) => AttackBoundary::Instance,
+            Scope::Listener(_) => AttackBoundary::Listener,
         };
-        let mut parent = std::mem::replace(&mut self.attack, frame);
-        let result = self.with_damage_context(Default::default(), |state| {
-            state.damage_context.begin_attack();
-            match mode {
-                Scope::Explicit(effects) | Scope::Linked(effects) => state
-                    .start_attack(actor, action, Some(effects))
-                    .and_then(|()| state.apply_effects(actor, action, effects))
-                    .and_then(|()| state.finish_attack(actor, action)),
-                // 当前效果已经过递归和步数检查。
-                Scope::Listener(effect) => state.apply_effect_inner(actor, action, effect),
-            }
-        });
-        // 攻击者可从收尾回调追加命中的目标中随机选人。
-        if matches!(mode, Scope::Listener(_))
-            && parent.finished_len.is_some()
-            && parent.owner == Some(actor)
-        {
-            for &target in &self.attack.targets {
-                parent.targets.record_once(target);
-            }
-        }
-        self.attack = parent;
-        result
+        let linked = matches!(mode, Scope::Linked(_)) || self.is_linked_actor(actor);
+        let frame = self
+            .attack
+            .nested(actor, self.event_depth, linked, boundary);
+        self.with_attack_frame(frame, |state| {
+            state.with_damage_context(Default::default(), |state| {
+                state.damage_context.begin_attack();
+                match mode {
+                    Scope::Explicit(effects) | Scope::Linked(effects) => state
+                        .start_attack(actor, action, Some(effects))
+                        .and_then(|()| state.apply_effects(actor, action, effects))
+                        .and_then(|()| state.finish_attack(actor, action)),
+                    // 当前效果已经过递归和步数检查。
+                    Scope::Listener(effect) => state.apply_effect_inner(actor, action, effect),
+                }
+            })
+        })
     }
 }

@@ -166,7 +166,7 @@ pub(super) struct AttackFrame {
     /// 此帧由施放者的搭档执行。后续段仅在原出手实例仍可行动时继续。
     pub(super) linked: bool,
     pub(super) boundary: AttackBoundary,
-    /// 首次命中顺序。收尾回调仅能在末尾追加，恢复时截去临时追加的部分。
+    /// 直接命中的首次确认顺序。收尾监听器的临时重选候选另存。
     pub(super) targets: Vec<UnitId>,
     /// 破盾之前可能已经命中，首次实际损血单独记录。
     pub(super) hp_loss_targets: Vec<UnitId>,
@@ -192,11 +192,41 @@ pub(super) struct AttackFrame {
     pub(super) guarded_target: Option<UnitId>,
     /// 本攻击组实际触发屏障的受击者。独立攻击帧分别记录。
     pub(super) blocked_targets: Vec<UnitId>,
-    /// AfterAttack 回调期间原始名单占据的前缀长度，含零目标的攻击。
-    pub(super) finished_len: Option<usize>,
+    /// 收尾事件期间，仅攻击者的随机重选可以使用自己在监听器中新增的目标。
+    listener_targets: Option<Vec<UnitId>>,
 }
 
 impl AttackFrame {
+    /// 独立攻击沿用场景的分组统计开关，拥有自己的受击和重选名单。
+    pub(super) fn nested(
+        &self,
+        actor: UnitId,
+        depth: u32,
+        linked: bool,
+        boundary: AttackBoundary,
+    ) -> Self {
+        Self {
+            owner: Some(actor),
+            depth,
+            linked,
+            boundary,
+            segment_targets: self.segment_targets.as_ref().map(|_| Vec::new()),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn finishing(&self) -> bool {
+        self.listener_targets.is_some()
+    }
+
+    /// 只有原攻击者能从监听器追加的命中中随机选人，遍历与分摊始终查正式名单。
+    pub(super) fn listener_targets(&self, actor: UnitId) -> &[UnitId] {
+        self.listener_targets
+            .as_deref()
+            .filter(|_| self.owner == Some(actor))
+            .unwrap_or_default()
+    }
+
     pub(super) fn hit_primary(&self) -> Option<UnitId> {
         if self.completed {
             self.original_target.filter(|_| self.original_hit)
@@ -211,7 +241,7 @@ impl AttackFrame {
 
     /// 普通动作复用两份名单的容量，嵌套攻击已经在退出时恢复外层。
     pub(super) fn clear_action(&mut self) {
-        debug_assert!(self.depth == 0 && !self.in_segment && self.finished_len.is_none());
+        debug_assert!(self.depth == 0 && !self.in_segment && !self.finishing());
         self.owner = None;
         self.snapshot = None;
         self.original_target = None;
@@ -240,6 +270,39 @@ impl AttackFrame {
             self.front_character_notified = false;
             self.front_target_notified = false;
         }
+    }
+}
+
+impl<F> State<'_, F> {
+    /// 只在当前收尾事件内开放附加的随机重选候选。失败时也收回。
+    pub(super) fn with_finish_targets<T>(&mut self, dispatch: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.attack.listener_targets.replace(Vec::new());
+        let result = dispatch(self);
+        self.attack.listener_targets = outer;
+        result
+    }
+
+    /// 切换整个攻击帧。回到父帧时只向同一出手者的收尾重选开放监听器命中。
+    pub(super) fn with_attack_frame<T>(
+        &mut self,
+        frame: AttackFrame,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        use super::resolution_batch::BatchEntries;
+        let listener = frame.boundary == AttackBoundary::Listener;
+        let parent = std::mem::replace(&mut self.attack, frame);
+        let result = run(self);
+        let child = std::mem::replace(&mut self.attack, parent);
+        if listener && self.attack.owner == child.owner {
+            if let Some(extra) = &mut self.attack.listener_targets {
+                for target in child.targets {
+                    if !self.attack.targets.contains(&target) {
+                        extra.record_once(target);
+                    }
+                }
+            }
+        }
+        result
     }
 }
 

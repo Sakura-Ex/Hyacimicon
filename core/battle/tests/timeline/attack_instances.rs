@@ -450,6 +450,55 @@ fn nested_attack_restores_the_finished_prefix_and_discards_listener_hits() {
 }
 
 #[test]
+fn listener_hit_is_a_random_candidate_only_until_the_current_finish_returns() {
+    let actor = UnitId(0);
+    let mut s = scene(vec![
+        damage(100., Target::EnemyLowestHp),
+        Effect::AttackFinish,
+        Effect::AttackFinish,
+    ]);
+    s.waves[0][0].initial_hp = 20.;
+    // 正式命中的目标已经退场。首个监听器打中另一人，只有本次重选能访问他。
+    let bonus = |amount| Effect::Energy {
+        amount,
+        target: Target::ContextTarget,
+    };
+    let random = Effect::RetargetAttackRandom {
+        effects: vec![bonus(3.)],
+        empty_effects: vec![Effect::Energy {
+            amount: 1.,
+            target: Target::SelfUnit,
+        }],
+    };
+    s.mechanics.triggers.extend([
+        Trigger {
+            uses: 1,
+            ..listen(actor, AfterAttack, vec![damage(10., Target::AllEnemies)])
+        },
+        listen(
+            actor,
+            AfterAttack,
+            vec![
+                Effect::ForEachAttackTarget {
+                    effects: vec![bonus(10.)],
+                },
+                random.clone(),
+            ],
+        ),
+        listen(actor, AttackCompleted, vec![random]),
+    ]);
+    let r = check(
+        s,
+        &[
+            (AfterAttack, TargetCount, &[1, 1]),
+            (AttackCompleted, TargetCount, &[1]),
+            (AttackCompleted, HitIndex, &[1]),
+        ],
+    );
+    close(state(&r, actor).energy, 2.);
+    close(state(&r, UnitId(2)).energy, 3.);
+}
+
 fn early_finish_does_not_hide_the_first_real_attack() {
     let mut s = scene(vec![
         Effect::AttackFinish,
