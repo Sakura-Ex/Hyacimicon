@@ -101,8 +101,9 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
+        pending: Vec<state::GroupSuperBreak>,
     ) -> Result<(), String> {
-        for item in self.attack.take_group_super_breaks() {
+        for item in pending {
             let victim = item.life.victim;
             for parts in [item.skill, item.trace]
                 .into_iter()

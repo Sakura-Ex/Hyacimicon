@@ -552,6 +552,41 @@ fn retiring_the_source_in_a_recipient_callback_cancels_later_recipients() {
     }
 }
 
+#[test]
+fn linked_true_damage_rechecks_the_attacker_before_each_target() {
+    let sprite = UnitId(3);
+    for observe in [false, true] {
+        let hit = Effect::MaxHpTrueDamage {
+            target: Target::AllEnemies,
+            ratio: 0.1,
+        };
+        let mut s = joint_with_sprite(sprite, vec![linked_to(sprite, vec![hit])]);
+        s.waves[0].push(unit(UnitId(2), 1.));
+        let lock = crate::common::restrict_turn(
+            &mut s,
+            "lock",
+            Permission::Action,
+            Target::EventSource,
+            None,
+        );
+        s.mechanics.triggers.push(Trigger {
+            uses: 1,
+            ..hook(UnitId(0), BattleEvent::Hit, Some(sprite), vec![lock])
+        });
+        if observe {
+            s.mechanics.triggers.push(hook(
+                UnitId(0),
+                BattleEvent::BeforeFirstHit,
+                Some(sprite),
+                vec![],
+            ));
+        }
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, UnitId(1)).hp, 900.);
+        close(state(&r, UnitId(2)).hp, 1000.);
+    }
+}
+
 #[cfg(feature = "diagnostics")]
 #[test]
 fn a_linked_source_that_loses_permission_stops_rolling_group_status_chances() {

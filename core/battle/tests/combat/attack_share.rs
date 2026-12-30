@@ -78,6 +78,44 @@ fn sharing_scene(rule: AttackShareRecipient, effects: Vec<Effect>, allied_guard:
 }
 
 #[test]
+fn observing_completion_preserves_shares_during_ability_initialization() {
+    let mut s = scene(
+        AttackShareRecipient::Alive,
+        vec![
+            damage(10., Target::AllEnemies),
+            Effect::AttackFinish,
+            Effect::AddAbility {
+                id: "relay".into(),
+                target: Target::SelfUnit,
+                variables: vec![],
+            },
+        ],
+    );
+    s.mechanics.ability_lifecycles.insert(
+        "relay".into(),
+        AbilityLifecycle {
+            on_add: vec![damage(20., Target::AllEnemies), Effect::AttackFinish],
+            on_remove: vec![],
+        },
+    );
+    let baseline = simulate(&s, 1).unwrap();
+    s.mechanics
+        .register_trigger(Trigger::new(HERO, BattleEvent::AttackCompleted, vec![]));
+    let observed = simulate(&s, 1).unwrap();
+    #[cfg(feature = "diagnostics")]
+    assert_eq!(
+        serde_json::to_value(&baseline).unwrap(),
+        serde_json::to_value(&observed).unwrap()
+    );
+    for result in [&baseline, &observed] {
+        // 两段都攻击两人，护卫承担自己的伤害和队友的全部份额。
+        close(state(result, ALLY).hp, 1000.);
+        close(state(result, GUARD).hp, 940.);
+        close(state(result, HERO).energy, 2.);
+    }
+}
+
+#[test]
 fn shared_elation_uses_each_recipients_own_vulnerability() {
     use battle_core::{
         expression::Expression as X,

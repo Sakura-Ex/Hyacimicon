@@ -595,7 +595,7 @@ fn failed_deferred_response_restores_the_parent_frame_and_inputs() {
     state.fixture_primary(Some(FOE));
     state.damage_context.tag = Some(3);
     let result = state.with_hit_boundary(|state| {
-        state.with_unit_attack(OWNER, false, state::AttackBoundary::Instance, |state| {
+        state.with_instance_attack(OWNER, ACTION, false, |state| {
             state.start_unit_attack(Some(OWNER))?;
             let event = state.attack_event_context(OWNER.into(), Some(FOE));
             state.with_event_context(event, 1, None, |state| {
@@ -748,7 +748,7 @@ fn a_started_summon_attack_keeps_its_subject_and_source_outside_the_cast_scope()
                 .resolve_direct_hit(pending, Target::AllEnemies, ACTION, 1.)
                 .unwrap();
         }
-        state.finish_attack(OWNER, ACTION).unwrap();
+        state.finish_action_attack(OWNER, ACTION).unwrap();
         assert_eq!(
             state.units[FOE].energy - target_energy,
             if event_unit { 8. } else { 15. }

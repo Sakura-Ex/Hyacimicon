@@ -78,7 +78,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.ensure_attack(actor, action)? || !source.available(self) {
             return Ok(());
         }
-        let opened = self.begin_segment();
+        let segment = self.begin_segment(action);
         let context = state::DamageContext::new(None, AttackType::TrueDamage);
         self.with_damage_context(context, |state| {
             let mut victims = state.impact_targets(actor, action, target)?;
@@ -107,7 +107,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Ok(())
         })?;
-        self.end_segment(actor, action, opened)
+        self.end_segment(segment, None)
     }
 
     /// 全体选人沿用原直接攻击的资格判定。分母与总倍率都在首个落点回调前确定。
@@ -340,9 +340,8 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("bounce requires positive hits and repeat_factor in [0, 1]".into());
         }
         let mut targets = BounceTargets::new(selection, self.target_scope(self.bound_target(), 1));
-        let linked = self.is_linked_actor(actor);
         for index in 1..=hits {
-            if linked && !self.can_act(actor) {
+            if !self.can_continue_attack(actor) {
                 break;
             }
             let Some(occurrence) = targets.next(self, actor, action, index, repeat_factor)? else {
@@ -351,9 +350,9 @@ impl<F: DamageFormula> State<'_, F> {
             if index == 1 && !self.ensure_attack(actor, action)? {
                 break;
             }
-            let segment = self.begin_segment();
+            let segment = self.begin_segment(action);
             occurrence.apply(self, |state| state.apply_effects(actor, action, effects))?;
-            self.end_segment_at(actor, action, segment, Some(occurrence.target))?;
+            self.end_segment(segment, Some(occurrence.target))?;
         }
         Ok(())
     }

@@ -545,6 +545,60 @@ fn after_attack_additional_damage_keeps_parent_id_and_uses_listener_as_source() 
     close(state(&r, UnitId(2)).hp, 985.);
 }
 
+/// 监听器里的独立真伤没有攻击编号。由它触发的附伤也不能写入仍在栈上的父攻击。
+#[test]
+fn an_unattached_hit_keeps_its_additional_damage_and_follow_up_local() {
+    use BattleEvent::*;
+    let mut s = scene(vec![damage(30., Target::AllEnemies)]);
+    install_profiles(&mut s);
+    let mut extra = additional(5., true);
+    if let Effect::AdditionalDamage { attack_type, .. } = &mut extra {
+        *attack_type = AttackType::Insert;
+    }
+    s.mechanics.triggers = vec![
+        Trigger {
+            uses: 1,
+            ..listen(
+                Hit,
+                vec![Effect::TrueDamage {
+                    target: Target::EventTarget,
+                    amount: Expression::Constant { value: 7. },
+                }],
+            )
+        },
+        listen(
+            DamageResolved,
+            vec![Effect::Conditional {
+                condition: Condition::HitAttackType {
+                    attack_type: AttackType::TrueDamage,
+                },
+                then_effects: vec![extra],
+                else_effects: vec![flagged(
+                    EventFlag::AdditionalDamage,
+                    vec![record("extra", EventValue::TargetAttackDamage)],
+                )],
+            }],
+        ),
+        listen(
+            AttackCompleted,
+            vec![
+                record("outer", EventValue::AttackDamage),
+                Effect::Conditional {
+                    condition: Condition::AttackIncludesFollowUp,
+                    then_effects: vec![reward(1.)],
+                    else_effects: vec![],
+                },
+            ],
+        ),
+    ];
+    let r = simulate(&s, 9).unwrap();
+    close(state(&r, UnitId(1)).hp, 958.);
+    let actor = state(&r, UnitId(0));
+    close(actor.dynamic_values[&"extra".into()], 5.);
+    close(actor.dynamic_values[&"outer".into()], 30.);
+    close(actor.energy, 0.);
+}
+
 #[test]
 fn standalone_additional_damage_can_kill_without_an_attack() {
     use BattleEvent::*;

@@ -1257,7 +1257,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Ok(());
                 }
                 self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
-                    let segment = state.begin_segment();
+                    let segment = state.begin_segment(action);
                     let run = |state: &mut Self| {
                         state.hit_targets::<true>(actor, action, target, hit, |state, batch| {
                             let (ratio, flat) = state
@@ -1283,15 +1283,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     } else {
                         run(state)?;
                     }
-                    state.end_segment(actor, action, segment)
+                    state.end_segment(segment, None)
                 })?;
             }
             AttackFinish => self.finish_attack_marker(actor, action)?,
             AttackSegment { ref effects } => {
                 if self.ensure_attack(actor, action)? {
-                    let opened = self.begin_segment();
+                    let segment = self.begin_segment(action);
                     self.apply_effects(actor, action, effects)?;
-                    self.end_segment(actor, action, opened)?;
+                    self.end_segment(segment, None)?;
                 }
             }
             JointAttack { ref effects } => self.joint_attack(actor, action, effects)?,
@@ -1936,7 +1936,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 let source = self.unit_participants(actor);
                 if self.ensure_attack(actor, action)? && source.available(self) {
-                    let segment = self.begin_segment();
+                    let segment = self.begin_segment(action);
                     // 最早的受击回调也按本段持续伤害判断追击别名。
                     let context = state::DamageContext::new(Some(element), AttackType::Dot);
                     self.with_damage_context(context, |state| {
@@ -1965,7 +1965,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             )
                         })
                     })?;
-                    self.end_segment(actor, action, segment)?;
+                    self.end_segment(segment, None)?;
                 }
             }
             DynamicInstantDot {

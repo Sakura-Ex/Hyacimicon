@@ -1488,9 +1488,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         summon: Option<SummonId>,
     ) -> Result<(), String> {
         let origin = action.lifecycle_name().into();
-        if self.attack.snapshot().is_some() && !self.attack.completed() {
-            self.finish_attack(actor, origin)?;
-        }
+        self.finish_action_attack(actor, origin)?;
         self.resolve_action_targets(actor, origin)?;
         self.current_summon = None;
         if self.units[actor].alive() {

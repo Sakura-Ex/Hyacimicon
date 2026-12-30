@@ -5,7 +5,7 @@ use crate::engine::*;
 use crate::model::AttackShareRecipient;
 mod dots;
 mod frame;
-pub(in crate::engine) use frame::{AttackRef, Attacks, PendingHit, Receipt};
+pub(in crate::engine) use frame::{AttackEnd, AttackRef, Attacks, PendingHit, Receipt};
 mod hit;
 mod origin;
 use origin::DamageOrigin;
@@ -301,22 +301,27 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
-    /// 监听器另起攻击时优先使用自己的帧。附伤可沿用触发事件中同一攻击的快照。
+    /// 当前出手读取实时累计，附伤跨监听器时只能沿用同一单位攻击的事件快照。
     fn damage_attack_snapshot(&self, additional: bool) -> Option<state::AttackSnapshot> {
-        self.attack_snapshot().or_else(|| {
-            if !additional {
-                return None;
-            }
-            let frame = self.attack.snapshot()?;
-            self.event.attack_snapshot().filter(|a| a.id == frame.id)
-        })
+        let frame = self.attack.snapshot()?;
+        if self.attack.depth() == self.event_depth {
+            return Some(frame);
+        }
+        if additional && self.shares_attack(self.event) {
+            return self.event.attack_snapshot();
+        }
+        None
+    }
+
+    /// 护卫和攻击限定分摊共用完整攻击的有效期。收组保留保护，完成后只保留快照。
+    fn active_attack_damage(&self, source: Source, additional: bool) -> bool {
+        self.attack.owner() == source.unit()
+            && !self.attack.completed()
+            && self.damage_attack_snapshot(additional).is_some()
     }
 
     fn attack_guards(&self, source: Source, victim: UnitId, additional: bool) -> bool {
-        self.attack.guards(victim)
-            && self.attack.owner() == source.unit()
-            && !self.attack.completed()
-            && self.damage_attack_snapshot(additional).is_some()
+        self.attack.guards(victim) && self.active_attack_damage(source, additional)
     }
 
     /// 独立于选敌通知，保留每段与每个目标。嵌套结算切换生命后放弃原命中。
@@ -472,7 +477,6 @@ impl<F: DamageFormula> State<'_, F> {
         };
 
         let (actor, panel) = (source.actor(), source.panel());
-        let linked = self.is_linked_actor(actor);
         let factor = if standard && self.units[actor].ally && !self.is_opening_event(actor) {
             self.rules().ally_damage_factor
         } else {
@@ -480,10 +484,14 @@ impl<F: DamageFormula> State<'_, F> {
         };
         for _ in 0..hits {
             // 公式伤害先选人，再在逐目标回调前复查联动出手者。
-            if standard && linked && !self.can_act(actor) {
+            if standard && !self.can_continue_attack(actor) {
                 break;
             }
-            let segment = !additional && self.begin_segment();
+            let segment = if additional {
+                None
+            } else {
+                self.begin_segment(action)
+            };
             let mut victims = self.impact_targets(actor, action, target)?;
             let guard = if additional {
                 None
@@ -503,7 +511,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             for victim in victims {
                 self.recheck_damage_batch(batch);
-                if (linked && !self.can_act(actor)) || !source.available(self) {
+                if !self.can_continue_attack(actor) || !source.available(self) {
                     break;
                 }
                 // An earlier recipient's callbacks can remove a later AoE target.
@@ -533,7 +541,7 @@ impl<F: DamageFormula> State<'_, F> {
                 if !self.before_damage_roll(victim, action, preview)? {
                     continue;
                 }
-                if (linked && !self.can_act(actor)) || !source.available(self) {
+                if !self.can_continue_attack(actor) || !source.available(self) {
                     break;
                 }
                 let ty = self.classify_hit(actor.into(), attack_type);
@@ -678,7 +686,7 @@ impl<F: DamageFormula> State<'_, F> {
                 })?;
             }
             self.finish_damage_batch(action, local)?;
-            self.end_segment(actor, action, segment)?;
+            self.end_segment(segment, None)?;
         }
         Ok(())
     }
@@ -703,9 +711,7 @@ impl<F: DamageFormula> State<'_, F> {
                 // 直接命中正在分配份额。附伤须已在本次攻击的正式名单中。
                 let eligible = rule.attack_share.is_none()
                     || (!matches!(kind, HitKind::Attack(AttackType::Dot))
-                        && self.attack.owner() == Some(attacker)
-                        && self.damage_attack_snapshot(additional).is_some()
-                        && !self.attack.completed()
+                        && self.active_attack_damage(attacker.into(), additional)
                         && attacker != victim
                         && (!additional || self.attack.targets().contains(&victim)));
                 if victim != source && eligible && guard.can_receive_share(rule.attack_share) {
@@ -1287,10 +1293,7 @@ impl<F: DamageFormula> State<'_, F> {
                 absorbed, broken, ..
             },
         } = debit;
-        if blocked {
-            self.record_block(actor, life);
-        }
-        charge.confirm(self, settlement);
+        let confirmed = charge.confirm(self, settlement, blocked);
         let receipt = DamageReceipt {
             source,
             tag: self.damage_context.tag,
@@ -1331,7 +1334,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(occupied) = _occupied {
             trace!(self, "occupied_hp_ratio", actor, victim, None, occupied);
         }
-        let (target_total, joint) = self.record_damage_totals(actor, life, kind, amount)?;
+        let (target_total, joint) = confirmed.record(self, amount)?;
         let report = DamageReport {
             life,
             receipt,

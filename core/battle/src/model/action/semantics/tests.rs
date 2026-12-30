@@ -55,7 +55,7 @@ fn zero_hits_and_zero_toughness_have_different_frame_boundaries() {
     assert!(damage.semantics().starts_attack());
     assert!(!toughness.semantics().starts_attack());
     for effect in [damage, toughness] {
-        assert!(effect.can_extend_attack());
+        assert!(!effect.can_follow_attack(&Mechanics::default()));
         assert_eq!(effect.semantics().direct_attack_target(), None);
         assert!(!effect.semantics().uses_primary_now());
         let targets = analyze(&effect).enemy;
@@ -88,7 +88,7 @@ fn a_borrowed_panel_delays_the_first_read_but_keeps_the_direct_target() {
     assert!(borrowed.semantics().starts_attack());
     assert_eq!(extra.semantics().direct_attack_target(), None);
     assert!(!extra.semantics().starts_attack());
-    assert!(extra.can_extend_attack());
+    assert!(!extra.can_follow_attack(&Mechanics::default()));
     for effect in [own, borrowed, extra] {
         let enemy = analyze(&effect).enemy;
         assert!(enemy.requires_primary() && enemy.tauntable() && enemy.cast);
@@ -110,9 +110,9 @@ fn independent_damage_and_additional_damage_have_different_area_and_frame_rules(
         final_formula: crate::model::FinalFormulaType::Default,
         target,
     };
-    assert!(!independent.can_extend_attack());
+    assert!(independent.can_follow_attack(&Mechanics::default()));
     assert!(!analyze(&independent).enemy.area);
-    assert!(extra.can_extend_attack());
+    assert!(!extra.can_follow_attack(&Mechanics::default()));
     assert!(analyze(&extra).enemy.area);
     for effect in [independent, extra] {
         assert!(!effect.semantics().starts_attack());
@@ -128,8 +128,8 @@ fn only_the_first_node_is_previewed_and_separate_attacks_do_not_extend_the_paren
         effects: effects.clone(),
     };
     let segment = Effect::AttackSegment { effects };
-    assert!(!independent.can_extend_attack());
-    assert!(segment.can_extend_attack());
+    assert!(independent.can_follow_attack(&Mechanics::default()));
+    assert!(!segment.can_follow_attack(&Mechanics::default()));
     for effect in [independent, segment] {
         assert!(!effect.semantics().uses_primary_now());
         assert!(analyze(&effect).enemy.requires_primary());
@@ -198,7 +198,7 @@ fn modifier_outcomes_keep_receiver_context_and_resisted_is_optional() {
     let enemy = analyze(&modifier).enemy;
     assert!(enemy.area && enemy.cast);
     assert!(!enemy.requires_primary() && !enemy.tauntable());
-    assert!(modifier.can_extend_attack());
+    assert!(!modifier.can_follow_attack(&Mechanics::default()));
     let prepare = Effect::PrepareSkill {
         max_uses_per_turn: 1,
         count_free_sp: false,
@@ -215,7 +215,7 @@ fn a_zero_repeat_is_still_visible_to_declarations_and_attack_completion() {
         effects: vec![hit(Target::AbilityTarget)],
     };
     assert_eq!(skipped.semantics().children().flatten().count(), 1);
-    assert!(skipped.can_extend_attack());
+    assert!(!skipped.can_follow_attack(&Mechanics::default()));
     assert!(!analyze(&skipped).enemy.requires_primary());
     let volley = Effect::PreselectedVolley {
         count: Expression::Constant { value: 0. },
@@ -624,13 +624,13 @@ fn manual_scoring_only_binds_a_top_level_segment() {
 }
 
 #[test]
-fn joint_attacks_bind_targets_without_extending_the_parent_frame() {
+fn a_joint_range_of_independent_instances_can_follow_the_parent_attack() {
     let isolated = Effect::JointAttack {
         effects: vec![Effect::AttackInstance {
             effects: vec![hit(Target::AbilityTarget)],
         }],
     };
-    assert!(!isolated.can_extend_attack());
+    assert!(isolated.can_follow_attack(&Mechanics::default()));
     assert!(analyze(&isolated).enemy.requires_primary());
 }
 
@@ -643,7 +643,7 @@ fn excessive_depth_defers_completion_to_the_execution_error() {
             effects: vec![nested],
         };
     }
-    assert!(nested.can_extend_attack());
+    assert!(!nested.can_follow_attack(&Mechanics::default()));
 }
 
 #[test]
@@ -678,7 +678,7 @@ fn declarations_keep_empty_branches_and_skipped_loop_guards() {
         ))
     ));
     assert_eq!(body.effects[0].kind(), EffectKind::FixedDamage);
-    assert!(filtered.can_extend_attack());
+    assert!(!filtered.can_follow_attack(&Mechanics::default()));
     assert!(!analyze(&filtered).enemy.requires_primary());
 }
 
@@ -728,7 +728,7 @@ fn resource_results_have_one_edge_and_only_target_selectors_declare_support() {
             assert!(matches!(result.role, BranchRole::ResourceResult));
             assert_eq!(result.effects.len(), usize::from(attacks));
             assert!(edges.next().is_none());
-            assert_eq!(effect.can_extend_attack(), attacks);
+            assert_eq!(effect.can_follow_attack(&Mechanics::default()), !attacks);
             assert_eq!(
                 analyze(&effect).enemy.requires_primary(),
                 attacks && needs_primary
@@ -757,6 +757,12 @@ fn runtime_callbacks_are_not_inline_children_of_their_call_site() {
         }],
     };
     assert_eq!(attach.semantics().edges().count(), 0);
+    assert!(!attach.can_follow_attack(&Mechanics::default()));
+    assert!(!Effect::RemoveAbility {
+        id: "relay".into(),
+        target: Target::SelfUnit,
+    }
+    .can_follow_attack(&Mechanics::default()));
     assert!(!analyze(&attach).may_reselect());
     let call = invoke.semantics().edges().next().unwrap();
     assert!(matches!(call.role, BranchRole::Optional));

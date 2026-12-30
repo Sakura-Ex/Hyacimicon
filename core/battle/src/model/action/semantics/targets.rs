@@ -427,7 +427,7 @@ impl ActionTargets {
                         );
                     }
                 }
-                Node::Reference(target) => {
+                Node::Reference(target) | Node::AbilityCallback(target) => {
                     let binding = context.resolve(target);
                     self.require_primary(binding.aim);
                     self.effect_range(binding);
@@ -537,6 +537,7 @@ impl ActionTargets {
                 Node::Instance(effects)
                 | Node::Segment(effects)
                 | Node::Joint(effects)
+                | Node::PunchlineGain(Some(effects))
                 | Node::Linked(effects)
                 | Node::ResourceResult(
                     Resource::SkillPoints { .. } | Resource::Punchlines,
@@ -544,7 +545,11 @@ impl ActionTargets {
                 )
                 | Node::Sequence(effects) => visit(self, effects, context),
                 Node::PerformerSequence => self.attack = Declared::Mixed,
-                Node::Other | Node::Preparation | Node::ZeroHits | Node::ContinueFrame => {}
+                Node::Other
+                | Node::Preparation
+                | Node::ZeroHits
+                | Node::ContinueFrame
+                | Node::PunchlineGain(None) => {}
             }
         }
     }

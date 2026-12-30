@@ -4,11 +4,23 @@
 //! 只有扣血路径可以消费预留，生成正式命中和组末受击资格。
 use super::*;
 use crate::engine::resolution_batch::BatchEntries;
-use state::{AttackBoundary, AttackSnapshot, GroupSuperBreak};
+use state::{AttackSnapshot, GroupSuperBreak};
 
+mod finish;
 mod responses;
 mod scope;
+pub(in crate::engine) use finish::AttackEnd;
 pub(in crate::engine) use scope::{AttackRef, Attacks};
+
+/// 帧的归属在创建时确定。手动标记只结束一组，保留原来的归属。
+#[derive(Clone, Default, PartialEq, Eq)]
+enum AttackBoundary {
+    #[default]
+    Action,
+    Instance,
+    /// 监听器中的普通伤害独立记录目标，完整攻击由显式实例负责收尾。
+    Listener,
+}
 
 /// 独立轴沿用自己的事件身份，不占用单位攻击编号。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -139,6 +151,25 @@ enum FrontGuard {
 struct UnitAttack {
     identity: effects::AttackIdentity,
     snapshot: AttackSnapshot,
+    phase: AttackPhase,
+}
+
+/// 组末回调开始前先认领本组。回调中的附伤仍计入本组，受击通知结束后才可接续新组。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AttackPhase {
+    Group,
+    ClosingGroup,
+    BetweenGroups,
+    Completed,
+}
+
+impl UnitAttack {
+    /// 手动标记后，实际确认的新命中和已登记的组末转化需要自己的组末结算。
+    fn commit_to_group(&mut self) {
+        if self.phase == AttackPhase::BetweenGroups {
+            self.phase = AttackPhase::Group;
+        }
+    }
 }
 
 /// 嵌套攻击整帧切换。计数器按整场分配，命中与实际损血分别去重。
@@ -162,8 +193,6 @@ pub(in crate::engine) struct AttackFrame {
     front_target_notified: bool,
     owner: Option<UnitId>,
     depth: u32,
-    /// 分组结束事件可多次派发，完整攻击在尾部效果前或动作结束时只结算一次。
-    completed: bool,
     /// 按首次可转化的削韧顺序记录，每次攻击组收尾时取走。
     group_super_breaks: Vec<GroupSuperBreak>,
     /// 此帧由施放者的搭档执行。后续段仅在原出手实例仍可行动时继续。
@@ -204,16 +233,21 @@ impl AttackFrame {
         self.linked
     }
 
-    pub(in crate::engine) fn completed(&self) -> bool {
-        self.completed
+    pub(super) fn completed(&self) -> bool {
+        self.unit
+            .is_some_and(|unit| unit.phase == AttackPhase::Completed)
     }
 
     pub(in crate::engine) fn listener(&self) -> bool {
         self.boundary == AttackBoundary::Listener
     }
 
-    pub(in crate::engine) fn manual(&self) -> bool {
-        self.boundary == AttackBoundary::Manual
+    /// 动作可在最后一次手动收组后、纯资源和状态尾段前交还攻击帧。
+    pub(in crate::engine) fn between_groups(&self) -> bool {
+        self.boundary == AttackBoundary::Action
+            && self
+                .unit
+                .is_some_and(|unit| unit.phase == AttackPhase::BetweenGroups)
     }
 
     pub(in crate::engine) fn guard_candidate(&self) -> Option<UnitId> {
@@ -241,7 +275,7 @@ impl AttackFrame {
     }
 
     pub(in crate::engine) fn hit_primary(&self) -> Option<UnitId> {
-        if self.completed {
+        if self.completed() {
             self.original_target.filter(|_| self.original_hit)
         } else {
             self.group.primary
@@ -303,7 +337,8 @@ impl AttackFrame {
     }
 
     pub(in crate::engine) fn hit_modifier(&self, key: ModifierId) -> bool {
-        self.group.modifiers.contains(&key) || self.completed && self.prior_modifiers.contains(&key)
+        self.group.modifiers.contains(&key)
+            || self.completed() && self.prior_modifiers.contains(&key)
     }
 
     pub(in crate::engine) fn hit_mark(
@@ -341,11 +376,21 @@ impl AttackFrame {
     }
 
     fn next_group(&mut self) {
+        if let Some(unit) = &mut self.unit {
+            debug_assert!(unit.phase == AttackPhase::ClosingGroup);
+            unit.phase = AttackPhase::BetweenGroups;
+        }
         self.finish_follow_up();
         for id in self.group.modifiers.drain(..) {
             self.prior_modifiers.record_once(id);
         }
         self.group.number += 1;
+        self.reset_group();
+    }
+
+    fn reset_group(&mut self) {
+        self.group.follow_up = false;
+        self.group.modifiers.clear();
         self.group.primary = None;
         self.group.recipients.clear();
         self.group.entries.clear();
@@ -400,8 +445,9 @@ impl DamageSettlement {
             frame.group.marks.record_once(mark);
         }
         // 独立轴没有单位攻击快照，沿用轴上的事件来源和标记。
-        if let Some(UnitAttack { snapshot, .. }) = &mut frame.unit {
-            if count_hit(snapshot, &mut frame.targets, victim) {
+        if let Some(unit) = &mut frame.unit {
+            unit.commit_to_group();
+            if count_hit(&mut unit.snapshot, &mut frame.targets, victim) {
                 #[cfg(feature = "diagnostics")]
                 if state.interval_trace && state.trace {
                     self.trace_target(state, pending.source(), victim, credit.trace_position);
@@ -436,7 +482,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 结算额与受击资格分开写入。未获受击资格的生命也可先承接附伤或分摊。
     pub(super) fn record_damage_totals(
         &mut self,
-        actor: Source,
+        actor: Option<Source>,
         life: DamageLife,
         kind: HitKind,
         amount: f64,
@@ -447,12 +493,12 @@ impl<F: DamageFormula> State<'_, F> {
             && self
                 .attack
                 .owner
-                .zip(actor.unit())
+                .zip(actor.and_then(Source::unit))
                 .is_some_and(|(owner, source)| {
                     let ally = self.units[owner].ally;
                     ally != self.units[victim].ally && ally == self.units[source].ally
                 });
-        let on_axis = matches!(actor, Source::Axis(i) if self.attack.axis == Some(i));
+        let on_axis = matches!(actor, Some(Source::Axis(i)) if self.attack.axis == Some(i));
         // 逐目标计入同次攻击引爆的持续伤害，整次攻击排除持续伤害。真伤保留单笔读数。
         if (in_attack || on_axis) && !matches!(kind, HitKind::Attack(AttackType::TrueDamage)) {
             if self.attack.track_groups {

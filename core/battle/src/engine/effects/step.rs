@@ -7,7 +7,11 @@ pub(in crate::engine) enum Script<'s> {
     Sequence,
     /// 这一层列表对剩余名单逐人执行。某次入选进入的分支只代表当前接收者。
     Selected(&'s [UnitId]),
-    Segment(Option<SegmentInput>),
+    /// 动作持有隐式攻击。暂停点之后的列表尚未进入，当前决策只消费一次输入。
+    Action {
+        input: Option<SegmentInput>,
+        following: &'s [Effect],
+    },
     Instance,
     Joint,
     Combo,
@@ -40,16 +44,26 @@ impl<'s> Script<'s> {
         if matches!(self, Self::Instance | Self::Combo) {
             state.ensure_attack(actor, action)?;
         }
-        let opened = matches!(self, Self::Combo) && state.begin_segment();
-        state.for_each_active(actor, self.nodes(cursor.effects()), |state, node| {
+        let segment = match self {
+            Self::Combo => state.begin_segment(action),
+            _ => None,
+        };
+        let effects = cursor.effects();
+        let mut tail = match self {
+            Self::Action { following, .. } => Some(attack::ActionTail::new(effects, following)),
+            _ => None,
+        };
+        state.for_each_active(actor, self.nodes(effects), |state, node| {
+            if let Some(tail) = &mut tail {
+                tail.arrive(state, actor, action, node.index)?;
+            }
             cursor.enter(state, node.remaining_from());
             node.execute(state, actor, action)
         })?;
-        match self {
-            Self::Instance => state.finish_attack(actor, action),
-            Self::Combo => state.end_segment(actor, action, opened),
-            _ => Ok(()),
+        if let Some(mut tail) = tail {
+            tail.arrive(state, actor, action, effects.len())?;
         }
+        state.end_segment(segment, None)
     }
 
     fn nodes<'e>(
@@ -63,7 +77,7 @@ impl<'s> Script<'s> {
             next += 1;
             let work = match self {
                 Self::Controlled(control) => Work::Controlled(effect, *control),
-                Self::Segment(choice) if choice.is_some() => Work::Effect(effect, choice.take()),
+                Self::Action { input, .. } if input.is_some() => Work::Effect(effect, input.take()),
                 Self::Joint => Work::Effect(effect, None),
                 _ if matches!(effect, Effect::AttackInstance { .. })
                     && matches!(effects.get(next), Some(Effect::LinkedAttackInstance { .. })) =>
@@ -270,7 +284,7 @@ impl<F: DamageFormula> State<'_, F> {
                 };
                 if state.listeners.observes_effect(Effect::START, event.kind) {
                     event.dispatch(state, action, Effect::START)?;
-                    if state.is_linked_actor(actor) && !state.can_act(actor) {
+                    if !state.can_continue_attack(actor) {
                         return Ok(());
                     }
                 }

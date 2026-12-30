@@ -28,7 +28,7 @@ impl<F: DamageFormula> State<'_, F> {
         guard: Option<UnitId>,
         batch: &mut DamageBatch,
     ) -> Result<Option<PendingHit>, String> {
-        if !roles.available(self) {
+        if !roles.available(self) || !self.can_continue_attack(roles.actor()) {
             return Ok(None);
         }
         let actor = roles.actor();
@@ -179,9 +179,9 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(pending.life.is_current(self)
             && pending.belongs_to(&self.attack)
             && pending.binding().retains_roles(self)
-            && !pending
+            && pending
                 .actor()
-                .is_some_and(|actor| self.is_linked_actor(actor) && !self.can_act(actor)))
+                .is_none_or(|actor| self.can_continue_attack(actor)))
     }
 
     /// 预留跨过显式收尾时，复查原生命并续接当前组。已结算的份额留在各自结算时的组内。
@@ -202,7 +202,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 关闭原组前先冻结正式受击名单。所有受击响应共用原命中顺序，依次复查存活。
-    pub(in crate::engine) fn finish_received_attacks(
+    pub(super) fn finish_received_attacks(
         &mut self,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {

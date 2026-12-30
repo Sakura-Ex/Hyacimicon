@@ -319,6 +319,107 @@ fn manual_finishes_share_counters_but_only_notify_new_recipients() {
 }
 
 #[test]
+fn joint_hits_complete_after_both_groups_and_before_the_resource_tail() {
+    let actor = UnitId(0);
+    let drain = Effect::Energy {
+        target: Target::SelfUnit,
+        amount: -10.,
+    };
+    let mut s = scene(vec![
+        damage(10., Target::AbilityTarget),
+        Effect::AttackFinish,
+        Effect::JointAttack {
+            effects: vec![damage(20., Target::AbilityTarget), Effect::AttackFinish],
+        },
+        drain.clone(),
+    ]);
+    // 两组收尾先扣能量，初始为零。完整攻击按总伤害回能，最后再执行尾段扣费。
+    let total = E::Event {
+        field: EventValue::AttackDamage,
+    };
+    s.mechanics.triggers.extend([
+        listen(actor, AfterAttack, vec![drain]),
+        listen(
+            actor,
+            AttackCompleted,
+            vec![
+                write("total", total.clone()),
+                Effect::DynamicEnergy {
+                    amount: total,
+                    target: Target::SelfUnit,
+                },
+            ],
+        ),
+    ]);
+    let r = check(
+        s,
+        &[
+            (Hit, AttackId, &[1, 1]),
+            (AfterAttack, HitIndex, &[1, 2]),
+            (AttackCompleted, AttackId, &[1]),
+            (AttackCompleted, HitIndex, &[2]),
+        ],
+    );
+    close(state(&r, UnitId(1)).hp, 970.);
+    close(state(&r, actor).dynamic_values[&"total".into()], 30.);
+    close(state(&r, actor).energy, 20.);
+}
+
+/// 笑点入账会同步执行压轴奖励。固定增加和通用资源操作都要等这批命中返回。
+#[test]
+fn punchline_rewards_return_to_the_open_attack_before_completion() {
+    for gain in [
+        Effect::GainPunchlines { amount: 10. },
+        Effect::ChangeResource {
+            resource: Resource::Punchlines,
+            operation: ResourceOperation::Add,
+            amount: E::Constant { value: 10. },
+            on_result: vec![],
+        },
+    ] {
+        let mut s = scene(vec![
+            damage(10., Target::AbilityTarget),
+            Effect::AttackFinish,
+            gain,
+        ]);
+        s.allies[0].actions.push(Action {
+            kind: ActionKind::Elation,
+            ..action("last", vec![])
+        });
+        s.mechanics.aha_moment = Some(AhaMoment {
+            base_damage: 100.,
+            speed: 1.,
+            ..Default::default()
+        });
+        s.mechanics.finale = Some(FinaleRules {
+            owner: UnitId(0),
+            action: "last".into(),
+            enhanced: false,
+            borrow: None,
+            team_merrymaking: 0.,
+            ally_banger_ratio: 0.,
+            speed_tiers: vec![],
+            promotion: None,
+            designation: None,
+            reward: Some(PunchlineReward {
+                threshold: 10.,
+                used_key: "claimed".into(),
+                effects: vec![damage(20., Target::AbilityTarget)],
+            }),
+        });
+        let r = check(
+            s,
+            &[
+                (Hit, AttackId, &[1, 1]),
+                (AfterAttack, HitIndex, &[1, 2]),
+                (AttackCompleted, HitIndex, &[2]),
+            ],
+        );
+        close(state(&r, UnitId(1)).hp, 970.);
+    }
+}
+
+#[test]
 fn hit_healing_counts_groups_that_actually_hit_the_holder() {
     use battle_core::modifiers::Property;
 

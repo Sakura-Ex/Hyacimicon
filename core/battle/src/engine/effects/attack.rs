@@ -1,7 +1,6 @@
 //! 动作按需建立隐式攻击。显式攻击和监听器产生的伤害分别保存自己的命中名单。
 use super::*;
 use crate::engine::resolution_batch::BatchEntries;
-use state::AttackBoundary;
 
 mod performers;
 
@@ -23,11 +22,54 @@ pub(super) enum Scope<'a> {
     Listener(Entered<'a>),
 }
 
+/// 动作顶层的返回位置。子列表、联动和付款都须先返回，才能交付最后一组。
+pub(super) struct ActionTail<'a> {
+    effects: &'a [Effect],
+    following: &'a [Effect],
+    next_check: usize,
+}
+
+impl<'a> ActionTail<'a> {
+    pub(super) fn new(effects: &'a [Effect], following: &'a [Effect]) -> Self {
+        Self {
+            effects,
+            following,
+            next_check: 0,
+        }
+    }
+
+    /// 已收组时才检查剩余任务。遇到要沿用当前帧的节点，等它实际返回再看后续工作。
+    /// 跨决策的任务只参与尾段判定，选人和随机抽取仍由提交后的执行器负责。
+    pub(super) fn arrive<F: DamageFormula>(
+        &mut self,
+        state: &mut State<'_, F>,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        index: usize,
+    ) -> Result<(), String> {
+        if index < self.next_check || !state.attack.between_groups() {
+            return Ok(());
+        }
+        let mut pending = self.effects[index..].iter().chain(self.following);
+        if let Some(offset) = pending.position(|effect| !effect.can_follow_attack(state.rules())) {
+            self.next_check = index + offset + 1;
+            return Ok(());
+        }
+        state.finish_action_attack(actor, action)
+    }
+}
+
 impl<F: DamageFormula> State<'_, F> {
     /// 监听器沿用外层攻击帧时仍按自身的执行资格结算。
     #[inline]
     pub(in crate::engine) fn is_linked_actor(&self, actor: UnitId) -> bool {
         self.attack.linked() && self.attack.is_current(actor, self.event_depth)
+    }
+
+    /// 开始新命中或从命中前回调返回时复查连携资格。已经实扣的命中继续完成结算。
+    #[inline]
+    pub(in crate::engine) fn can_continue_attack(&self, actor: UnitId) -> bool {
+        !self.is_linked_actor(actor) || self.can_act(actor)
     }
 
     /// 普通效果直接遍历，连携在每次子操作前核对原实例。
@@ -38,10 +80,9 @@ impl<F: DamageFormula> State<'_, F> {
         items: impl IntoIterator<Item = T>,
         mut step: impl FnMut(&mut Self, T) -> Result<(), String>,
     ) -> Result<(), String> {
-        let linked = self.is_linked_actor(actor);
         let run = |state: &mut Self| {
             for item in items {
-                if linked && !state.can_act(actor) {
+                if !state.can_continue_attack(actor) {
                     break;
                 }
                 step(state, item)?;
@@ -166,55 +207,19 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(true);
         }
         self.start_attack(actor, action)?;
-        Ok(!self.is_linked_actor(actor) || self.can_act(actor))
+        Ok(self.can_continue_attack(actor))
     }
 
-    /// 动态段已包住全部目标，弹射段已包住全部子效果，内部命中沿用该段。
-    pub(in crate::engine) fn begin_segment(&mut self) -> bool {
-        self.attack.begin_segment()
-    }
-
-    pub(in crate::engine) fn end_segment(
+    pub(in crate::engine) fn notify_segment_end(
         &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        opened: bool,
-    ) -> Result<(), String> {
-        self.end_segment_at(actor, action, opened, self.bound_target())
-    }
-
-    /// 弹射上报本段落点，动作与攻击边界仍使用原绑定。
-    pub(super) fn end_segment_at(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        opened: bool,
+        end: combat::AttackEnd<'_>,
         target: Option<UnitId>,
     ) -> Result<(), String> {
-        if !opened {
-            return Ok(());
-        }
-        self.attack.end_segment();
+        let (actor, action) = end.into_parts();
         self.attack_event(BattleEvent::AttackSegmentEnd, actor, action, target)
     }
 
-    /// 外层攻击以外的标记单独通知。所属攻击尚未开始时，保留后续自动收尾。
-    pub(super) fn finish_attack_marker(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-    ) -> Result<(), String> {
-        if !self.attack.is_current(actor, self.event_depth) {
-            return self.dispatch_attack_marker(actor.into(), action);
-        }
-        if !self.attack.mark_group_end() {
-            return Ok(());
-        }
-        self.finish_attack_group(actor, action)
-    }
-
-    /// 顶层手动标记后若只剩资源、状态等效果，在执行它们之前通知完整攻击。
-    /// 子效果内的标记需要等外层循环与选人结束，才能确定全部命中。
+    /// 执行完整动作列表。分段动作由同一入口保留下一次决策后的任务。
     pub(in crate::engine) fn apply_attack_effects(
         &mut self,
         actor: UnitId,
@@ -224,65 +229,24 @@ impl<F: DamageFormula> State<'_, F> {
         self.apply_attack_chunk(actor, action, effects, &[], None)
     }
 
-    /// 后面还有攻击效果时，各组选敌沿用同一攻击帧。剩余效果只改资源或状态时，
-    /// 在最后一次攻击标记处收尾，允许调用方在下一个决策中看到监听结果。
+    /// 一次执行保留同一份脚本游标，续选输入只交给首项。
     pub(in crate::engine) fn apply_attack_chunk(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         effects: &[Effect],
         following: &[Effect],
-        mut input: Option<SegmentInput>,
+        input: Option<SegmentInput>,
     ) -> Result<(), String> {
-        let end = if self.attack.completed()
-            || (self.listeners.performers.attacks.is_empty()
-                && !self.listeners.observes(BattleEvent::AttackCompleted))
-        {
-            None
-        } else {
-            let end = effects
-                .iter()
-                .rposition(Effect::can_extend_attack)
-                .map_or(0, |i| i + 1);
-            (following.is_empty() || (end > 0 && !following.iter().any(Effect::can_extend_attack)))
-                .then_some(end)
-        };
-        let mut run = |state: &mut Self, list: &[Effect]| {
-            if list.is_empty() {
-                return Ok(());
-            }
-            let script = input
-                .take()
-                .map_or(Script::Sequence, |choice| Script::Segment(Some(choice)));
-            state.run_script(actor, action, list, script)
-        };
-        let Some(end) = end else {
-            return run(self, effects);
-        };
-        let (body, tail) = effects.split_at(end);
-        run(self, body)?;
-        if self.attack.manual() {
-            self.complete_attack(actor, action)?;
-        }
-        run(self, tail)
+        self.run_script(actor, action, effects, Script::Action { input, following })
     }
 
-    pub(in crate::engine) fn finish_attack(
+    /// 完整攻击先结算附伤，再让完成事件看到各组命中过的状态。
+    pub(in crate::engine) fn notify_attack_completed(
         &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
+        end: combat::AttackEnd<'_>,
     ) -> Result<(), String> {
-        if !self.attack.manual() {
-            self.finish_attack_group(actor, action)?;
-        }
-        self.complete_attack(actor, action)
-    }
-
-    /// 一次完整攻击共用命中名单。先结算附伤，再让完成事件看到各组命中过的状态。
-    fn complete_attack(&mut self, actor: UnitId, action: EffectOrigin<'_>) -> Result<(), String> {
-        if !self.attack.complete() {
-            return Ok(());
-        }
+        let (actor, action) = end.into_parts();
         self.performer_attack_completed(actor, action)?;
         if !self.listeners.observes(BattleEvent::AttackCompleted) {
             return Ok(());
@@ -304,19 +268,15 @@ impl<F: DamageFormula> State<'_, F> {
         self.with_finish_targets(|state| state.attack_event(event, actor, action, target))
     }
 
-    /// 每组先结算超击破和角色奖励，再通知 AfterAttack 和本组受击者。
-    fn finish_attack_group(
+    /// 转化和联动结算后发放组末奖励并通知 AfterAttack。返回后由所属帧通知受击者。
+    pub(in crate::engine) fn notify_group_end(
         &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
+        end: combat::AttackEnd<'_>,
+        insert_hit: bool,
     ) -> Result<(), String> {
+        let (actor, action) = end.into_parts();
         debug_assert!(self.attack.is_current(actor, self.event_depth));
         debug_assert!(self.attack.snapshot().is_some() && !self.attack.finishing());
-        self.finish_group_super_breaks(actor, action)?;
-        if let Some(id) = action.action().filter(|_| self.event_depth == 0) {
-            Links::dispatch(self, LinkEvent::GroupEnd(actor, id))?;
-        }
-        let insert_hit = self.attack.finish_follow_up();
         if self.current_summon.is_none() {
             self.performer_event(
                 actor,
@@ -327,7 +287,7 @@ impl<F: DamageFormula> State<'_, F> {
         if self.listeners.observes(BattleEvent::AfterAttack) {
             self.dispatch_attack_finish(BattleEvent::AfterAttack, actor, action)?;
         }
-        self.finish_received_attacks(action)
+        Ok(())
     }
 
     pub(super) fn attack_scope(
@@ -336,22 +296,17 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         mode: Scope<'_>,
     ) -> Result<(), String> {
-        let boundary = match mode {
-            Scope::Explicit(_) | Scope::Linked(_) => AttackBoundary::Instance,
-            Scope::Listener(_) => AttackBoundary::Listener,
-        };
         let linked = matches!(mode, Scope::Linked(_)) || self.is_linked_actor(actor);
-        self.with_unit_attack(actor, linked, boundary, |state| {
-            state.with_damage_context(Default::default(), |state| {
-                state.damage_context.begin_attack();
-                match mode {
-                    Scope::Explicit(effects) | Scope::Linked(effects) => {
-                        state.run_script(actor, action, effects, Script::Instance)
-                    }
-                    // 当前效果已经过递归和步数检查。
-                    Scope::Listener(entered) => state.resolve_effect(actor, action, entered),
-                }
-            })
-        })
+        match mode {
+            Scope::Explicit(effects) | Scope::Linked(effects) => {
+                self.with_instance_attack(actor, action, linked, |state| {
+                    state.run_script(actor, action, effects, Script::Instance)
+                })
+            }
+            // 当前效果已经过递归和步数检查。
+            Scope::Listener(entered) => self.with_listener_attack(actor, linked, |state| {
+                state.resolve_effect(actor, action, entered)
+            }),
+        }
     }
 }

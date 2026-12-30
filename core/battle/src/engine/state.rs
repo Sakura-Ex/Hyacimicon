@@ -118,17 +118,6 @@ pub(super) struct AttackSnapshot {
     pub(super) toughness_loss: f64,
 }
 
-/// 收尾责任由动作、显式实例或手动标记中的一方承担。
-#[derive(Clone, Default, PartialEq, Eq)]
-pub(super) enum AttackBoundary {
-    #[default]
-    Action,
-    Instance,
-    /// 监听器中的伤害独立记录目标，完整攻击由显式实例负责收尾。
-    Listener,
-    Manual,
-}
-
 /// 同一面板下的击破基础伤害和击破特攻。攻击组超击破的来源倍率已计入基础值。
 #[derive(Clone, Copy)]
 pub(super) struct BreakPart {

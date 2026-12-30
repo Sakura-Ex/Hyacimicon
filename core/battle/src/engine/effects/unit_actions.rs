@@ -89,7 +89,7 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
             .targets(i, action, Target::EnemyRandomUniform)?
             .next()
             .ok_or("missing random segment target")?;
-        let segment = self.state.begin_segment();
+        let segment = self.state.begin_segment(action);
         let frame = self.state.target_scope(Some(target), 0);
         self.state.with_target_scope(target, frame, |state| {
             hit(&mut ActionContext {
@@ -99,7 +99,7 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
                 own: true,
             })
         })?;
-        self.state.end_segment_at(i, action, segment, Some(target))
+        self.state.end_segment(segment, Some(target))
     }
 
     fn direct_hit(&mut self, element: Element, base: f64, target: Target) -> Result<(), String> {

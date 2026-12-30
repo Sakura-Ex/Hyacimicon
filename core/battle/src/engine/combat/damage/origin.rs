@@ -223,6 +223,24 @@ pub(in crate::engine) struct Charge<'a> {
     portion: Portion<'a>,
 }
 
+/// 实扣已经确认。先留下伤害和生命变动记录，再消费本份金额，累计失败也保留实扣诊断。
+#[must_use]
+pub(super) struct ConfirmedCharge {
+    actor: Option<Source>,
+    life: DamageLife,
+    kind: HitKind,
+}
+
+impl ConfirmedCharge {
+    pub(super) fn record<F: DamageFormula>(
+        self,
+        state: &mut State<'_, F>,
+        amount: f64,
+    ) -> Result<(f64, bool), String> {
+        state.record_damage_totals(self.actor, self.life, self.kind, amount)
+    }
+}
+
 impl<'a> Charge<'a> {
     pub(super) fn original(origin: DamageOrigin, life: DamageLife, hit: DamageResult) -> Self {
         Self {
@@ -305,25 +323,40 @@ impl<'a> Charge<'a> {
         }
     }
 
-    /// 唯一消费原命中预留的入口。附伤和分摊保留自己的计数规则。
+    /// 每份实扣在此确认归属。分摊只写入金额和格挡，只有原命中能消费预留。
+    /// 独立来源引起的附伤仍有自己的回执，不能借用栈上另一帧的累计或追击标记。
     pub(super) fn confirm<F: DamageFormula>(
         self,
         state: &mut State<'_, F>,
         settlement: &mut DamageSettlement,
-    ) {
-        let Portion::Original(origin) = self.portion else {
-            return;
-        };
-        if let Some(ty) = origin.class.attack_type() {
-            if origin.counts_as_hit() && !matches!(origin.channel, Channel::Independent(_)) {
-                state.record_follow_up(origin.source().actor(), ty);
+        blocked: bool,
+    ) -> ConfirmedCharge {
+        let origin = self.origin();
+        let kind = origin.class.kind();
+        let actor = (!origin.is_additional() || state.shares_attack(state.event))
+            .then(|| origin.source().actor());
+        if let Some(source) = actor.filter(|_| blocked) {
+            state.record_block(source, self.life);
+        }
+        if let Portion::Original(origin) = self.portion {
+            if let Some(ty) = origin.class.attack_type() {
+                if let Some(source) = actor.filter(|_| {
+                    origin.counts_as_hit() && !matches!(origin.channel, Channel::Independent(_))
+                }) {
+                    state.record_follow_up(source, ty);
+                }
+                if let Some(element) = state.damage_context.element {
+                    state.reveal_weakness(self.life.victim, element);
+                }
             }
-            if let Some(element) = state.damage_context.element {
-                state.reveal_weakness(self.life.victim, element);
+            if let Channel::Attack(credit) = origin.channel {
+                settlement.confirm(state, *credit, self.hit.amount);
             }
         }
-        if let Channel::Attack(credit) = origin.channel {
-            settlement.confirm(state, *credit, self.hit.amount);
+        ConfirmedCharge {
+            actor,
+            life: self.life,
+            kind,
         }
     }
 }

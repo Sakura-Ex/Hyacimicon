@@ -47,26 +47,6 @@ impl Attacks {
         frame.owner = Some(actor);
     }
 
-    pub(in crate::engine) fn complete(&mut self) -> bool {
-        let frame = self.active_mut();
-        !std::mem::replace(&mut frame.completed, true)
-    }
-
-    /// 弹射先开段再执行子效果。首次命中前的隐式攻击仍由动作负责收尾。
-    pub(in crate::engine) fn mark_group_end(&mut self) -> bool {
-        let frame = self.active_mut();
-        let Some(attack) = frame.snapshot() else {
-            return false;
-        };
-        if frame.boundary == AttackBoundary::Instance
-            || (frame.boundary == AttackBoundary::Action && attack.hit_index == 0)
-        {
-            return false;
-        }
-        frame.boundary = AttackBoundary::Manual;
-        true
-    }
-
     pub(in crate::engine) fn claim_announcement(&mut self, victim: UnitId) -> bool {
         let frame = self.active_mut();
         frame.announced_targets.record_once(victim)
@@ -95,6 +75,9 @@ impl Attacks {
         element: Element,
     ) -> &mut GroupSuperBreak {
         let frame = self.active_mut();
+        if let Some(unit) = &mut frame.unit {
+            unit.commit_to_group();
+        }
         let pending = &mut frame.group_super_breaks;
         let index = pending
             .iter()
@@ -112,11 +95,6 @@ impl Attacks {
         &mut pending[index]
     }
 
-    pub(in crate::engine) fn take_group_super_breaks(&mut self) -> Vec<GroupSuperBreak> {
-        let frame = self.active_mut();
-        std::mem::take(&mut frame.group_super_breaks)
-    }
-
     fn start(&mut self, original: Option<UnitId>, identity: effects::AttackIdentity) {
         self.serial += 1;
         let id = self.serial;
@@ -125,6 +103,7 @@ impl Attacks {
         frame.original_target = original;
         frame.unit = Some(UnitAttack {
             identity,
+            phase: AttackPhase::Group,
             snapshot: AttackSnapshot {
                 id,
                 toughness_loss: std::mem::take(&mut frame.opening_toughness_loss),
@@ -141,27 +120,6 @@ impl Attacks {
         };
         *total = finite(*total + loss, "attack toughness loss")?;
         Ok(())
-    }
-
-    /// 同一动态段或弹射段中的子命中沿用已有段号。
-    pub(in crate::engine) fn begin_segment(&mut self) -> bool {
-        let frame = self.active_mut();
-        if frame.in_segment {
-            return false;
-        }
-        let attack = &mut frame
-            .unit
-            .as_mut()
-            .expect("attack started before segment")
-            .snapshot;
-        attack.segment_index += 1;
-        frame.in_segment = true;
-        true
-    }
-
-    pub(in crate::engine) fn end_segment(&mut self) {
-        let frame = self.active_mut();
-        frame.in_segment = false;
     }
 
     pub(in crate::engine) fn claim_hp_loss(
@@ -193,28 +151,22 @@ impl Attacks {
         (character, target)
     }
 
-    /// 角色奖励和 AfterAttack 读取组末当时的分类，监听器追加的追击随后并入整次攻击。
-    pub(in crate::engine) fn finish_follow_up(&mut self) -> bool {
-        self.active_mut().finish_follow_up()
-    }
-
     /// 动作结束后再复用存储。预留始终随当前命中或批次退出。
     pub(in crate::engine) fn clear_action(&mut self) {
         let frame = self.active_mut();
         debug_assert!(frame.depth == 0 && !frame.in_segment && !frame.finishing());
-        frame.next_group();
+        debug_assert!(frame.unit.is_none() || frame.completed());
+        frame.reset_group();
         frame.group.number = 0;
         frame.owner = None;
         frame.unit = None;
         frame.original_target = None;
         frame.original_hit = false;
-        frame.completed = false;
         frame.any_follow_up = false;
         frame.opening_toughness_loss = 0.;
         frame.group_super_breaks.clear();
         frame.guard_candidate = None;
         frame.guard = FrontGuard::Available;
-        frame.boundary = AttackBoundary::Action;
         frame.targets.clear();
         frame.responses.clear();
         frame.hp_loss_targets.clear();
@@ -237,19 +189,23 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 保存当前命中的归属。直接效果和付款沿用出手帧，监听器按触发事件认领。
-    pub(in crate::engine) fn capture_attack(&mut self, event: EventContext) -> AttackRef {
+    /// 同步附伤和延后任务按同一归属判断。付款沿用当前帧，监听器须持有同一攻击的事件。
+    pub(in crate::engine::combat::damage) fn shares_attack(&self, event: EventContext) -> bool {
         let frame = &self.attack;
-        let attached = match frame.key() {
+        match frame.key() {
             None => false,
             Some(_) if frame.depth == self.event_depth => true,
             Some(AttackKey::Unit(_, id)) => event.attack_snapshot().is_some_and(|a| a.id == id),
             Some(AttackKey::Axis(axis)) => event.source == Some(Source::Axis(axis)),
-        };
-        if !attached {
+        }
+    }
+
+    /// 保存当前命中的归属，未绑定攻击的任务恢复时使用独立空帧。
+    pub(in crate::engine) fn capture_attack(&mut self, event: EventContext) -> AttackRef {
+        if !self.shares_attack(event) {
             return AttackRef(None);
         }
-        let slot = frame.active;
+        let slot = self.attack.active;
         self.attack.retained = self.attack.retained.max(slot + 1);
         AttackRef(Some(slot))
     }
@@ -283,23 +239,6 @@ impl<F: DamageFormula> State<'_, F> {
         let result = run(self);
         self.attack.active = outer;
         result
-    }
-
-    pub(in crate::engine) fn with_unit_attack<T>(
-        &mut self,
-        actor: UnitId,
-        linked: bool,
-        boundary: AttackBoundary,
-        run: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        let frame = AttackFrame {
-            owner: Some(actor),
-            depth: self.event_depth,
-            linked,
-            boundary,
-            ..AttackFrame::new(self.attack.track_groups)
-        };
-        self.with_attack_frame(frame, run)
     }
 
     /// 新攻击退出时只将同一出手者的监听器命中交给外层收尾重选。

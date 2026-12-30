@@ -7,8 +7,8 @@ pub(super) use damage::DamageReceipt;
 
 use super::{AttackType, FinalFormulaType, Target};
 pub(super) use damage::{
-    AppliedHit, AttackRef, Attacks, Charge, DamageBatch, DamageLife, DamageReport, DotTick,
-    DotTrigger, HitSource, IndependentDamage, PendingHit, Receipt,
+    AppliedHit, AttackEnd, AttackRef, Attacks, Charge, DamageBatch, DamageLife, DamageReport,
+    DotTick, DotTrigger, HitSource, IndependentDamage, PendingHit, Receipt,
 };
 
 /// 主动持续伤害和普通攻击预览下一击，附伤、周期结算和击破保留当前序号。

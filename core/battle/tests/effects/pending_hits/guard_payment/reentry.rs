@@ -149,6 +149,27 @@ fn payment_finish_renews_the_group_but_keeps_attack_first_responses() {
 }
 
 #[test]
+fn a_payment_marker_closes_only_the_hits_already_committed() {
+    let mut s = payer_attack(
+        vec![damage(100., Target::AllEnemies)],
+        vec![damage(10., Target::AllEnemies), Effect::AttackFinish],
+    );
+    s.allies[0].initial_hp = 50.;
+    share_enemy_damage(&mut s, HERO);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(HERO.into()),
+        ..Trigger::new(HERO, BattleEvent::AfterAttack, vec![reward(1.)])
+    });
+    let r = simulate(&s, 42).unwrap();
+    assert_payment(&r);
+    assert_completed(&r, HERO, 2., 1., 55.);
+    // 付款中手动结束 5 点的内层组，返回后才实扣原命中的 50 点。
+    let enemy = state(&r, OWNER);
+    assert_eq!((state(&r, HERO).energy, enemy.energy), (2., 2.));
+    assert_eq!(enemy.dynamic_values[&"received".into()], 50.);
+}
+
+#[test]
 fn payment_finish_captures_the_new_groups_shield_before_absorption() {
     let mut s = payer_attack(
         vec![damage(100., Target::AllEnemies), Effect::AttackFinish],

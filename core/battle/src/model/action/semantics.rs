@@ -3,8 +3,8 @@
 //! [`Effect::semantics`] 穷尽匹配所有效果。建场时按子效果的目标绑定分析整招，执行时
 //! 只为当前节点绑定目标，攻击开始时沿剩余效果预告。声明检查和攻击收尾还需看到静态零次循环的子效果。
 use super::{
-    BounceSelection, Condition, Effect, EnemyTargetSelection, Expression, ModifierOptions,
-    Resource, Target, TargetArea, TargetSelection, TargetSide,
+    BounceSelection, Condition, Effect, EnemyTargetSelection, Expression, Mechanics,
+    ModifierOptions, Resource, ResourceOperation, Target, TargetArea, TargetSelection, TargetSide,
 };
 
 /// 循环边保存表达式，静态分析只识别常量，执行器进入循环时才读取次数。
@@ -60,12 +60,16 @@ pub(crate) enum EffectSemantics<'a> {
     Support(Target),
     /// 资源定位决定结果列表沿用当前绑定，还是为接收者建立独立的目标作用域。
     ResourceResult(&'a Resource, &'a [Effect]),
+    /// 增加笑点可同步执行压轴奖励。通用资源操作还持有自己的结果列表。
+    PunchlineGain(Option<&'a [Effect]>),
     /// 目标来自当前选区时，可以与同批接收者一起登记就绪顺序。
     Advance(Target),
     /// 状态接收者同时参与支援与选敌。带选项时，结果分支绑定到接收者。
     Modifier(Target, Option<&'a ModifierOptions>),
-    /// 引用目标的叶节点。挂载与解除按名字进入独立响应，子列表由能力定义持有。
+    /// 引用一个目标，只在本节点使用。
     Reference(Target),
+    /// 按名挂载或解除时同步执行能力定义中的任务，可继续向当前攻击提交命中。
+    AbilityCallback(Target),
     Chance(Target, &'a [Effect]),
 
     Direct(Target),
@@ -80,14 +84,14 @@ pub(crate) enum EffectSemantics<'a> {
     Additional(Target),
     /// 削韧、击破与其他附伤延续攻击帧，单独出现时不算群攻战技。
     Contribution(Target),
-    /// 组末标记和零段削韧会推迟攻击收尾。
+    /// 组末标记、零段削韧和同步联动保留当前帧。
     ContinueFrame,
     /// 独立结算，参与选敌，允许外层攻击先收尾。
     Independent(Target),
 
     Segment(&'a [Effect]),
     Instance(&'a [Effect]),
-    /// 连携和联合攻击各自统计命中。
+    /// 联合范围共享逐目标金额，子效果各自决定是否建立独立攻击。
     Joint(&'a [Effect]),
     Linked(&'a [Effect]),
     Bounce(BounceSelection, &'a [Effect]),
@@ -184,7 +188,10 @@ impl Effect {
             | AdditionalDamageBy { target, .. }
             | DerivedDamage { target, .. } => S::Additional(*target),
             CriticalAdditionalDamage { .. } => S::Contribution(Target::ContextTarget),
-            AttackFinish | DynamicElementalToughness { hits: 0, .. } => S::ContinueFrame,
+            AttackFinish
+            | DynamicElementalToughness { hits: 0, .. }
+            | EmanatorDamage { .. }
+            | Linked { .. } => S::ContinueFrame,
             DynamicElationDamage {
                 additional: true,
                 target,
@@ -221,6 +228,13 @@ impl Effect {
             | AdvanceAxes { target, .. }
             | AdvanceWithSummons { target, .. }
             | AdvanceByTurn { target, .. } => S::Advance(*target),
+            GainPunchlines { .. } | GainDynamicPunchlines { .. } => S::PunchlineGain(None),
+            ChangeResource {
+                resource: Resource::Punchlines,
+                operation: ResourceOperation::Add | ResourceOperation::Set,
+                on_result,
+                ..
+            } => S::PunchlineGain(Some(on_result)),
             ChangeResource {
                 resource,
                 on_result,
@@ -250,9 +264,8 @@ impl Effect {
             ApplyModifier {
                 target, options, ..
             } => S::Modifier(*target, Some(options)),
-            AddAbility { target, .. }
-            | RemoveAbility { target, .. }
-            | BindNamedTarget { target, .. }
+            AddAbility { target, .. } | RemoveAbility { target, .. } => S::AbilityCallback(*target),
+            BindNamedTarget { target, .. }
             | RemoveDots { target }
             | SetHiddenWeakness { target, .. }
             | ExitBreakState { target }
@@ -356,8 +369,6 @@ impl Effect {
             | ResumeSummon
             | DismissSummon
             | ControlSummon { .. }
-            | GainPunchlines { .. }
-            | GainDynamicPunchlines { .. }
             | SpendPunchlines { .. }
             | ExtraMoment { .. }
             | GiveBanger { .. }
@@ -367,8 +378,6 @@ impl Effect {
             | GainBanger { .. }
             | BoostMomentSpeed { .. }
             | AdvanceMoment { .. }
-            | EmanatorDamage { .. }
-            | Linked { .. }
             | ShareHp { .. }
             | SummonEnemy { .. }
             | SummonFirstAvailableEnemy { .. }
@@ -431,25 +440,58 @@ impl Effect {
         }
     }
 
-    /// 手动标记后的效果可能补充本次攻击。独立攻击在自己的帧内结算。
-    pub(crate) fn can_extend_attack(&self) -> bool {
-        fn extends(effect: &Effect, depth: u32) -> bool {
-            // 超过执行上限的子树交给执行器报错，避免先派发攻击完成事件。
+    /// 手动收组后，只有剩余任务都能脱离当前攻击执行，动作才可先交付完整攻击。
+    /// 只查同步回调是否可能进入。条件、循环次数、能力任务和随机流留给执行器。
+    pub(crate) fn can_follow_attack(&self, rules: &Mechanics) -> bool {
+        fn separate(effect: &Effect, rules: &Mechanics, depth: u32) -> bool {
+            use EffectSemantics as S;
             if depth >= Effect::MAX_DEPTH {
-                return true;
+                return false;
             }
             let node = effect.semantics();
             match node {
-                EffectSemantics::Instance(_) | EffectSemantics::Joint(_) | EffectSemantics::Linked(_) => false,
-                EffectSemantics::ContinueFrame
-                | EffectSemantics::Contribution(_)
-                | EffectSemantics::Additional(_)
-                // 评分先读取本次攻击已命中的敌人与状态。
-                | EffectSemantics::ScoredEnemy { .. } => true,
-                _ => node.starts_attack() || node.children().flatten().any(|child| extends(child, depth + 1)),
+                S::Instance(_) | S::Linked(_) | S::Independent(_) => true,
+                S::Other | S::Preparation | S::Advance(_) | S::Support(_) | S::Reference(_) => true,
+                S::PunchlineGain(_)
+                    if rules.finale.as_ref().is_some_and(|f| f.reward.is_some()) =>
+                {
+                    false
+                }
+                S::PunchlineGain(_)
+                | S::TurnSelection(_)
+                | S::Modifier(..)
+                | S::ResourceResult(..)
+                | S::Chance(..)
+                | S::Joint(_)
+                | S::Selection { .. }
+                | S::Enemies(..)
+                | S::Conditional(..)
+                | S::NamedTarget(..)
+                | S::Retarget(..)
+                | S::Repeat(..)
+                | S::OptionalSequence(_)
+                | S::Sequence(_) => node
+                    .children()
+                    .flatten()
+                    .all(|e| separate(e, rules, depth + 1)),
+                // 同步回调的任务由运行时提供。评分需要当前攻击的命中名单和状态。
+                S::AbilityCallback(_)
+                | S::ScoredEnemy { .. }
+                | S::Direct(_)
+                | S::Borrowed(_)
+                | S::ZeroHits
+                | S::PerformerSequence
+                | S::SplitAttack
+                | S::DotAttack(_)
+                | S::Additional(_)
+                | S::Contribution(_)
+                | S::ContinueFrame
+                | S::Segment(_)
+                | S::Bounce(..)
+                | S::Volley { .. } => false,
             }
         }
-        extends(self, 0)
+        separate(self, rules, 0)
     }
 }
 
@@ -468,7 +510,9 @@ impl<'a> EffectSemantics<'a> {
                 (edge(R::Optional, body), None, None)
             }
             Self::Repeat(rule, body) => (edge(R::Repeat(rule), body), None, None),
-            Self::ResourceResult(_, body) => (edge(R::ResourceResult, body), None, None),
+            Self::ResourceResult(_, body) | Self::PunchlineGain(Some(body)) => {
+                (edge(R::ResourceResult, body), None, None)
+            }
             Self::Chance(_, body)
             | Self::TurnSelection(Some(body))
             | Self::Bounce(_, body)
@@ -507,10 +551,12 @@ impl<'a> EffectSemantics<'a> {
             Self::Other
             | Self::Preparation
             | Self::TurnSelection(None)
+            | Self::PunchlineGain(None)
             | Self::Support(_)
             | Self::Advance(_)
             | Self::Modifier(_, None)
             | Self::Reference(_)
+            | Self::AbilityCallback(_)
             | Self::Direct(_)
             | Self::Borrowed(_)
             | Self::ZeroHits
