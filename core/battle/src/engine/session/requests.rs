@@ -23,7 +23,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.open_extra_turn(actor, TargetPolicy::Normal, false)?;
         // 回合开始触发的反击先出队，行动后再恢复选招或收尾。
         if !self.state.can_start_action()
-            || self.state.has_ready_request()
+            || self.state.request_window().ready()
             || !self.state.death_rattles.is_empty()
             || !self.state.pending_phases.is_empty()
             || self.state.refill_queue()?
@@ -106,17 +106,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     /// 入队后战场可能改变，按执行时的权限、目标和可用资源结算。
     pub(super) fn execute_request(
         &mut self,
-        request: state::Ability,
+        request: timeline::ScheduledRequest,
         automatic: bool,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
-        let mut request = match request {
-            state::Ability::Phase(i) => return self.state.switch_phase(i),
-            state::Ability::Unit(p) => p,
+        let request = match request.resolve(&self.state) {
+            Some(state::Ability::Phase(i)) => return self.state.switch_phase(i),
+            Some(state::Ability::Unit(p)) => p,
+            None => return Ok(()),
         };
-        if !self.state.bind_request_owner(&mut request) {
-            return Ok(());
-        }
         let actor = request.actor;
         let kind = request.kind;
         let policy = request.target_policy;

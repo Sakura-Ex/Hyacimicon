@@ -830,7 +830,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 .is_some_and(NaturalTurn::resolving)
                 || self.state.turns.closing())
             && !self.state.turns.has_continuation()
-            && !self.state.has_ready_request();
+            && !self.state.request_window().ready();
         if !finishing_turn
             && matches!(
                 self.phase,
@@ -1047,12 +1047,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.selected_action = Some(action);
             self.register_or_resume()
         }
-    }
-
-    /// 准备动作锁定面板时，先检查原回合能否继续选招。
-    fn protected_continuation(&self) -> bool {
-        self.state.turns.has_continuation()
-            && self.state.selection_permission() != InputPermission::Open
     }
 
     /// 首次施放和连续登记都先重建候选。没有候选时直接执行原动作。
@@ -1484,7 +1478,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     /// 倒计时归零时，先处理就绪请求和未回答的插入，再结束回合。
     fn has_pending_insert(&self, automatic: bool) -> bool {
-        self.state.has_ready_request() || self.has_unanswered_insert(automatic)
+        self.state.request_window().ready() || self.has_unanswered_insert(automatic)
     }
 
     /// 只在倒计时归零时查找同刻行动。已开始的自然回合优先完成收尾。
@@ -1497,7 +1491,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     .form
                     .as_ref()
                     .is_some_and(|f| f.schedule.due() || f.schedule.selecting())
-                || self.state.has_ready_request()
+                || self.state.request_window().ready()
                 || self.state.has_due_axis())
     }
 
@@ -1710,14 +1704,12 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.state.resume_unit_actions()?;
         // 续选要启动另一个动作。没有执行额度时，从内到外完成已打开的额外回合。
         if !can_start {
-            if self.state.cycle_allows_insert() {
-                if let Some(request) = self.state.pop_finishing_effect() {
-                    if cancel() {
-                        self.interrupt(Termination::Cancelled);
-                        return Ok(());
-                    }
-                    return self.execute_request(request, automatic, cancel);
+            if let Some(request) = self.state.pop_ready_request() {
+                if cancel() {
+                    self.interrupt(Termination::Cancelled);
+                    return Ok(());
                 }
+                return self.execute_request(request, automatic, cancel);
             }
             if self.discard_continuation()? {
                 return Ok(());
@@ -1745,8 +1737,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     .turns
                     .natural_turn()
                     .is_some_and(NaturalTurn::selecting));
-        let skip_insert = self.protected_continuation()
-            || self.state.priority_request().is_some()
+        let skip_insert = self.state.request_window().skips_registration()
             || (!continuing && self.resume_natural_selection());
 
         if expired && !continuing && !skip_insert {
@@ -1786,12 +1777,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     ) -> Result<(), String> {
         // 作废和纯效果沿用已回答的窗口。执行请求真正取得行动权时再开新窗口。
         self.phase = Phase::Boundary(window);
-        let can_insert = self.state.can_start_action();
-        let protected = can_insert && self.protected_continuation();
-        if can_insert {
-            if let Some(request) = self.state.pop_ready_request(protected) {
-                return self.execute_request(request, automatic, cancel);
-            }
+        if let Some(request) = self.state.pop_ready_request() {
+            return self.execute_request(request, automatic, cancel);
         }
         // 有行动额度时，队首终结技可在收尾前补回回合资源。结束监听可能改变存活与行动权限。
         if self.state.finish_closing_turn()? {
@@ -1809,14 +1796,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if point == DecisionPoint::NormalTurn {
                 self.state.turns.select_natural_action();
             }
-            if protected && !self.state.mutual_controlled(actor) {
+            if self.state.request_window().protected() && !self.state.mutual_controlled(actor) {
                 // 自动登记同样只占队列位置。原回合仍有可选操作时，先完成选招和施放。
                 if let Some(op) = self.state.forced_insert() {
                     self.state.register_ultimate(op, None)?;
                 }
                 if self.state.turn_actions(actor, point).next().is_none() {
                     // 保留本层续选和面板，插入结算后再按实际资源判断能否继续。
-                    if let Some(request) = self.state.pop_ready_request(false) {
+                    if let Some(request) = self.state.pop_for_stalled_selection() {
                         self.phase = Phase::Boundary(window);
                         return self.execute_request(request, automatic, cancel);
                     }

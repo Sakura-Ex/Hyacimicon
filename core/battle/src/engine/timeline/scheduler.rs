@@ -1,81 +1,63 @@
-//! 插入请求在入队时固定所在队列和次序。窗口决定可执行的队首，执行时再复查资格。
-use super::*;
+//! 插入行动与能力分别排队。查询和出队读取同一个窗口决定，只有调度器能交付可执行请求。
+use crate::engine::state::TargetPolicy;
+use crate::engine::*;
 use std::collections::VecDeque;
-
-/// 核对声明使用的实际动作表。敌人可以到后续阶段才解锁动作，忆灵和变身有自己的表。
-pub(super) fn validate_priorities(s: &Scenario) -> Result<(), String> {
-    use ActionKind::{Basic, FollowUp, InsertEffects, Skill, Ultimate};
-    let m = &s.mechanics;
-    let has_action = |owner: UnitId, id: &str, kinds: &[ActionKind]| {
-        let base = s
-            .allies
-            .get(owner.index())
-            .or_else(|| s.enemy(owner))
-            .or_else(|| memosprites::template(m, owner).map(|(_, s)| &s.unit))
-            .map(|u| &u.actions)
-            .or_else(|| {
-                m.transformations
-                    .values()
-                    .find(|f| f.entity_id == owner)
-                    .map(|f| &f.entity_actions)
-            });
-        let phases = m
-            .enemy_phases
-            .get(&owner)
-            .into_iter()
-            .flatten()
-            .filter_map(|p| p.actions.as_ref());
-        !id.trim().is_empty()
-            && base
-                .into_iter()
-                .chain(phases)
-                .flatten()
-                .any(|a| a.id == id && kinds.contains(&a.kind))
-    };
-    for (&owner, rules) in &m.insert_action_priorities {
-        for (index, rule) in rules.iter().enumerate() {
-            let kinds: &[ActionKind] = match rule.kind {
-                RequestKind::Ultimate | RequestKind::FreeUltimate => &[Ultimate],
-                RequestKind::ExtraSkill => &[Skill],
-                RequestKind::ExtraTurn => &[Basic, Skill],
-                RequestKind::FollowUp | RequestKind::InsertEffects => &[],
-            };
-            if !has_action(owner, &rule.action, kinds)
-                || rules[..index]
-                    .iter()
-                    .any(|r| r.kind == rule.kind && r.action == rule.action)
-            {
-                return Err(format!("invalid or duplicate insert_action_priorities[{owner:?}][{index}] for {:?} {:?}", rule.kind, rule.action));
-            }
-        }
-    }
-    for (&owner, rules) in &m.insert_abilities {
-        for (id, rule) in rules {
-            let kinds: &[ActionKind] = if rule.condition.is_some() {
-                &[InsertEffects]
-            } else {
-                &[InsertEffects, FollowUp, Skill]
-            };
-            if !has_action(owner, id, kinds) {
-                return Err(format!("invalid insert_abilities[{owner:?}][{id:?}]"));
-            }
-        }
-    }
-    Ok(())
-}
 
 enum ReadyRequest {
     Turn(usize),
     Ability(usize),
 }
 
-/// 插入行动与插入能力分别排队。出队时由 [State::ready_request] 判断当前可用的窗口。
+/// 调度位置不离开此模块。会话只能查询是否有请求，并将本次取出的请求交给执行入口。
+pub(in crate::engine) struct ScheduledRequest(Ability);
+
+impl ScheduledRequest {
+    pub(in crate::engine) fn resolve<F: DamageFormula>(
+        self,
+        state: &State<'_, F>,
+    ) -> Option<Ability> {
+        let mut ability = self.0;
+        if let Ability::Unit(request) = &mut ability {
+            if !state.bind_request_owner(request) {
+                return None;
+            }
+        }
+        Some(ability)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SelectionPolicy {
+    Respect,
+    Stalled,
+}
+
+#[derive(Default)]
+pub(in crate::engine) struct RequestWindow {
+    ready: Option<ReadyRequest>,
+    protected: bool,
+    priority: bool,
+}
+
+impl RequestWindow {
+    pub(in crate::engine) fn ready(&self) -> bool {
+        self.ready.is_some()
+    }
+    pub(in crate::engine) fn protected(&self) -> bool {
+        self.protected
+    }
+    pub(in crate::engine) fn skips_registration(&self) -> bool {
+        self.protected || self.priority
+    }
+}
+
+/// 插入行动与插入能力分别排队。出队时由 [State::request_window] 判断当前可用的窗口。
 #[derive(Clone, Default)]
 pub(in crate::engine) struct PendingQueue {
     /// 一次纯效果内部的嵌套通知仍能看到该请求占用的位置。
-    pub(in crate::engine) active_effect: Option<(UnitId, ActionId)>,
+    active_effect: Option<(UnitId, ActionId)>,
     /// 开始通知期间单独保留原目标。嵌套监听可以临时切换选人上下文。
-    pub(in crate::engine) starting_target: Option<UnitId>,
+    starting_target: Option<UnitId>,
     turns: VecDeque<(InsertActionPriority, Pending)>,
     abilities: VecDeque<(InsertAbilityPriority, Ability)>,
 }
@@ -161,11 +143,11 @@ impl PendingQueue {
         });
     }
 
-    pub(in crate::engine) fn cancel_deployment(&mut self, deployment: axis::Deployment) {
+    pub(super) fn cancel_deployment(&mut self, deployment: axis::Deployment) {
         self.retain_units(|p| !p.summon.is_some_and(|s| s.bound_to(deployment)));
     }
 
-    pub(in crate::engine) fn transfer_summon(&mut self, id: SummonId, owner: UnitId) {
+    pub(super) fn transfer_summon(&mut self, id: SummonId, owner: UnitId) {
         for (_, ability) in &mut self.abilities {
             if let Ability::Unit(request) = ability {
                 if request.summon.is_some_and(|summon| summon.id() == id) {
@@ -175,7 +157,7 @@ impl PendingQueue {
         }
     }
 
-    pub(in crate::engine) fn remove_summons(&mut self, owner: UnitId) {
+    pub(super) fn remove_summons(&mut self, owner: UnitId) {
         self.retain_units(|p| p.actor != owner || p.summon.is_none());
     }
 
@@ -260,7 +242,7 @@ impl PendingQueue {
         })
     }
 
-    pub(in crate::engine) fn duplicate(&self, request: &Pending) -> bool {
+    fn duplicate(&self, request: &Pending) -> bool {
         use TargetPolicy::{AllyCounter, Counter, ResumeSummon, ResumeTurn};
         let same_action = |p: &Pending| p.actor == request.actor && p.action == request.action;
         match request.target_policy {
@@ -289,7 +271,7 @@ impl PendingQueue {
 
 impl<F: DamageFormula> State<'_, F> {
     /// 登记与恢复共用部署校验。召唤轴可随变身转移，单位请求保持原执行者。
-    pub(in crate::engine) fn bind_request_owner(&self, request: &mut Pending) -> bool {
+    fn bind_request_owner(&self, request: &mut Pending) -> bool {
         if let Some(summon) = request.summon {
             let Some(owner) = summon.owner(self) else {
                 return false;
@@ -322,11 +304,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 在入队时固定队列和优先级，同级按成功入队的次序结算。未选招的回合由发起方标明来源。
-    pub(in crate::engine) fn queue_pending(
-        &mut self,
-        request: Pending,
-        turn: Option<InsertActionPriority>,
-    ) {
+    fn queue_pending(&mut self, request: Pending, turn: Option<InsertActionPriority>) {
         // 换阶段时撤销旧动作表上的请求。召唤轴使用自己的动作，不查询主人的动作槽。
         let selection = match (turn, request.summon, request.action) {
             (None, None, Some(id)) => Some(self.selection(request.actor, id)),
@@ -366,7 +344,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 优先额外回合及排在它之前的终结技共用队列，返回本次实际轮到的请求。
-    pub(in crate::engine) fn priority_request(&self) -> Option<usize> {
+    fn priority_request(&self) -> Option<usize> {
         let ids = &self.rules().uninterruptible_extra_turns;
         if ids.is_empty() {
             return None;
@@ -394,10 +372,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。
-    fn ready_request(&self) -> Option<ReadyRequest> {
-        if let Some(i) = self.priority_request() {
-            return Some(ReadyRequest::Turn(i));
-        }
+    fn ordinary_request(&self) -> Option<ReadyRequest> {
         let continuing = self.turns.has_continuation();
         let selecting = self
             .turns
@@ -424,42 +399,218 @@ impl<F: DamageFormula> State<'_, F> {
             .position(|(_, p)| continuing || !selecting || p.effect())
             .map(ReadyRequest::Ability)
     }
-    pub(in crate::engine) fn has_ready_request(&self) -> bool {
-        self.ready_request().is_some()
-    }
 
-    /// 额外回合收尾前只让队首终结技先行。受保护的续选只允许优先额外回合打断，
-    /// 排在它前面的终结技仍须等原回合让出操作权。
-    pub(in crate::engine) fn pop_ready_request(
-        &mut self,
-        protect_selection: bool,
-    ) -> Option<Ability> {
+    /// 先按原优先级选出一条请求，再检查该位置能否在当前窗口执行。不能越过暂缓的队首。
+    fn decide_request(&self, policy: SelectionPolicy) -> RequestWindow {
+        if !self.cycle_allows_insert() {
+            return RequestWindow::default();
+        }
+        let can_start = self.can_start_action();
         let closing = self.turns.closing();
-        match self.ready_request()? {
+        let protected = can_start
+            && matches!(policy, SelectionPolicy::Respect)
+            && self.turns.has_continuation()
+            && self.selection_permission() != InputPermission::Open;
+        let priority = self.priority_request();
+        let candidate = priority
+            .map(ReadyRequest::Turn)
+            .or_else(|| self.ordinary_request());
+        let ready = candidate.filter(|entry| match *entry {
             ReadyRequest::Turn(i) => {
                 let request = &self.pending.turns[i].1;
-                if (closing && !request.is_ultimate())
-                    || (protect_selection && request.kind != RequestKind::ExtraTurn)
-                {
-                    return None;
-                }
-                self.pending.turns.remove(i).map(|(_, p)| Ability::Unit(p))
+                can_start
+                    && (!closing || request.is_ultimate())
+                    && (!protected || request.kind == RequestKind::ExtraTurn)
             }
-            ReadyRequest::Ability(i) if !closing && !protect_selection => {
-                self.pending.abilities.remove(i).map(|(_, p)| p)
+            ReadyRequest::Ability(i) => {
+                !closing && !protected && (can_start || self.pending.abilities[i].1.effect())
             }
-            _ => None,
+        });
+        RequestWindow {
+            protected,
+            priority: priority.is_some() && ready.is_some(),
+            ready,
         }
     }
 
-    /// 动作额度耗尽时也遵守正常队首。纯效果可以收尾，不能越过一次待执行的行动。
-    pub(in crate::engine) fn pop_finishing_effect(&mut self) -> Option<Ability> {
-        let ReadyRequest::Ability(i) = self.ready_request()? else {
-            return None;
+    pub(in crate::engine) fn request_window(&self) -> RequestWindow {
+        self.decide_request(SelectionPolicy::Respect)
+    }
+
+    fn consume_request(&mut self, decision: RequestWindow) -> Option<ScheduledRequest> {
+        let ability = match decision.ready? {
+            ReadyRequest::Turn(i) => Ability::Unit(self.pending.turns.remove(i)?.1),
+            ReadyRequest::Ability(i) => self.pending.abilities.remove(i)?.1,
         };
-        if self.turns.closing() || !self.pending.abilities[i].1.effect() {
-            return None;
+        Some(ScheduledRequest(ability))
+    }
+
+    pub(in crate::engine) fn pop_ready_request(&mut self) -> Option<ScheduledRequest> {
+        self.consume_request(self.request_window())
+    }
+
+    /// 准备面板已没有可选操作时，允许队首请求补回资源。原回合仍持有续选记录。
+    pub(in crate::engine) fn pop_for_stalled_selection(&mut self) -> Option<ScheduledRequest> {
+        self.consume_request(self.decide_request(SelectionPolicy::Stalled))
+    }
+}
+
+impl PendingQueue {
+    pub(in crate::engine) fn active_effect(&self) -> Option<(UnitId, ActionId)> {
+        self.active_effect
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 直接效果出队后到结算结束期间继续占用请求名额，包括执行失败路径。
+    pub(in crate::engine) fn with_active_effect<T>(
+        &mut self,
+        actor: UnitId,
+        action: ActionId,
+        primary: Option<UnitId>,
+        run: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.pending.active_effect = Some((actor, action));
+        let result = self.with_bound_target(primary, run);
+        self.pending.active_effect = None;
+        result
+    }
+
+    /// 开始回调中原目标退场时，由队列作废这次绑定。通知结束立即释放目标。
+    pub(in crate::engine) fn notify_insert_start(
+        &mut self,
+        actor: UnitId,
+        action: ActionId,
+        origin: EffectOrigin<'_>,
+        primary: Option<UnitId>,
+    ) -> Result<bool, String> {
+        self.pending.starting_target = primary;
+        let notified = self.dispatch_action_event(
+            BattleEvent::InsertEffectsStart,
+            actor.into(),
+            origin,
+            primary,
+        );
+        self.pending.starting_target = None;
+        notified?;
+        Ok(self.pending.active_effect == Some((actor, action)))
+    }
+
+    /// 召唤部署、去重和队列容量在此统一检查。动作资格沿用声明的监听策略。
+    pub(in crate::engine) fn enqueue(&mut self, request: Pending) -> Result<(), String> {
+        self.enqueue_if_new(request, None).map(|_| ())
+    }
+
+    pub(in crate::engine) fn enqueue_if_new(
+        &mut self,
+        mut request: Pending,
+        turn: Option<InsertActionPriority>,
+    ) -> Result<bool, String> {
+        if request.summon.is_some() && request.kind != RequestKind::FollowUp {
+            return Err("traditional summons cannot request selectable turns".into());
         }
-        self.pending.abilities.remove(i).map(|(_, p)| p)
+        if !self.bind_request_owner(&mut request) {
+            return Ok(false);
+        }
+        if (request.kind == RequestKind::InsertEffects
+            && self.event_depth > 0
+            && request
+                .action
+                .is_some_and(|id| self.pending.active_effect == Some((request.actor, id))))
+            || self.pending.duplicate(&request)
+        {
+            return Ok(false);
+        }
+        if let Some(index) = self.request_watch(&request) {
+            let w = self.listeners.persistent[index];
+            if (request.kind == RequestKind::FollowUp
+                && self.pending.has_follow_up(w.actor, w.action))
+                || (request.kind == RequestKind::ExtraTurn
+                    && self.pending.has_extra_skill_turn(w.actor, w.action))
+                || !self.watch_can_cast(index)?
+            {
+                return Ok(false);
+            }
+            if let Some(i) = w.ordered {
+                if !self.prepare_ordered(i, &mut request)? {
+                    return Ok(false);
+                }
+            }
+        }
+        self.check_pending_capacity()?;
+        let actor = request.actor;
+        trace!(
+            self,
+            "request_queued",
+            self.execution_source(actor, request.summon.map(timeline::SummonRequest::id)),
+            None,
+            None,
+            self.units[actor].request_balance(request.kind)
+        );
+        let event = BattleEvent::InsertEffectsQueued;
+        let target = request.primary_target;
+        let queued = if request.kind == RequestKind::InsertEffects && self.listeners.observes(event)
+        {
+            let id = request.action.ok_or("missing inserted effect action")?;
+            Some(&self.action_table(actor).get(id).id)
+        } else {
+            None
+        };
+        self.queue_pending(request, turn);
+        if let Some(id) = queued {
+            self.dispatch_action_event(event, actor.into(), id.into(), target)?;
+        }
+        Ok(true)
+    }
+
+    pub(in crate::engine) fn check_pending_capacity(&self) -> Result<(), String> {
+        if self.pending.len() + self.death_rattles.len() >= PendingQueue::LIMIT {
+            return Err("pending action limit exceeded".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_defers_the_same_request_for_polling_and_consumption() {
+        for priority in [false, true] {
+            let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+                "../../../examples/duel.json"
+            ))
+            .unwrap()
+            .battle;
+            let actor = UnitId(0);
+            if priority {
+                scene.mechanics.uninterruptible_extra_turns.insert(actor);
+            }
+            let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+            state.open_extra_turn(actor, TargetPolicy::Normal).unwrap();
+            state
+                .enqueue(Pending {
+                    actor,
+                    kind: RequestKind::ExtraTurn,
+                    summon: None,
+                    action: None,
+                    primary_target: None,
+                    target_policy: TargetPolicy::Normal,
+                })
+                .unwrap();
+            state.turns.request_close().unwrap();
+            let window = state.request_window();
+            assert!(!window.ready());
+            assert!(!window.skips_registration());
+            assert!(state.pop_ready_request().is_none());
+            assert!(state.finish_closing_turn().unwrap());
+            let window = state.request_window();
+            assert!(window.ready());
+            assert_eq!(window.skips_registration(), priority);
+            let command = state.pop_ready_request().unwrap();
+            assert!(matches!(command.resolve(&state), Some(Ability::Unit(p)) if p.actor == actor));
+            assert!(!state.request_window().ready());
+        }
     }
 }

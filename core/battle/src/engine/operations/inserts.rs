@@ -46,8 +46,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             (None, Some(i)) => self.ordered_target(i, None)?,
             (target, _) => target,
         };
-        self.pending.active_effect = Some((actor, action));
-        let result = self.with_bound_target(primary, |state| {
+        let result = self.with_active_effect(actor, action, primary, |state| {
             if !state.inserted_effect_ready(actor, action, watched, primary)? {
                 return Ok(BattleEvent::InsertEffectsAbort);
             }
@@ -59,17 +58,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 primary,
                 skill.id.as_str()
             );
-            if state.listeners.observes(start) {
-                state.pending.starting_target = primary;
-                let notified =
-                    state.dispatch_action_event(start, actor.into(), (&skill.id).into(), primary);
-                state.pending.starting_target = None;
-                notified?;
-                if state.pending.active_effect != Some((actor, action))
-                    || !state.inserted_effect_ready(actor, action, watched, primary)?
-                {
-                    return Ok(BattleEvent::InsertEffectsAbort);
-                }
+            if state.listeners.observes(start)
+                && (!state.notify_insert_start(actor, action, (&skill.id).into(), primary)?
+                    || !state.inserted_effect_ready(actor, action, watched, primary)?)
+            {
+                return Ok(BattleEvent::InsertEffectsAbort);
             }
             if let Some(index) = watched {
                 state.record_resolution(Some(actor), &skill.id)?;
@@ -78,7 +71,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             state.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
             Ok::<_, String>(BattleEvent::InsertEffectsFinish)
         });
-        self.pending.active_effect = None;
         if let Some(index) = watched {
             self.listeners.persistent[index].running = false;
         }

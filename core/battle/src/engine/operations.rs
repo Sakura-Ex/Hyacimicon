@@ -375,11 +375,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(Receipt(spent))
     }
 
-    /// Queue an insertion, deduplicating ultimates and like-for-like counters.
-    pub(super) fn enqueue(&mut self, request: Pending) -> Result<(), String> {
-        self.enqueue_if_new(request, None).map(|_| ())
-    }
-
     /// 使用当前动作的原始定义排队，监听者可以与施放者不同。
     pub(super) fn replay_ultimate_or_extra_turn(&mut self) -> Result<(), String> {
         let active = self
@@ -437,75 +432,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             },
             Some(priority),
         )
-    }
-
-    pub(super) fn enqueue_if_new(
-        &mut self,
-        mut request: Pending,
-        turn: Option<InsertActionPriority>,
-    ) -> Result<bool, String> {
-        if request.summon.is_some() && request.kind != RequestKind::FollowUp {
-            return Err("traditional summons cannot request selectable turns".into());
-        }
-        if !self.bind_request_owner(&mut request) {
-            return Ok(false);
-        }
-        if (request.kind == RequestKind::InsertEffects
-            && self.event_depth > 0
-            && request
-                .action
-                .is_some_and(|id| self.pending.active_effect == Some((request.actor, id))))
-            || self.pending.duplicate(&request)
-        {
-            return Ok(false);
-        }
-        if let Some(index) = self.request_watch(&request) {
-            let w = self.listeners.persistent[index];
-            if (request.kind == RequestKind::FollowUp
-                && self.pending.has_follow_up(w.actor, w.action))
-                || (request.kind == RequestKind::ExtraTurn
-                    && self.pending.has_extra_skill_turn(w.actor, w.action))
-                || !self.watch_can_cast(index)?
-            {
-                return Ok(false);
-            }
-            if let Some(i) = w.ordered {
-                if !self.prepare_ordered(i, &mut request)? {
-                    return Ok(false);
-                }
-            }
-        }
-        self.check_pending_capacity()?;
-        let actor = request.actor;
-        trace!(
-            self,
-            "request_queued",
-            self.execution_source(actor, request.summon.map(timeline::SummonRequest::id)),
-            None,
-            None,
-            self.units[actor].request_balance(request.kind)
-        );
-        let event = BattleEvent::InsertEffectsQueued;
-        let target = request.primary_target;
-        let queued = if request.kind == RequestKind::InsertEffects && self.listeners.observes(event)
-        {
-            let id = request.action.ok_or("missing inserted effect action")?;
-            Some(&self.action_table(actor).get(id).id)
-        } else {
-            None
-        };
-        self.queue_pending(request, turn);
-        if let Some(id) = queued {
-            self.dispatch_action_event(event, actor.into(), id.into(), target)?;
-        }
-        Ok(true)
-    }
-
-    fn check_pending_capacity(&self) -> Result<(), String> {
-        if self.pending.len() + self.death_rattles.len() >= state::PendingQueue::LIMIT {
-            return Err("pending action limit exceeded".into());
-        }
-        Ok(())
     }
 
     /// 纯效果借用不可手选的动作槽。执行时跳过动作收支，定义中也必须明确为零。

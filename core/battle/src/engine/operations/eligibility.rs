@@ -504,7 +504,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.units[i].modifiers.restricted(Permission::Target) {
             return true;
         }
-        let (Some((owner, id)), Some(name)) = (self.pending.active_effect, action.action()) else {
+        let (Some((owner, id)), Some(name)) = (self.pending.active_effect(), action.action())
+        else {
             return false;
         };
         actor == owner

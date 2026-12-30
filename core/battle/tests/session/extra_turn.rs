@@ -604,6 +604,50 @@ fn an_extra_turn_interrupting_selection_allows_an_ultimate_before_end() {
 }
 
 #[test]
+fn a_waiting_priority_turn_preserves_the_ending_turns_ultimate_window() {
+    for max_av in [100., 200.] {
+        let mut s = ready_after_extra_turn();
+        s.max_av = max_av;
+        s.mechanics.unit_before_cycle = true;
+        s.waves[0][0].initial_hp = 100.;
+        s.allies[0].actions[1].effects.push(extra(Some("next")));
+        s.allies[0].actions.push(action("next", vec![]));
+        s.mechanics.uninterruptible_extra_turns.insert(UnitId(0));
+        s.mechanics.set_insert_action_priority(
+            UnitId(0),
+            RequestKind::ExtraTurn,
+            "next",
+            InsertActionPriority::Chain,
+        );
+        s.mechanics.triggers.extend([
+            hook(UnitId(0), BattleEvent::TurnStart, extra(Some("prepare"))),
+            hook(
+                UnitId(0),
+                BattleEvent::ExtraTurnEnd,
+                damage(1000., Target::SelfUnit),
+            ),
+        ]);
+        // 第二个优先回合要等第一个收尾。此时仍能登记排在它之前的终结技。
+        for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            assert_eq!((r.outcome, r.actions), (Outcome::Victory, 2));
+            close(r.elapsed_av, 100.);
+        }
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        decline_ready_ultimate(&mut session);
+        let BattleStep::Finished(r) = session.advance().unwrap() else {
+            panic!("the queued extra turn must wait for the closing event");
+        };
+        assert_eq!((r.outcome, r.actions), (Outcome::Defeat, 1));
+
+        // 改回同档后，先排队的额外回合占据队首。终结技不能越过它抢在收尾前出手。
+        s.mechanics.insert_action_priorities.clear();
+        for r in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            assert_eq!((r.outcome, r.actions), (Outcome::Defeat, 1));
+        }
+    }
+}
+
+#[test]
 fn an_unavailable_insert_cannot_defer_a_turn_at_the_deadline() {
     let mut s = reinforcement_chain(BattleEvent::TurnEnd);
     s.max_actions = 1;

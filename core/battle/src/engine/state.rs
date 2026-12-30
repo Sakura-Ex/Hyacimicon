@@ -10,11 +10,11 @@ mod limits;
 use crate::model::performers::ResourceId;
 pub(super) use instance::{BreakRef, DotRef, LifeRef, LifeVersion, ModifierRef};
 
+mod insert_priorities;
 mod memosprites;
-mod scheduler;
 mod scope;
-pub(super) use scheduler::{Ability, PendingQueue};
 pub(super) use scope::{DamageContext, TargetContext};
+pub(super) use timeline::{Ability, PendingQueue};
 mod status_links;
 mod vitals;
 use super::modifier_index::ModifierIndex;
@@ -1069,7 +1069,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         s.validate_enemy_phases()?;
-        scheduler::validate_priorities(s)?;
+        insert_priorities::validate_priorities(s)?;
         let control = Self::prepare_control(s, &modifier_index)?;
         let companions = Bindings::links(&rules.characters, s)?;
         for unit in s.allies.iter().chain(s.waves.iter().flatten()) {
