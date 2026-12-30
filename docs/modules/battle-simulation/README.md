@@ -32,7 +32,9 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- re
 cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- batch core/battle/examples/duel.json 16 42
 ```
 
-反复运行同一场景时，先用 [`PreparedBattle::new`](../../../core/battle/src/engine/session.rs) 校验并绑定动作、状态和监听器。用 `start(seed)` 启动分步会话，或用 `simulate(seed)` 取得完整战果。每场从初始布阵独立抽取入场延迟并执行开战效果。批量评估在首场通过取消检查后准备一次，按场次派生种子并复用布阵。在提交决策前尝试不同选择时用 `BattleSession::fork`。
+反复运行同一场景时，先用 [`PreparedBattle::new`](../../../core/battle/src/engine/session.rs) 校验并绑定动作、状态和监听器。用 `start(seed)` 启动分步会话，或用 `simulate(seed)` 取得完整战果。每场从初始布阵独立抽取入场延迟并执行开战效果。批量评估在首场通过取消检查后准备一次，按场次派生种子并复用布阵。
+
+在 `advance()` 返回决策后、提交操作前，调用 `BattleSession::fork()` 可以从当前位置试选。分支保留相同的决策编号、可选操作和随机流位置，各自推进。用 `submit` 让引擎按动作规则选人，或用 `submit_targeted` 指定可选的主目标。参见[分支试选与事件记录对照](../../../core/battle/tests/diagnostics/menu_forks.rs)。
 
 ## Rust 接口
 
@@ -79,7 +81,9 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 同一分摊段先逐份结算伤害和抵挡致命伤害的费用，再依次派发损血通知、处理濒死救援和死亡。仍在场且等待死亡判定的单位可响应队友的 `BeforeIncapacitation`，用自己的变量和状态支付救援次数。本人损血时也可以消耗自身状态。普通损血监听仍要求旁观者存活。
 
-[前台保命](../../../core/battle/tests/effects/pending_hits/guard_payment.rs)在抵扣护盾后、扣除生命前付款。使用标记通知、余额通知和 `after_payment` 全部执行后，重新核对受击者和生命池，分摊还要核对原目标和它的生命池。复活、转阶段、退场或改绑生命池会取消对应的待结算伤害。已付费用、实扣盾量和已结算的命中都保留。只替换付款者时，原受击者仍获得保护。
+[前台保命](../../../core/battle/tests/effects/pending_hits/guard_payment.rs)在抵扣护盾后、扣除生命前付款。使用标记通知、余额通知和 `after_payment` 中的重选只在当前响应内生效。返回来袭动作时恢复原主目标。付款结束后重新核对受击者和生命池，分摊还要核对原目标和它的生命池。复活、转阶段、退场或改绑生命池会取消对应的待结算伤害。只替换付款者时，原受击者仍获得保护。
+
+命中预览供结算前的回调读取。实际命中按确认顺序记入攻击。付款过程中若有属于同一攻击的其他命中先行结算，取消外层命中时仍保留已确认的命中数、去重目标和累计伤害。仍在场的原受击者按组结算受击响应。已付费用、实扣盾量和已结算的分摊份额也会保留。
 
 [忆灵代偿](../../../core/battle/tests/timeline/memosprites.rs)先按保底生命结算受击者的实际损失，再消耗守护者的生命。代偿回调让受击者复活时，攻击仍保留这次命中及伤害总量，新的生命跳过旧命中尚未派发的损血、命中和破盾通知。主动耗血先完成本人的损血回调，代偿者在此期间复活或离场时跳过旧费用。这些时点是引擎约定，仍待实测。
 
