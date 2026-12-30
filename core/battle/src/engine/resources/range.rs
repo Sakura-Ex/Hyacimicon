@@ -246,6 +246,34 @@ impl<F: DamageFormula> State<'_, F> {
         Range::field(limit, ceiling, ultimate)
     }
 
+    /// 选招、守护和储备补点共用扣款资格。最低余额及上限之外的点数不能用于付款。
+    /// 返回足额支付后的值，最终提交仍由整批付款校验字段关系和独占槽。
+    pub(in crate::engine) fn field_debit(
+        &self,
+        owner: UnitId,
+        key: &ValueKey,
+        cost: f64,
+    ) -> Result<Option<f64>, String> {
+        let values = &self.units[owner].dynamic_values;
+        let Some(field) = values.field(key) else {
+            return Ok(None);
+        };
+        let Some(before) = values.read_field(field) else {
+            return Ok(None);
+        };
+        let after = before - cost;
+        let range = self.field_range(owner, field)?;
+        if before < cost
+            || (cost > 0. && after == before)
+            || after < range.minimum
+            || after > range.maximum
+        {
+            return Ok(None);
+        }
+        range.balance(after)?;
+        Ok(Some(after))
+    }
+
     pub(in crate::engine) fn ultimate_range(
         &self,
         owner: UnitId,

@@ -236,6 +236,45 @@ fn extra_assist_pays_energy_once_and_preserves_its_charge_and_identity() {
 }
 
 #[test]
+fn assist_is_offered_only_when_a_full_charge_can_be_spent_above_the_floor() {
+    for (initial, offered) in [(1., false), (2., true)] {
+        let mut s = assist_scene();
+        let owner = UnitId(1);
+        s.mechanics
+            .dynamic_values
+            .entry(owner)
+            .or_default()
+            .insert("charges".into(), initial);
+        s.mechanics
+            .resource_limits
+            .entry(owner)
+            .or_default()
+            .insert(
+                "charges".into(),
+                ResourceLimit {
+                    domain: ResourceDomain::Integer,
+                    minimum: 1.,
+                    maximum: ResourceMaximum::Fixed(2.),
+                },
+            );
+        let mut session = BattleSession::new_player(&s, 42).unwrap();
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("expected a turn choice")
+        };
+        assert_eq!(
+            d.legal.contains(&Operation {
+                actor: 1,
+                action: 1
+            }),
+            offered
+        );
+        let result = simulate(&s, 42).unwrap();
+        assert_eq!(state(&result, owner).dynamic_values[&"charges".into()], 1.);
+        assert_eq!(result.ally_skill_points, u8::from(!offered));
+    }
+}
+
+#[test]
 fn a_request_only_skill_cannot_be_selected_through_an_assist() {
     let mut s = assist_scene();
     s.mechanics

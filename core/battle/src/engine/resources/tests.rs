@@ -378,6 +378,43 @@ mod battle {
     }
 
     #[test]
+    fn reserve_refill_stops_at_the_declared_floor_even_on_repeated_requests() {
+        let mut scene = duel();
+        let reserve = ValueKey::from("reserve");
+        scene.ally_skill_points.initial = 0;
+        scene
+            .mechanics
+            .dynamic_values
+            .entry(OWNER)
+            .or_default()
+            .insert(reserve.clone(), 2.);
+        scene
+            .mechanics
+            .resource_limits
+            .entry(OWNER)
+            .or_default()
+            .insert(
+                reserve.clone(),
+                ResourceLimit {
+                    minimum: 1.,
+                    maximum: ResourceMaximum::Fixed(5.),
+                    domain: ResourceDomain::Integer,
+                },
+            );
+        let mut state = start(&scene);
+        assert_eq!(state.field_debit(OWNER, &reserve, 1.).unwrap(), Some(1.));
+        assert_eq!(state.field_debit(OWNER, &reserve, 2.).unwrap(), None);
+        for _ in 0..2 {
+            state
+                .refill_skill_points(OWNER, "restore".into(), &reserve)
+                .unwrap();
+            assert_eq!(state.skill_points()[0], 1);
+            assert_eq!(value(&state, "reserve"), Some(1.));
+            assert_eq!(state.field_debit(OWNER, &reserve, 1.).unwrap(), None);
+        }
+    }
+
+    #[test]
     fn reserve_uses_the_original_overflow_after_a_nested_spend() {
         let mut scene = duel();
         let reserve = ValueKey::from("reserve");

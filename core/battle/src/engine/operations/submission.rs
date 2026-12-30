@@ -615,14 +615,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             (&rule.partner_index, index.map_or(0., |i| (i + 1) as f64)),
         ];
         let charge = if !mode.is_extra_skill() && rule.uses_charge(user, owner) {
-            let charges = self.units[owner]
-                .dynamic_values
-                .get(&rule.charges)
-                .ok_or("missing assist charges")?;
-            if *charges < 1. {
-                return Err("insufficient assist charges".into());
-            }
-            Some((&rule.charges, charges - 1.))
+            let next = self
+                .field_debit(owner, &rule.charges, 1.)?
+                .ok_or("insufficient assist charges")?;
+            Some((&rule.charges, next))
         } else {
             None
         };

@@ -148,18 +148,17 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
             let values = &unit.dynamic_values;
-            let Some((&balance, &used)) = values.get(&rule.resource).zip(values.get(&rule.used))
-            else {
+            let Some((_, &used)) = values.get(&rule.resource).zip(values.get(&rule.used)) else {
                 return Err(format!("missing front lethal guard variables for {id:?}"));
             };
-            if used != 0. || balance < rule.cost {
+            if used != 0. {
                 continue;
             }
-            let fields = self.prepare_payment_fields(
-                id,
-                id,
-                [(&rule.used, 1.), (&rule.resource, balance - rule.cost)],
-            )?;
+            let Some(after) = self.field_debit(id, &rule.resource, rule.cost)? else {
+                continue;
+            };
+            let fields =
+                self.prepare_payment_fields(id, id, [(&rule.used, 1.), (&rule.resource, after)])?;
             self.write_values(|write| {
                 impact.stage_shields(write);
                 fields.stage(write);

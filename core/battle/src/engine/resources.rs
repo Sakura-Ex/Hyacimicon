@@ -374,7 +374,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if saved == 0 || self.skill_points()[side] >= self.sp_max(side) {
                 break;
             }
-            self.write_dynamic_value(actor, actor, reserve, f64::from(saved - 1))?;
+            let Some(after) = self.field_debit(actor, reserve, 1.)? else {
+                break;
+            };
+            let fields = self.prepare_payment_fields(actor, actor, [(reserve, after)])?;
+            self.write_values(|write| {
+                fields.stage(write);
+                Ok(())
+            })?;
             self.change_points(actor, action, 1., TargetSide::Friendly, FixedEffect)?;
         }
         Ok(())

@@ -4,6 +4,52 @@ use BattleRow::{Back, Front};
 use Expression::{Constant, Variable};
 
 #[test]
+fn front_guard_skips_an_unaffordable_payment_without_consuming_the_marker() {
+    let owner = UnitId(1);
+    for (floor, protected) in [(6., true), (7., false)] {
+        let mut s = lethal_case(1000.);
+        s.mechanics.ally_positions = vec![
+            BattlePosition::Line {
+                row: Front,
+                slot: 0,
+            },
+            BattlePosition::Line { row: Back, slot: 0 },
+        ];
+        s.mechanics
+            .dynamic_values
+            .insert(owner, [("meter".into(), 10.), ("used".into(), 0.)].into());
+        s.mechanics
+            .resource_limits
+            .entry(owner)
+            .or_default()
+            .insert(
+                "meter".into(),
+                ResourceLimit {
+                    domain: ResourceDomain::Integer,
+                    minimum: floor,
+                    maximum: ResourceMaximum::Fixed(10.),
+                },
+            );
+        s.mechanics.front_lethal_guards.insert(
+            owner,
+            FrontLethalGuard {
+                resource: "meter".into(),
+                used: "used".into(),
+                cost: 4.,
+                after_payment: vec![],
+            },
+        );
+        let result = simulate(&s, 42).unwrap();
+        let fields = &state(&result, owner).dynamic_values;
+        let target = state(&result, UnitId(0));
+        assert_eq!(target.hp, if protected { 1. } else { 500. });
+        assert_eq!(target.revivals_left, u8::from(protected));
+        assert_eq!(fields[&"used".into()], f64::from(protected));
+        assert_eq!(fields[&"meter".into()], if protected { 6. } else { 10. });
+    }
+}
+
+#[test]
 fn front_guard_keeps_nested_credit_and_the_original_payment_snapshot() {
     let owner = UnitId(1);
     let mut s = lethal_case(1000.);

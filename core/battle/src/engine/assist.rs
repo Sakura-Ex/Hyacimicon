@@ -50,10 +50,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let caster = &self.units[owner];
             if rule.uses_charge(user, owner)
-                && caster
-                    .dynamic_values
-                    .get(&rule.charges)
-                    .is_none_or(|&v| v < 1.)
+                && self
+                    .field_debit(owner, &rule.charges, 1.)
+                    .ok()
+                    .flatten()
+                    .is_none()
             {
                 return None;
             }

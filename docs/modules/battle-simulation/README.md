@@ -211,6 +211,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 动态上限下降时按依赖顺序收紧余额，再更新面板和行动资格，最后按写入顺序通知。提高上限保留当前余额。键、局部编号、参演者计数器和共用同一字段的专属终结技余额沿用同一范围，专属资源同时受自身实时上限约束。支付要求按原数额完成。参见[限域回归](../../../core/battle/tests/effects/resource_limits.rs)。
 
+支付时要保留字段下限。例如助战次数为 2、下限为 1 时，可付 1 次。仅剩最低余额时，选招列表移除需要扣次的助战，前台守护跳过无法足额支付的持有者，战技点补回停止扣储备。付款的全部标记和余额在第一次回调前一起提交。见[助战资格](../../../core/battle/tests/session/assist.rs)和[守护付款](../../../core/battle/tests/effects/event_context/prevention.rs)。
+
 ### 声明装配变量
 
 [`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。
