@@ -570,6 +570,7 @@ fn controlled_axis_follows_the_temporary_form_and_returns_with_its_owner() {
     state.spawn_opening_summons().unwrap();
     let controlled = Source::Axis(state.summons[0].axis);
     let ordinary = Source::Axis(state.summons[1].axis);
+    let original = state.summon_listener(SummonId(0));
     assert_eq!(controlled.combatant(&state), Some(OWNER));
     state
         .act(OWNER, ActionId(1), CastMode::Normal, None)
@@ -581,7 +582,23 @@ fn controlled_axis_follows_the_temporary_form_and_returns_with_its_owner() {
     assert_eq!(state.owner_id(entity), OWNER);
     assert!(!state.health_target(OWNER).healed_by_other(&state, entity));
     assert!(state.health_target(entity).healed_by_other(&state, OWNER));
+    assert_eq!(original.owner(&state), Some(entity));
+    let name = &scene.mechanics.traditional_summons[0].id;
+    let mut branch = state.clone();
+    assert_eq!(
+        branch
+            .control_summon(OWNER, name, false, false)
+            .unwrap_err(),
+        "unknown controlled summon controlled"
+    );
+    branch.control_summon(entity, name, false, false).unwrap();
+    branch.control_summon(entity, name, true, false).unwrap();
+    let replacement = branch.summon_listener(SummonId(0));
+    branch.finish_form().unwrap();
+    assert_eq!(original.owner(&branch), None);
+    assert_eq!(replacement.owner(&branch), Some(OWNER));
     state.finish_form().unwrap();
+    assert_eq!(original.owner(&state), Some(OWNER));
     assert_eq!(controlled.combatant(&state), Some(OWNER));
 }
 
@@ -667,8 +684,9 @@ fn deferred_summon_response_requires_the_registered_deployment() {
                     )
                 })?;
                 if replaced {
-                    state.control_summon(OWNER, "controlled", false, false)?;
-                    state.control_summon(OWNER, "controlled", true, false)?;
+                    let id = &scene.mechanics.traditional_summons[0].id;
+                    state.control_summon(OWNER, id, false, false)?;
+                    state.control_summon(OWNER, id, true, false)?;
                 }
                 Ok(())
             })

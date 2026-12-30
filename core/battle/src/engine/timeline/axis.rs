@@ -90,11 +90,42 @@ pub(in crate::engine) enum AxisKind {
     Countdown,
 }
 
+/// 同一场景的运行和分支共享公开名称、可见性和战斗事件编号。
+pub(in crate::engine) struct NamedAxis {
+    id: EventId,
+    key: EventNameId,
+    event: Option<u32>,
+    visibility: AxisVisibility,
+}
+
+impl NamedAxis {
+    pub(in crate::engine) fn new(name: &str, key: EventNameId, rules: &Mechanics) -> Self {
+        let id = EventId::Axis(name.into());
+        let visibility = rules
+            .axis_visibility
+            .iter()
+            .find(|rule| rule.id == id)
+            .map_or(AxisVisibility::Automatic, |r| r.visibility);
+        Self {
+            event: rules.battle_event_id(&id),
+            id,
+            key,
+            visibility,
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Identity {
+    Local(EventId),
+    Named(std::sync::Arc<NamedAxis>),
+}
+
 #[derive(Clone)]
 pub(in crate::engine) struct Axis {
     generation: u64,
     version: ReadyVersion,
-    pub id: EventId,
+    identity: Identity,
     pub(super) kind: AxisKind,
     pub speed: f64,
     pub(super) remaining: f64,
@@ -104,10 +135,52 @@ pub(in crate::engine) struct Axis {
 
 impl Axis {
     pub fn new(id: EventId, speed: f64, kind: AxisKind) -> Self {
+        Self::with_identity(Identity::Local(id), speed, kind)
+    }
+
+    pub(in crate::engine) fn named_axis(
+        name: &str,
+        names: &independent::AxisNames<'_>,
+        speed: f64,
+        kind: AxisKind,
+    ) -> Self {
+        Self::with_identity(Identity::Named(names.axis(name)), speed, kind)
+    }
+
+    /// 公开编号用于观测、诊断与建场校验。
+    pub(in crate::engine) fn id(&self) -> &EventId {
+        match &self.identity {
+            Identity::Local(id) => id,
+            Identity::Named(axis) => &axis.id,
+        }
+    }
+
+    pub(in crate::engine) fn name(&self) -> Option<EventNameId> {
+        match &self.identity {
+            Identity::Local(_) => None,
+            Identity::Named(axis) => Some(axis.key),
+        }
+    }
+
+    pub(in crate::engine) fn battle_event_id(&self) -> Option<u32> {
+        match &self.identity {
+            Identity::Local(_) => None,
+            Identity::Named(axis) => axis.event,
+        }
+    }
+
+    pub(in crate::engine) fn visibility(&self) -> Option<AxisVisibility> {
+        match &self.identity {
+            Identity::Local(_) => None,
+            Identity::Named(axis) => Some(axis.visibility),
+        }
+    }
+
+    fn with_identity(identity: Identity, speed: f64, kind: AxisKind) -> Self {
         Self {
             generation: 0,
             version: ReadyVersion::default(),
-            id,
+            identity,
             kind,
             speed,
             remaining: DISTANCE,
@@ -131,10 +204,10 @@ impl Axis {
         self.kind
     }
 
-    pub(in crate::engine) fn countdown(budget: f64) -> Self {
+    pub(in crate::engine) fn countdown(budget: f64, names: &independent::AxisNames<'_>) -> Self {
         Self {
             remaining: budget,
-            ..Self::new(EventId::Axis("$countdown".into()), 1., AxisKind::Countdown)
+            ..Self::named_axis(independent::COUNTDOWN_NAME, names, 1., AxisKind::Countdown)
         }
     }
 
@@ -230,6 +303,8 @@ impl Axis {
 pub(in crate::engine) struct SummonAxis<'a> {
     /// 声明序号。未参战的主人不会创建运行时召唤轴。
     pub declaration: usize,
+    /// 多个模板可共用动作编号，选择时另查当前主人和部署状态。
+    pub action_name: EventNameId,
     /// 召唤物随变身转移，执行时再核对当前主人的规则编号。
     pub designation: Option<(UnitId, &'a DesignationRules)>,
     pub axis: usize,
@@ -420,7 +495,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .map(|summon| {
                 let axis = &self.axes[summon.axis];
-                let EventId::Axis(id) = &axis.id else {
+                let EventId::Axis(id) = axis.id() else {
                     unreachable!("summon has a named axis")
                 };
                 SummonAxisResult {

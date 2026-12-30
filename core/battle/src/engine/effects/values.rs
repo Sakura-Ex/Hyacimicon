@@ -156,9 +156,14 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 }),
         };
         Ok(match source {
-            Some(Source::Axis(i)) => self.rules().battle_event_id(&self.axes[i].id),
+            Some(Source::Axis(i)) => self.axes[i].battle_event_id(),
             // 开场事件的执行槽由现有公开身份映射还原成具名实例。
-            Some(Source::Unit(unit)) => self.rules().battle_event_id(&self.public_ids.source(unit)),
+            Some(Source::Unit(unit)) => self
+                .public_ids
+                .opening
+                .as_ref()
+                .filter(|(actor, _)| *actor == unit)
+                .and(self.axis_names.opening_event),
             None => None,
         })
     }

@@ -78,7 +78,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.gain_banger(owner, moment::OPENING_BANGER)?;
             }
             self.independents.moment_speed = speed;
-            let (id, _) = self.register_independent(MOMENT_AXIS, speed, IndependentAction::Moment);
+            let (id, axis) = self.register_independent(
+                independent::MOMENT_NAME,
+                speed,
+                IndependentAction::Moment,
+            );
+            self.independents.moment_axis = Some(axis);
             self.listeners
                 .register(listeners::Subscription::Damage(id, |state, id, hit| {
                     state.record_moment_damage(id, hit)
@@ -109,8 +114,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.gain_punchlines(None, MOMENT_AXIS.into(), count as f64)
     }
 
-    fn moment_axis(&self) -> Option<usize> {
-        self.axes.iter().position(|axis| axis.named(MOMENT_AXIS))
+    pub(super) fn moment_axis(&self) -> Option<usize> {
+        self.independents.moment_axis
     }
 
     #[cfg(feature = "diagnostics")]
@@ -445,11 +450,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if amount < 0. || !amount.is_finite() {
             return Err("invalid temporary moment speed".into());
         }
-        let axis = self
-            .axes
-            .iter_mut()
-            .find(|a| a.named(MOMENT_AXIS) && matches!(a.kind(), AxisKind::Independent(_)))
-            .ok_or("missing moment axis")?;
+        let index = self.moment_axis().ok_or("missing moment axis")?;
+        let axis = &mut self.axes[index];
         axis.speed = finite(axis.speed + amount, "moment speed")?;
         Ok(())
     }

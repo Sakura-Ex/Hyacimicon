@@ -27,6 +27,8 @@ enum OutcomeScope {
 }
 
 pub(super) struct References<'a, 'i> {
+    axis_names: &'i mut independent::AxisNames<'a>,
+    names: &'i mut EventNames<'a>,
     index: &'i mut modifier_index::ModifierIndex<'a>,
     rules: &'a Mechanics,
     declared: usize,
@@ -45,12 +47,16 @@ impl<'a, 'i> References<'a, 'i> {
         s: &'a Scenario,
         declared: usize,
         index: &'i mut modifier_index::ModifierIndex<'a>,
+        axis_names: &'i mut independent::AxisNames<'a>,
+        names: &'i mut EventNames<'a>,
         tables: impl Iterator<Item = &'t ActionTable<'a>>,
     ) -> Result<(), String>
     where
         'a: 't,
     {
         let mut refs = Self {
+            axis_names,
+            names,
             declared,
             rules: &s.mechanics,
             invalid_declaration: None,
@@ -426,6 +432,17 @@ impl<'a, 'i> References<'a, 'i> {
                     self.expression(ratio);
                     self.expression(flat);
                 }
+                _ => {}
+            }
+            match e {
+                ScheduleEvent { id, .. }
+                | ControlSummon { id, .. }
+                | DeploySingleUseSummon { action: id, .. }
+                | SetSharedPhase { key: id, .. }
+                | SetSharedPhaseThreshold { key: id, .. }
+                | Request {
+                    action: Some(id), ..
+                } => self.axis_names.bind(self.names, id),
                 _ => {}
             }
             match e {

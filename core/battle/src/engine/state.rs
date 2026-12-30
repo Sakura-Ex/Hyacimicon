@@ -810,6 +810,7 @@ pub(super) struct Opening<'a, F> {
     field: FieldIndex,
     public_order: Vec<UnitId>,
     public_ids: PublicIds,
+    axis_names: Arc<independent::AxisNames<'a>>,
     axes: Vec<Axis>,
     timeline: Timeline,
     control: Option<(UnitId, operations::ControlActions<'a>)>,
@@ -864,7 +865,8 @@ pub(super) struct State<'a, F> {
     pub(super) bonus_mask: u32,
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<UnitId>,
-    pub(super) independents: Independents,
+    pub(super) axis_names: Arc<independent::AxisNames<'a>>,
+    pub(super) independents: Independents<'a>,
     elation: credits::ElationBalances,
     pub(super) turns: timeline::TurnStack<'a>,
     /// 预备输入借用战技的目的阵列，完整动作和施放事件留给最终选择。
@@ -1237,7 +1239,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.position = None;
             units.push(unit);
         }
-        let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
+        let mut listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
         let mut phase_actions = BTreeMap::new();
         for (&id, phases) in &rules.enemy_phases {
             for (offset, phase) in phases.iter().enumerate() {
@@ -1252,7 +1254,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .map(|u| &u.spec.actions)
             .chain(phase_actions.values());
-        super::declarations::References::bind(s, declared, &mut modifier_index, tables)?;
+        let mut axis_names = independent::AxisNames::new(rules, &mut listeners.names);
+        super::declarations::References::bind(
+            s,
+            declared,
+            &mut modifier_index,
+            &mut axis_names,
+            &mut listeners.names,
+            tables,
+        )?;
         let mut action_ids = 1u32..;
         let mut bind_actions = |id, table: &mut ActionTable<'a>| {
             table.bind(
@@ -1285,7 +1295,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for &id in rules.enemy_reserves.keys() {
             phase_actions.insert((id, 1), units[id].spec.actions.clone());
         }
-        let (field, axes) = FieldIndex::initial(s, &mut units, timeline.budget(), initial_count)?;
+        let (field, axes) = FieldIndex::initial(
+            s,
+            &mut units,
+            Axis::countdown(timeline.budget(), &axis_names),
+            initial_count,
+        )?;
         let action_profiles = Arc::new(operations::ActionProfiles::bind(
             &units,
             rules,
@@ -1294,6 +1309,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )?);
         use BattleEvent::*;
         Ok(Opening {
+            axis_names: Arc::new(axis_names),
             action_profiles,
             input: s,
             formula,
@@ -1355,6 +1371,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             public_ids: opening.public_ids,
             occupation: s.mechanics.hp_occupation.as_ref(),
             control: opening.control,
+            axis_names: opening.axis_names,
             axes: opening.axes,
             timers: Vec::new(),
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
@@ -1533,8 +1550,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let index = SummonId(self.summons.len());
             self.listeners.bind_summon(id, index);
-            let slot = Axis::new(
-                EventId::Axis(id.clone()),
+            let slot = Axis::named_axis(
+                id,
+                &self.axis_names,
                 speed,
                 AxisKind::Summon {
                     owner,
@@ -1546,6 +1564,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 slot.initially_dormant(action.is_single_use_summon() || control == Some(&false));
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
+                action_name: self.axis_names.known(&action.id),
                 declaration,
                 designation: rules.finale.as_ref().and_then(|f| {
                     f.designation
@@ -1580,7 +1599,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || self
                 .axes
                 .iter()
-                .any(|axis| matches!(&axis.id, EventId::Axis(name) if name == id))
+                .any(|axis| matches!(axis.id(), EventId::Axis(name) if name == id))
             || rules.traditional_summons.iter().any(|s| s.id == id)
         {
             return Err(format!(

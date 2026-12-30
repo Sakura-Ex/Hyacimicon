@@ -105,7 +105,9 @@ impl<F: DamageFormula> State<'_, F> {
             .chain(self.axes_in_tie_order())
             .chain(visible_clock.filter(|_| unit_first));
         for (index, u) in ordered {
-            let visibility = self.axis_visibility(&u.id);
+            let visibility = u
+                .visibility()
+                .unwrap_or_else(|| self.axis_visibility(u.id()));
             if visibility == AxisVisibility::Hidden {
                 continue;
             }
@@ -126,12 +128,12 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 (u.speed, u.remaining())
             };
-            let id = if let EventId::Axis(name) = &u.id {
+            let id = if let EventId::Axis(name) = u.id() {
                 let mut storage = names.next().unwrap_or_default();
                 storage.clone_from(name);
                 EventId::Axis(storage)
             } else {
-                self.public_ids.axis(&u.id)
+                self.public_ids.axis(u.id())
             };
             axis.push(AxisPosition {
                 id,

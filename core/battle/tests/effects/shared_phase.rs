@@ -241,6 +241,45 @@ fn observe(s: &mut Scenario, owner: UnitId, event: BattleEvent, key: &str, amoun
     });
 }
 
+/// 无计时轴的阶段可与排期事件同名，两者的控制效果分别定位。
+#[test]
+fn phase_and_scheduled_event_share_a_label_but_keep_distinct_state() {
+    let mut s = scene();
+    s.max_av = 60.;
+    s.mechanics.shared_phases.get_mut("shared").unwrap().speed = None;
+    s.mechanics.scheduled_events.push(ScheduledEvent {
+        id: "shared".into(),
+        speed: 100.,
+        enemy: true,
+        effects: vec![switch(false)],
+    });
+    s.waves[0][0].actions[0].effects = vec![
+        switch(true),
+        Effect::ScheduleEvent {
+            id: "shared".into(),
+            delay: Some(0.),
+        },
+    ];
+    let member = UnitId(2);
+    observe(
+        &mut s,
+        member,
+        BattleEvent::SharedPhaseEntered,
+        "shared",
+        1.,
+    );
+    observe(
+        &mut s,
+        member,
+        BattleEvent::SharedPhaseExited,
+        "shared",
+        10.,
+    );
+    let r = simulate(&s, 2).unwrap();
+    assert_eq!(state(&r, member).energy, 11.);
+    assert!(state(&r, member).modifiers.is_empty());
+}
+
 #[test]
 fn transitions_notify_the_affected_members_using_the_phase_key() {
     for (av, expect) in [(51., 0.), (101., 1.), (181., 11.)] {

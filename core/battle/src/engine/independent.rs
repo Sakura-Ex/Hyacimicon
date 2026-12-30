@@ -1,7 +1,75 @@
 //! 独立行动实体由本场战斗登记。轴位负责排期，实体持有机制状态。
+use super::declarations::Declaration;
 use super::*;
-mod phase;
 use starskiff::StarskiffState;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+mod phase;
+
+/// 固定声明地址供绑定和登记共用。
+pub(super) static MOMENT_NAME: &str = MOMENT_AXIS;
+pub(super) static COUNTDOWN_NAME: &str = "$countdown";
+
+/// 建场时按名称统一编号，执行时按原声明定位。分支共享绑定，部署和排期各自推进。
+#[derive(Default)]
+pub(super) struct AxisNames<'a> {
+    declarations: HashMap<Declaration<'a>, EventNameId>,
+    axes: HashMap<Declaration<'a>, Arc<axis::NamedAxis>>,
+    pub(super) opening: Option<EventNameId>,
+    pub(super) opening_event: Option<u32>,
+}
+
+impl<'a> AxisNames<'a> {
+    /// 具名轴的公开名称、可见性和战斗事件编号随场景固定。
+    pub(super) fn new(rules: &'a Mechanics, names: &mut EventNames<'a>) -> Self {
+        let mut result = Self::default();
+        for name in rules
+            .scheduled_events
+            .iter()
+            .map(|e| e.id.as_str())
+            .chain(rules.starskiff.iter().map(|e| e.id.as_str()))
+            .chain(rules.aha_moment.iter().map(|_| MOMENT_NAME))
+            .chain(rules.traditional_summons.iter().map(|s| s.id.as_str()))
+            .chain(rules.shared_phases.keys().map(String::as_str))
+            .chain(std::iter::once(COUNTDOWN_NAME))
+        {
+            let key = names.bind(name);
+            result.declarations.insert(Declaration(name), key);
+            result.axes.insert(
+                Declaration(name),
+                Arc::new(axis::NamedAxis::new(name, key, rules)),
+            );
+        }
+        for summon in &rules.traditional_summons {
+            result.bind(names, &summon.action.id);
+        }
+        for (_, trigger) in rules.ordered_triggers() {
+            if let Some(EventId::Axis(name)) = &trigger.subject {
+                result.bind(names, name);
+            }
+        }
+        if let Some(event) = &rules.opening_battle_event {
+            result.opening = Some(names.bind(&event.id));
+            result.opening_event = rules.battle_event_ids.get(&event.id).copied();
+        }
+        result
+    }
+
+    pub(super) fn bind(&mut self, names: &mut EventNames<'a>, name: &'a str) {
+        self.declarations
+            .insert(Declaration(name), names.bind(name));
+    }
+
+    /// 仅接收本场声明。名称相同的不同声明共用编号。
+    pub(super) fn known(&self, name: &str) -> EventNameId {
+        self.declarations[&Declaration(name)]
+    }
+
+    pub(super) fn axis(&self, name: &str) -> Arc<axis::NamedAxis> {
+        self.axes[&Declaration(name)].clone()
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct IndependentId(usize, bool);
@@ -10,12 +78,8 @@ impl IndependentId {
         self.1
     }
 
-    fn axis(self, name: &str, speed: f64) -> Axis {
-        Axis::new(
-            EventId::Axis(name.to_owned()),
-            speed,
-            AxisKind::Independent(self),
-        )
+    fn axis(self, name: &str, names: &AxisNames<'_>, speed: f64) -> Axis {
+        Axis::named_axis(name, names, speed, AxisKind::Independent(self))
     }
 }
 
@@ -33,11 +97,13 @@ pub(super) enum IndependentAction {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Independents {
+pub(super) struct Independents<'a> {
     entries: Vec<IndependentAction>,
     /// 开场监听可以改写排期。轴位在召唤物和其他独立实体之后加入时间线，保留同刻顺序。
     opening_axes: Vec<Axis>,
-    phases: Vec<phase::Phase>,
+    phases: Vec<phase::Phase<'a>>,
+    /// 轴位只追加，额外时刻和常规时刻共用登记时的槽位。
+    pub(super) moment_axis: Option<usize>,
     pub(super) moment_speed: f64,
     pub(super) performers: Vec<UnitId>,
     pub(super) requested_elation: std::collections::VecDeque<elation::RequestedElation>,
@@ -50,13 +116,7 @@ pub(super) struct Independents {
     pub(super) extra_points: Option<f64>,
 }
 
-impl Axis {
-    pub(super) fn named(&self, name: &str) -> bool {
-        matches!(&self.id, EventId::Axis(id) if id == name)
-    }
-}
-
-impl Independents {
+impl Independents<'_> {
     pub(super) fn capacity_for(input: &Scenario) -> usize {
         input.mechanics.scheduled_events.len()
             + input.mechanics.shared_phases.len()
@@ -98,7 +158,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let action = IndependentAction::Scheduled(i, e.enemy, None);
             let id = self.independents.register(action);
-            let axis = id.axis(&e.id, e.speed).initially_dormant(true);
+            let axis = id
+                .axis(&e.id, &self.axis_names, e.speed)
+                .initially_dormant(true);
             self.independents.opening_axes.push(axis);
         }
         Ok(())
@@ -109,8 +171,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.spawn_moment()?;
         self.spawn_phases()?;
         for axis in std::mem::take(&mut self.independents.opening_axes) {
-            if self.axes.iter().any(|a| a.id == axis.id) {
-                let EventId::Axis(name) = axis.id else {
+            if self.axes.iter().any(|a| a.name() == axis.name()) {
+                let EventId::Axis(name) = axis.id() else {
                     unreachable!("scheduled events have named axes")
                 };
                 return Err(format!("invalid independent event {name}"));
@@ -127,7 +189,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: IndependentAction,
     ) -> (IndependentId, usize) {
         let id = self.independents.register(action);
-        (id, self.append_axis(id.axis(name, speed)))
+        (id, self.append_axis(id.axis(name, &self.axis_names, speed)))
     }
 
     pub(super) fn begin_independent_action(&mut self, name: &'a str) -> Result<(), String> {
@@ -152,17 +214,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.close_action_events(source, action)
     }
 
+    /// 原声明定位事件，开场暂存和正式登记共用排期校验。
     pub(super) fn schedule_event(
         &mut self,
         actor: UnitId,
         name: &str,
         delay: Option<f64>,
     ) -> Result<(), String> {
+        let key = self.axis_names.known(name);
         let axis = self
             .axes
             .iter_mut()
             .chain(&mut self.independents.opening_axes)
-            .find(|a| a.named(name))
+            .find(|a| a.name() == Some(key))
             .ok_or_else(|| format!("unknown event {name}"))?;
         let AxisKind::Independent(id) = axis.kind() else {
             return Err("expected independent axis".into());

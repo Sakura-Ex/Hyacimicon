@@ -5,8 +5,12 @@ use crate::expression::Expression;
 use crate::model::SharedPhase;
 
 #[derive(Clone)]
-pub(super) struct Phase {
-    name: String,
+pub(super) struct Phase<'a> {
+    name: &'a str,
+    key: EventNameId,
+    rule: &'a SharedPhase,
+    /// 规则编号随模板保留，入场和复活后按当前场上顺序选择实例。
+    members: Arc<[UnitId]>,
     progress: ModifierId,
     active_mark: ModifierId,
     axis: Option<usize>,
@@ -17,7 +21,7 @@ pub(super) struct Phase {
     revision: u64,
 }
 
-impl<F: DamageFormula> State<'_, F> {
+impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn spawn_phases(&mut self) -> Result<(), String> {
         let m = self.rules();
         for name in m.phase_members.values().flatten() {
@@ -26,13 +30,14 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         for (i, (name, r)) in m.shared_phases.iter().enumerate() {
+            let key = self.axis_names.known(name);
             if name.is_empty()
                 || r.threshold == 0
                 || r.gain.is_global()
                 || r.exit.is_some_and(BattleEvent::is_global)
                 || r.progress == r.active
                 || r.speed.is_some_and(|s| !s.is_finite() || s <= 0.)
-                || self.axes.iter().any(|a| a.named(name))
+                || self.axes.iter().any(|a| a.name() == Some(key))
             {
                 return Err(format!("invalid shared phase {name}"));
             }
@@ -63,7 +68,14 @@ impl<F: DamageFormula> State<'_, F> {
                 None
             };
             self.independents.phases.push(Phase {
-                name: name.clone(),
+                name,
+                key,
+                rule: r,
+                members: m
+                    .phase_members
+                    .iter()
+                    .filter_map(|(&u, names)| names.contains(name).then_some(u))
+                    .collect(),
                 axis,
                 progress,
                 active_mark,
@@ -76,14 +88,10 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    fn members(&self, i: usize, rule: &SharedPhase) -> impl Iterator<Item = UnitId> + '_ {
-        let name = &self.independents.phases[i].name;
-        let members = &self.rules().phase_members;
-        self.living_side(!rule.enemy).filter(move |&u| {
-            members
-                .get(&self.rule_id(u))
-                .is_some_and(|v| v.contains(name))
-        })
+    fn members(&self, i: usize) -> impl Iterator<Item = UnitId> + '_ {
+        let phase = &self.independents.phases[i];
+        self.living_side(!phase.rule.enemy)
+            .filter(move |&u| phase.members.contains(&self.rule_id(u)))
     }
 
     fn has_active_member(&self, i: usize, mut members: impl Iterator<Item = UnitId>) -> bool {
@@ -151,11 +159,11 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(u) = subject else { return Ok(()) };
         for i in 0..self.independents.phases.len() {
             let phase = &self.independents.phases[i];
-            let rule = &self.rules().shared_phases[&phase.name];
+            let rule = phase.rule;
             if self.units[u].ally == rule.enemy {
                 continue;
             }
-            let members: Vec<_> = self.members(i, rule).collect();
+            let members: Vec<_> = self.members(i).collect();
             if members.is_empty() {
                 self.pending.cancel_phase(i);
                 self.set_phase(i, false)?;
@@ -231,8 +239,7 @@ impl<F: DamageFormula> State<'_, F> {
         let (active, progress, revision) = (phase.active, phase.progress, phase.revision);
         let is_current = |state: &Self| state.independents.phases[i].revision == revision;
         // 先让全组状态一致，响应入口才可以观察队友。
-        let gaining =
-            entry.is_some_and(|(_, event)| event == self.rules().shared_phases[&phase.name].gain);
+        let gaining = entry.is_some_and(|(_, event)| event == phase.rule.gain);
         let mut changed = Vec::new();
         for &member in members {
             if let Some((subject, event)) = entry {
@@ -284,10 +291,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !unit.alive() || unit.modifiers.contains(phase.active_mark) != active {
             return Ok(());
         }
-        let phases = &self.rules().shared_phases;
-        let (key, _) = phases
-            .get_key_value(&phase.name)
-            .ok_or("missing shared phase")?;
+        let key = phase.name;
         let event = if active {
             BattleEvent::SharedPhaseEntered
         } else {
@@ -295,11 +299,13 @@ impl<F: DamageFormula> State<'_, F> {
         };
         self.dispatch(event, Some(u), Some(key.into()))
     }
+    /// 只在已登记阶段中查找，未定义的引用在执行该效果时报告。
     fn phase_index(&self, key: &str) -> Result<usize, String> {
+        let id = self.axis_names.known(key);
         self.independents
             .phases
             .iter()
-            .position(|p| p.name == key)
+            .position(|p| p.key == id)
             .ok_or_else(|| format!("unknown shared phase {key}"))
     }
     pub(in crate::engine) fn set_phase_threshold(
@@ -322,8 +328,7 @@ impl<F: DamageFormula> State<'_, F> {
         // 生效期只改变下一轮门槛，保留已有的倒计时与待执行退出。
         if !phase.active {
             if phase.count >= threshold {
-                self.pending
-                    .queue_phase(i, self.rules().shared_phases[key].priority)?;
+                self.pending.queue_phase(i, phase.rule.priority)?;
             } else {
                 self.pending.cancel_phase(i);
             }
@@ -346,7 +351,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !phase.active {
             return Ok(());
         }
-        let members = self.members(i, &self.rules().shared_phases[&phase.name]);
+        let members = self.members(i);
         if !self.has_active_member(i, members) {
             self.set_phase(i, false)?;
         }
@@ -357,14 +362,13 @@ impl<F: DamageFormula> State<'_, F> {
         self.apply_phase(i, !self.independents.phases[i].active)
     }
     fn apply_phase(&mut self, i: usize, active: bool) -> Result<(), String> {
-        let rule = &self.rules().shared_phases[&self.independents.phases[i].name];
-        let members: Vec<_> = self.members(i, rule).collect();
+        let members: Vec<_> = self.members(i).collect();
         self.set_phase(i, active && !members.is_empty())?;
         self.sync_phase_members(i, &members, None)
     }
 
     pub(super) fn expire_phase(&mut self, i: usize) -> Result<(), String> {
-        let r = &self.rules().shared_phases[&self.independents.phases[i].name];
+        let r = self.independents.phases[i].rule;
         self.pending.queue_phase(i, r.priority)
     }
 }

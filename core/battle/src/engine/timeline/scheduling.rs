@@ -208,6 +208,48 @@ impl<F: DamageFormula> State<'_, F> {
 mod tests {
     use super::*;
 
+    /// 开场的排期与正式轴使用同一声明，分支改期只改变自己的时钟。
+    #[test]
+    fn opening_schedule_survives_registration_and_forks_independently() {
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        scene
+            .mechanics
+            .scheduled_events
+            .push(crate::model::ScheduledEvent {
+                id: "relay".into(),
+                speed: 100.,
+                enemy: false,
+                effects: vec![],
+            });
+        scene.allies[0].actions[0]
+            .effects
+            .push(Effect::ScheduleEvent {
+                id: "relay".into(),
+                delay: Some(0.25),
+            });
+        let Effect::ScheduleEvent { id, delay } =
+            scene.allies[0].actions[0].effects.last().unwrap()
+        else {
+            unreachable!()
+        };
+        let mut root = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        root.prepare_scheduled_events().unwrap();
+        root.schedule_event(UnitId(0), id, *delay).unwrap();
+        root.spawn_independents().unwrap();
+        let mut branch = root.clone();
+        branch.schedule_event(UnitId(0), id, Some(0.5)).unwrap();
+        let first = root.axes.last().unwrap();
+        let second = branch.axes.last().unwrap();
+        assert_eq!(first.id(), &EventId::Axis("relay".into()));
+        assert!(std::ptr::eq(first.id(), second.id()));
+        assert_eq!(first.remaining(), 2500.);
+        assert_eq!(second.remaining(), 5000.);
+    }
+
     #[test]
     fn resumed_event_and_old_completion_cannot_consume_a_replacement_schedule() {
         let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
@@ -228,7 +270,9 @@ mod tests {
         state.prepare_scheduled_events().unwrap();
         state.spawn_independents().unwrap();
         let owner = UnitId(0);
-        state.schedule_event(owner, "clock", Some(0.)).unwrap();
+        state
+            .schedule_event(owner, &scene.mechanics.scheduled_events[0].id, Some(0.))
+            .unwrap();
         let next = |state: &mut State<'_, StandardDamage>| {
             let axis::Next::Act(due) = state.advance_to_next_axis().unwrap() else {
                 panic!("expected a scheduled event")
@@ -241,7 +285,9 @@ mod tests {
         };
         let paused = next(&mut state);
         // 相同轴位、排期者和距离仍然是新排期。
-        state.schedule_event(owner, "clock", Some(0.)).unwrap();
+        state
+            .schedule_event(owner, &scene.mechanics.scheduled_events[0].id, Some(0.))
+            .unwrap();
         state.act_independent(paused).unwrap();
         assert_eq!(state.actions, 0);
         let replacement = next(&mut state);
@@ -250,7 +296,9 @@ mod tests {
         assert_eq!(state.actions, 1);
         assert!(state.axes[replacement.axis()].dormant());
 
-        state.schedule_event(owner, "clock", Some(0.25)).unwrap();
+        state
+            .schedule_event(owner, &scene.mechanics.scheduled_events[0].id, Some(0.25))
+            .unwrap();
         state.finish_independent_turn(paused).unwrap();
         state.act_independent(replacement).unwrap();
         assert_eq!(state.actions, 1);

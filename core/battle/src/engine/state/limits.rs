@@ -101,7 +101,7 @@ impl<F: DamageFormula> State<'_, F> {
             });
             let speed = summon.base_speed * (1. + bonus);
             if !has_finite_wait(DISTANCE, speed) {
-                return Err(format!("invalid modified speed for summon {:?}", axis.id));
+                return Err(format!("invalid modified speed for summon {:?}", axis.id()));
             }
             axis.speed = speed;
         }

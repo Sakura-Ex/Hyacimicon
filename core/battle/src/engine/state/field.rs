@@ -51,13 +51,13 @@ impl FieldIndex {
     pub(super) fn initial<'a>(
         s: &'a Scenario,
         units: &mut [CombatUnit<'a>],
-        budget: f64,
+        countdown: Axis,
         initial_count: usize,
     ) -> Result<(Self, Vec<Axis>), String> {
         let mut axes = Vec::with_capacity(
             1 + units.len() + s.mechanics.traditional_summons.len() + Independents::capacity_for(s),
         );
-        axes.push(Axis::countdown(budget));
+        axes.push(countdown);
         let first_wave = s.regular_wave(0);
         let capacity = s.mechanics.queue_capacity.unwrap_or(0);
         let mut queue_slots = Vec::new();

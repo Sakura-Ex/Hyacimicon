@@ -260,7 +260,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let change = match source {
             Source::Unit(_) => self
                 .casting_summon_axis()
-                .filter(|&axis| self.rules().battle_event_id(&self.axes[axis].id).is_some())
+                .filter(|&axis| self.axes[axis].battle_event_id().is_some())
                 .map_or(EventResult::None, |axis| EventResult::SummonSkill { axis }),
             Source::Axis(_) => EventResult::None,
         };
@@ -827,12 +827,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 || t.spec.subject.as_ref().is_some_and(|id| match id {
                     EventId::Unit(first) => !subject.is_some_and(|i| self.rule_id(i) == *first),
                     EventId::Axis(name) => {
-                        let from_axis = listener_axis.is_some_and(|i| &self.axes[i].id == id);
-                        let from_opening = self
-                            .public_ids
-                            .opening
-                            .as_ref()
-                            .is_some_and(|(actor, key)| subject == Some(*actor) && name == key);
+                        let key = self.axis_names.known(name);
+                        let from_axis =
+                            listener_axis.is_some_and(|i| self.axes[i].name() == Some(key));
+                        let from_opening =
+                            self.public_ids.opening.as_ref().is_some_and(|(actor, _)| {
+                                subject == Some(*actor) && self.axis_names.opening == Some(key)
+                            });
                         !from_axis && !from_opening
                     }
                     EventId::Timer { .. } => {
@@ -943,7 +944,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let identity = |source| match source {
             Source::Unit(i) => self.public_ids.source(i),
-            TraceAxis(i) => self.public_ids.axis(&self.axes[i].id),
+            TraceAxis(i) => self.public_ids.axis(self.axes[i].id()),
         };
         // 与 DamageResolved 共用本击的分类，后续目标的回调可能已改变别名。
         let attack = hit.and_then(|h| h.attack_type);

@@ -150,14 +150,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn deploy_single_use_summon(
         &mut self,
         owner: UnitId,
-        action: EffectOrigin<'_>,
+        action: &str,
         immediate: bool,
     ) -> Result<(), String> {
+        let key = self.axis_names.known(action);
         let mut template = None;
         for (index, summon) in self.summons.iter().enumerate() {
             let axis = summon.axis;
             if self.axes[axis].unit() != owner
-                || Some(summon.action.id.as_str()) != action.action()
+                || summon.action_name != key
                 || !summon.action.is_single_use_summon()
             {
                 continue;
@@ -231,12 +232,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         active: bool,
         immediate: bool,
     ) -> Result<(), String> {
+        let key = self.axis_names.known(id);
         let index = self
             .summons
             .iter()
             .position(|summon| {
                 let axis = &self.axes[summon.axis];
-                axis.unit() == actor && axis.named(id)
+                axis.unit() == actor && axis.name() == Some(key)
             })
             .ok_or_else(|| format!("unknown controlled summon {id}"))?;
         if !self.summons[index].controlled {

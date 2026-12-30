@@ -611,7 +611,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             DeploySingleUseSummon {
                 action: ref id,
                 immediate,
-            } => self.deploy_single_use_summon(actor, id.into(), immediate)?,
+            } => self.deploy_single_use_summon(actor, id, immediate)?,
             ResumeSummon => self.resume_summon(actor)?,
             ControlSummon {
                 ref id,
@@ -689,13 +689,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !self.allows_advance(actor, None) {
                     return Ok(());
                 }
-                let index = self
-                    .axes
-                    .iter()
-                    .position(|axis| {
-                        axis.named(MOMENT_AXIS) && matches!(axis.kind(), AxisKind::Independent(_))
-                    })
-                    .ok_or("missing moment axis")?;
+                let index = self.moment_axis().ok_or("missing moment axis")?;
                 self.advance_moment_axis(index, fraction);
                 #[cfg(feature = "diagnostics")]
                 self.emit(
@@ -1913,7 +1907,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     let unit = &mut self.axes[axis];
                     if let Some(i) = unit.summon() {
                         if !value.is_finite() || value <= 0.0 {
-                            let EventId::Axis(name) = &unit.id else {
+                            let EventId::Axis(name) = unit.id() else {
                                 unreachable!("summon has a named axis")
                             };
                             return Err(format!(
@@ -2285,7 +2279,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             (None, _) => None,
                             (Some(name), Some(axis)) => {
                                 // 传统召唤轴只持有自己的追击，槽位与主人的动作表独立。
-                                if self.summons[axis.id().0].action.id != name {
+                                if self.summons[axis.id().0].action_name
+                                    != self.axis_names.known(name)
+                                {
                                     return Err(format!("unknown requested action {name}"));
                                 }
                                 Some(ActionId(0))
