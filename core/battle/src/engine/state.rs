@@ -730,15 +730,6 @@ pub(super) struct Pending {
     pub(super) target_policy: TargetPolicy,
 }
 
-/// 每次额外回合独立记录持有人和我方阵容角色实付的战技点，直到结束监听完成。
-#[derive(Clone)]
-pub(super) struct ExtraTurn<'a> {
-    pub(super) owner: UnitId,
-    pub(super) elation: Option<elation::TurnCredit>,
-    pub(super) roster_spent: u32,
-    pub(super) preparations: Vec<(&'a Action, u8)>,
-}
-
 /// 退场者的免费追击。仅定向亡语保留击杀者作为主目标。
 #[derive(Clone)]
 pub(super) struct PendingDeathRattle {
@@ -875,25 +866,9 @@ pub(super) struct State<'a, F> {
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<UnitId>,
     pub(super) independents: Independents,
-    /// 本次自然回合内我方阵容角色实付的战技点，嵌套额外回合期间保留。
-    pub(super) natural_roster_spent: u32,
-    pub(super) natural_preparations: Vec<(&'a Action, u8)>,
+    pub(super) turns: timeline::TurnStack<'a>,
     /// 预备输入借用战技的目的阵列，完整动作和施放事件留给最终选择。
     pub(super) preparing: Option<UnitId>,
-    // 额外回合可能插入尚未确认的自然回合，分别保留费用预览。
-    pub(super) normal_tier: u8,
-    pub(super) extra_tier: u8,
-    /// 当前动作是否要求在同一回合重新选招。
-    pub(super) continue_turn: bool,
-    /// 插队可能嵌套，按相反顺序恢复选招点、执行者和费用预览。
-    pub(super) continuations: Vec<(DecisionPoint, UnitId, u8, bool)>,
-    /// 从额外回合开始监听到结束监听，最内层回合持有人优先于被打断的自然回合。
-    /// 终结技和追击插入时保留原回合归属。
-    pub(super) extra_turns: Vec<ExtraTurn<'a>>,
-    /// 完成选招和动作后，等待终结技插入窗口关闭的额外回合主人。
-    pub(super) closing_extra_turn: Option<UnitId>,
-    /// Turn owner during its opening effects, before selection or action.
-    pub(super) opening_turn: Option<UnitId>,
     /// 本场监听器的剩余次数和寿命。
     pub(super) listeners: listeners::Registry<'a, F>,
     /// 嵌套事件的当前深度。
@@ -1394,16 +1369,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             pending: Default::default(),
             death_rattles: Default::default(),
             pending_phases: Vec::new(),
-            natural_roster_spent: 0,
-            natural_preparations: Vec::new(),
+            turns: Default::default(),
             preparing: None,
-            normal_tier: 0,
-            extra_tier: 0,
-            continue_turn: false,
-            continuations: Vec::new(),
-            extra_turns: Vec::new(),
-            closing_extra_turn: None,
-            opening_turn: None,
             event_depth: 0,
             independents: Independents::default(),
             effect_depth: 0,
@@ -1926,10 +1893,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let unit = &self.units[actor];
         let action = unit.spec.actions.get(id);
         if let Some(input) = self.selection(actor, id).preparation {
-            let uses = self
-                .extra_turns
-                .last()
-                .map_or(&self.natural_preparations, |turn| &turn.preparations);
+            let uses = self.turns.preparations();
             if uses.iter().any(|&(skill, used)| {
                 std::ptr::eq(skill, action) && used >= input.max_uses_per_turn
             }) {

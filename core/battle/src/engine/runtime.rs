@@ -146,12 +146,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return;
             }
             let speed = self.form_speed(form);
-            let waiting_av = form.distance / speed;
+            let waiting_av = form.schedule.distance() / speed;
             // 倒计时追加在最后，稳定排序时排在同刻其他轴之后。
             axis.push(AxisPosition {
                 id: self.public_ids.axis(&id),
                 summon_owner: Some(self.public_ids.unit(form.owner)),
-                remaining_distance: form.distance,
+                remaining_distance: form.schedule.distance(),
                 speed,
                 waiting_av: Some(waiting_av),
                 display_av: waiting_av,

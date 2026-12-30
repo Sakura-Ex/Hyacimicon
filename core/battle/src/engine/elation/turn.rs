@@ -33,7 +33,7 @@ pub(super) fn debit(balance: &mut f64, cost: &mut f64) {
 
 impl<F: DamageFormula> State<'_, F> {
     pub(super) fn current_credit(&mut self) -> Option<&mut TurnCredit> {
-        self.extra_turns.last_mut()?.elation.as_mut()
+        self.turns.current_credit()?.as_mut()
     }
 
     pub(in crate::engine) fn start_elation_turn(
@@ -44,8 +44,8 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let promoted = self.elation_promoted(source);
         let retention = |ratio| if promoted { ratio } else { 0. };
-        let turn = self.extra_turns.last_mut().ok_or("missing elation turn")?;
-        turn.elation = Some(TurnCredit {
+        let credit = self.turns.current_credit().ok_or("missing elation turn")?;
+        *credit = Some(TurnCredit {
             source,
             punchlines: TurnAmount::default(),
             banger: TurnAmount::default(),
@@ -80,27 +80,24 @@ impl<F: DamageFormula> State<'_, F> {
         source: Option<UnitId>,
     ) {
         self.pending.revoke_elation_bonus(actor, source);
-        for turn in &mut self.extra_turns {
-            if turn.owner == actor
-                && source.is_none_or(|id| turn.elation.is_some_and(|c| c.source == id))
-            {
-                turn.elation = None;
+        for (owner, bonus) in self.turns.credits_mut() {
+            if owner == actor && source.is_none_or(|id| bonus.is_some_and(|c| c.source == id)) {
+                *bonus = None;
             }
         }
     }
 
     pub(in crate::engine) fn punchlines(&self) -> f64 {
-        self.extra_turns
-            .iter()
-            .filter_map(|turn| turn.elation.as_ref())
-            .fold(self.independents.punchlines, |sum, credit| {
+        self.turns
+            .credits()
+            .fold(self.independents.punchlines, |sum, (_, credit)| {
                 sum + credit.punchlines.remaining
             })
     }
 
     pub(in crate::engine) fn spend_punchlines(&mut self, mut amount: f64) {
-        for turn in self.extra_turns.iter_mut().rev() {
-            if let Some(credit) = &mut turn.elation {
+        for (_, bonus) in self.turns.credits_mut().rev() {
+            if let Some(credit) = bonus {
                 debit(&mut credit.punchlines.remaining, &mut amount);
             }
         }
@@ -109,8 +106,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn take_punchlines(&mut self) -> f64 {
         let mut total = std::mem::take(&mut self.independents.punchlines);
-        for turn in &mut self.extra_turns {
-            if let Some(credit) = &mut turn.elation {
+        for (_, bonus) in self.turns.credits_mut() {
+            if let Some(credit) = bonus {
                 total += std::mem::take(&mut credit.punchlines.remaining);
             }
         }

@@ -20,9 +20,9 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn spend_banger(&mut self, owner: UnitId, mut amount: f64) {
-        for turn in self.extra_turns.iter_mut().rev() {
-            if turn.owner == owner {
-                if let Some(credit) = &mut turn.elation {
+        for (actor, bonus) in self.turns.credits_mut().rev() {
+            if actor == owner {
+                if let Some(credit) = bonus {
                     turn::debit(&mut credit.banger.remaining, &mut amount);
                 }
             }

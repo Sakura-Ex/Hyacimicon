@@ -825,11 +825,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             && self.state.cycle_av() == 0.0
             && (self
                 .state
-                .timeline
+                .turns
                 .natural_turn()
                 .is_some_and(NaturalTurn::resolving)
-                || self.state.closing_extra_turn.is_some())
-            && self.state.continuations.is_empty()
+                || self.state.turns.closing())
+            && !self.state.turns.has_continuation()
             && !self.state.has_ready_request();
         if !finishing_turn
             && matches!(
@@ -1051,7 +1051,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     /// 准备动作锁定面板时，先检查原回合能否继续选招。
     fn protected_continuation(&self) -> bool {
-        !self.state.continuations.is_empty()
+        self.state.turns.has_continuation()
             && self.state.selection_permission() != InputPermission::Open
     }
 
@@ -1156,7 +1156,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.state.register_ultimate(forced, None)?;
         } else if self.selecting_unit.is_some() {
             // 普通回合只剩可选的终结技。放弃后本次选招结束，施放后仍可回来重查资源。
-            self.state.timeline.resolve_natural_turn();
+            self.state.turns.resolve_natural_turn();
         }
         self.phase = Phase::AfterInsert(InsertWindow::Answered);
         Ok(())
@@ -1194,12 +1194,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         let choice = self.state.turn_choice(self.selecting_unit, op);
         if choice.is_control() {
-            let tier = self.turn_tier_mut(point);
-            *tier = if choice == TurnChoice::Enhance {
-                *tier + 1
-            } else {
-                0
-            };
+            self.state.turns.change_tier(choice == TurnChoice::Enhance);
             self.phase = Phase::Selecting(point, op.actor());
             return Ok(());
         }
@@ -1208,15 +1203,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             .ok_or("turn choice without a turn owner")?;
         let plan = self.state.plan_turn(op, user, point, primary_target);
         self.start_action(ResumeAction::Planned(plan), automatic)
-    }
-
-    /// 额外回合和自然回合各自保留强化档位，切档与续选使用同一份记录。
-    fn turn_tier_mut(&mut self, point: DecisionPoint) -> &mut u8 {
-        if point == DecisionPoint::ExtraTurn {
-            &mut self.state.extra_tier
-        } else {
-            &mut self.state.normal_tier
-        }
     }
 
     fn new_decision(&mut self, point: DecisionPoint) -> Result<(), String> {
@@ -1268,54 +1254,46 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.finish_or_defer_inserted_turn(actor);
             return Ok(());
         }
-        let user = if let Some(cast) = self.pending_assist.take() {
+        if let Some(cast) = self.pending_assist.take() {
             let repeat = point == DecisionPoint::ExtraTurn && self.assist_turn;
             self.state.finish_assist(cast, repeat)?;
-            cast.user
-        } else {
-            actor
-        };
+        }
         self.phase = Phase::Boundary(InsertWindow::Open);
-        if std::mem::take(&mut self.state.continue_turn) {
-            let tier = *self.turn_tier_mut(point);
-            self.state
-                .continuations
-                .push((point, user, tier, self.assist_turn));
-        } else if point == DecisionPoint::ExtraTurn {
-            self.close_extra_turn(user);
+        if !self.state.turns.finish_cast(self.assist_turn) && point == DecisionPoint::ExtraTurn {
+            self.close_extra_turn()?;
         }
         Ok(())
     }
 
     /// 完成动作和跳过选招都在此登记收尾。等插入的终结技和结束监听结清后，
     /// 再弹出本层回合，恢复外层持有人和累计耗点。
-    fn close_extra_turn(&mut self, actor: UnitId) {
-        // 即使没有结束监听，也要保留最后一刻的终结技插入机会。
-        debug_assert!(self.state.closing_extra_turn.is_none());
-        self.state.closing_extra_turn = Some(actor);
+    fn close_extra_turn(&mut self) -> Result<(), String> {
+        let actor = self.state.turns.request_close()?;
         self.finish_or_defer_inserted_turn(actor);
+        Ok(())
     }
 
     /// 失去行动资格或用完行动额度时，撤掉最内层续选，额外回合仍需收尾。
-    fn discard_continuation(&mut self) -> bool {
-        match self.state.continuations.pop() {
-            Some((DecisionPoint::ExtraTurn, actor, ..)) => self.close_extra_turn(actor),
-            Some(_) => {}
-            None => return false,
+    fn discard_continuation(&mut self) -> Result<bool, String> {
+        match self.state.turns.take_continuation() {
+            Some((DecisionPoint::ExtraTurn, ..)) => self.close_extra_turn()?,
+            Some(_) => self.state.turns.resolve_natural_turn(),
+            None => return Ok(false),
         }
-        true
+        Ok(true)
     }
 
     /// 插入窗口放弃后继续处理队列，回合无招可用时直接收尾。
-    fn skip_window(&mut self, point: DecisionPoint, actor: Option<UnitId>) {
+    fn skip_window(&mut self, point: DecisionPoint, actor: Option<UnitId>) -> Result<(), String> {
         match actor {
             None => self.phase = Phase::AfterInsert(InsertWindow::Answered),
-            Some(i) if point == DecisionPoint::ExtraTurn => self.close_extra_turn(i),
+            Some(_) if point == DecisionPoint::ExtraTurn => self.close_extra_turn()?,
             Some(_) => {
-                self.state.timeline.resolve_natural_turn();
+                self.state.turns.resolve_natural_turn();
                 self.phase = Phase::Boundary(InsertWindow::Open);
             }
         }
+        Ok(())
     }
 
     /// 自动选招只读取合法操作。外部调用者在同一位置取得完整观测。
@@ -1335,7 +1313,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             debug_assert!(self.state.can_act(i));
             if self.state.mutual_controlled(i) {
                 if point == DecisionPoint::NormalTurn {
-                    self.state.timeline.resolve_natural_turn();
+                    self.state.turns.resolve_natural_turn();
                 }
                 let Some(action) = self.state.select_control_action(i, point) else {
                     return self.finish_turn_action(point, i);
@@ -1346,7 +1324,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if modifiers.restricted(Permission::Skill)
                 && self.state.turn_actions(i, point).next().is_none()
             {
-                self.skip_window(point, actor);
+                self.skip_window(point, actor)?;
                 return Ok(());
             }
             auto_select |= self.state.is_automatic_actor(i) || modifiers.automatic_turn();
@@ -1366,7 +1344,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }) {
                     return Err("turn policy declined all legal actions".into());
                 }
-                self.skip_window(point, actor);
+                self.skip_window(point, actor)?;
                 return Ok(());
             }
         }
@@ -1377,7 +1355,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             &mut self.buffers,
         ) {
             ManualWindow::Forced(op) => return self.execute_choice(point, op, None, true),
-            ManualWindow::Pass => self.skip_window(point, actor),
+            ManualWindow::Pass => self.skip_window(point, actor)?,
             ManualWindow::Await => return self.new_decision(point),
         }
         Ok(())
@@ -1391,8 +1369,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     /// 终局或执行失败时丢弃所有未完成的额外回合，保留中断时的战果，跳过结束监听。
     fn discard_extra_turns(&mut self) {
-        self.state.closing_extra_turn = None;
-        self.state.extra_turns.clear();
+        self.state.turns.interrupt();
     }
 
     /// 保存本次结算的结果。终局可能打断尚未触发 TurnEnd 的自然回合。
@@ -1401,7 +1378,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         #[cfg(feature = "diagnostics")]
         if let Some(actor) = self
             .state
-            .timeline
+            .turns
             .natural_turn()
             .filter(|turn| turn.summon().is_some())
             .map(NaturalTurn::axis)
@@ -1513,13 +1490,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     /// 只在倒计时归零时查找同刻行动。已开始的自然回合优先完成收尾。
     fn zero_time_due(&self) -> bool {
         self.state.can_start_action()
-            && (self.state.closing_extra_turn.is_some()
-                || self.state.timeline.natural_turn().is_some()
+            && (self.state.turns.closing()
+                || self.state.turns.natural_turn().is_some()
                 || self
                     .state
                     .form
                     .as_ref()
-                    .is_some_and(|f| f.distance == 0. || f.selecting)
+                    .is_some_and(|f| f.schedule.due() || f.schedule.selecting())
                 || self.state.has_ready_request()
                 || self.state.has_due_axis())
     }
@@ -1694,7 +1671,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return Ok(());
         }
         let expired = self.state.cycle_av() == 0.;
-        let closing = self.state.closing_extra_turn.is_some();
+        let closing = self.state.turns.closing();
         let can_start = self.state.can_start_action();
         if closing && (!can_start || (expired && !self.has_pending_insert(automatic))) {
             return self.advance_after_insert(window, cancel, automatic);
@@ -1703,17 +1680,16 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         // 变身最后一个回合在开始阶段耗尽本轮额度时，结束监听照常执行。
         // 最后一击单独计数，有下一轮可用时才补上。
         if can_start {
-            if let Some(form) = self
-                .state
-                .form
-                .as_ref()
-                .filter(|f| !closing && (f.lethal || (f.remaining == 0 && !f.selecting)))
+            if let Some(form) =
+                self.state.form.as_ref().filter(|f| {
+                    !closing && (f.lethal || (f.remaining == 0 && !f.schedule.selecting()))
+                })
             {
-                let closing_actor = form.selecting.then_some(form.entity);
+                let closing = form.schedule.selecting();
                 return self.run_boundary_action(cancel, |session| {
                     session.state.finish_form()?;
-                    if let Some(actor) = closing_actor {
-                        session.close_extra_turn(actor);
+                    if closing {
+                        session.close_extra_turn()?;
                     }
                     Ok(())
                 });
@@ -1743,17 +1719,16 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     return self.execute_request(request, automatic, cancel);
                 }
             }
-            if self.discard_continuation() {
+            if self.discard_continuation()? {
                 return Ok(());
             }
-            if let Some(form) = self.state.form.as_mut().filter(|f| f.selecting) {
-                form.selecting = false;
-                let actor = form.entity;
-                self.close_extra_turn(actor);
+            if let Some(form) = self.state.form.as_mut().filter(|f| f.schedule.selecting()) {
+                form.schedule.end_selection();
+                self.close_extra_turn()?;
                 return Ok(());
             }
             if expired {
-                if self.state.timeline.natural_turn().is_some() {
+                if self.state.turns.natural_turn().is_some() {
                     return self.end_normal_turn();
                 }
                 return self.end_cycle(cancel);
@@ -1763,11 +1738,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
 
         // 额外回合打断普通选招时，先开放它自己的终结技窗口，再恢复被打断的选招。
-        let continuing = !self.state.continuations.is_empty()
+        let continuing = self.state.turns.has_continuation()
             || (closing
                 && self
                     .state
-                    .timeline
+                    .turns
                     .natural_turn()
                     .is_some_and(NaturalTurn::selecting));
         let skip_insert = self.protected_continuation()
@@ -1777,7 +1752,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if expired && !continuing && !skip_insert {
             if self
                 .state
-                .timeline
+                .turns
                 .natural_turn()
                 .is_some_and(NaturalTurn::resolving)
                 && !closing
@@ -1819,29 +1794,21 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
         }
         // 有行动额度时，队首终结技可在收尾前补回回合资源。结束监听可能改变存活与行动权限。
-        if let Some(actor) = self.state.closing_extra_turn.take() {
-            self.state
-                .dispatch(BattleEvent::ExtraTurnEnd, Some(actor), None)?;
-            let turn = self.state.extra_turns.pop().ok_or("missing extra turn")?;
-            debug_assert_eq!(turn.owner, actor);
-            if let Some(credit) = turn.elation {
-                self.state.finish_elation_turn(turn.owner, credit);
-            }
+        if self.state.finish_closing_turn()? {
             // 先回到原窗口结清亡语和行动值变化，再决定是否恢复选招。
             return Ok(());
         }
         // 优先额外回合可以打断选招，收尾后再恢复原回合的准备记录。
         self.phase = Phase::Boundary(InsertWindow::Open);
-        if let Some((point, actor, tier, assist)) = self.state.continuations.last().copied() {
+        if let Some((point, actor, assist)) = self.state.turns.continuation() {
             self.assist_turn = assist;
             if !self.state.can_act(actor) {
-                self.discard_continuation();
+                self.discard_continuation()?;
                 return Ok(());
             }
             if point == DecisionPoint::NormalTurn {
-                self.state.timeline.select_natural_action();
+                self.state.turns.select_natural_action();
             }
-            *self.turn_tier_mut(point) = tier;
             if protected && !self.state.mutual_controlled(actor) {
                 // 自动登记同样只占队列位置。原回合仍有可选操作时，先完成选招和施放。
                 if let Some(op) = self.state.forced_insert() {
@@ -1856,16 +1823,16 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     if self.has_unanswered_insert(automatic) {
                         return self.decide_or_pause(DecisionPoint::Insert, None, automatic);
                     }
-                    self.state.continuations.pop();
-                    self.skip_window(point, Some(actor));
+                    self.state.turns.take_continuation();
+                    self.skip_window(point, Some(actor))?;
                     // 放弃最后一个插入选项后，收尾时沿用已回答的窗口。
                     self.phase = Phase::Boundary(window);
                     return Ok(());
                 }
             }
-            self.state.continuations.pop();
+            self.state.turns.take_continuation();
             self.decide_or_pause(point, Some(actor), automatic)?;
-        } else if let Some(turn) = self.state.timeline.natural_turn() {
+        } else if let Some(turn) = self.state.turns.natural_turn() {
             if turn.selecting() {
                 self.decide_or_pause(DecisionPoint::NormalTurn, Some(turn.actor()), automatic)?;
             } else {
@@ -1875,9 +1842,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }
                 self.end_normal_turn()?;
             }
-        } else if self.state.form.as_ref().is_some_and(|f| f.selecting) {
+        } else if self
+            .state
+            .form
+            .as_ref()
+            .is_some_and(|f| f.schedule.selecting())
+        {
             self.resume_form_turn(automatic)?;
-        } else if self.state.form.as_ref().is_some_and(|f| f.distance == 0.) {
+        } else if self.state.form.as_ref().is_some_and(|f| f.schedule.due()) {
             self.start_form_turn(automatic)?;
         } else if self.state.cycle_av() == 0. && !self.zero_time_due() {
             // 放弃由结束监听新解锁的终结技后，直接结束本轮，避免零时间推进再次询问。

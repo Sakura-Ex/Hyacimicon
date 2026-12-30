@@ -71,7 +71,7 @@ impl SummonCast {
     pub(in crate::engine) fn owner<F>(self, state: &State<'_, F>) -> Option<UnitId> {
         if self.natural
             && !state
-                .timeline
+                .turns
                 .natural_turn()
                 .is_some_and(|turn| self.request.bound_to(turn.deployment))
         {
@@ -106,7 +106,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn summon_listener(&self, id: SummonId) -> SummonCast {
         let request = self.deployed_summon(id);
         let natural = self
-            .timeline
+            .turns
             .natural_turn()
             .is_some_and(|turn| request.bound_to(turn.deployment));
         SummonCast { request, natural }

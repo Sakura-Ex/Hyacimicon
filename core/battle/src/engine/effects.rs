@@ -2241,7 +2241,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if self.action_caster() != Some(actor) {
                     return Err("continue_turn requires the acting unit".into());
                 }
-                self.continue_turn = true;
+                self.turns.request_reselection();
             }
             RequestElationTurn {
                 target,

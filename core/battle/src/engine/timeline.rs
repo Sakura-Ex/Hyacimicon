@@ -1,6 +1,7 @@
 //! 按剩余行动距离与速度选择下一行动者，维护轮次 AV 预算。
 //! 单位在 TurnEnd 时重排行动距离。
 pub(super) mod axis;
+mod frames;
 mod movement;
 mod order;
 mod scheduling;
@@ -8,8 +9,10 @@ mod summons;
 pub(super) mod timer;
 mod turns;
 
+pub(super) use frames::TurnStack;
 pub(super) use movement::ShiftTiming;
 pub(super) use order::AdvanceOrder;
+pub(super) use scheduling::FormSchedule;
 pub(super) use summons::{SummonCast, SummonRequest};
 pub(super) use turns::NaturalTurn;
 
@@ -27,8 +30,6 @@ pub struct Timeline {
     pub cycle: usize,
     /// 各倒计时轮次的初始额度。
     budgets: std::sync::Arc<[f64]>,
-    // 回合只绑定部署，临时的行动距离变化不会把它变成另一个回合。
-    natural: Option<NaturalTurn>,
     ready: Vec<axis::AxisRef>,
     /// Sum of the later allowances in battle order, validated on cycle entry.
     later_allowances: f64,
@@ -59,7 +60,6 @@ impl Timeline {
             now: 0.0,
             cycle: 0,
             budgets: allowances.into(),
-            natural: None,
             ready: Vec::new(),
             later_allowances,
         })

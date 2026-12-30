@@ -11,10 +11,9 @@ pub(in crate::engine) struct Form<'a> {
     pub(in crate::engine) entity: UnitId,
     away: Vec<UnitId>,
     pub(in crate::engine) rule: &'a Transformation,
-    pub(in crate::engine) distance: f64,
+    pub(in crate::engine) schedule: timeline::FormSchedule,
     pub(in crate::engine) remaining: u8,
     pub(in crate::engine) lethal: bool,
-    pub(in crate::engine) selecting: bool,
     finisher: ActionId,
 }
 
@@ -128,14 +127,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .and_then(|forms| forms.get(&owner.spec.rule_id))
             .cloned()
             .ok_or("missing transformation action binding")?;
-        if let Some(turn) = self.timeline.natural_turn() {
+        if let Some(turn) = self.turns.natural_turn() {
             let current = turn.actor();
             if self.units[current].ally {
                 if turn.summon().is_none() {
                     // TurnStart 已结算，仅补回本次 TurnEnd 将扣除的增益寿命。
                     self.extend_buff_clocks(current, Some(BattleEvent::TurnEnd));
                 }
-                self.timeline.resolve_natural_turn();
+                self.turns.resolve_natural_turn();
             }
         }
         let owner = &self.units[actor];
@@ -178,10 +177,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             away,
             rule,
             finisher,
-            distance: 0.,
+            schedule: timeline::FormSchedule::default(),
             remaining: rule.turns,
             lethal: false,
-            selecting: false,
         });
         trace!(self, "form_enter", entity, actor, action);
         self.apply_effects(entity, action.into(), &rule.enter_effects)
@@ -199,30 +197,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let bonus = self.axes[self.primary(form.entity)].speed - base;
         let speed = rule.speed + rule.speed_increment * f64::from(self.defeated_enemies);
         speed.min(rule.speed_cap) + bonus * rule.speed_bonus_ratio
-    }
-
-    pub(in crate::engine) fn form_wait(&self) -> Result<Option<f64>, String> {
-        let Some(form) = &self.form else {
-            return Ok(None);
-        };
-        let speed = self.form_speed(form);
-        if speed <= 0. || !speed.is_finite() {
-            return Err("invalid transformation speed".into());
-        }
-        Ok(Some(finite(form.distance / speed, "transformation wait")?))
-    }
-
-    pub(in crate::engine) fn advance_form(&mut self, delta: f64) {
-        let Some(speed) = self.form.as_ref().map(|f| self.form_speed(f)) else {
-            return;
-        };
-        if let Some(form) = &mut self.form {
-            form.distance = if form.distance / speed <= delta {
-                0.
-            } else {
-                (form.distance - speed * delta).max(0.)
-            };
-        }
     }
 
     /// 扣减与续期先检查字段占用，写入成功后再更新回合调度用的计数。
@@ -243,8 +217,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .checked_sub(1)
             .ok_or("exhausted form countdown")?;
         let form = self.set_form_remaining(remaining)?;
-        form.distance = DISTANCE;
-        form.selecting = true;
+        form.schedule.begin_turn();
         Ok(form.entity)
     }
 

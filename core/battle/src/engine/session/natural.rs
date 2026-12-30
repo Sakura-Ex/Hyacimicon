@@ -15,33 +15,13 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         let turn = self.state.begin_natural_turn(deployment)?;
         let actor = turn.actor();
-        let summon = turn.summon();
         #[cfg(feature = "diagnostics")]
         self.record_axis(
             "normal_turn_start",
             axis,
             Some(self.state.axes[axis].remaining()),
         );
-        if summon.is_none() {
-            self.state.tick_shields(actor)?;
-            self.state.opening_turn = Some(actor);
-        }
-        self.state.dispatch_turn(BattleEvent::TurnStart, turn)?;
-        let end = BattleEvent::NormalTurnStartEnd;
-        let mut frozen = false;
-        if summon.is_none() {
-            self.state.control_turn_start(actor)?;
-            if self.state.listeners.observes(end) {
-                self.state.tick_healing(actor)?;
-                self.state
-                    .resolve_dots(actor, combat::DotTrigger::TurnStart)?;
-                frozen = self.state.tick_breaks(actor)?;
-            }
-        }
-        self.state.opening_turn = None;
-        if self.state.listeners.observes(end) {
-            self.state.dispatch_turn(end, turn)?;
-        }
+        let frozen = self.state.open_natural_effects(turn)?;
 
         if !self.settle_turn_start(actor, cancel)?
             || !turn.current(&self.state)
@@ -54,8 +34,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             return self.start_action(ResumeAction::Summon(cast), automatic);
         }
         self.state.recover_toughness(actor)?;
-        self.state.normal_tier = 0;
-        self.state.timeline.select_natural_action();
+        self.state.turns.select_natural_action();
         self.phase = Phase::AfterInsert(InsertWindow::Open);
         Ok(())
     }
@@ -64,7 +43,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     pub(super) fn resume_natural_selection(&mut self) -> bool {
         let Some(turn) = self
             .state
-            .timeline
+            .turns
             .natural_turn()
             .filter(|turn| turn.selecting())
         else {
@@ -73,7 +52,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         if turn.current(&self.state) && self.state.can_act(turn.actor()) {
             return true;
         }
-        self.state.timeline.resolve_natural_turn();
+        self.state.turns.resolve_natural_turn();
         false
     }
 

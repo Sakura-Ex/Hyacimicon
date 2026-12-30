@@ -79,11 +79,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if spent == 0 || !self.is_participating_character(actor) {
             return;
         }
-        if let Some(turn) = self.extra_turns.last_mut() {
-            turn.roster_spent += spent;
-        } else if self.timeline.natural_turn().is_some() {
-            self.natural_roster_spent += spent;
-        }
+        self.turns.record_spent(spent);
     }
 
     /// 战技点的事件主体是操作方，余额所属队伍可以是对方。

@@ -1002,11 +1002,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn turn_tier(&self, point: DecisionPoint) -> u8 {
-        if point == DecisionPoint::ExtraTurn {
-            self.extra_tier
-        } else {
-            self.normal_tier
-        }
+        self.turns.tier(point)
     }
 
     fn selectable_actions(
@@ -1203,10 +1199,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 回合内准备动作生效后，后续选招沿用它的面板限制，直到本次行动完成。
     pub(super) fn preparation_permission(&self, actor: UnitId) -> InputPermission {
-        let uses = self
-            .extra_turns
-            .last()
-            .map_or(&self.natural_preparations, |turn| &turn.preparations);
+        let uses = self.turns.preparations();
         uses.last().map_or(InputPermission::Open, |(action, _)| {
             self.action_permission(actor, action)
         })
@@ -1219,20 +1212,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 额外回合开始后使用本层面板。自然回合从准备结算到恢复选招之间，由续选记录保留面板。
     pub(super) fn selection_permission(&self) -> InputPermission {
-        if !self.player_control() || self.closing_extra_turn.is_some() {
+        if !self.player_control() {
             return InputPermission::Open;
         }
-        let owner = match (
-            self.extra_turns.last(),
-            self.continuations.last(),
-            self.timeline.natural_turn(),
-        ) {
-            (Some(turn), _, _) => turn.owner,
-            (_, Some(&(_, actor, ..)), _) => actor,
-            (_, _, Some(turn)) if turn.selecting() => turn.actor(),
-            _ => return InputPermission::Open,
-        };
-        self.preparation_permission(owner)
+        self.turns
+            .selection_owner()
+            .map_or(InputPermission::Open, |owner| {
+                self.preparation_permission(owner)
+            })
     }
 
     pub(super) fn player_ultimates(
@@ -1325,18 +1312,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let action = self.action_table(actor).get(id);
         let (target, _) = self.bind_opening(actor, id, primary)?;
         self.record_resolution(Some(actor), &action.id)?;
-        let uses = self
-            .extra_turns
-            .last_mut()
-            .map_or(&mut self.natural_preparations, |turn| {
-                &mut turn.preparations
-            });
-        // 次数上限按动作独立计，面板沿用最近一次准备输入的权限。
-        let used = uses
-            .iter()
-            .position(|(skill, _)| std::ptr::eq(*skill, action))
-            .map_or(0, |index| uses.swap_remove(index).1);
-        uses.push((action, used + 1));
+        self.turns.record_preparation(action);
         self.with_bound_target(target, |state| {
             let paid = state.debit(actor, action, mode)?.0;
             let spent = if preparation.count_free_sp {
@@ -1639,7 +1615,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
                 self.finish_action(actor, action, None)?;
                 // 原动作施放时由 start_cast 重置续选。若原动作失效，保留副本给本回合的续选。
-                self.continue_turn &= matches!(mode, CastMode::Normal | CastMode::ExtraTurn);
+                if !matches!(mode, CastMode::Normal | CastMode::ExtraTurn) {
+                    self.turns.clear_reselection();
+                }
                 if !self.can_start_action() || !self.revalidate_enemy_cast(&active, id, locked)? {
                     return Ok(CastStart::CopyOnly);
                 }
@@ -1690,7 +1668,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             ..
         } = active;
         let mode = active.payment_mode();
-        self.continue_turn = false;
+        self.turns.clear_reselection();
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
         self.attack.begin_cast(actor);
         let spent = match receipt {

@@ -65,7 +65,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let mark = self.units[reporter]
             .reporter_killer
-            .filter(|_| self.opening_turn != Some(reporter));
+            .filter(|_| self.turns.opening_actor() != Some(reporter));
         let target = self.reporter_target(
             reporter,
             action.into(),

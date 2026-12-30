@@ -61,3 +61,58 @@ impl<F: DamageFormula> State<'_, F> {
         self.axes[axis].remaining = DISTANCE;
     }
 }
+
+/// 变身回合与普通轴独立计时。额度仍由变身规则扣除，选招和下一次排期一起切换。
+#[derive(Clone, Default)]
+pub(in crate::engine) struct FormSchedule {
+    distance: f64,
+    selecting: bool,
+}
+
+impl FormSchedule {
+    pub(in crate::engine) fn distance(&self) -> f64 {
+        self.distance
+    }
+    pub(in crate::engine) fn due(&self) -> bool {
+        self.distance == 0.
+    }
+    pub(in crate::engine) fn selecting(&self) -> bool {
+        self.selecting
+    }
+    pub(in crate::engine) fn begin_turn(&mut self) {
+        self.distance = DISTANCE;
+        self.selecting = true;
+    }
+    pub(in crate::engine) fn end_selection(&mut self) {
+        self.selecting = false;
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn form_wait(&self) -> Result<Option<f64>, String> {
+        let Some(form) = &self.form else {
+            return Ok(None);
+        };
+        let speed = self.form_speed(form);
+        if speed <= 0. || !speed.is_finite() {
+            return Err("invalid transformation speed".into());
+        }
+        Ok(Some(finite(
+            form.schedule.distance / speed,
+            "transformation wait",
+        )?))
+    }
+
+    pub(super) fn advance_form(&mut self, delta: f64) {
+        let Some(speed) = self.form.as_ref().map(|f| self.form_speed(f)) else {
+            return;
+        };
+        if let Some(form) = &mut self.form {
+            form.schedule.distance = if form.schedule.distance / speed <= delta {
+                0.
+            } else {
+                (form.schedule.distance - speed * delta).max(0.)
+            };
+        }
+    }
+}

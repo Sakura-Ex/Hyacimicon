@@ -1,6 +1,14 @@
 //! 部署的存续、自然回合的阶段和同刻行动权由时间线一起维护。
 use super::axis::{AxisRef, Deployment};
+use super::TurnStack;
 use crate::engine::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Opening,
+    Selecting,
+    Resolving,
+}
 
 /// 回合事件保留开始时的主体，写回排期还须持有同一次部署。
 #[derive(Clone, Copy)]
@@ -8,7 +16,7 @@ pub(in crate::engine) struct NaturalTurn {
     pub(super) deployment: Deployment,
     actor: UnitId,
     summon: Option<SummonId>,
-    selecting: bool,
+    phase: Phase,
 }
 
 impl NaturalTurn {
@@ -22,17 +30,23 @@ impl NaturalTurn {
         self.summon
     }
     pub(in crate::engine) fn selecting(self) -> bool {
-        self.selecting
+        self.phase == Phase::Selecting
     }
     pub(in crate::engine) fn resolving(self) -> bool {
-        !self.selecting
+        self.phase == Phase::Resolving
     }
     pub(in crate::engine) fn current<F>(self, state: &State<'_, F>) -> bool {
         self.deployment.is_current(state)
     }
 }
 
-impl Timeline {
+impl TurnStack<'_> {
+    pub(in crate::engine) fn opening_actor(&self) -> Option<UnitId> {
+        self.natural
+            .filter(|turn| turn.phase == Phase::Opening)
+            .map(NaturalTurn::actor)
+    }
+
     pub(in crate::engine) fn natural_turn(&self) -> Option<NaturalTurn> {
         self.natural
     }
@@ -40,16 +54,18 @@ impl Timeline {
     /// 变身、受控选招和恢复选招都只改变原回合的阶段。
     pub(in crate::engine) fn resolve_natural_turn(&mut self) {
         if let Some(turn) = &mut self.natural {
-            turn.selecting = false;
+            turn.phase = Phase::Resolving;
         }
     }
 
     pub(in crate::engine) fn select_natural_action(&mut self) {
         if let Some(turn) = &mut self.natural {
-            turn.selecting = true;
+            turn.phase = Phase::Selecting;
         }
     }
+}
 
+impl Timeline {
     pub(in crate::engine) fn remove_departed_axes(&mut self, field: &[usize]) {
         self.ready.retain(|entry| field.contains(&entry.slot()));
     }
@@ -67,7 +83,7 @@ impl Timeline {
 
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn is_turn_axis(&self, index: usize) -> bool {
-        self.timeline
+        self.turns
             .natural
             .is_some_and(|turn| turn.axis() == index && turn.current(self))
     }
@@ -76,7 +92,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         deployment: Deployment,
     ) -> Result<NaturalTurn, String> {
-        if self.timeline.natural.is_some() || !deployment.is_current(self) {
+        if self.turns.natural.is_some() || !deployment.is_current(self) {
             return Err("invalid natural turn deployment".into());
         }
         let index = deployment.slot();
@@ -85,18 +101,48 @@ impl<F: DamageFormula> State<'_, F> {
             deployment,
             actor: bar.unit(),
             summon: bar.summon(),
-            selecting: false,
+            phase: Phase::Resolving,
         };
         self.timeline.forget_ready(index);
-        self.timeline.natural = Some(turn);
-        self.natural_roster_spent = 0;
-        self.natural_preparations.clear();
+        self.turns.start_natural(turn);
         Ok(turn)
+    }
+
+    /// 回合开场只执行一次。报告员从扣盾后到周期结算完成前识别开场阶段。
+    pub(in crate::engine) fn open_natural_effects(
+        &mut self,
+        turn: NaturalTurn,
+    ) -> Result<bool, String> {
+        let actor = turn.actor();
+        if turn.summon().is_none() {
+            self.tick_shields(actor)?;
+            self.turns
+                .natural
+                .as_mut()
+                .ok_or("missing natural turn")?
+                .phase = Phase::Opening;
+        }
+        self.dispatch_turn(BattleEvent::TurnStart, turn)?;
+        let end = BattleEvent::NormalTurnStartEnd;
+        let mut frozen = false;
+        if turn.summon().is_none() {
+            self.control_turn_start(actor)?;
+            if self.listeners.observes(end) {
+                self.tick_healing(actor)?;
+                self.resolve_dots(actor, combat::DotTrigger::TurnStart)?;
+                frozen = self.tick_breaks(actor)?;
+            }
+        }
+        self.turns.resolve_natural_turn();
+        if self.listeners.observes(end) {
+            self.dispatch_turn(end, turn)?;
+        }
+        Ok(frozen)
     }
 
     /// TurnEnd 中可以撤下并重召。先派发原回合，再决定是否消费它的下回合位移。
     pub(in crate::engine) fn finish_natural_turn(&mut self) -> Result<NaturalTurn, String> {
-        let turn = self.timeline.natural.ok_or("missing natural turn")?;
+        let turn = self.turns.natural.ok_or("missing natural turn")?;
         self.dispatch_turn(BattleEvent::TurnEnd, turn)?;
         if turn.current(self) {
             let index = turn.axis();
@@ -109,7 +155,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             self.axes[index].next_shift = 0.;
         }
-        self.timeline.natural = None;
+        self.turns.natural = None;
         Ok(turn)
     }
 

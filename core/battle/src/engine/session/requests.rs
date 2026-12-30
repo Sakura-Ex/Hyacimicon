@@ -15,17 +15,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.state
                 .record_insert_start(actor, RequestKind::ExtraTurn, false);
         }
-        self.state.extra_turns.push(state::ExtraTurn {
-            owner: actor,
-            roster_spent: 0,
-            preparations: Vec::new(),
-            elation: None,
-        });
-        if let TargetPolicy::ElationTurn { source, bonus } = policy {
-            self.state.start_elation_turn(source, actor, bonus)?;
-        }
-        self.state
-            .dispatch(BattleEvent::ExtraTurnStart, Some(actor), None)
+        self.state.open_extra_turn(actor, policy)
     }
 
     pub(super) fn start_form_turn(&mut self, automatic: bool) -> Result<(), String> {
@@ -45,15 +35,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     pub(super) fn resume_form_turn(&mut self, automatic: bool) -> Result<(), String> {
         let form = self.state.form.as_mut().ok_or("missing form turn")?;
-        form.selecting = false;
+        form.schedule.end_selection();
         let actor = form.entity;
         if form.remaining == 0 || form.lethal {
             self.state.finish_form()?;
         } else if self.state.can_execute_request(actor) {
-            self.state.extra_tier = 0;
             return self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic);
         }
-        self.close_extra_turn(actor);
+        self.close_extra_turn()?;
         Ok(())
     }
 
@@ -95,7 +84,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             && self.state.can_execute_request(actor)
             && selected.is_none_or(|plan| self.state.can_resume(plan))
         {
-            self.state.extra_tier = 0;
             return Ok(true);
         }
         if selected.is_some() {
@@ -111,7 +99,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 selected.and_then(PlannedAction::target),
             )?;
         }
-        self.close_extra_turn(actor);
+        self.close_extra_turn()?;
         Ok(false)
     }
 
@@ -165,9 +153,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             if policy == TargetPolicy::AssistTurn {
                 // 沿用续选窗口，终结技可以先插入，恢复时不重复触发回合开始。
-                self.state
-                    .continuations
-                    .push((DecisionPoint::ExtraTurn, actor, 0, true));
+                self.state.turns.save_selection(true);
                 return Ok(());
             }
             self.assist_turn = false;
@@ -200,10 +186,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if let Some((user, DecisionPoint::NormalTurn)) = turn {
             debug_assert!(self
                 .state
-                .timeline
+                .turns
                 .natural_turn()
                 .is_some_and(|turn| turn.selecting() && turn.actor() == user));
-            self.state.timeline.resolve_natural_turn();
+            self.state.turns.resolve_natural_turn();
         }
         let actor = plan.operation().actor();
         let skill = plan.definition();
@@ -228,7 +214,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 }
                 self.abort_insert_action(actor, Some(skill), primary)?;
                 if extra {
-                    self.close_extra_turn(actor);
+                    self.close_extra_turn()?;
                 }
                 Ok(())
             }

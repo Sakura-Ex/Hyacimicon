@@ -422,9 +422,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .map(|&(id, points, _)| (id, points));
         let temporary = self
-            .extra_turns
-            .iter()
-            .filter_map(|turn| Some((turn.owner, turn.elation.as_ref()?.banger.remaining)));
+            .turns
+            .credits()
+            .map(|(owner, credit)| (owner, credit.banger.remaining));
         ordinary.chain(temporary)
     }
 

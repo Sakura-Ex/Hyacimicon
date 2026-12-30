@@ -279,7 +279,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     let result = self.prepare_skill(actor, action, mode, target, input);
                     self.preparing = None;
                     result?;
-                    self.continue_turn = true;
+                    self.turns.request_reselection();
                     self.settle_enemy_phases()?;
                     return Ok(Delivery::Turn(None));
                 }

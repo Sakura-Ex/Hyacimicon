@@ -398,9 +398,9 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(i) = self.priority_request() {
             return Some(ReadyRequest::Turn(i));
         }
-        let continuing = !self.continuations.is_empty();
+        let continuing = self.turns.has_continuation();
         let selecting = self
-            .timeline
+            .turns
             .natural_turn()
             .is_some_and(timeline::NaturalTurn::selecting);
         let locked = self.enemy_timeline_suspension.active();
@@ -410,7 +410,7 @@ impl<F: DamageFormula> State<'_, F> {
             (!continuing || p.kind != RequestKind::ExtraTurn)
                 && (!locked || self.units[p.actor].ally || !self.units[p.actor].alive())
         }) {
-            if self.timeline.natural_turn().is_none() || turns[i].1.kind != RequestKind::ExtraTurn {
+            if self.turns.natural_turn().is_none() || turns[i].1.kind != RequestKind::ExtraTurn {
                 return Some(ReadyRequest::Turn(i));
             }
             if !selecting {
@@ -434,7 +434,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         protect_selection: bool,
     ) -> Option<Ability> {
-        let closing = self.closing_extra_turn.is_some();
+        let closing = self.turns.closing();
         match self.ready_request()? {
             ReadyRequest::Turn(i) => {
                 let request = &self.pending.turns[i].1;
@@ -457,7 +457,7 @@ impl<F: DamageFormula> State<'_, F> {
         let ReadyRequest::Ability(i) = self.ready_request()? else {
             return None;
         };
-        if self.closing_extra_turn.is_some() || !self.pending.abilities[i].1.effect() {
+        if self.turns.closing() || !self.pending.abilities[i].1.effect() {
             return None;
         }
         self.pending.abilities.remove(i).map(|(_, p)| p)

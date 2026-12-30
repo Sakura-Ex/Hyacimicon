@@ -521,26 +521,10 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             EventSourceIsEnemy | EventSourceInTeam => source_unit.is_some_and(|i| {
                 !self.is_opening_event(i) && same_team(i) == matches!(condition, EventSourceInTeam)
             }),
-            CurrentActorInTeam => self
-                .extra_turns
-                .last()
-                .map(|turn| turn.owner)
-                .or_else(|| {
-                    self.timeline
-                        .natural_turn()
-                        .map(timeline::NaturalTurn::actor)
-                })
-                .is_some_and(same_team),
-            TurnRosterSpentAtLeast { amount } => self
-                .extra_turns
-                .last()
-                .map(|turn| turn.roster_spent)
-                .or_else(|| {
-                    self.timeline
-                        .natural_turn()
-                        .map(|_| self.natural_roster_spent)
-                })
-                .is_some_and(|spent| spent >= *amount),
+            CurrentActorInTeam => self.turns.actor().is_some_and(same_team),
+            TurnRosterSpentAtLeast { amount } => {
+                self.turns.spent().is_some_and(|spent| spent >= *amount)
+            }
             AlliedSource { row } => {
                 allied_source().is_some_and(|i| row.is_none_or(|r| self.units[i].on_row(r)))
             }
@@ -635,7 +619,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                     && (self.memosprite_owner(caster).is_some()
                         || (caster != actor && self.acting_unit().is_none()))
             }),
-            OwnSummonTurn => self.timeline.natural_turn().is_some_and(|turn| {
+            OwnSummonTurn => self.turns.natural_turn().is_some_and(|turn| {
                 turn.summon().is_some() && turn.current(self) && turn.actor() == actor
             }),
             GroupHitOwnedModifier { id, follow_up } => {

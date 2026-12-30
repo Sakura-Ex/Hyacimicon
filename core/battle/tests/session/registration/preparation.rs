@@ -188,6 +188,51 @@ fn queued_recharge_keeps_the_preparation_panel_until_the_turn_resumes() {
     }
 }
 
+#[test]
+fn a_priority_turn_spends_and_closes_in_its_own_frame_before_selection_resumes() {
+    for point in [DecisionPoint::NormalTurn, DecisionPoint::ExtraTurn] {
+        let mut s = preparation(point, InputPermission::Open);
+        s.ally_skill_points.initial = 2;
+        s.mechanics.uninterruptible_extra_turns.insert(UnitId(0));
+        s.allies[0].actions[0].effects.push(Effect::Request {
+            kind: RequestKind::ExtraTurn,
+            action: Some("strike".into()),
+            target: Target::SelfUnit,
+        });
+        let by_spending = |paid, free| Effect::Conditional {
+            condition: Condition::TurnRosterSpentAtLeast { amount: 1 },
+            then_effects: vec![damage(paid, Target::AllEnemies)],
+            else_effects: vec![damage(free, Target::AllEnemies)],
+        };
+        s.allies[0].actions[1].effects = vec![by_spending(40., 10.)];
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(
+                UnitId(0),
+                BattleEvent::ExtraTurnEnd,
+                vec![by_spending(100., 20.)],
+            )
+        });
+
+        let mut player = BattleSession::new_player(&s, 42).unwrap();
+        let first = decision(&mut player, point);
+        player
+            .submit(first.id, Some(first.legal[0].clone()))
+            .unwrap();
+        let resumed = decision(&mut player, point);
+        // 内层出手和结束通知都没有实付点数。外层仍有一点可用，但本回合已经准备过。
+        close(resumed.observation.units[1].hp, 970.);
+        assert_eq!(resumed.observation.ally_skill_points, 1);
+        assert_eq!(resumed.legal.len(), 1);
+        player
+            .submit(resumed.id, Some(resumed.legal[0].clone()))
+            .unwrap();
+        let r = finish(player);
+        assert_eq!(r.actions, 2);
+        close(state(&r, UnitId(1)).hp, 930.);
+    }
+}
+
 fn priority_strike(point: DecisionPoint) -> Scenario {
     let mut s = prepared_recharge(point, InputPermission::Open);
     s.allies[2].initial_energy = 0.;
