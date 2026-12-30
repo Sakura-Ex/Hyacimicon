@@ -161,6 +161,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target_index: usize,
     ) -> state::TargetFrame {
         state::TargetFrame {
+            outcome_life: None,
             primary,
             impact: state::ContextImpact::Reference,
             awaiting_opening: primary.is_none()

@@ -1,6 +1,6 @@
 //! 直接效果在提交数值时登记回执。操作结束后冻结整批统计，按登记顺序执行逐笔分支。
 use super::*;
-use state::{TargetContext, TargetFrame, UnitLife};
+use state::{TargetFrame, UnitLife};
 
 /// 领域结算保存的原始读数。未涉及的数量默认为零。
 #[derive(Clone, Copy, Default)]
@@ -194,15 +194,12 @@ impl<F: DamageFormula> State<'_, F> {
                     .as_mut()
                     .ok_or("missing outcome report")?
                     .current = Some(entry);
-                let Some((life, frame)) = entry.target else {
+                let Some((life, mut frame)) = entry.target else {
                     // 阵营和全场资源沿用调用者当前选区。
                     return state.apply_effects(actor, action, on_each);
                 };
-                let context = TargetContext {
-                    target: Some(life.id()),
-                    frame: Some(frame),
-                };
-                state.with_outcome_target(context, Some(life), |state| {
+                frame.outcome_life = Some(life);
+                state.with_target_scope(life.id(), frame, |state| {
                     state.apply_effects(actor, action, on_each)
                 })
             })?;

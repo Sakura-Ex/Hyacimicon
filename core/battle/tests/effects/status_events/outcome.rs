@@ -333,3 +333,48 @@ fn resistance_branch_is_validated_even_for_certain_success() {
         Some("unknown modifier definition missing")
     );
 }
+
+/// 同一单位重新入选时采用新选区，显式引用当前目标时沿用回执的生命绑定。
+#[test]
+fn status_callbacks_follow_the_selected_life_of_the_receipt() {
+    for target in [Target::ContextTarget, Target::AbilityTarget] {
+        let (mut s, _) = marked_scene();
+        s.waves[0][0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        let gain = |target| Effect::DynamicEnergy {
+            target,
+            amount: OutcomeField::Actual.read(),
+        };
+        let nested = apply(
+            target,
+            vec![
+                damage(100000., Target::ContextTarget),
+                damage(10., Target::ContextTarget),
+                gain(Target::ContextTarget),
+            ],
+            vec![],
+        );
+        let op = Effect::WithResult {
+            effect: Box::new(damage(1., Target::AbilityTarget)),
+            on_each: vec![
+                nested,
+                damage(20., Target::ContextTarget),
+                gain(Target::SelfUnit),
+            ],
+            on_complete: vec![],
+        };
+        s.allies[0].actions = vec![action("mark", vec![op])];
+        let r = simulate(&s, 6).unwrap();
+        let foe = state(&r, UnitId(1));
+        let expected = if target == Target::ContextTarget {
+            (500., 0.)
+        } else {
+            (490., 1.)
+        };
+        assert_eq!((foe.hp, foe.energy), expected, "{target:?}");
+        assert_eq!(state(&r, UnitId(0)).energy, 1.);
+    }
+}

@@ -89,7 +89,7 @@
 | [护盾](../../../core/battle/tests/outcomes/vitals.rs) | `Shield`、`LayeredShield`、`TeamShield` 记录护盾净增量。较弱护盾替换原盾时净增量为零，队伍盾按提供者记一笔 |
 | [直接伤害](../../../core/battle/tests/outcomes/damage.rs) | `Damage`、`DynamicDamage`、`DynamicElementalDamage`、`ElementalDamage`、`ElementalDamageBy` 按段及目标顺序记录。已预留的命中在提交前撤销时记为 `Interrupted`。`Requested` 取分摊后、扣盾前的伤害，`Overflow` 取扣盾后超过生命实扣的余量。用 `Actual` 读取实际扣除的生命值，用 `Absorbed` 读取护盾吸收量。护盾全额吸收时仍可命中 |
 
-逐笔分支沿用原接收者的生命、入选序号、名单长度和选人规则。后续命中复查原落点的权限。重新选人时独立编号，显式引用当前目标时沿用原序号。接收者换命后，回执仍能读取，指向 `ContextTarget` 的后续效果跳过旧目标。按阵营直接定位战技点或操作全场笑点时，逐笔分支沿用调用处的选区。见[嵌套与换命测试](../../../core/battle/tests/outcomes/runtime.rs)。
+逐笔分支沿用原接收者的生命、入选序号、名单长度和选人规则。后续命中复查原落点的权限。重新选人时独立编号，显式引用当前目标时沿用原序号和生命绑定。状态成功回调等嵌套步骤同样遵循这条规则。接收者换命后，回执仍能读取，指向 `ContextTarget` 的后续效果跳过旧目标。按阵营直接定位战技点或操作全场笑点时，逐笔分支沿用调用处的选区。见[嵌套与换命测试](../../../core/battle/tests/outcomes/runtime.rs)。
 
 用 `Count` 统计记录数，用 `TotalRequested`、`TotalActual`、`TotalOverflow`、`TotalUnderflow`、`TotalAbsorbed` 读取各项合计。需要分别判断操作结果和数值变化时，分别使用结果条件和数值比较。
 

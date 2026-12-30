@@ -178,6 +178,8 @@ pub(super) enum ContextImpact {
 /// 选人时固定中心和序号。中心退场后，后续目标仍沿用原格。
 #[derive(Clone, Copy)]
 pub(super) struct TargetFrame {
+    /// 逐笔结果随选区固定接收者生命。显式沿用当前目标时保留，重新选人时解除。
+    pub(super) outcome_life: Option<UnitLife>,
     pub(super) primary: Option<UnitId>,
     pub(super) impact: ContextImpact,
     /// 只补全首读前尚未指定中心的帧，保留其他选区和回调自己的中心。
