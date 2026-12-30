@@ -156,6 +156,271 @@ fn observe_targets(s: &mut Scenario) {
     }
 }
 
+fn observe_critical_previews(s: &mut Scenario) {
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::BeforeAttackHit,
+        vec![strike(1., Target::EventTarget, true)],
+    ));
+}
+
+#[test]
+fn a_completed_branch_selects_the_enemy_before_the_opening_self_hit() {
+    let opening = strike(2., Target::SelfUnit, true);
+    for inside in [false, true] {
+        let mut chosen = vec![select()];
+        if inside {
+            chosen.push(opening.clone());
+        }
+        let mut effects = vec![Effect::Conditional {
+            condition: Condition::HasLivingEnemy,
+            then_effects: chosen,
+            else_effects: vec![select()],
+        }];
+        if !inside {
+            effects.push(opening.clone());
+        }
+        effects.push(damage(10., Target::AbilityTarget));
+        let mut s = input(effects);
+        observe_critical_previews(&mut s);
+        let rolls = [UnitId(1), UnitId(0)].map(|id| crit(Some(1), "strike", id, false));
+        let report = run(&s, normal_script(Some(UnitId(2)), rolls.into()), 42).unwrap();
+        assert_eq!(
+            damage_events(&report),
+            [
+                (UnitId(1), 1., false),
+                (UnitId(0), 2., false),
+                (UnitId(1), 10., false),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_self_hit_in_a_local_selection_only_announces_the_returned_center() {
+    let local = vec![select(), damage(2., Target::SelfUnit)];
+    for group in [
+        TargetPattern::All.with_effects(TargetSide::Friendly, local.clone()),
+        Effect::WithFilteredTargets {
+            selection: TargetSelection::new(TargetSide::Friendly),
+            condition: Condition::AfterFirstWave,
+            effects: vec![],
+            empty_effects: local,
+        },
+    ] {
+        for explicit in [false, true] {
+            let effects = vec![group.clone(), damage(10., Target::AbilityTarget)];
+            let mut s = input(if explicit {
+                vec![Effect::AttackInstance { effects }]
+            } else {
+                effects
+            });
+            observe_targets(&mut s);
+            observe_critical_previews(&mut s);
+            let script = normal_script(
+                Some(UnitId(2)),
+                vec![crit(Some(1), "strike", UnitId(2), false)],
+            );
+            let report = run(&s, script, 42).unwrap();
+            assert_eq!(report["units"][1]["energy"], 0.);
+            assert_eq!(report["units"][2]["energy"], 6.);
+            assert_eq!(
+                damage_events(&report),
+                [
+                    (UnitId(2), 1., false),
+                    (UnitId(0), 2., false),
+                    (UnitId(2), 10., false),
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_resumed_turn_previews_only_the_decided_segment() {
+    let mut s = input(vec![
+        select(),
+        strike(2., Target::SelfUnit, true),
+        damage(10., Target::AbilityTarget),
+        select(),
+        damage(3., Target::AbilityTarget),
+    ]);
+    observe_critical_previews(&mut s);
+    let mut script = normal_script(
+        Some(UnitId(1)),
+        vec![
+            crit(Some(2), "strike", UnitId(2), false),
+            crit(Some(2), "strike", UnitId(0), false),
+            crit(Some(3), "strike", UnitId(1), false),
+        ],
+    );
+    for id in [UnitId(2), UnitId(1)] {
+        script["steps"].as_array_mut().unwrap().push(json!({
+            "point":"segment_target",
+            "choice":{"kind":"action", "actor":0, "action":"strike", "target":id}
+        }));
+    }
+    let report = run(&s, script, 42).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [
+            (UnitId(2), 1., false),
+            (UnitId(0), 2., false),
+            (UnitId(2), 10., false),
+            (UnitId(1), 1., false),
+            (UnitId(1), 3., false),
+        ]
+    );
+}
+
+#[test]
+fn an_opening_inside_a_blast_keeps_the_selected_list_after_local_reselection() {
+    let mut s = input(vec![
+        TargetPattern::Blast.with_effects(
+            TargetSide::Opposing,
+            vec![
+                select(),
+                strike(2., Target::SelfUnit, true),
+                damage(10., Target::ContextTarget),
+            ],
+        ),
+        damage(3., Target::AbilityTarget),
+    ]);
+    s.waves[0].push(unit(UnitId(3), 1.));
+    observe_targets(&mut s);
+    observe_critical_previews(&mut s);
+    let rolls = [3, 2, 0, 0].map(|id| crit(Some(1), "strike", UnitId(id), false));
+    let report = run(&s, normal_script(Some(UnitId(3)), rolls.into()), 42).unwrap();
+    assert_eq!(report["units"][1]["energy"], 0.);
+    assert_eq!(report["units"][2]["energy"], 6.);
+    assert_eq!(report["units"][3]["energy"], 6.);
+    assert_eq!(
+        damage_events(&report),
+        [
+            (UnitId(3), 1., false),
+            (UnitId(2), 1., false),
+            (UnitId(0), 2., false),
+            (UnitId(3), 10., false),
+            (UnitId(0), 2., false),
+            (UnitId(2), 10., false),
+            (UnitId(3), 3., false),
+        ]
+    );
+}
+
+#[test]
+fn a_future_reselection_inside_the_active_branch_delays_the_outer_preview() {
+    let branch = Effect::Conditional {
+        condition: Condition::HasLivingEnemy,
+        then_effects: vec![
+            strike(2., Target::SelfUnit, true),
+            Effect::SelectNextEnemy {
+                target: Target::EnemyRandomUniform,
+            },
+        ],
+        else_effects: vec![],
+    };
+    for explicit in [false, true] {
+        let effects = vec![branch.clone(), damage(10., Target::AbilityTarget)];
+        let mut s = input(if explicit {
+            vec![Effect::AttackInstance { effects }]
+        } else {
+            effects
+        });
+        observe_critical_previews(&mut s);
+        let rolls = vec![
+            crit(Some(1), "strike", UnitId(0), false),
+            target("uniform_enemy", UnitId(1)),
+            crit(Some(1), "strike", UnitId(1), false),
+        ];
+        let report = run(&s, normal_script(Some(UnitId(2)), rolls), 42).unwrap();
+        assert_eq!(
+            damage_events(&report),
+            [
+                (UnitId(0), 2., false),
+                (UnitId(1), 1., false),
+                (UnitId(1), 10., false),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_later_iteration_can_replace_the_center_before_the_outer_hit() {
+    let mut s = input(vec![
+        Effect::Repeat {
+            count: Expression::Constant { value: 2. },
+            effects: vec![
+                Effect::SelectNextEnemy {
+                    target: Target::EnemyRandomUniform,
+                },
+                strike(2., Target::SelfUnit, true),
+            ],
+        },
+        damage(10., Target::AbilityTarget),
+    ]);
+    observe_targets(&mut s);
+    observe_critical_previews(&mut s);
+    let draws = vec![
+        target("uniform_enemy", UnitId(1)),
+        crit(Some(1), "strike", UnitId(0), false),
+        target("uniform_enemy", UnitId(2)),
+        crit(Some(1), "strike", UnitId(0), false),
+        crit(Some(1), "strike", UnitId(2), false),
+    ];
+    let report = run(&s, normal_script(Some(UnitId(1)), draws), 42).unwrap();
+    assert_eq!(report["units"][1]["energy"], 0.);
+    assert_eq!(report["units"][2]["energy"], 6.);
+    assert_eq!(
+        damage_events(&report),
+        [
+            (UnitId(0), 2., false),
+            (UnitId(0), 2., false),
+            (UnitId(2), 1., false),
+            (UnitId(2), 10., false),
+        ]
+    );
+}
+
+#[test]
+fn a_controlled_preview_shares_a_completed_first_read_and_leaves_a_pending_draw_alone() {
+    for read in [false, true] {
+        let mut local = vec![];
+        if read {
+            local.push(Effect::Energy {
+                target: Target::AbilityTarget,
+                amount: 3.,
+            });
+        }
+        local.extend([select(), strike(2., Target::SelfUnit, true)]);
+        let mut s = controlled_strike(vec![
+            TargetPattern::All.with_effects(TargetSide::Friendly, local),
+            damage(10., Target::AbilityTarget),
+        ]);
+        observe_critical_previews(&mut s);
+        let mut script = controlled_script(&[UnitId(2)]);
+        let rolls = script["random_outcomes"].as_array_mut().unwrap();
+        rolls.push(crit(Some(0), "strike", UnitId(2), false));
+        rolls.insert(
+            if read { 2 } else { 0 },
+            crit(Some(0), "strike", UnitId(0), false),
+        );
+        let report = run(&s, script, 42).unwrap();
+        let notice = (UnitId(2), 1., false);
+        let opening = (UnitId(0), 2., false);
+        let hit = (UnitId(2), 10., false);
+        assert_eq!(
+            damage_events(&report),
+            if read {
+                [notice, opening, hit]
+            } else {
+                [opening, notice, hit]
+            }
+        );
+        assert_eq!(report["units"][2]["energy"], if read { 3. } else { 0. });
+    }
+}
+
 #[test]
 fn an_attack_announces_only_the_center_and_neighbors_chosen_after_nested_branches() {
     let choose = Effect::Conditional {

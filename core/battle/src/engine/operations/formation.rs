@@ -2,11 +2,70 @@
 //! 预判只读已知中心。实际子效果通过 [targets::TargetOccurrence] 读取固定的序号和分母。
 mod area;
 use super::*;
+use crate::engine::effects::PreviewTarget;
 use crate::entries::Entries;
 use area::Area;
 pub(super) use area::GroupPlan;
 use targets::TargetOccurrence;
 const INLINE_CANDIDATES: usize = 8;
+
+impl PreviewTarget {
+    /// 预告只保留落点声明，不执行选择器、条件和随机抽取。
+    pub(in crate::engine) fn list(effects: &[Effect], depth: u32) -> Vec<Self> {
+        if depth >= Effect::MAX_DEPTH {
+            return vec![Self::Reselect];
+        }
+        effects
+            .iter()
+            .map(|effect| {
+                let node = effect.semantics();
+                match node {
+                    EffectSemantics::Segment(effects) => {
+                        Self::Segment(Self::list(effects, depth + 1))
+                    }
+                    EffectSemantics::Selection {
+                        selection,
+                        effects,
+                        empty: None,
+                    } if selection.side == TargetSide::Opposing
+                        && matches!(
+                            selection.area,
+                            TargetArea::Primary
+                                | TargetArea::Blast
+                                | TargetArea::Splash
+                                | TargetArea::All
+                                | TargetArea::AllIncludingPendingDeath {
+                                    include_unselectable: false
+                                }
+                                | TargetArea::Row(_)
+                                | TargetArea::Slot { .. }
+                        )
+                        && selection.order == TargetOrder::Formation
+                        && effects.iter().any(|e| {
+                            e.semantics().direct_attack_target() == Some(Target::ContextTarget)
+                        }) =>
+                    {
+                        Self::Group(*selection)
+                    }
+                    EffectSemantics::Bounce(..) | EffectSemantics::Volley { .. } => {
+                        Self::Group(TargetPattern::All.selection(TargetSide::Opposing))
+                    }
+                    _ => match node.direct_attack_target() {
+                        Some(Target::AbilityTarget) => Self::Primary,
+                        Some(Target::ContextTarget) => Self::Context,
+                        Some(Target::AllEnemies) => Self::AllEnemies,
+                        _ if ActionTargets::analyze(std::slice::from_ref(effect))
+                            .may_reselect() =>
+                        {
+                            Self::Reselect
+                        }
+                        _ => Self::Skip,
+                    },
+                }
+            })
+            .collect()
+    }
+}
 
 /// 排序与筛选已经完成。施放前只查看候选，实际结算才抽取落点。
 enum GroupPool<'p> {
@@ -220,95 +279,110 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(false)
     }
 
-    /// 主目标与扩散常拆成两个效果。攻击开始时先通知能确定的目标，
-    /// 随机、条件和弹射落点留到实际选中时再通知。
+    /// 显式攻击从声明开头预告。隐式攻击沿已进入的分支，从开攻击的效果回到本段末尾。
     pub(in crate::engine) fn announce_attack_selection(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         explicit: Option<&[Effect]>,
     ) -> Result<(), String> {
-        let Some(effects) = explicit.or_else(|| {
-            self.current_action
-                .filter(|active| {
-                    active.actor == actor && !matches!(active.mode, CastMode::Controlled(_))
-                })
-                .map(|active| active.definition.effects.as_slice())
-        }) else {
-            return Ok(());
-        };
-        let mut known_primary = self.bound_target.is_some();
-        for effect in effects {
-            let node = effect.semantics();
-            // 顶层选人会暂停动作，下一段由执行时的命中通知。
-            if matches!(node, EffectSemantics::TurnSelection(_)) {
-                break;
-            }
-            // 分支尚未执行。任一路径可能重选时，后续依赖中心的落点都要等实际选择。
-            if known_primary && ActionTargets::analyze(std::slice::from_ref(effect)).may_reselect()
-            {
-                known_primary = false;
-            }
-            let Some(victims) = self.preview_attack_targets(actor, action, node, known_primary)?
-            else {
-                continue;
-            };
-            self.before_attack_hits(actor, action, victims.as_slice())?;
+        let mut known = self.bound_target.is_some();
+        if let Some(effects) = explicit {
+            return self.announce_targets(
+                actor,
+                action,
+                &PreviewTarget::list(effects, 0),
+                &mut known,
+                &[],
+            );
         }
+        let frames = std::mem::take(&mut self.attack.preview);
+        let mut primary = self.bound_target;
+        let mut context = self.target_context;
+        for (index, frame) in frames.iter().enumerate().rev() {
+            if let Some((saved, pending, outer)) = frame.outer {
+                primary = match self.controlled_opening {
+                    state::ControlledOpening::Resolved { primary, .. } if pending => primary,
+                    _ => saved,
+                };
+                known = primary.is_some();
+                context = outer;
+                context.resolve_opening(self.controlled_opening);
+            }
+            let selected = frames[..index]
+                .last()
+                .map_or(&[][..], |parent| parent.selected.as_slice());
+            self.with_bound_target(primary, |state| {
+                state.with_target_context(context, |state| {
+                    state.announce_targets(actor, action, frame.remaining(), &mut known, selected)
+                })
+            })?;
+        }
+        self.attack.preview = frames;
         Ok(())
     }
 
-    /// 预告只读现有绑定和固定阵位。随机选区、带条件的名单和未确定的中心交给执行器。
-    fn preview_attack_targets(
-        &self,
+    /// 只读现有绑定和固定阵位。后续分支尚有重选时，依赖中心的落点交给实际命中。
+    fn announce_targets(
+        &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
-        node: EffectSemantics<'_>,
-        known_primary: bool,
-    ) -> Result<Option<Targets>, String> {
-        let plan = match node {
-            EffectSemantics::Selection {
-                selection,
-                effects,
-                empty: None,
-            } if selection.side == TargetSide::Opposing
-                && (known_primary || node.primary_side().is_none())
-                && matches!(
-                    selection.area,
-                    TargetArea::Primary
-                        | TargetArea::Blast
-                        | TargetArea::Splash
-                        | TargetArea::All
-                        | TargetArea::AllIncludingPendingDeath {
-                            include_unselectable: false
+        steps: &[PreviewTarget],
+        known: &mut bool,
+        selected: &[UnitId],
+    ) -> Result<(), String> {
+        use PreviewTarget as P;
+        for step in steps {
+            let plan = match step {
+                P::Skip => continue,
+                P::Reselect => {
+                    *known = false;
+                    continue;
+                }
+                P::Segment(effects) => {
+                    self.announce_targets(actor, action, effects, known, selected)?;
+                    continue;
+                }
+                P::Primary => {
+                    if *known {
+                        if let Some(id) = self.effect_primary(actor, action, TargetValidity::Impact)
+                        {
+                            self.before_attack_hits(actor, action, &[id])?;
                         }
-                        | TargetArea::Row(_)
-                        | TargetArea::Slot { .. }
-                )
-                && selection.order == TargetOrder::Formation
-                && effects.iter().any(|e| {
-                    e.semantics().direct_attack_target() == Some(Target::ContextTarget)
-                }) =>
-            {
-                selection.validate()?;
-                GroupPlan::new(*selection, None, None)
-            }
-            EffectSemantics::Bounce(..) | EffectSemantics::Volley { .. } => {
-                GroupPlan::all(TargetSide::Opposing, TargetValidity::Living)
-            }
-            _ => match node.direct_attack_target() {
-                Some(Target::AbilityTarget) if known_primary => {
-                    return Ok(self
-                        .effect_primary(actor, action, TargetValidity::Impact)
-                        .map(Targets::one));
+                    }
+                    continue;
                 }
-                Some(Target::AllEnemies) => {
-                    GroupPlan::all(TargetSide::Opposing, TargetValidity::Impact)
+                P::Context => {
+                    let target = self.target_context.target;
+                    self.before_attack_hits(
+                        actor,
+                        action,
+                        if selected.is_empty() {
+                            target.as_slice()
+                        } else {
+                            selected
+                        },
+                    )?;
+                    continue;
                 }
-                _ => return Ok(None),
-            },
-        };
-        self.preview_group(actor, action, plan).map(Some)
+                P::AllEnemies => GroupPlan::all(TargetSide::Opposing, TargetValidity::Impact),
+                P::Group(selection) => {
+                    if !*known
+                        && matches!(
+                            selection.area,
+                            TargetArea::Primary | TargetArea::Blast | TargetArea::Splash
+                        )
+                    {
+                        continue;
+                    }
+                    selection.validate()?;
+                    GroupPlan::new(*selection, None, None)
+                }
+            };
+            let victims = self.preview_group(actor, action, plan)?;
+            self.before_attack_hits(actor, action, victims.as_slice())?;
+        }
+        Ok(())
     }
 
     fn preview_group(

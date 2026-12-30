@@ -1,7 +1,7 @@
 //! 从一个 [`Effect`] 读取选人、攻击边界和子效果。分类只借用声明，保留表达式的求值时点。
 //!
 //! [`Effect::semantics`] 穷尽匹配所有效果。建场时按子效果的目标绑定分析整招，执行时
-//! 只检查当前节点或攻击开头的第一项。声明检查和攻击收尾还需看到静态零次循环的子效果。
+//! 只为当前节点绑定目标，攻击开始时沿剩余效果预告。声明检查和攻击收尾还需看到静态零次循环的子效果。
 use super::{
     BounceSelection, Effect, EnemyTargetSelection, Expression, ModifierOptions, Target, TargetArea,
     TargetSelection, TargetSide,
@@ -480,6 +480,23 @@ impl<'a> EffectSemantics<'a> {
         match self {
             Self::Direct(target) | Self::Borrowed(target) => Some(target),
             _ => None,
+        }
+    }
+
+    /// 逐人执行和空名单分支会恢复入口的主目标。直接沿用上下文的概率分支与外层共用绑定。
+    pub(crate) fn scopes_targets(self) -> bool {
+        match self {
+            Self::Selection { .. }
+            | Self::Enemies(..)
+            | Self::ScoredEnemy { .. }
+            | Self::TurnSelection(Some(_))
+            | Self::NamedTarget(..)
+            | Self::Retarget(..)
+            | Self::Modifier(_, Some(_)) => true,
+            Self::Targeted(target, effects) => {
+                target != Target::ContextTarget && !effects.is_empty()
+            }
+            _ => false,
         }
     }
 

@@ -5,6 +5,34 @@ use state::{AttackBoundary, AttackFrame};
 
 mod performers;
 
+/// 单个效果能提前确定的落点。尚未执行的分支只影响后续主目标是否已知。
+#[derive(Clone)]
+pub(in crate::engine) enum PreviewTarget {
+    Skip,
+    Reselect,
+    Primary,
+    Context,
+    AllEnemies,
+    Group(TargetSelection),
+    Segment(Vec<Self>),
+}
+
+/// 每次进入一个效果列表只记录该列表的剩余部分。内层先执行，再接回上层的后缀。
+#[derive(Clone, Default)]
+pub(in crate::engine) struct AttackPreview {
+    steps: Vec<PreviewTarget>,
+    current: usize,
+    include_current: bool,
+    pub(in crate::engine) outer: Option<(Option<UnitId>, bool, state::TargetContext)>,
+    pub(in crate::engine) selected: Vec<UnitId>,
+}
+
+impl AttackPreview {
+    pub(in crate::engine) fn remaining(&self) -> &[PreviewTarget] {
+        &self.steps[self.current + usize::from(!self.include_current)..]
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Scope<'a> {
     Explicit(&'a [Effect]),
@@ -53,6 +81,87 @@ impl<F: DamageFormula> State<'_, F> {
     fn observes_selection(&self) -> bool {
         self.listeners.observes(BattleEvent::BeforeAttackHit)
             || self.listeners.observes(BattleEvent::ActionTargetResolved)
+    }
+
+    /// 决策窗口已切好本段。仅在首次伤害可能开启攻击时跟踪实际进入的效果列表。
+    pub(super) fn for_each_effect<'e>(
+        &mut self,
+        actor: UnitId,
+        effects: &'e [Effect],
+        mut step: impl FnMut(&mut Self, (usize, &'e Effect)) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let items = effects.iter().enumerate();
+        if self.attack.snapshot.is_some()
+            || self.event_depth != 0
+            || self.attack.owner != Some(actor)
+            || !self.observes_selection()
+            || self
+                .caster_action(actor)
+                .is_none_or(|active| matches!(active.mode, CastMode::Controlled(_)))
+        {
+            return self.for_each_active(actor, items, step);
+        }
+        self.attack.preview.push(AttackPreview {
+            steps: PreviewTarget::list(effects, 0),
+            ..Default::default()
+        });
+        let result = self.for_each_active(actor, items, |state, (index, effect)| {
+            if state.attack.snapshot.is_none() {
+                let frame = state
+                    .attack
+                    .preview
+                    .last_mut()
+                    .expect("active preview list");
+                let node = effect.semantics();
+                frame.current = index;
+                // 直接开攻击的节点本身仍待命中。子列表只沿用父节点之后的效果。
+                frame.include_current = node.starts_attack();
+                frame.outer = node.scopes_targets().then_some((
+                    state.bound_target,
+                    state.controlled_opening.pending(),
+                    state.target_context,
+                ));
+                frame.selected.clear();
+            }
+            step(state, (index, effect))
+        });
+        self.attack.preview.pop();
+        result
+    }
+
+    fn pending_preview(&mut self, actor: UnitId) -> Option<&mut AttackPreview> {
+        if self.attack.snapshot.is_none()
+            && self.event_depth == 0
+            && self.attack.owner == Some(actor)
+        {
+            self.attack.preview.last_mut()
+        } else {
+            None
+        }
+    }
+
+    /// 当前迭代只看剩余效果。还可能继续时，下一次迭代的重选也会影响循环后的主目标。
+    pub(super) fn apply_iteration(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effects: &[Effect],
+        may_continue: bool,
+    ) -> Result<(), String> {
+        if let Some(frame) = self.pending_preview(actor) {
+            frame.include_current = may_continue;
+        }
+        self.apply_effects(actor, action, effects)
+    }
+
+    /// 组内的首击可能晚于选人。上下文落点沿用本批名单，局部重选不重新展开选区。
+    pub(super) fn keep_selected_targets(&mut self, actor: UnitId, targets: &[UnitId]) {
+        if let Some(frame) = self
+            .pending_preview(actor)
+            .filter(|frame| frame.outer.is_some())
+        {
+            frame.selected.extend_from_slice(targets);
+        }
     }
 
     /// 同一段先通知所有新目标，再逐人结算。动态段展开后的单体伤害复用本次通知。

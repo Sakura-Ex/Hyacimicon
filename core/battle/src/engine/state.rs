@@ -172,6 +172,8 @@ pub(super) struct AttackFrame {
     pub(super) hp_loss_targets: Vec<UnitId>,
     /// 动作直接攻击已通知的目标。实际受击前可能退场，故与命中名单分开。
     pub(super) announced_targets: Vec<UnitId>,
+    /// 隐式攻击首次开启之前，各层当前效果与尚未执行的预告。
+    pub(super) preview: Vec<effects::AttackPreview>,
     /// 有受击监听时按首次命中顺序累计各目标本组原伤害。
     pub(super) segment_targets: Option<Vec<(UnitId, f64)>>,
     /// 本组首次受击前的（持盾者、施加者、盾编号），破盾不改写快照。

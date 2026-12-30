@@ -4,6 +4,7 @@ mod advance;
 mod after_hit;
 pub(super) use after_hit::HitTask;
 mod attack;
+pub(super) use attack::{AttackPreview, PreviewTarget};
 mod breaks;
 pub(super) use breaks::status_id as break_status_id;
 use breaks::Reduction;
@@ -197,7 +198,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         effects: &[Effect],
     ) -> Result<(), String> {
         let mut paired = false;
-        self.for_each_active(actor, effects.iter().enumerate(), |state, (i, effect)| {
+        self.for_each_effect(actor, effects, |state, (i, effect)| {
             if std::mem::take(&mut paired) {
                 return Ok(());
             }
@@ -221,7 +222,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         effects: &[Effect],
     ) -> Result<(), String> {
         let saved = self.joint_damage.replace((self.event_depth, Vec::new()));
-        let result = self.for_each_active(actor, effects, |state, effect| {
+        let result = self.for_each_effect(actor, effects, |state, (_, effect)| {
             state.apply_effect(actor, action, effect)
         });
         self.joint_damage = saved;
@@ -369,6 +370,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let saved = self.attack.guard_candidate;
         self.attack.guard_candidate =
             self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
+        self.keep_selected_targets(actor, targets.as_slice());
         let occurrences = targets.occurrences(frame);
         let result = self.for_each_active(actor, occurrences, |state, occurrence| {
             let target = occurrence.target;
@@ -1782,8 +1784,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref effects,
             } => {
                 let count = self.bounded_count(actor, action, count, "repeat")?;
-                self.for_each_active(actor, 0..count, |state, _| {
-                    state.apply_effects(actor, action, effects)
+                self.for_each_active(actor, 0..count, |state, index| {
+                    state.apply_iteration(actor, action, effects, index + 1 < count)
                 })?;
             }
             RepeatWhile {
@@ -1806,7 +1808,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if completed == MAX_REPEATS {
                         return Err("conditional repeat budget exceeded (10000 iterations)".into());
                     }
-                    self.apply_effects(actor, action, effects)?;
+                    self.apply_iteration(actor, action, effects, limit != Some(completed + 1))?;
                     completed += 1;
                 }
             }
