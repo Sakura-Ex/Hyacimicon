@@ -769,11 +769,11 @@ impl<F: DamageFormula> State<'_, F> {
         detonation: Option<f64>,
     ) -> Result<bool, String> {
         fn active_tick<'s, F>(
-            state: &'s mut State<'_, F>,
+            state: &'s State<'_, F>,
             reference: state::BreakRef,
-        ) -> Option<(ActiveModifier, &'s mut BreakTick)> {
-            let m = reference.get_mut(state)?;
-            Some((m.state, m.break_tick.as_deref_mut()?))
+        ) -> Option<(ActiveModifier, &'s BreakTick)> {
+            let m = reference.get(state)?;
+            Some((m.state, m.break_tick.as_deref()?))
         }
 
         let mut frozen = false;
@@ -805,9 +805,7 @@ impl<F: DamageFormula> State<'_, F> {
             let element = tick.element;
             if element == Element::Imaginary {
                 // 禁锢没有伤害命中，轮到该实例就完成本次自然结算。
-                if detonation.is_none() {
-                    tick.ticked = true;
-                }
+                reference.confirm_tick(self, detonation.is_none());
                 continue;
             }
             let per_stack = tick.per_stack;
@@ -846,11 +844,8 @@ impl<F: DamageFormula> State<'_, F> {
                 break;
             }
             // 两个命中前回调都可能更换实例。引爆保留原有的自然计时标记。
-            let Some((_, tick)) = active_tick(self, reference) else {
+            if !reference.confirm_tick(self, detonation.is_none()) {
                 continue;
-            };
-            if detonation.is_none() {
-                tick.ticked = true;
             }
             self.reveal_weakness(victim, element);
             let origin = if element.supports_dot() {

@@ -232,7 +232,7 @@ impl<V: ModifierVersion> InstanceRef<V> {
     }
 
     /// 仅借用登记时的实例，适用于推进时钟和确认命中后的加层。
-    pub(in crate::engine) fn get_mut<'s, 'a, F>(
+    pub(super) fn get_mut<'s, 'a, F>(
         self,
         state: &'s mut State<'a, F>,
     ) -> Option<&'s mut ModifierInstance<'a>> {

@@ -395,8 +395,8 @@ impl DamageSettlement {
                 if state.interval_trace && state.trace {
                     self.trace_target(state, pending.source(), victim, credit.trace_position);
                 }
-                if let Some(status) = credit.entanglement.and_then(|r| r.get_mut(state)) {
-                    status.add_stacks(1);
+                if let Some(original) = credit.entanglement {
+                    original.stack_entanglement(state);
                 }
             }
         }

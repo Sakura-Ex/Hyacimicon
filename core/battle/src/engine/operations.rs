@@ -299,13 +299,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .map(|a| a.actor)
     }
 
-    /// 先检查战技免耗，再计算强化普攻抵扣。返回实付点数和需要扣层的状态位置。
+    /// 先检查战技免耗，再计算强化普攻抵扣。返回实付点数和本次选中的状态实例。
     pub(super) fn sp_payment(
         &self,
         actor: UnitId,
         action: &Action,
         mode: CastMode,
-    ) -> (u8, Option<usize>) {
+    ) -> (u8, Option<state::Substitute>) {
         let cost = mode.sp_cost(action);
         if cost == 0 {
             return (0, None);
@@ -319,19 +319,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return (0, None);
         }
-        let (ActionKind::Basic, Some(id)) = (action.kind, choices.substitute) else {
-            return (cost, None);
-        };
-        let stacks = unit
-            .modifiers
-            .instances
-            .iter()
-            .enumerate()
-            .find(|(_, m)| m.link.is_none() && m.state.source == actor && m.state.id == id);
-        stacks.map_or((cost, None), |(index, m)| {
-            let used = m.state.stacks.min(u32::from(cost)) as u8;
-            (cost - used, Some(index))
-        })
+        if action.kind == ActionKind::Basic {
+            self.skill_point_substitute(actor, cost)
+        } else {
+            (cost, None)
+        }
     }
 
     #[cfg(all(test, feature = "diagnostics"))]
@@ -363,40 +355,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let (spent, substitute) = self.sp_payment(actor, action, mode);
         let side = self.side(actor);
         let points = resources::ValueChange::point_payment(self.skill_points()[side], spent)?;
-        let mut exhausted = None;
-        if let Some(index) = substitute {
-            let book = &mut self.units[actor].modifiers;
-            let marker = &mut book.instances[index];
-            marker.state.stacks -= u32::from(action.sp_cost - spent);
-            if marker.state.stacks == 0 {
-                // 建场时已排除属性、弱点和状态链接。独立叠层只消费选中的实例。
-                exhausted = Some(marker.state.id);
-                book.remove_at(index, |_| {});
-            }
-            trace!(
-                self,
-                "modifier_spent",
-                actor,
-                actor,
-                self.rules()
-                    .skill_point_substitutes
-                    .get(&self.rule_id(actor))
-                    .map(String::as_str),
-                f64::from(action.sp_cost - spent)
-            );
-        }
         #[cfg(feature = "diagnostics")]
         let assist = markers.as_ref().map(|fields| fields.actor);
-        if exhausted.is_some() && exhausted == self.modifier_index.promotion {
-            self.sync_banger_caps();
-        }
-        let _debit = self.write_values(|write| {
+        let (_debit, exhausted) = self.write_values(|write| {
+            let exhausted = write.spend_substitute(substitute)?;
             write.points(side, points);
             let debit = write.spend_energy(actor, action);
             if let Some(fields) = markers {
                 fields.stage(write);
             }
-            Ok(debit)
+            Ok((debit, exhausted))
         })?;
         #[cfg(feature = "diagnostics")]
         {

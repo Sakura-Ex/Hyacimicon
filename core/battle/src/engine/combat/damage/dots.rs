@@ -2,7 +2,7 @@
 use super::{hit::HitRuleInput, DamageBatch, DamageOrigin, DamagePreview, DamageSource, HitSource};
 use crate::engine::*;
 use crate::mechanics::binding::CapturePoint;
-use crate::modifiers::{ActiveDot, DotBase, DotBinding, DotFormula, DotSnapshot};
+use crate::modifiers::{DotBase, DotBinding, DotFormula, DotSnapshot};
 
 /// 来源面板保存在快照中。受控攻击可把实际命中归给另一个单位。
 pub(in crate::engine) enum DotTick {
@@ -29,23 +29,6 @@ pub(in crate::engine) enum DotTrigger<'a> {
     LifetimeStep(state::ModifierRef),
     Detonate(f64, Option<Element>),
     Random(UnitId, EffectOrigin<'a>, u32),
-}
-
-impl state::DotRef {
-    /// 同源重写可延续伤害快照。施加时的即时结算还须属于原先那次安装。
-    fn active_dot<'s, F>(
-        self,
-        state: &'s mut State<'_, F>,
-        applied: Option<state::ModifierRef>,
-    ) -> Option<(&'s mut ActiveDot, u32, bool)> {
-        let m = self.get_mut(state)?;
-        if applied.is_some_and(|r| r != state::ModifierRef::capture(self.id().holder, None, m)) {
-            return None;
-        }
-        let stacks = m.dot_stacks();
-        let burn = m.matches_dot(Element::Fire);
-        Some((m.dot.as_deref_mut()?, stacks, burn))
-    }
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -358,11 +341,8 @@ impl<F: DamageFormula> State<'_, F> {
             ..
         } = tick
         {
-            let Some((active, ..)) = reference.active_dot(self, applied) else {
+            if !reference.confirm_tick(self, applied, natural) {
                 return Ok(());
-            };
-            if natural {
-                active.ticked = true;
             }
         }
         self.with_damage_context(

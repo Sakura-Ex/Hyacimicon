@@ -80,6 +80,65 @@ fn spending_the_last_substitute_notifies_once_after_payment_and_preserves_reappl
 }
 
 #[test]
+fn substitute_spends_one_installation_before_the_removal_handler_reads_the_next() {
+    let mut s = prepared();
+    let owner = UnitId(0);
+    let target = Target::SelfUnit;
+    s.ally_skill_points.initial = 1;
+    s.allies[0].initial_energy = 100.;
+    s.allies[0].actions[0].energy_cost = 10.;
+    s.allies[0].actions[0].sp_cost = 2;
+    let token = timed_status(&mut s, "token", StatusKind::Buff, 3, &[], None, target).unwrap();
+    let key = "cw/status/token";
+    let rule = s.mechanics.modifier_definitions.get_mut(key).unwrap();
+    rule.stack_mode = StackMode::Independent;
+    rule.max_stacks = 2;
+    s.mechanics
+        .skill_point_substitutes
+        .insert(owner, key.into());
+    let slot = ModifierVariable {
+        source: target,
+        holder: target,
+        id: key.into(),
+        key: "refund".into(),
+    };
+    let second = Effect::ApplyModifier {
+        id: key.into(),
+        target,
+        stacks: Expression::Constant { value: 2. },
+        options: Box::new(ModifierOptions {
+            variables: vec![(slot.key.clone(), Expression::Constant { value: 7. })],
+            ..Default::default()
+        }),
+    };
+    s.mechanics.register_trigger(Trigger::new(
+        owner,
+        BattleEvent::BattleStart,
+        vec![token.clone(), second],
+    ));
+    // 第一件只抵一层，另一点走实付。移除回调只能读到第二件的变量。
+    s.mechanics.register_trigger(Trigger::new(
+        owner,
+        ModifierKey::new(key).on_remove(),
+        vec![
+            Effect::DynamicEnergy {
+                target,
+                amount: slot.read(),
+            },
+            token,
+        ],
+    ));
+    let result = simulate(&s, 7).unwrap();
+    assert_eq!(result.outcome, Outcome::Victory);
+    let actor = state(&result, owner);
+    close(actor.energy, 97.);
+    assert_eq!(
+        actor.modifiers.iter().map(|m| m.stacks).collect::<Vec<_>>(),
+        [2, 1]
+    );
+}
+
+#[test]
 fn prepared_input_executes_through_the_production_api() {
     let input = prepared();
     let result = simulate(&input, 7).unwrap();

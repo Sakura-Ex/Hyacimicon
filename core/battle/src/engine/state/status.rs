@@ -1,4 +1,6 @@
 //! 已生效状态的写入。纯计时同步已接收的镜像，层数与变量写完后再开放面板观察。
+mod payment;
+mod periodic;
 use super::*;
 use crate::{
     engine::effects::{Removals, SettledRemovals, StatusBatch, StatusWrite},
@@ -6,6 +8,7 @@ use crate::{
     modifiers::{ModifierDefinition, ModifierInstance},
     variables::ValueKey,
 };
+pub(in crate::engine) use payment::Substitute;
 
 /// 本人动作按配置补扣持有者的两种回合寿命。补扣没有施加者，也不产生自然回合事件。
 const OWNER_TICKS: [BattleEvent; 2] = [BattleEvent::TurnStart, BattleEvent::TurnEnd];

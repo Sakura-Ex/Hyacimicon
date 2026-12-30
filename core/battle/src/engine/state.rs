@@ -16,6 +16,7 @@ mod scope;
 pub(super) use scope::{DamageContext, ResponseTargets, ScriptCursor, TargetContext};
 pub(super) use timeline::{Ability, PendingQueue};
 mod status;
+pub(super) use status::Substitute;
 mod status_links;
 mod vitals;
 use super::modifier_index::ModifierIndex;
