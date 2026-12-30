@@ -237,6 +237,89 @@ fn a_self_hit_in_a_local_selection_only_announces_the_returned_center() {
 }
 
 #[test]
+fn resource_result_previews_follow_the_same_binding_as_the_returning_script() {
+    let points = |target| Resource::Target {
+        target,
+        kind: UnitResource::SkillPoints,
+    };
+    for (resource, scoped) in [
+        (
+            Resource::Unit {
+                unit: UnitId(1),
+                kind: UnitResource::SkillPoints,
+            },
+            true,
+        ),
+        (points(Target::EnemyLowestHp), true),
+        (points(Target::AllEnemies), true),
+        (points(Target::ContextTarget), false),
+        (
+            Resource::SkillPoints {
+                side: TargetSide::Opposing,
+            },
+            false,
+        ),
+        (Resource::Punchlines, false),
+    ] {
+        // 起手点名 2，回执中重选 1。按单位结算时，回执返回后恢复起手目标。
+        let change = Effect::ChangeResource {
+            resource: resource.clone(),
+            operation: ResourceOperation::Add,
+            amount: Expression::Constant { value: 1. },
+            on_result: vec![
+                Effect::DynamicEnergy {
+                    target: Target::ContextTarget,
+                    amount: ResourceChangeField::Actual.read(),
+                },
+                select(),
+                damage(2., Target::SelfUnit),
+            ],
+        };
+        let primary = if scoped { UnitId(2) } else { UnitId(1) };
+        for explicit in [false, true] {
+            let effects = vec![
+                change.clone(),
+                Effect::Energy {
+                    target: Target::ContextTarget,
+                    amount: 5.,
+                },
+                damage(10., Target::AbilityTarget),
+            ];
+            let effects = if explicit {
+                vec![Effect::AttackInstance { effects }]
+            } else {
+                effects
+            };
+            let mut s = input(vec![
+                TargetPattern::Single.with_effects(TargetSide::Opposing, effects)
+            ]);
+            observe_critical_previews(&mut s);
+            let script = normal_script(
+                Some(UnitId(2)),
+                vec![crit(Some(1), "strike", primary, false)],
+            );
+            let report = run(&s, script, 42).unwrap();
+            assert_eq!(report["units"][1]["energy"], if scoped { 1. } else { 0. });
+            assert_eq!(report["units"][2]["energy"], if scoped { 5. } else { 6. });
+            let preview = (primary, 1., false);
+            let opening = (UnitId(0), 2., false);
+            let hit = (primary, 10., false);
+            // 显式攻击在回执前开帧。尚未执行的重选会影响外层时，等实际命中再通知。
+            let expected = if explicit && !scoped {
+                [opening, preview, hit]
+            } else {
+                [preview, opening, hit]
+            };
+            assert_eq!(
+                damage_events(&report),
+                expected,
+                "{resource:?}, explicit={explicit}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_resumed_turn_previews_only_the_decided_segment() {
     let mut s = input(vec![
         select(),

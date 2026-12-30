@@ -3,8 +3,8 @@
 //! [`Effect::semantics`] 穷尽匹配所有效果。建场时按子效果的目标绑定分析整招，执行时
 //! 只为当前节点绑定目标，攻击开始时沿剩余效果预告。声明检查和攻击收尾还需看到静态零次循环的子效果。
 use super::{
-    BounceSelection, Condition, Effect, EnemyTargetSelection, Expression, ModifierOptions, Target,
-    TargetArea, TargetSelection, TargetSide,
+    BounceSelection, Condition, Effect, EnemyTargetSelection, Expression, ModifierOptions,
+    Resource, Target, TargetArea, TargetSelection, TargetSide,
 };
 
 /// 循环边保存表达式，静态分析只识别常量，执行器进入循环时才读取次数。
@@ -37,6 +37,7 @@ pub(crate) enum BranchRole<'a> {
     Success,
     Resisted,
     Failure,
+    ResourceResult,
     Opening,
     Linked,
     Repeat(RepeatRule<'a>),
@@ -56,7 +57,9 @@ pub(crate) enum EffectSemantics<'a> {
     Preparation,
     /// 选队员仅为子列表绑定上下文。重选敌人时没有子列表，后续效果改用新的敌方中心。
     TurnSelection(Option<&'a [Effect]>),
-    Support(Target, &'a [Effect]),
+    Support(Target),
+    /// 资源定位决定结果列表沿用当前绑定，还是为接收者建立独立的目标作用域。
+    ResourceResult(&'a Resource, &'a [Effect]),
     /// 目标来自当前选区时，可以与同批接收者一起登记就绪顺序。
     Advance(Target),
     /// 状态接收者同时参与支援与选敌。带选项时，结果分支绑定到接收者。
@@ -222,12 +225,8 @@ impl Effect {
                 resource,
                 on_result,
                 ..
-            } => match resource {
-                crate::model::Resource::Target { target, .. } => S::Support(*target, on_result),
-                crate::model::Resource::Unit { .. } => S::NamedTarget(on_result, &[]),
-                _ => S::Sequence(on_result),
-            },
-            TeamShield { .. } => S::Support(Target::AllAllies, &[]),
+            } => S::ResourceResult(resource, on_result),
+            TeamShield { .. } => S::Support(Target::AllAllies),
             Heal { target, .. }
             | DynamicHeal { target, .. }
             | HealBy { target, .. }
@@ -246,7 +245,7 @@ impl Effect {
             | FillUltimate { target }
             | Speed { target, .. }
             | SetNextTurnDistance { target, .. }
-            | AdvanceNext { target, .. } => S::Support(*target, &[]),
+            | AdvanceNext { target, .. } => S::Support(*target),
             AddModifier { target, .. } => S::Modifier(*target, None),
             ApplyModifier {
                 target, options, ..
@@ -469,8 +468,8 @@ impl<'a> EffectSemantics<'a> {
                 (edge(R::Optional, body), None, None)
             }
             Self::Repeat(rule, body) => (edge(R::Repeat(rule), body), None, None),
+            Self::ResourceResult(_, body) => (edge(R::ResourceResult, body), None, None),
             Self::Chance(_, body)
-            | Self::Support(_, body)
             | Self::TurnSelection(Some(body))
             | Self::Bounce(_, body)
             | Self::Enemies(_, body)
@@ -508,6 +507,7 @@ impl<'a> EffectSemantics<'a> {
             Self::Other
             | Self::Preparation
             | Self::TurnSelection(None)
+            | Self::Support(_)
             | Self::Advance(_)
             | Self::Modifier(_, None)
             | Self::Reference(_)
@@ -551,7 +551,8 @@ impl<'a> EffectSemantics<'a> {
     /// 施放对象推断与实际队友检查共用这组支援目标。
     pub(crate) fn support_target(self) -> Option<Target> {
         match self {
-            Self::Support(target, _) => Some(target),
+            Self::Support(target) => Some(target),
+            Self::ResourceResult(resource, _) => resource.target(),
             _ => self
                 .added_modifier_target()
                 .or_else(|| self.batch_advance_target()),

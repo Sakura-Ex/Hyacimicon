@@ -3,7 +3,7 @@ use super::{
     Effect, EffectSemantics as Node, EnemyTargetSelection, Expression, Target, TargetArea,
     TargetSelection, TargetSide,
 };
-use crate::model::{Action, TargetPattern};
+use crate::model::{Action, Resource, TargetPattern};
 
 /// 按施放时的要求从宽到严排列。同一路径取较严者，普通条件分支取共同要求。
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -359,6 +359,14 @@ impl ActionTargets {
         self.merge_ranges(child);
     }
 
+    /// 可能跳过的独立子任务只在准备技中要求预选它独有的主目标。
+    fn scoped_optional(&mut self, child: Self, preparing: bool) {
+        if preparing {
+            self.paths.require(child.enemy.primary);
+        }
+        self.merge_ranges(child);
+    }
+
     fn merge_ranges(&mut self, child: Self) {
         self.enemy.cast |= child.enemy.cast;
         self.enemy.area |= child.enemy.area;
@@ -399,7 +407,7 @@ impl ActionTargets {
                     self.offensive(context.resolve(target));
                 }
                 Node::SplitAttack => self.offensive(Binding::ALL_ENEMIES),
-                Node::Support(target, []) | Node::Advance(target) => {
+                Node::Support(target) | Node::Advance(target) => {
                     self.effect_range(context.resolve(target))
                 }
                 Node::Modifier(target, options) => {
@@ -410,11 +418,7 @@ impl ActionTargets {
                     if let Some(options) = options {
                         // 抵抗是失败的子集，只有准备技会在执行前取抵抗分支独有的目标。
                         if !options.on_resisted.is_empty() {
-                            self.scoped_alternatives(
-                                branch(&options.on_resisted, binding),
-                                Self::default(),
-                                preparing,
-                            );
+                            self.scoped_optional(branch(&options.on_resisted, binding), preparing);
                         }
                         self.scoped_alternatives(
                             branch(&options.on_success, binding),
@@ -428,12 +432,18 @@ impl ActionTargets {
                     self.require_primary(binding.aim);
                     self.effect_range(binding);
                 }
-                Node::Chance(target, effects) | Node::Support(target, effects) => {
+                Node::ResourceResult(Resource::Unit { .. }, effects) => {
+                    // 指定实例退场时跳过结算。存活时，回执中的当前目标指向该实例。
+                    self.scoped_optional(branch(effects, Binding::UNBOUND), preparing);
+                }
+                Node::Chance(target, effects)
+                | Node::ResourceResult(&Resource::Target { target, .. }, effects) => {
                     let binding = context.resolve(target);
                     if matches!(node, Node::Chance(..)) {
                         self.require_primary(binding.aim);
                     }
                     self.effect_range(binding);
+                    // 沿用当前接收者时，重选会保留到同层后续效果。重新选人时逐人恢复。
                     if target == Target::ContextTarget {
                         let skipped = self.paths;
                         visit(self, effects, binding);
@@ -528,6 +538,10 @@ impl ActionTargets {
                 | Node::Segment(effects)
                 | Node::Joint(effects)
                 | Node::Linked(effects)
+                | Node::ResourceResult(
+                    Resource::SkillPoints { .. } | Resource::Punchlines,
+                    effects,
+                )
                 | Node::Sequence(effects) => visit(self, effects, context),
                 Node::PerformerSequence => self.attack = Declared::Mixed,
                 Node::Other | Node::Preparation | Node::ZeroHits | Node::ContinueFrame => {}

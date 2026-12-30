@@ -265,7 +265,7 @@ impl<'a, 'i> References<'a, 'i> {
                     resource,
                     operation,
                     amount,
-                    on_result,
+                    ..
                 } => {
                     if let Err(e) =
                         resource.validate_update(self.rules, self.declared, *operation, amount)
@@ -273,16 +273,6 @@ impl<'a, 'i> References<'a, 'i> {
                         self.invalid_resource.get_or_insert(e);
                     }
                     self.expression(amount);
-                    if self.resource_depth >= Effect::MAX_DEPTH {
-                        self.invalid_resource.get_or_insert_with(|| {
-                            "resource result nesting exceeds effect budget".into()
-                        });
-                        return;
-                    }
-                    self.resource_depth += 1;
-                    self.effects(on_result);
-                    self.resource_depth -= 1;
-                    continue;
                 }
                 EventSourceTrueDamage { amount: value, .. }
                 | TrueDamage { amount: value, .. }
@@ -431,7 +421,19 @@ impl<'a, 'i> References<'a, 'i> {
                 _ => {}
             }
             for edge in e.semantics().edges() {
+                let depth = self.resource_depth;
+                let mut linked_start = None;
                 match edge.role {
+                    BranchRole::Linked => linked_start = Some(self.local.len()),
+                    BranchRole::ResourceResult => {
+                        if depth >= Effect::MAX_DEPTH {
+                            self.invalid_resource.get_or_insert_with(|| {
+                                "resource result nesting exceeds effect budget".into()
+                            });
+                            return;
+                        }
+                        self.resource_depth += 1;
+                    }
                     BranchRole::Repeat(RepeatRule::Count(count)) => self.expression(count),
                     BranchRole::Repeat(RepeatRule::While(condition, limit)) => {
                         self.condition(condition);
@@ -450,15 +452,21 @@ impl<'a, 'i> References<'a, 'i> {
                             continue;
                         }
                     }
-                    BranchRole::Linked => {
-                        let before = self.local.len();
-                        self.effects(edge.effects);
-                        self.local.truncate(before);
-                        continue;
-                    }
-                    _ => {}
+                    BranchRole::Body
+                    | BranchRole::Optional
+                    | BranchRole::Otherwise
+                    | BranchRole::Selected
+                    | BranchRole::Empty
+                    | BranchRole::Success
+                    | BranchRole::Resisted
+                    | BranchRole::Failure
+                    | BranchRole::Opening => {}
                 }
                 self.effects(edge.effects);
+                self.resource_depth = depth;
+                if let Some(start) = linked_start {
+                    self.local.truncate(start);
+                }
             }
         }
     }

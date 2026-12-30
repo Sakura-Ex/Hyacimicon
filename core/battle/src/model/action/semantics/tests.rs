@@ -683,6 +683,67 @@ fn declarations_keep_empty_branches_and_skipped_loop_guards() {
 }
 
 #[test]
+fn resource_results_have_one_edge_and_only_target_selectors_declare_support() {
+    use crate::model::{ResourceOperation, UnitId, UnitResource};
+    let target = Target::ContextTarget;
+    assert_eq!(energy(target).semantics().edges().count(), 0);
+    for (resource, support, needs_primary) in [
+        (
+            Resource::Target {
+                target,
+                kind: UnitResource::Energy,
+            },
+            Some(target),
+            true,
+        ),
+        (
+            Resource::Unit {
+                unit: UnitId(1),
+                kind: UnitResource::Energy,
+            },
+            None,
+            false,
+        ),
+        (
+            Resource::SkillPoints {
+                side: TargetSide::Friendly,
+            },
+            None,
+            true,
+        ),
+        (Resource::Punchlines, None, true),
+    ] {
+        for on_result in [vec![], vec![hit(Target::AbilityTarget)]] {
+            let attacks = !on_result.is_empty();
+            let effect = Effect::ChangeResource {
+                resource: resource.clone(),
+                operation: ResourceOperation::Add,
+                amount: Expression::Constant { value: 1. },
+                on_result,
+            };
+            let node = effect.semantics();
+            assert_eq!(node.support_target(), support);
+            let mut edges = node.edges();
+            let result = edges.next().unwrap();
+            assert!(matches!(result.role, BranchRole::ResourceResult));
+            assert_eq!(result.effects.len(), usize::from(attacks));
+            assert!(edges.next().is_none());
+            assert_eq!(effect.can_extend_attack(), attacks);
+            assert_eq!(
+                analyze(&effect).enemy.requires_primary(),
+                attacks && needs_primary
+            );
+            let prepare = Effect::PrepareSkill {
+                max_uses_per_turn: 1,
+                count_free_sp: false,
+            };
+            let prepared = ActionTargets::analyze(&[prepare, effect.clone()]);
+            assert_eq!(prepared.enemy.requires_primary(), attacks);
+        }
+    }
+}
+
+#[test]
 fn runtime_callbacks_are_not_inline_children_of_their_call_site() {
     let attach = Effect::AddAbility {
         id: "relay".into(),

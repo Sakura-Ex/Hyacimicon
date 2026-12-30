@@ -1,7 +1,7 @@
 //! 从角色、阵营和全场读取同一份余额，覆盖表达式和条件入口。
 use crate::common::*;
 use battle_core::{
-    engine::simulate,
+    engine::{simulate, PreparedBattle},
     expression::Expression as E,
     model::*,
     variables::{VariableId, VariableRegistrar},
@@ -241,6 +241,72 @@ fn listen(s: &mut Scenario, event: BattleEvent, effects: Vec<Effect>) {
         uses: 1,
         ..Trigger::new(HERO, event, effects)
     });
+}
+
+#[test]
+fn nested_results_borrow_the_outer_amount_and_restore_its_receipt() {
+    let mut s = scene(vec![write(
+        of(ALLY, UnitResource::Energy),
+        Add,
+        fixed(2.),
+        vec![
+            Effect::Repeat {
+                count: Actual.read(),
+                effects: vec![write(
+                    points(),
+                    Add,
+                    Actual.read(),
+                    vec![record("inner", After)],
+                )],
+            },
+            record("outer", After),
+        ],
+    )]);
+    s.allies[1].initial_energy = 7.;
+    let result = PreparedBattle::new(&s).unwrap().simulate(7).unwrap();
+    assert_eq!(value(&result, HERO, "inner"), 4.);
+    assert_eq!(value(&result, HERO, "outer"), 9.);
+
+    s.allies[0].actions[0]
+        .effects
+        .push(write(points(), Set, After.read(), vec![]));
+    assert_eq!(
+        PreparedBattle::new(&s).err().as_deref(),
+        Some("no active resource result")
+    );
+}
+
+#[test]
+fn preparation_checks_follow_ups_in_skipped_resource_results() {
+    let request = Effect::Request {
+        action: Some("missing".into()),
+        target: Target::SelfUnit,
+        kind: RequestKind::FollowUp,
+    };
+    let s = scene(vec![Effect::Repeat {
+        count: fixed(0.),
+        effects: vec![write(Resource::Punchlines, Add, fixed(1.), vec![request])],
+    }]);
+    assert_eq!(
+        PreparedBattle::new(&s).err().as_deref(),
+        Some("unknown requested action missing")
+    );
+}
+
+#[test]
+fn preparation_checks_the_result_depth_even_for_empty_innermost_lists() {
+    let mut nested = vec![];
+    for _ in 0..64 {
+        nested = vec![write(points(), Add, fixed(1.), nested)];
+    }
+    let mut s = scene(nested);
+    PreparedBattle::new(&s).unwrap();
+    let effects = &mut s.allies[0].actions[0].effects;
+    *effects = vec![write(energy(), Add, fixed(1.), std::mem::take(effects))];
+    assert_eq!(
+        PreparedBattle::new(&s).err().as_deref(),
+        Some("resource result nesting exceeds effect budget")
+    );
 }
 
 #[test]
