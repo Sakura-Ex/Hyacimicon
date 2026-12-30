@@ -127,8 +127,7 @@ pub(super) struct CapturedResponse {
     attack: combat::AttackRef,
     event: EventContext,
     depth: u32,
-    targets: state::TargetContext,
-    primary: Option<UnitId>,
+    targets: state::ResponseTargets,
     summon: Option<timeline::SummonCast>,
     panel: Option<std::sync::Arc<(Element, Stats)>>,
     variables: crate::dynamic_scope::ScopeFrames,
@@ -171,8 +170,7 @@ impl<F: DamageFormula> State<'_, F> {
             attack: self.capture_attack(),
             event: self.event,
             depth: self.event_depth,
-            targets: self.target_context,
-            primary: self.bound_target,
+            targets: self.capture_response_targets(),
             summon: self.current_summon,
             panel: self.modifier_snapshot.clone(),
             variables: self.dynamic_scopes.clone(),
@@ -205,9 +203,9 @@ impl CapturedResponse {
                 let aliases = std::mem::replace(&mut state.attack_type_aliases, self.aliases);
                 let damage = std::mem::replace(&mut state.damage_context, self.damage);
                 state.modifier_snapshot = self.panel;
-                let result =
-                    state.with_source_scope(SourceScope::InheritPanel(self.summon), |state| {
-                        state.execute_response(actor, origin, effects, self.primary, self.targets)
+                let result = state
+                    .with_source_scope(SourceScope::InheritPanel(self.summon), |state| {
+                        state.execute_response(actor, origin, effects, self.targets)
                     });
                 state.damage_context = damage;
                 state.attack_type_aliases = aliases;

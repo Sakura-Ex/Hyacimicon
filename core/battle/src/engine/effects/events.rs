@@ -77,7 +77,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .map_or(EventResult::None, |axis| EventResult::SummonSkill { axis }),
             Source::Axis(_) => EventResult::None,
         };
-        self.dispatch_action_change(event, source, action, self.bound_target, change)
+        self.dispatch_action_change(event, source, action, self.bound_target(), change)
     }
 
     /// 整段攻击外的结束标记没有攻击快照，沿用当前绑定目标。
@@ -86,7 +86,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         source: Source,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        self.dispatch_action_event(BattleEvent::AfterAttack, source, action, self.bound_target)
+        self.dispatch_action_event(
+            BattleEvent::AfterAttack,
+            source,
+            action,
+            self.bound_target(),
+        )
     }
 
     /// 目标结算和插入效果保留各自的目标，不继承角色施放的召唤物技能别名。
@@ -185,7 +190,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             | BattleEvent::SharedPhaseExited
             | BattleEvent::BreakEnded
             | BattleEvent::ToughnessRecovered => subject,
-            BattleEvent::BeforeActionCopy => self.bound_target,
+            BattleEvent::BeforeActionCopy => self.bound_target(),
             _ => None,
         };
         self.dispatch_event(

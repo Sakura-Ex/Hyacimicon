@@ -774,7 +774,7 @@ impl<F: DamageFormula> State<'_, F> {
         let primary = match selector {
             Target::AbilityTarget => true,
             Target::ContextTarget => self
-                .target_context
+                .target_context()
                 .frame
                 .is_some_and(|f| f.from_primary && f.primary == Some(victim)),
             _ => false,
@@ -1373,7 +1373,7 @@ impl<F: DamageFormula> State<'_, F> {
             context,
             broken,
             zero,
-            scope: self.target_context,
+            scope: self.target_context(),
         }))
     }
 }

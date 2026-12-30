@@ -483,23 +483,6 @@ impl<'a> EffectSemantics<'a> {
         }
     }
 
-    /// 逐人执行和空名单分支会恢复入口的主目标。直接沿用上下文的概率分支与外层共用绑定。
-    pub(crate) fn scopes_targets(self) -> bool {
-        match self {
-            Self::Selection { .. }
-            | Self::Enemies(..)
-            | Self::ScoredEnemy { .. }
-            | Self::TurnSelection(Some(_))
-            | Self::NamedTarget(..)
-            | Self::Retarget(..)
-            | Self::Modifier(_, Some(_)) => true,
-            Self::Targeted(target, effects) => {
-                target != Target::ContextTarget && !effects.is_empty()
-            }
-            _ => false,
-        }
-    }
-
     /// 当前节点能否开启隐式攻击。监听器据此决定是否建立自己的攻击帧。
     pub(crate) fn starts_attack(self) -> bool {
         self.direct_attack_target().is_some()

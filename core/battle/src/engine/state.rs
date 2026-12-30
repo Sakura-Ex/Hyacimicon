@@ -13,7 +13,7 @@ pub(super) use instance::{BreakRef, DotRef, LifeRef, LifeVersion, ModifierRef};
 mod insert_priorities;
 mod memosprites;
 mod scope;
-pub(super) use scope::{DamageContext, TargetContext};
+pub(super) use scope::{DamageContext, ResponseTargets, TargetContext};
 pub(super) use timeline::{Ability, PendingQueue};
 mod status_links;
 mod vitals;
@@ -144,8 +144,9 @@ pub(super) struct GroupSuperBreak {
 }
 
 /// 受控普攻首次选敌时固定落点。此前创建的选人上下文共用该次选择和原格。
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) enum ControlledOpening {
+    #[default]
     Closed,
     Pending,
     /// 首读时没有合法敌人也算已解析，同段后续读取沿用这次结果。
@@ -898,12 +899,8 @@ pub(super) struct State<'a, F> {
     pub(super) exhausted: bool,
     /// 已启动终结技的下一段执行位置。
     pub(super) segment: Option<operations::Segment>,
-    /// Action 入口绑定的技能目标。
-    pub(super) bound_target: Option<UnitId>,
-    /// 受控普攻的首段选人状态，离开首段后关闭。
-    pub(super) controlled_opening: ControlledOpening,
-    /// 能力初始化、撤销和资源响应也可在事件栈外独立选人。
-    pub(super) in_target_response: bool,
+    /// 目标绑定和执行中的返回地址由同一个执行器维护。
+    execution: scope::Execution,
     /// 名字指向入场实例编号。预留单位重召时会取得新的编号。
     pub(super) named_targets: BTreeMap<crate::variables::ValueKey, UnitId>,
     /// 按运行实例和场景声明名保存挂载时的参数。重召使用新实例号。
@@ -911,7 +908,6 @@ pub(super) struct State<'a, F> {
         BTreeMap<(UnitId, &'a str), Vec<(crate::variables::VariableId, f64)>>,
     /// 正在同步执行的能力任务层数。按名引用形成的环独立计数。
     pub(super) ability_depth: u8,
-    pub(super) target_context: TargetContext,
     pub(super) attack: combat::Attacks,
     /// 联合攻击的事件深度与逐目标累计值。嵌套监听的独立攻击使用自己的统计。
     pub(super) joint_damage: Option<(u32, Vec<(UnitId, f64)>)>,
@@ -1387,13 +1383,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             current_action: None,
             exhausted: false,
             segment: None,
-            bound_target: None,
-            controlled_opening: ControlledOpening::Closed,
-            in_target_response: false,
+            execution: Default::default(),
             named_targets: BTreeMap::new(),
             attached_abilities: BTreeMap::new(),
             ability_depth: 0,
-            target_context: Default::default(),
+
             action_targets: Vec::new(),
             joint_damage: None,
             deferred_deaths: None,

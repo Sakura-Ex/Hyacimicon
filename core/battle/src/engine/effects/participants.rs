@@ -156,7 +156,7 @@ impl<F: DamageFormula> State<'_, F> {
                 from_context: true, ..
             } => {
                 let actor = values
-                    .target_context
+                    .target_context()
                     .target
                     .ok_or("additional damage requires context target")?;
                 Participants {

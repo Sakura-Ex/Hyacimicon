@@ -91,7 +91,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             for (index, &victim) in victims.iter().enumerate() {
                 if self.units[victim].alive() {
-                    let frame = self.target_scope(self.bound_target, index + 1);
+                    let frame = self.target_scope(self.bound_target(), index + 1);
                     self.with_target_scope(victim, frame, apply_hit)?;
                 }
             }

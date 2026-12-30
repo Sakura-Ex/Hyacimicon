@@ -4,7 +4,7 @@ mod advance;
 mod after_hit;
 pub(super) use after_hit::HitTask;
 mod attack;
-pub(super) use attack::{AttackPreview, PreviewTarget};
+pub(super) use attack::PreviewTarget;
 mod breaks;
 pub(super) use breaks::status_id as break_status_id;
 use breaks::Reduction;
@@ -39,6 +39,15 @@ use super::resolution_batch::ResolutionBatch;
 use super::*;
 use hits::ElationHit;
 pub(super) use participants::Participants;
+
+/// 子列表由同一个执行器进入。独立攻击先开帧，连击子动作先开段，再执行第一项。
+#[derive(Clone, Copy)]
+pub(in crate::engine) enum Script {
+    Sequence,
+    Instance,
+    Combo,
+    Iteration { may_continue: bool },
+}
 
 /// 在进入节点时固定来源和目标。批次内每次执行各有自己的事件身份。
 struct ScriptEvent {
@@ -96,13 +105,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
-        self.execute_response(
-            actor,
-            action,
-            effects,
-            self.bound_target,
-            self.target_context,
-        )
+        self.execute_response(actor, action, effects, self.capture_response_targets())
     }
 
     /// 同步与延后回调各自使用入口绑定，所有退出路径都恢复外层目标。
@@ -111,14 +114,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         effects: &[Effect],
-        primary: Option<UnitId>,
-        targets: state::TargetContext,
+        targets: state::ResponseTargets,
     ) -> Result<(), String> {
-        self.with_callback_targets(|state| {
-            state.bound_target = primary;
-            state.target_context = targets;
-            state.apply_effects(actor, action, effects)
-        })
+        self.with_response_targets(targets, |state| state.apply_effects(actor, action, effects))
     }
 
     /// 顺序执行每个子效果，保留单效果入口的计数和递归限制。
@@ -128,8 +126,37 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
+        self.run_script(actor, action, effects, Script::Sequence)
+    }
+
+    pub(in crate::engine) fn apply_combo_segment(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        self.run_script(actor, action, effects, Script::Combo)
+    }
+
+    fn apply_iteration(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effects: &[Effect],
+        may_continue: bool,
+    ) -> Result<(), String> {
+        self.run_script(actor, action, effects, Script::Iteration { may_continue })
+    }
+
+    fn run_script(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effects: &[Effect],
+        script: Script,
+    ) -> Result<(), String> {
         let mut paired = false;
-        self.for_each_effect(actor, effects, |state, (i, effect)| {
+        self.walk_script(actor, action, effects, script, |state, (i, effect)| {
             if std::mem::take(&mut paired) {
                 return Ok(());
             }
@@ -153,9 +180,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         effects: &[Effect],
     ) -> Result<(), String> {
         let saved = self.joint_damage.replace((self.event_depth, Vec::new()));
-        let result = self.for_each_effect(actor, effects, |state, (_, effect)| {
-            state.apply_effect(actor, action, effect)
-        });
+        let result = self.walk_script(
+            actor,
+            action,
+            effects,
+            Script::Sequence,
+            |state, (_, effect)| state.apply_effect(actor, action, effect),
+        );
         self.joint_damage = saved;
         result
     }
@@ -169,7 +200,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             primary,
             impact: state::ContextImpact::Reference,
             awaiting_opening: primary.is_none()
-                && self.controlled_opening.pending()
+                && self.controlled_opening().pending()
                 && self.event_depth == 0,
             from_primary: false,
             include_pending_death: false,
@@ -189,7 +220,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target_index: usize,
     ) -> state::TargetFrame {
         let mut frame = self
-            .target_context
+            .target_context()
             .frame
             .filter(|_| selector == Target::ContextTarget)
             .unwrap_or_else(|| self.target_scope(primary, target_index));
@@ -296,13 +327,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let candidate = self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
         let saved = self.attack.replace_guard_candidate(candidate);
-        self.keep_selected_targets(actor, targets.as_slice());
         let occurrences = targets.occurrences(frame);
         let result = self.for_each_active(actor, occurrences, |state, occurrence| {
             let target = occurrence.target;
             if validity.accepts(state, target) {
                 let frame = occurrence.frame;
-                occurrence.apply(state, |state| {
+                occurrence.apply_in(state, targets.as_slice(), |state| {
                     if let Some(batch) = &mut advance {
                         state.with_script_step(actor, action, &effects[0], |s, end| {
                             // 开始回调可能撤下当前接收者，跳过的命中没有结束通知。
@@ -345,7 +375,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
-        self.with_target_context(self.target_context, |state| {
+        self.with_target_context(self.target_context(), |state| {
             state.apply_effects(actor, action, effects)
         })
     }
@@ -359,7 +389,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target_index: usize,
         effects: &[Effect],
     ) -> Result<(), String> {
-        let mut frame = self.target_scope(self.bound_target, target_index);
+        let mut frame = self.target_scope(self.bound_target(), target_index);
         frame.impact = state::ContextImpact::Enemy;
         self.with_target_scope(target, frame, |state| {
             state.apply_effects(actor, action, effects)
@@ -377,7 +407,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         self.with_target_scope(
             target,
-            self.target_scope(self.bound_target, target_index),
+            self.target_scope(self.bound_target(), target_index),
             |state| state.apply_effects(actor, action, effects),
         )
     }
@@ -389,7 +419,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         effect: &Effect,
     ) -> Result<(), String> {
-        if self.controlled_opening.pending() && self.event_depth == 0 {
+        if self.controlled_opening().pending() && self.event_depth == 0 {
             self.bind_controlled_opening(actor, action, effect)?;
         }
         let advance_order = self.advance_order(effect);
@@ -468,10 +498,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let event = ScriptEvent {
                 identity: state.attack_identity(actor),
                 target: state
-                    .target_context
+                    .target_context()
                     .target
                     .or(state.event.target)
-                    .or(state.bound_target),
+                    .or(state.bound_target()),
                 kind: effect.kind(),
             };
             if state.listeners.observes_effect(Effect::START, event.kind) {
@@ -552,7 +582,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Target::SelfUnit => actor,
             Target::ActionCaster => self.action_caster()?,
             Target::EventTarget => self.event.target?,
-            Target::ContextTarget => self.target_context.target?,
+            Target::ContextTarget => self.target_context().target?,
             _ => return None,
         };
         (selected == recipient && self.units[recipient].pending_zero).then_some(recipient)
@@ -924,7 +954,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                                 state.apply_effects(actor, action, effects)?;
                             } else {
                                 let frame =
-                                    state.selected_frame(target, state.bound_target, index + 1);
+                                    state.selected_frame(target, state.bound_target(), index + 1);
                                 state.with_target_scope(recipient, frame, |state| {
                                     state.apply_effects(actor, action, effects)
                                 })?;
@@ -1378,7 +1408,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .select(self, actor, action)?
                 } else {
                     let targets = self.attack_recipients(actor)?.iter().copied().collect();
-                    (targets, self.target_scope(self.bound_target, 1))
+                    (targets, self.target_scope(self.bound_target(), 1))
                 };
                 self.apply_selected_targets(actor, action, targets, frame, effects)?;
             }
@@ -1513,7 +1543,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             SelectNextEnemy { target } => {
-                self.bound_target = TargetPlan::enemy(target, true)?.first(self, actor, action)?;
+                self.reselect_enemy(actor, action, target)?;
             }
             RetargetAttackRandom {
                 ref effects,
@@ -1597,8 +1627,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             RemoveDots { target } => {
                 // 引爆后沿用已绑定的目标。共生部位按主体判断转阶段，持续伤害仍由原部位持有。
                 let bound = match target {
-                    Target::ContextTarget => self.target_context.target,
-                    Target::AbilityTarget => self.bound_target,
+                    Target::ContextTarget => self.target_context().target,
+                    Target::AbilityTarget => self.bound_target(),
                     _ => None,
                 };
                 let remove = |state: &mut Self, victim| state.remove_dots(actor, victim);
@@ -1993,7 +2023,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.with_damage_context(context, |state| {
                         state.hit_targets::<true>(actor, action, target, 1, |state, batch| {
                             let victim = state
-                                .target_context
+                                .target_context()
                                 .target
                                 .ok_or("missing DOT attack target")?;
                             let Some(pending) = state.reserve_attack_hit(
@@ -2088,10 +2118,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 for (index, id) in targets.into_iter().enumerate() {
                     let frame = self
-                        .target_context
+                        .target_context()
                         .frame
                         .filter(|_| target == Target::ContextTarget)
-                        .unwrap_or_else(|| self.target_scope(self.bound_target, index));
+                        .unwrap_or_else(|| self.target_scope(self.bound_target(), index));
                     self.with_target_scope(id, frame, |s| match effect {
                         ExitBreakState { .. } => s.exit_break_state(id),
                         SetHiddenWeakness { element, .. } => {

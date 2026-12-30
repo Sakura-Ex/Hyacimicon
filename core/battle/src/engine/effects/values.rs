@@ -187,7 +187,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         self.units[unit].alive()
             || (target == Target::ContextTarget
                 && self
-                    .target_context
+                    .target_context()
                     .frame
                     .is_some_and(|frame| frame.include_pending_death)
                 && self.pending_target_on_field(unit))
@@ -212,7 +212,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             Target::AllAllies => self.living_side(ally).any(test),
             Target::EnemyAuraRecipients => self.living_side(!ally).any(test),
             Target::AllEnemies => self.active_targets(actor).opponents().any(test),
-            Target::ContextTarget if self.target_context.target.is_none() => {
+            Target::ContextTarget if self.target_context().target.is_none() => {
                 return Err("context target modifier check used outside a target scope".into());
             }
             _ => self.unit_binding(actor, *target, None)?.is_some_and(|i| {
@@ -295,7 +295,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 let target = match self {
                     Self::Hit(_, hit) => hit.victim,
                     _ => self
-                        .target_context
+                        .target_context()
                         .target
                         .ok_or("context target weakness used outside a target scope")?,
                 };
@@ -455,7 +455,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 (!*roster_only || self.is_participating_character(i)) && self.units[i].on_row(*row)
             }),
             ContextTargetIsCharacter => self
-                .target_context
+                .target_context()
                 .target
                 .is_some_and(|i| self.is_participating_character(i)),
             EventTargetIsCharacter => {
@@ -483,7 +483,10 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             EventTargetInTeam => event_target.is_some_and(same_team),
             EventTargetOnRow { row } => event_target.is_some_and(|i| self.units[i].on_row(*row)),
             ContextTargetIsEventSource => {
-                let target = self.target_context.target.ok_or("missing scoped target")?;
+                let target = self
+                    .target_context()
+                    .target
+                    .ok_or("missing scoped target")?;
                 source_unit == Some(target)
             }
             FrontHpAtMost { fraction } | LivingFrontHpAtMost { fraction } => {

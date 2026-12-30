@@ -1,7 +1,7 @@
 //! 绑定动作主目标。先检查有优先权的嘲讽，再按本次绑定的失效规则决定是否重新选择。
 //! 出队时先检查绑定，确认请求可执行后才抽取替代目标。
 use super::*;
-use crate::engine::operations::{CastMode, SelectionRole};
+use crate::engine::operations::{CastMode, PrimaryChoice, SelectionRole};
 use state::TargetPolicy;
 
 /// 各入口只传已有的绑定和使用时点。首读按原动作槽找敌人，分段沿用当前阵列。
@@ -35,9 +35,9 @@ impl PrimaryBinding {
         }
         match self {
             Self::Segment(AutoSegmentTarget::Retain)
-                if state.bound_target.is_some_and(|i| window.contains(i)) =>
+                if state.bound_target().is_some_and(|i| window.contains(i)) =>
             {
-                return Ok(state.bound_target)
+                return Ok(state.bound_target())
             }
             Self::Recast { locked, .. } if window.contains(locked) => return Ok(Some(locked)),
             Self::QueuedEnemy(Some(target)) if window.contains(target) => return Ok(Some(target)),
@@ -85,6 +85,17 @@ impl From<TargetPolicy> for QueuedTarget {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn reselect_enemy(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: Target,
+    ) -> Result<(), String> {
+        let chosen = TargetPlan::enemy(target, true)?.first(self, actor, action)?;
+        self.commit_primary(PrimaryChoice(chosen));
+        Ok(())
+    }
+
     /// 已有点名在交付意图中完成复查。此处只应用当前强制指向或执行一次默认选人。
     /// 第二项保留旧记录中的显式点名和强制目标，默认选择由效果记录反映。
     pub(in crate::engine::operations) fn bind_opening(
@@ -126,7 +137,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         validity: TargetValidity,
     ) -> Option<UnitId> {
-        self.bound_target.filter(|&i| {
+        self.bound_target().filter(|&i| {
             (validity != TargetValidity::Living || self.units[i].alive())
                 && self.can_use_bound_target(actor, action, i)
         })
@@ -154,19 +165,14 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        if !self.controlled_opening.pending() {
+        if !self.controlled_opening().pending() {
             return Ok(());
         }
         let Some((caster, id)) = self.selection_slot(actor, action) else {
             return Ok(());
         };
         let primary = self.select_primary(caster, id, PrimaryBinding::FirstRead)?;
-        self.bound_target = primary;
-        self.controlled_opening = state::ControlledOpening::Resolved {
-            primary,
-            anchor: primary.and_then(|i| self.units[i].position),
-        };
-        self.target_context.resolve_opening(self.controlled_opening);
+        self.commit_opening(PrimaryChoice(primary));
         Ok(())
     }
 }

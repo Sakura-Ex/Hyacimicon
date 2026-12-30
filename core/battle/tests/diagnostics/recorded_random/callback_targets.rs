@@ -624,3 +624,57 @@ fn a_party_choice_shares_the_first_read_but_keeps_its_reselection_local() {
         assert_eq!(damage_events(&report), expected);
     }
 }
+
+#[test]
+fn ability_lifecycle_returns_to_the_callers_center_before_previewing_its_suffix() {
+    let add = Effect::AddAbility {
+        id: "probe".into(),
+        target: Target::SelfUnit,
+        variables: vec![],
+    };
+    let remove = Effect::RemoveAbility {
+        id: "probe".into(),
+        target: Target::SelfUnit,
+    };
+    let local = vec![select(), strike(2., Target::SelfUnit, true)];
+    // 初始化和嵌套的解除任务独立选人。显式调用同一能力的子列表沿用调用者的绑定。
+    for (on_add, on_remove, invoke, center) in [
+        (local.clone(), vec![], vec![], UnitId(2)),
+        (vec![remove], local.clone(), vec![], UnitId(2)),
+        (
+            vec![],
+            vec![],
+            vec![Effect::WithAttachedAbility {
+                id: "probe".into(),
+                effects: local,
+            }],
+            UnitId(1),
+        ),
+    ] {
+        let mut effects = vec![add.clone()];
+        effects.extend(invoke);
+        effects.push(damage(10., Target::AbilityTarget));
+        let mut s = input(effects);
+        s.mechanics
+            .ability_lifecycles
+            .insert("probe".into(), AbilityLifecycle { on_add, on_remove });
+        observe_targets(&mut s);
+        observe_critical_previews(&mut s);
+        let rolls = [center, UnitId(0)].map(|id| crit(Some(1), "strike", id, false));
+        let report = run(&s, normal_script(Some(UnitId(2)), rolls.into()), 42).unwrap();
+        assert_eq!(
+            damage_events(&report),
+            [
+                (center, 1., false),
+                (UnitId(0), 2., false),
+                (center, 10., false),
+            ]
+        );
+        for id in [1, 2] {
+            assert_eq!(
+                report["units"][id]["energy"],
+                if center == UnitId(id) { 6. } else { 0. }
+            );
+        }
+    }
+}

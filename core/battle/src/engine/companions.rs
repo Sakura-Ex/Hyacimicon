@@ -44,7 +44,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         target: Option<UnitId>,
         effect: Effect,
     ) -> Result<(), String> {
-        self.with_bound_target(target.or(self.bound_target), |state| {
+        self.with_bound_target(target.or(self.bound_target()), |state| {
             state.apply_effects(actor, id.into(), &[effect])
         })
     }
@@ -116,7 +116,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         self.attack.targets()
     }
     fn target(&self) -> Option<UnitId> {
-        self.bound_target
+        self.bound_target()
     }
 }
 

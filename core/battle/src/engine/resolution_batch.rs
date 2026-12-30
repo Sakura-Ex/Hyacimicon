@@ -85,7 +85,7 @@ impl<T> ResolutionBatch<T> {
     }
 
     /// 一次性交出按命中顺序排列的迭代器。空批跳过回调，失败时保留已经写入的战斗结果。
-    /// 逐击切换的选人和伤害上下文在成功或失败后都恢复为提交前的值。
+    /// 命中逐项进入选区。批次退出时恢复伤害上下文。
     pub(super) fn commit<F: DamageFormula>(
         self,
         state: &mut State<'_, F>,
@@ -94,10 +94,8 @@ impl<T> ResolutionBatch<T> {
         if self.hits.is_empty() {
             return Ok(());
         }
-        let target = state.target_context;
         let damage = state.damage_context;
         let result = resolve(state, self.hits.into_iter());
-        state.target_context = target;
         state.damage_context = damage;
         result
     }

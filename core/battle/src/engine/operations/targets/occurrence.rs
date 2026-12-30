@@ -51,18 +51,30 @@ impl TargetOccurrence {
         state: &mut State<'a, F>,
         run: impl FnOnce(&mut State<'a, F>) -> Result<R, String>,
     ) -> Result<R, String> {
-        state.with_target_scope(self.target, self.frame, run)
+        self.apply_in(state, &[], run)
+    }
+
+    pub(in crate::engine) fn apply_in<'a, F: DamageFormula, R>(
+        self,
+        state: &mut State<'a, F>,
+        roster: &[UnitId],
+        run: impl FnOnce(&mut State<'a, F>) -> Result<R, String>,
+    ) -> Result<R, String> {
+        state.with_selected_context(self.target, self.frame, roster, run)
     }
 }
 
 impl Targets {
     /// 在任何回调前固定分母。每个位置独立复查资格，跳过失效实例时保留其位置。
     pub(in crate::engine) fn occurrences(
-        self,
+        &self,
         mut frame: state::TargetFrame,
-    ) -> impl Iterator<Item = TargetOccurrence> {
+    ) -> impl Iterator<Item = TargetOccurrence> + '_ {
         frame.selection_count = self.selection_count();
-        self.enumerate()
+        self.as_slice()
+            .iter()
+            .copied()
+            .enumerate()
             .map(move |(index, target)| TargetOccurrence::at(target, frame, index + 1))
     }
 }

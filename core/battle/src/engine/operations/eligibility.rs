@@ -124,7 +124,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
     fn selecting_for_action(&self) -> bool {
         let state = self.state;
         state.event_depth == 0
-            && !state.in_target_response
+            && !state.in_target_response()
             && (state.preparing == Some(self.actor)
                 || state.caster_action(self.actor).is_some_and(|active| {
                     active.source.slot().is_some() && active.kind.is_active()
@@ -216,7 +216,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Option<(UnitId, ActionId)> {
         let active = self.current_action?;
         if self.event_depth != 0
-            || self.in_target_response
+            || self.in_target_response()
             || (active.actor != actor && !self.is_linked_actor(actor))
             || action.action() != Some(active.definition.id.as_str())
         {
@@ -261,7 +261,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         validity: TargetValidity,
     ) -> bool {
         if validity == TargetValidity::Impact {
-            match self.target_context.frame.map(|f| f.impact) {
+            match self.target_context().frame.map(|f| f.impact) {
                 Some(state::ContextImpact::Enemy) => {
                     return self.can_hit_bound_enemy(actor, target)
                 }
@@ -509,7 +509,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return false;
         };
         actor == owner
-            && self.bound_target == Some(i)
+            && self.bound_target() == Some(i)
             && self.selection(actor, id).ability.is_some_and(|rule| {
                 rule.keep_unselectable_target && self.units[actor].spec.actions.get(id).id == name
             })

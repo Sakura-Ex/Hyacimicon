@@ -85,7 +85,7 @@ impl<F: DamageFormula> State<'_, F> {
             life: origin.life(self, victim),
             origin,
             shares: Vec::new(),
-            scope: self.target_context,
+            scope: self.target_context(),
             damage: self.damage_context,
         }
     }
@@ -178,7 +178,6 @@ impl<F: DamageFormula> State<'_, F> {
         settlement: &mut DamageSettlement,
         shares: &mut Vec<AppliedHit>,
     ) -> Result<Option<AppliedHit>, String> {
-        self.target_context = plan.scope;
         self.damage_context = plan.damage;
         for share in plan.shares {
             if !plan.origin.recheck(self, plan.life, action)? {
@@ -230,23 +229,26 @@ impl<F: DamageFormula> State<'_, F> {
         let mut applied: Vec<AppliedHit> = Vec::with_capacity(hits.len());
         let mut shares = Vec::new();
         for plan in hits {
-            let direct = plan.origin.pending().is_some();
-            let original = self.apply_plan(action, plan, &mut settlement, &mut shares)?;
-            // 付款期间若原命中撤销，已扣的份额仍保留付款结束时的正式计数。
-            let counts = if direct {
-                original
-                    .as_ref()
-                    .and_then(|h| h.context.attack_snapshot())
-                    .or_else(|| self.attack_snapshot())
-            } else {
-                None
-            };
-            applied.extend(
-                shares
-                    .drain(..)
-                    .map(|share| share.share_notification(counts)),
-            );
-            applied.extend(original);
+            self.with_target_context(plan.scope, |state| {
+                let direct = plan.origin.pending().is_some();
+                let original = state.apply_plan(action, plan, &mut settlement, &mut shares)?;
+                // 付款期间若原命中撤销，已扣的份额仍保留付款结束时的正式计数。
+                let counts = if direct {
+                    original
+                        .as_ref()
+                        .and_then(|h| h.context.attack_snapshot())
+                        .or_else(|| state.attack_snapshot())
+                } else {
+                    None
+                };
+                applied.extend(
+                    shares
+                        .drain(..)
+                        .map(|share| share.share_notification(counts)),
+                );
+                applied.extend(original);
+                Ok(())
+            })?;
         }
 
         self.damage_context = Default::default();
@@ -256,13 +258,17 @@ impl<F: DamageFormula> State<'_, F> {
                 hit.zero = false;
                 continue;
             }
-            self.target_context = hit.scope;
-            self.notify_loss(hit.pool, hit.context, action, &hit.broken, hit.zero)?;
-            // 损血通知保留受击部位，后续救援和退场统一指向生命池主体。
-            hit.context.target = Some(hit.pool);
-            if hit.zero && (!hit.life.same_life(self) || self.defer_death(hit.pool, hit.context)) {
-                hit.zero = false;
-            }
+            self.with_target_context(hit.scope, |state| {
+                state.notify_loss(hit.pool, hit.context, action, &hit.broken, hit.zero)?;
+                // 损血通知保留受击部位，后续救援和退场统一指向生命池主体。
+                hit.context.target = Some(hit.pool);
+                if hit.zero
+                    && (!hit.life.same_life(state) || state.defer_death(hit.pool, hit.context))
+                {
+                    hit.zero = false;
+                }
+                Ok(())
+            })?;
         }
         // 同段已扣至零的目标仍可收到后续直接命中的 Hit，但只判一次濒死。
         let lethal = applied
@@ -602,11 +608,17 @@ mod tests {
         share(&mut state, victim);
         let mut batch = state.damage_batch(&[victim]);
         // 两个有限的单击数值相加溢出。第三击应留在未执行的队尾。
-        state.target_context.target = Some(victim);
+        state.fixture_context(state::TargetContext {
+            target: Some(victim),
+            ..state.target_context()
+        });
         for amount in [f64::MAX, f64::MAX, 1.] {
             stage(&mut state, &mut batch, victim, amount);
         }
-        state.target_context.target = Some(ACTOR);
+        state.fixture_context(state::TargetContext {
+            target: Some(ACTOR),
+            ..state.target_context()
+        });
         state.damage_context = state::DamageContext::new(Some(Element::Ice), AttackType::Insert);
         let error = state
             .finish_damage_batch("basic".into(), batch)
@@ -617,7 +629,7 @@ mod tests {
             state.events.iter().filter(|e| e.kind == "damage").count(),
             2
         );
-        assert_eq!(state.target_context.target, Some(ACTOR));
+        assert_eq!(state.target_context().target, Some(ACTOR));
         assert_eq!(state.damage_context.element, Some(Element::Ice));
         assert_eq!(state.damage_context.attack_type, Some(AttackType::Insert));
         assert!(state.hit_tasks.is_empty());

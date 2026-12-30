@@ -144,7 +144,7 @@ fn lost_ultimate_binding_cancels_paid_request_and_replays_on_another_enemy_for_f
 
 fn controlled_opening(scene: &Scenario) -> State<'_, StandardDamage> {
     let mut state = battle(scene);
-    state.controlled_opening = state::ControlledOpening::Pending;
+    state.await_controlled_primary();
     let cast = state
         .test_cast(
             BoundOperation {
@@ -199,7 +199,7 @@ fn first_read_is_shared_by_filters_values_and_effects_but_not_by_event_queries()
     let chosen = ids[0];
     assert_eq!(frame.primary, Some(chosen));
     assert_eq!(frame.anchor, state.units[chosen].position);
-    assert_eq!(state.target_context.target, None);
+    assert_eq!(state.target_context().target, None);
     assert_eq!(state.targets.get_word_pos(), start + 2);
     assert_eq!(
         state.effect_values(ACTOR, ACTION).ability_target().unwrap(),
@@ -242,11 +242,11 @@ fn all_preserves_the_controlled_draw_for_the_first_single_or_blast() {
             .apply_effect(ACTOR, ACTION, &grant(TargetPattern::All))
             .unwrap();
         assert_eq!([state.units[1].energy, state.units[2].energy], [1., 1.]);
-        assert_eq!(state.bound_target, None);
+        assert_eq!(state.bound_target(), None);
         assert_eq!(state.targets.get_word_pos(), start);
 
         state.apply_effect(ACTOR, ACTION, &grant(first)).unwrap();
-        let chosen = state.bound_target.unwrap();
+        let chosen = state.bound_target().unwrap();
         assert_eq!(state.targets.get_word_pos(), start + 2);
         let second = if first == TargetPattern::Single {
             TargetPattern::Blast
@@ -288,17 +288,17 @@ fn a_failed_response_restores_a_pending_opening_and_the_callers_selection() {
                 failed.unwrap_err(),
                 "expected a single enemy selector for the next segment"
             );
-            assert_eq!(state.bound_target, None);
-            assert!(state.controlled_opening.pending());
-            assert_eq!(state.target_context.target, Some(UnitId(2)));
-            assert_eq!(state.target_context.frame.unwrap().target_index, 3);
+            assert_eq!(state.bound_target(), None);
+            assert!(state.controlled_opening().pending());
+            assert_eq!(state.target_context().target, Some(UnitId(2)));
+            assert_eq!(state.target_context().frame.unwrap().target_index, 3);
             Ok(())
         })
         .unwrap();
     let chosen = state.effect_values(ACTOR, ACTION).ability_target().unwrap();
     assert!(chosen.is_some());
-    assert_eq!(state.bound_target, chosen);
-    assert!(state.target_context.target.is_none());
+    assert_eq!(state.bound_target(), chosen);
+    assert!(state.target_context().target.is_none());
 }
 
 #[test]
@@ -329,7 +329,7 @@ fn queued_reselection_and_frozen_bounce_treat_the_same_dead_binding_differently(
     let scene = scene(1, 2);
     let mut state = battle(&scene);
     let first = UnitId(1);
-    state.bound_target = Some(first);
+    state.fixture_primary(Some(first));
     let start = state.targets.get_word_pos();
     assert_eq!(
         state
@@ -355,7 +355,7 @@ fn queued_reselection_and_frozen_bounce_treat_the_same_dead_binding_differently(
         Some(UnitId(2))
     );
     assert_eq!(state.targets.get_word_pos(), start + 2);
-    assert_eq!(state.bound_target, Some(first));
+    assert_eq!(state.bound_target(), Some(first));
 }
 
 #[test]
@@ -416,8 +416,8 @@ fn repeated_slots_keep_their_indices_and_restore_the_outer_target() {
     state
         .with_target_scope(ACTOR, state.target_scope(Some(ACTOR), 7), |state| {
             state.apply_effect(ACTOR, ACTION, &effect)?;
-            assert_eq!(state.target_context.target, Some(ACTOR));
-            assert_eq!(state.target_context.frame.unwrap().target_index, 7);
+            assert_eq!(state.target_context().target, Some(ACTOR));
+            assert_eq!(state.target_context().frame.unwrap().target_index, 7);
             Ok(())
         })
         .unwrap();
@@ -438,7 +438,7 @@ fn single_respects_the_bound_side_and_never_borrows_the_first_candidate() {
         None
     );
     for (bound, expected, wrong) in [(UnitId(1), friendly, enemy), (UnitId(3), enemy, friendly)] {
-        state.bound_target = Some(bound);
+        state.fixture_primary(Some(bound));
         assert_eq!(
             state.select_group(ACTOR, ACTION, wrong).unwrap().0.next(),
             None
@@ -483,7 +483,7 @@ fn friendly_blast_uses_the_bound_slot_and_preserves_gaps_and_rows() {
     ];
     let mut state = battle(&scene);
     let blast = TargetPattern::Blast.selection(TargetSide::Friendly);
-    state.bound_target = Some(UnitId(1));
+    state.fixture_primary(Some(UnitId(1)));
     let (ids, frame) = state.select_group(ACTOR, ACTION, blast).unwrap();
     assert_eq!(ids.as_slice(), &[UnitId(1), UnitId(2)]);
     assert_eq!(frame.primary, Some(UnitId(1)));
@@ -506,7 +506,7 @@ fn friendly_blast_uses_the_bound_slot_and_preserves_gaps_and_rows() {
         [0, 1, 2, 3].map(|i| state.units[UnitId(i)].energy),
         [0., 1., 2., 0.]
     );
-    state.bound_target = Some(ACTOR);
+    state.fixture_primary(Some(ACTOR));
     assert_eq!(
         state
             .select_group(ACTOR, ACTION, blast)
@@ -515,7 +515,7 @@ fn friendly_blast_uses_the_bound_slot_and_preserves_gaps_and_rows() {
             .as_slice(),
         &[ACTOR]
     );
-    state.bound_target = Some(UnitId(4));
+    state.fixture_primary(Some(UnitId(4)));
     assert_eq!(
         state.select_group(ACTOR, ACTION, blast).unwrap().0.next(),
         None
@@ -526,7 +526,7 @@ fn friendly_blast_uses_the_bound_slot_and_preserves_gaps_and_rows() {
 fn deferred_primary_can_still_be_hit_but_new_draws_use_living_candidates() {
     let scene = scene(1, 2);
     let mut state = battle(&scene);
-    state.bound_target = Some(UnitId(1));
+    state.fixture_primary(Some(UnitId(1)));
     let start = state.targets.get_word_pos();
     let damage = Effect::Damage {
         scale: Scale::Attack,
@@ -615,7 +615,7 @@ fn primary_restriction_filters_the_queue_and_manual_centers_but_preserves_splash
         .unwrap();
     assert!(centers.contains(&chosen));
     assert_eq!(state.targets.get_word_pos(), start + 2);
-    state.bound_target = Some(chosen);
+    state.fixture_primary(Some(chosen));
     let blast = TargetPattern::Blast.selection(TargetSide::Opposing);
     assert_eq!(
         state

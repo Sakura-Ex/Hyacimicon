@@ -80,7 +80,7 @@ fn linked_actor_and_borrowed_panel_stay_bound_to_the_original_instances() {
     );
 
     // 用敌人的面板出手，施放者、出手者、面板持有者各不相同。
-    state.bound_target = Some(FOE);
+    state.fixture_primary(Some(FOE));
     let effect = additional(Target::OwnedMemosprite, Target::AbilityTarget);
     let source = state
         .damage_source(OWNER, ACTION, &effect)
@@ -153,7 +153,7 @@ fn context_and_explicit_sources_keep_different_variable_owners() {
             Ok(())
         })
         .unwrap();
-    assert_eq!(state.target_context.target, None);
+    assert_eq!(state.target_context().target, None);
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn healing_uses_direct_target_for_relationship_and_permissions_on_both_units() {
             state.apply_effects(id, ACTION, &[block]).unwrap();
         }
         // 部位对自身施放，指定的治疗者决定治疗加成和来源，实际生命写入主体。
-        state.bound_target = Some(healer);
+        state.fixture_primary(Some(healer));
         state
             .apply_effects(
                 part,
@@ -579,7 +579,7 @@ fn failed_deferred_response_restores_the_parent_frame_and_inputs() {
     let mut state = prepare(&scene);
     state.attack.begin_cast(OWNER);
     state.attack.start(Some(FOE));
-    state.bound_target = Some(FOE);
+    state.fixture_primary(Some(FOE));
     state.damage_context.tag = Some(3);
     let result = state.with_hit_boundary(|state| {
         state.with_unit_attack(OWNER, false, state::AttackBoundary::Instance, |state| {
@@ -616,8 +616,8 @@ fn failed_deferred_response_restores_the_parent_frame_and_inputs() {
     assert_eq!(state.attack.snapshot().unwrap().id, 1);
     assert_eq!(state.event_depth, 0);
     assert!(state.event.attack_snapshot().is_none());
-    assert_eq!(state.bound_target, Some(FOE));
-    assert!(!state.in_target_response);
+    assert_eq!(state.bound_target(), Some(FOE));
+    assert!(!state.in_target_response());
     assert_eq!(state.damage_context.tag, Some(3));
     assert!(state.hit_tasks.is_empty());
 }

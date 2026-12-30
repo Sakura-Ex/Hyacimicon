@@ -40,10 +40,6 @@ impl Attacks {
         &mut self.frames[self.active]
     }
 
-    pub(in crate::engine) fn preview_stack(&mut self) -> &mut Vec<effects::AttackPreview> {
-        &mut self.active_mut().preview
-    }
-
     /// 动作付款前固定所属单位，后续子攻击通过独立帧切换来源。
     pub(in crate::engine) fn begin_cast(&mut self, actor: UnitId) {
         let frame = self.active_mut();

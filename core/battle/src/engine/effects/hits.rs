@@ -208,7 +208,7 @@ impl<F: DamageFormula> State<'_, F> {
                         break;
                     }
                     if state.can_hit(victim) {
-                        let frame = state.target_scope(state.bound_target, index + 1);
+                        let frame = state.target_scope(state.bound_target(), index + 1);
                         state.with_target_scope(victim, frame, |state| {
                             let base = state.elation_base(source, ratio, points, false)?;
                             state.damage_hits(
@@ -323,7 +323,7 @@ impl<F: DamageFormula> State<'_, F> {
             self,
             &format!("damage_element_{}", element.name()),
             _actor,
-            self.target_context.target,
+            self.target_context().target,
             _action.label()
         );
         self.with_damage_context(state::DamageContext::new(Some(element), attack_type), run)
@@ -342,7 +342,7 @@ impl<F: DamageFormula> State<'_, F> {
         if hits == 0 || !(0.0..=1.0).contains(&repeat_factor) {
             return Err("bounce requires positive hits and repeat_factor in [0, 1]".into());
         }
-        let mut targets = BounceTargets::new(selection, self.target_scope(self.bound_target, 1));
+        let mut targets = BounceTargets::new(selection, self.target_scope(self.bound_target(), 1));
         let linked = self.is_linked_actor(actor);
         for index in 1..=hits {
             if linked && !self.can_act(actor) {
@@ -371,7 +371,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let mut victims = self.impact_targets(actor, action, target)?;
         // 命中前监听可重选后续效果的目标。本段的主目标与受击名单一起固定。
-        let primary = self.bound_target;
+        let primary = self.bound_target();
         let count = victims.selection_count();
         let saved = self.attack.guard_candidate();
         let mut batch = if DAMAGE {

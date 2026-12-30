@@ -78,11 +78,9 @@ impl<F: DamageFormula> State<'_, F> {
                 if !state.units[recipient].alive() {
                     return Ok(());
                 }
-                state.target_context = state::TargetContext {
-                    target: Some(recipient),
-                    frame: Some(frame),
-                };
-                state.add_modifier(actor, action, id, ONE_STACK, Target::ContextTarget)
+                state.with_target_scope(recipient, frame, |state| {
+                    state.add_modifier(actor, action, id, ONE_STACK, Target::ContextTarget)
+                })
             })
         })?;
         Ok(())
@@ -205,7 +203,7 @@ impl<F: DamageFormula> State<'_, F> {
             } => {
                 let advanced = self.advance_with_summons(actor, recipient, excluded, batch)?;
                 if advanced && batch.after.is_some() {
-                    let frame = self.selected_frame(target, self.bound_target, target_index);
+                    let frame = self.selected_frame(target, self.bound_target(), target_index);
                     batch.marks.record((recipient, frame));
                 }
             }
@@ -318,7 +316,10 @@ mod tests {
         live.commit_advances(batch.order.clone());
         assert_eq!(live.ready_slots().collect::<Vec<_>>(), [earlier, later]);
         state.units[other].fixture_hp(0.);
-        state.target_context.target = Some(other);
+        state.fixture_context(state::TargetContext {
+            target: Some(other),
+            ..state.target_context()
+        });
         state
             .finish_advance_batch(actor, "basic".into(), batch)
             .unwrap();
@@ -329,7 +330,7 @@ mod tests {
         assert_eq!(marks[0].values.as_slice(), &[(Property::MaxHpFlat, 1.)]);
         assert_eq!(marks[1].values.as_slice(), &[(Property::MaxHpFlat, 3.)]);
         assert!(state.units[other].modifiers.instances.is_empty());
-        assert_eq!(state.target_context.target, Some(other));
+        assert_eq!(state.target_context().target, Some(other));
     }
 
     #[test]
@@ -339,10 +340,10 @@ mod tests {
         let (actor, other) = (UnitId(0), UnitId(1));
         let mut frame = state.target_scope(Some(actor), 9);
         frame.selection_count = std::num::NonZeroUsize::new(10);
-        state.target_context = state::TargetContext {
+        state.fixture_context(state::TargetContext {
             target: Some(other),
             frame: Some(frame),
-        };
+        });
         // 内置击破名称能绑定编号，但没有可用作普通状态的定义。
         let effect = marked("break/burn");
         let error = state
@@ -359,8 +360,8 @@ mod tests {
             state.ready_slots().collect::<Vec<_>>(),
             [state.primary(actor), state.primary(other)]
         );
-        assert_eq!(state.target_context.target, Some(other));
-        let restored = state.target_context.frame.unwrap();
+        assert_eq!(state.target_context().target, Some(other));
+        let restored = state.target_context().frame.unwrap();
         assert_eq!(restored.primary, Some(actor));
         assert_eq!(
             (restored.target_index, restored.selection_count),

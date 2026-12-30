@@ -118,10 +118,7 @@ impl<F: DamageFormula> State<'_, F> {
         if hits.is_empty() {
             return Ok(());
         }
-        let saved = self.target_context;
-        let result = self.settle_deaths(action, hits.iter().copied());
-        self.target_context = saved;
-        result
+        self.settle_deaths(action, hits.iter().copied())
     }
 
     /// 损血事件可以当场恢复生命。只登记仍待救援的伤害，保留首次归零的命中。
@@ -130,6 +127,7 @@ impl<F: DamageFormula> State<'_, F> {
         target: UnitId,
         mut context: EventContext,
     ) -> bool {
+        let scope = self.target_context();
         let Some(window) = &mut self.deferred_deaths else {
             return false;
         };
@@ -142,7 +140,7 @@ impl<F: DamageFormula> State<'_, F> {
             return false;
         }
         context.target = Some(target);
-        window.hits.push((target, context, self.target_context));
+        window.hits.push((target, context, scope));
         true
     }
 
@@ -177,17 +175,14 @@ impl<F: DamageFormula> State<'_, F> {
         hits: impl Iterator<Item = LethalHit> + Clone,
     ) -> Result<(), String> {
         for (target, context, scope) in hits.clone() {
-            self.target_context = scope;
-            self.intercept_loss(target, context, action)?;
+            self.with_target_context(scope, |state| state.intercept_loss(target, context, action))?;
         }
         for (target, _, scope) in hits.clone() {
-            self.target_context = scope;
-            self.guard_loss(target, action)?;
+            self.with_target_context(scope, |state| state.guard_loss(target, action))?;
         }
         self.finish_guard_window();
         for (target, context, scope) in hits {
-            self.target_context = scope;
-            self.finish_loss(target, context, action)?;
+            self.with_target_context(scope, |state| state.finish_loss(target, context, action))?;
         }
         Ok(())
     }

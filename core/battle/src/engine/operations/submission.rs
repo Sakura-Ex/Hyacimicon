@@ -423,7 +423,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         // 选队员会暂停动作，首读资格随动作保留到重选敌人或动作收尾。
-        self.controlled_opening = state::ControlledOpening::Pending;
+        self.await_controlled_primary();
         let cast = self.authorize_slot(op, mode, None)?;
         self.cast_turn(cast).map(|_| ())
     }
@@ -464,7 +464,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Err("elation skill requires the independent moment axis".into());
         }
-        let (primary, trace_target) = if self.controlled_opening.pending()
+        let (primary, trace_target) = if self.controlled_opening().pending()
             || selection.opening == action::Opening::AfterLaunch
             || (submitted.is_none()
                 && (mode == CastMode::DeathRattle

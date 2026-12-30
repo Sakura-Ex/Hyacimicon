@@ -91,7 +91,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 first: rule.broken,
                 second: Some(rule.intact),
                 prefer_second: self
-                    .bound_target
+                    .bound_target()
                     .is_none_or(|i| !self.units[i].toughness_broken),
             }
         } else if let Some(rule) = table.breath_sequence(action) {
@@ -123,7 +123,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let table = self.action_table(actor);
         let skill = table.get(segment.action);
         let child = table.get(selected);
-        self.combo_segment(actor, &skill.id, &child.effects)?;
+        self.apply_combo_segment(actor, (&skill.id).into(), &child.effects)?;
         if selected == segment.action
             && self.units[actor].alive()
             && self.has_selectable_enemy(actor)
@@ -211,7 +211,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(rule) = table.combo(segment.action) {
             let child = table.get(id);
             let before = self.sequence_value(actor, rule.config.remaining)?;
-            self.combo_segment(actor, &rule.config.ultimate, &child.effects)?;
+            self.apply_combo_segment(actor, (&rule.config.ultimate).into(), &child.effects)?;
             if self.sequence_value(actor, rule.config.remaining)? >= before {
                 return Err(format!("combo action {} consumed no segment", child.id));
             }
@@ -259,33 +259,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(())
     }
 
-    /// 同一段的多次命中与扩散共用段号，完整攻击在外层动作收尾时通知一次。
-    fn combo_segment(
-        &mut self,
-        actor: UnitId,
-        action: &str,
-        effects: &[Effect],
-    ) -> Result<(), String> {
-        self.ensure_attack(actor, action.into())?;
-        let opened = self.begin_segment();
-        self.apply_effects(actor, action.into(), effects)?;
-        self.end_segment(actor, action.into(), opened)
-    }
-
     /// 主目标退场时保留原绑定，不把剩余攻击移给下一位敌人。
     fn advance_combo(&mut self, segment: Segment, rule: BoundCombo<'a>) -> Result<(), String> {
         let actor = segment.actor;
         let skill = self.action_table(actor).get(segment.action);
         if self.units[actor].alive()
             && self
-                .bound_target
+                .bound_target()
                 .is_some_and(|i| self.is_primary_enemy(actor, i))
         {
             if self.sequence_value(actor, rule.config.remaining)? > 0. {
                 self.segment = Some(segment);
                 return Ok(());
             }
-            self.combo_segment(actor, &skill.id, &rule.config.finish)?;
+            self.apply_combo_segment(actor, (&skill.id).into(), &rule.config.finish)?;
         }
         self.finish_action(actor, skill, None)
     }

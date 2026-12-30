@@ -262,7 +262,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &Action,
     ) -> Result<(), String> {
         let Some(victim) = self
-            .bound_target
+            .bound_target()
             .filter(|&i| self.is_primary_enemy(owner, i))
         else {
             return Ok(());
@@ -371,7 +371,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if matches!(node, EffectSemantics::TurnSelection(None))
             && self.selection_slot(actor, action).is_some()
         {
-            self.controlled_opening = state::ControlledOpening::Closed;
+            self.close_opening();
         } else if node.uses_primary_now() {
             self.bind_controlled_primary(actor, action)?;
         }

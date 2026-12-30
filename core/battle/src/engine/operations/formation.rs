@@ -242,7 +242,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(true);
         }
         let selectable = self.selectable(caster, recipient);
-        if selectable && self.bound_target == Some(recipient) {
+        if selectable && self.bound_target() == Some(recipient) {
             return Ok(true);
         }
         // 清除旧契约等全队清理操作不参与本次技能选人。
@@ -279,51 +279,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(false)
     }
 
-    /// 显式攻击从声明开头预告。隐式攻击沿已进入的分支，从开攻击的效果回到本段末尾。
-    pub(in crate::engine) fn announce_attack_selection(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        explicit: Option<&[Effect]>,
-    ) -> Result<(), String> {
-        let mut known = self.bound_target.is_some();
-        if let Some(effects) = explicit {
-            return self.announce_targets(
-                actor,
-                action,
-                &PreviewTarget::list(effects, 0),
-                &mut known,
-                &[],
-            );
-        }
-        let frames = std::mem::take(self.attack.preview_stack());
-        let mut primary = self.bound_target;
-        let mut context = self.target_context;
-        for (index, frame) in frames.iter().enumerate().rev() {
-            if let Some((saved, pending, outer)) = frame.outer {
-                primary = match self.controlled_opening {
-                    state::ControlledOpening::Resolved { primary, .. } if pending => primary,
-                    _ => saved,
-                };
-                known = primary.is_some();
-                context = outer;
-                context.resolve_opening(self.controlled_opening);
-            }
-            let selected = frames[..index]
-                .last()
-                .map_or(&[][..], |parent| parent.selected.as_slice());
-            self.with_bound_target(primary, |state| {
-                state.with_target_context(context, |state| {
-                    state.announce_targets(actor, action, frame.remaining(), &mut known, selected)
-                })
-            })?;
-        }
-        *self.attack.preview_stack() = frames;
-        Ok(())
-    }
-
     /// 只读现有绑定和固定阵位。后续分支尚有重选时，依赖中心的落点交给实际命中。
-    fn announce_targets(
+    pub(in crate::engine) fn announce_targets(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
@@ -353,16 +310,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     continue;
                 }
                 P::Context => {
-                    let target = self.target_context.target;
-                    self.before_attack_hits(
-                        actor,
-                        action,
-                        if selected.is_empty() {
-                            target.as_slice()
-                        } else {
-                            selected
-                        },
-                    )?;
+                    let target = self.target_context().target;
+                    let roster = if selected.is_empty() {
+                        target.as_slice()
+                    } else {
+                        selected
+                    };
+                    for &id in roster {
+                        if self.context_target_valid(actor, action, id, TargetValidity::Impact) {
+                            self.before_attack_hits(actor, action, &[id])?;
+                        }
+                    }
                     continue;
                 }
                 P::AllEnemies => GroupPlan::all(TargetSide::Opposing, TargetValidity::Impact),
@@ -471,7 +429,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     kept.push((id, pos));
                 }
             }
-            self.controlled_opening.resolve(&mut area.frame);
+            self.controlled_opening().resolve(&mut area.frame);
             self.ordered_group(q, &area, kept.iter().copied())?
         } else {
             let candidates = self.area_candidates(actor, &plan, &area)?;

@@ -152,7 +152,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let query = self.target_query(actor, plan.pending);
         let opposing = |&i: &UnitId| self.units[i].ally != self.units[actor].ally;
-        let mut frame = self.target_scope(self.bound_target, 1);
+        let mut frame = self.target_scope(self.bound_target(), 1);
         let coverage = match area {
             A::Primary => {
                 let primary = self
@@ -172,7 +172,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 C::Single((unit.ally && eligible).then_some(i))
             }
             A::Blast | A::Splash => {
-                frame = self.target_scope(self.bound_target.filter(opposing), 1);
+                frame = self.target_scope(self.bound_target().filter(opposing), 1);
                 frame.from_primary = true;
                 C::Blast {
                     include_center: area == A::Blast,
@@ -180,12 +180,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             A::ContextBlast | A::ContextSplash => {
                 let center = self
-                    .target_context
+                    .target_context()
                     .target
                     .filter(opposing)
                     .ok_or("context blast or splash requires an opposing context target")?;
                 frame = self.target_scope(Some(center), 1);
-                if let Some(outer) = self.target_context.frame {
+                if let Some(outer) = self.target_context().frame {
                     if let Some(bounce) = outer.bounce.filter(|b| b.landing == center) {
                         frame.anchor = bounce.anchor;
                     } else if outer.primary == Some(center) {
@@ -200,10 +200,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             A::AbilityBlast | A::AllyBlast(_) | A::ContextAllyBlast => {
                 let center = match area {
-                    A::AbilityBlast => self.bound_target.filter(|i| !opposing(i)),
+                    A::AbilityBlast => self.bound_target().filter(|i| !opposing(i)),
                     A::AllyBlast(id) => Some(id),
                     _ => Some(
-                        self.target_context
+                        self.target_context()
                             .target
                             .filter(|i| !opposing(i))
                             .ok_or("context ally blast requires a friendly context target")?,
@@ -223,7 +223,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let center = match area {
                     A::EventSplash => self.event.target.filter(opposing),
                     A::Neighbors => Some(actor),
-                    _ => self.bound_target.filter(|i| !opposing(i)),
+                    _ => self.bound_target().filter(|i| !opposing(i)),
                 };
                 frame = self.target_scope(center, 1);
                 C::Blast {

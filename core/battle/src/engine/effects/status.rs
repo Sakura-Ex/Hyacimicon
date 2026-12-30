@@ -427,7 +427,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Ok(());
                 }
                 state.settle_live_panel()?;
-                let frame = state.selected_frame(target, state.bound_target, index + 1);
+                let frame = state.selected_frame(target, state.bound_target(), index + 1);
                 state.with_target_scope(recipient, frame, |s| {
                     s.apply_effects(caster, action, effects)
                 })
@@ -455,7 +455,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )
                 };
                 let result = if options.chance.is_some() {
-                    let frame = self.selected_frame(target, self.bound_target, index + 1);
+                    let frame = self.selected_frame(target, self.bound_target(), index + 1);
                     self.with_target_scope(recipient, frame, check)?
                 } else {
                     check(self)?
@@ -484,7 +484,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 caster,
                 action,
                 recipient,
-                self.selected_frame(target, self.bound_target, index + 1),
+                self.selected_frame(target, self.bound_target(), index + 1),
                 &options.variables,
             )?;
             if let Some(position) = extend {
@@ -665,7 +665,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if old.stacks == count {
                 continue;
             }
-            self.with_target_scope(i, self.target_scope(self.bound_target, 1), |state| {
+            self.with_target_scope(i, self.target_scope(self.bound_target(), 1), |state| {
                 remove(state, i)?;
                 let stacks = Expression::Constant {
                     value: f64::from(count),

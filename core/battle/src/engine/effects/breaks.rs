@@ -484,7 +484,7 @@ impl<F: DamageFormula> State<'_, F> {
         profile: BreakDamage,
     ) -> Result<(), String> {
         let victim = self
-            .target_context
+            .target_context()
             .target
             .ok_or("missing break damage target")?;
         let actor = source.actor;

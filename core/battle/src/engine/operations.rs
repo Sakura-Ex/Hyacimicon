@@ -1,5 +1,15 @@
 //! 合法操作、操作权与动作入口的资源结算。
 mod eligibility;
+
+/// 只有动作授权与选人模块能提交主目标。未选中也是本次选择的正式结果。
+pub(super) struct PrimaryChoice(Option<UnitId>);
+
+impl PrimaryChoice {
+    pub(super) fn into_target(self) -> Option<UnitId> {
+        self.0
+    }
+}
+
 pub(super) use eligibility::SelectionRole;
 mod formation;
 mod inserts;
@@ -397,7 +407,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.enqueue_if_new(
             Pending {
                 target_policy: TargetPolicy::ReplayUltimate,
-                ..Pending::for_action(actor, RequestKind::FreeUltimate, index, self.bound_target)
+                ..Pending::for_action(actor, RequestKind::FreeUltimate, index, self.bound_target())
             },
             Some(InsertActionPriority::Chain),
         )
@@ -487,7 +497,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actions = self.action_table(actor);
         let (index, primary) = if target == Target::ContextTarget && self.current_summon.is_none() {
             let primary = self
-                .target_context
+                .target_context()
                 .target
                 .ok_or("missing ally skill context")?;
             let name = requested
@@ -549,6 +559,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn request_extra_skill_from_copy(&mut self, actor: UnitId) -> Result<(), String> {
+        if self.bound_target().is_none() {
+            return Ok(());
+        }
         let Some(ActiveAction {
             actor: caster,
             copy: CopyState::Copied,
@@ -564,7 +577,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let unit = &self.units[actor];
         if *caster != actor
             || self.current_summon.is_some()
-            || self.bound_target.is_none()
             || !*copy_can_repeat
             || !unit.alive()
             || !unit.spec.actions.still_binds(slot, definition)
@@ -581,7 +593,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         index: ActionId,
         target_policy: TargetPolicy,
     ) -> Result<(), String> {
-        let Some(primary) = self.bound_target else {
+        let Some(primary) = self.bound_target() else {
             return Ok(());
         };
         if self.units[primary].ally == self.units[actor].ally {
@@ -793,16 +805,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(None);
         };
         // 搭档能出手后才为确定的首击选敌。条件和概率分支留到执行时绑定。
-        if self.controlled_opening.pending()
+        if self.controlled_opening().pending()
             && effects
                 .first()
                 .is_some_and(|e| e.semantics().uses_primary_now())
         {
             self.bind_controlled_primary(actor, action)?;
         }
-        let can_target = match self.bound_target {
+        let can_target = match self.bound_target() {
             Some(target) => self.active_targets(executor).attack_target(target),
-            None => self.controlled_opening.pending(),
+            None => self.controlled_opening().pending(),
         };
         if !can_target && ActionTargets::analyze(effects).enemy.requires_primary() {
             return Ok(None);
@@ -1336,7 +1348,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             match effect {
                 Effect::SelectNextEnemy { .. } => {
                     // 离开上段后，即使旧目标仍可选，也不能把本段交还给它。
-                    self.bound_target = valid.then_some(i);
+                    self.commit_primary(PrimaryChoice(valid.then_some(i)));
                 }
                 Effect::ChoosePartyMember { effects } => {
                     if valid {
@@ -1358,8 +1370,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .automatic
             .and_then(|r| r.segment_target);
         if let (Effect::SelectNextEnemy { .. }, Some(mode)) = (effect, mode) {
-            self.bound_target =
-                self.select_primary(actor, action, PrimaryBinding::Segment(mode))?;
+            let chosen = self.select_primary(actor, action, PrimaryBinding::Segment(mode))?;
+            self.commit_primary(PrimaryChoice(chosen));
             Ok(())
         } else {
             // 已进入选人节点。沿用普通效果的选友、评分或随机选择，避免再次派发起止。
@@ -1388,7 +1400,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if turn {
                 if let Effect::SelectNextEnemy { target } = *effect {
                     // 重选即使无人可选也结束首段。选队员只临时绑定接收者。
-                    self.controlled_opening = state::ControlledOpening::Closed;
+                    self.close_opening();
                     TargetPlan::enemy(target, true)?;
                 }
                 if !self.units[actor].alive() {
@@ -1409,7 +1421,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             // 只跳过当前选择。后续效果可能解除禁选或让其他目标入场。
             if matches!(effect, Effect::SelectNextEnemy { .. }) {
-                self.bound_target = None;
+                self.commit_primary(PrimaryChoice(None));
             }
             // 无人可选时跳过该段，仍执行后续清理和动作结束事件。
             from = offset + 1;
@@ -1453,7 +1465,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<bool, String> {
         let actor = active.actor;
         let action = active.definition;
-        self.bound_target = None;
+        self.commit_primary(PrimaryChoice(None));
         self.current_action = None;
         if !self.can_use_slot(
             BoundOperation { actor, action: id },
@@ -1467,7 +1479,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some(target) = locked else {
             return Ok(true);
         };
-        self.bound_target = self.select_primary(
+        let chosen = self.select_primary(
             actor,
             id,
             PrimaryBinding::Recast {
@@ -1475,8 +1487,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 mode: active.mode,
             },
         )?;
+        self.commit_primary(PrimaryChoice(chosen));
         // 复制窗口和副本都可能使原目标失效。后段才用到的中心留给对应选人点。
-        if self.bound_target.is_none() && self.selection(actor, id).opening.required() {
+        if self.bound_target().is_none() && self.selection(actor, id).opening.required() {
             self.current_action = None;
             return Ok(false);
         }
@@ -1503,17 +1516,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             definition: action,
         };
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
-        self.bound_target = cast.primary;
+        self.commit_primary(PrimaryChoice(cast.primary));
         let mut trace_target = cast.trace_target;
         let receipt = cast.into_receipt();
         if let Some(id) = slot.filter(|&id| {
             receipt.is_none()
                 && self.can_copy_action(actor, id, mode)
                 && self
-                    .bound_target
+                    .bound_target()
                     .is_none_or(|i| self.is_primary_enemy(actor, i))
         }) {
-            let mut locked = self.bound_target;
+            let mut locked = self.bound_target();
             let result = self.dispatch(
                 BattleEvent::BeforeActionCopy,
                 Some(actor),
@@ -1522,7 +1535,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let window = self.current_action.take();
             result?;
             if !self.can_start_action() {
-                self.bound_target = None;
+                self.commit_primary(PrimaryChoice(None));
                 return Ok(CastStart::OutOfBudget);
             }
             // 首次施放前复查资格。副本已出手时，原动作失效只跳过原动作。
@@ -1538,7 +1551,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Ok(CastStart::Invalidated(locked));
             }
             if first.is_copy() {
-                locked = self.bound_target;
+                locked = self.bound_target();
                 self.start_cast(first, locked, None)?;
                 self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
                 self.finish_action(actor, action, None)?;
@@ -1551,8 +1564,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 trace_target = locked;
             }
-            if self.bound_target != locked {
-                trace_target = self.bound_target;
+            if self.bound_target() != locked {
+                trace_target = self.bound_target();
             }
         }
         self.start_cast(active, trace_target, receipt)?;
@@ -1674,8 +1687,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None,
             action.id.as_str()
         );
-        self.bound_target = None;
-        self.controlled_opening = state::ControlledOpening::Closed;
+        self.release_action_targets();
         self.resisted_controls.clear();
         self.protected_allies.clear();
         self.current_action = None;

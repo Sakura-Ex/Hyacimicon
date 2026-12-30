@@ -163,8 +163,6 @@ pub(in crate::engine) struct AttackFrame {
     boundary: AttackBoundary,
     /// 动作直接攻击已通知的目标。实际受击前可能退场，故与命中名单分开。
     announced_targets: Vec<UnitId>,
-    /// 隐式攻击首次开启之前，各层当前效果与尚未执行的预告。
-    preview: Vec<effects::AttackPreview>,
     /// 逐人展开选人组时保留最低生命比例候选。独立攻击使用自己的名单。
     guard_candidate: Option<UnitId>,
     guard: FrontGuard,

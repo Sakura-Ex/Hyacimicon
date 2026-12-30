@@ -37,7 +37,7 @@ impl<F: DamageFormula> State<'_, F> {
         let a = self.current_action?;
         let same_side = |i: UnitId| self.units[i].ally == self.units[a.actor].ally;
         Some(match a.profile.audience {
-            Audience::BoundOr(_) if self.bound_target.is_some_and(same_side) => {
+            Audience::BoundOr(_) if self.bound_target().is_some_and(same_side) => {
                 SkillAudience::SingleAlly
             }
             Audience::Fixed(value) | Audience::BoundOr(value) => value,

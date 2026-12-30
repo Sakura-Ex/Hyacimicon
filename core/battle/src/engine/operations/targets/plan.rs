@@ -103,7 +103,7 @@ impl<'q> TargetPlan<'q> {
                 state.effect_binding(actor, action, target, validity)?
             }
         };
-        let mut frame = state.target_scope(state.bound_target, 1);
+        let mut frame = state.target_scope(state.bound_target(), 1);
         if enemy {
             frame.impact = state::ContextImpact::Enemy;
         }

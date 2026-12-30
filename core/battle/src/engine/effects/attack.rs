@@ -17,22 +17,6 @@ pub(in crate::engine) enum PreviewTarget {
     Segment(Vec<Self>),
 }
 
-/// 每次进入一个效果列表只记录该列表的剩余部分。内层先执行，再接回上层的后缀。
-#[derive(Clone, Default)]
-pub(in crate::engine) struct AttackPreview {
-    steps: Vec<PreviewTarget>,
-    current: usize,
-    include_current: bool,
-    pub(in crate::engine) outer: Option<(Option<UnitId>, bool, state::TargetContext)>,
-    pub(in crate::engine) selected: Vec<UnitId>,
-}
-
-impl AttackPreview {
-    pub(in crate::engine) fn remaining(&self) -> &[PreviewTarget] {
-        &self.steps[self.current + usize::from(!self.include_current)..]
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum Scope<'a> {
     Explicit(&'a [Effect]),
@@ -49,7 +33,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 普通效果直接遍历，连携在每次子操作前核对原实例。
     #[inline]
-    pub(super) fn for_each_active<T>(
+    pub(in crate::engine) fn for_each_active<T>(
         &mut self,
         actor: UnitId,
         items: impl IntoIterator<Item = T>,
@@ -78,90 +62,9 @@ impl<F: DamageFormula> State<'_, F> {
             .filter(|_| self.attack.depth() == self.event_depth)
     }
 
-    fn observes_selection(&self) -> bool {
+    pub(in crate::engine) fn observes_selection(&self) -> bool {
         self.listeners.observes(BattleEvent::BeforeAttackHit)
             || self.listeners.observes(BattleEvent::ActionTargetResolved)
-    }
-
-    /// 决策窗口已切好本段。仅在首次伤害可能开启攻击时跟踪实际进入的效果列表。
-    pub(super) fn for_each_effect<'e>(
-        &mut self,
-        actor: UnitId,
-        effects: &'e [Effect],
-        mut step: impl FnMut(&mut Self, (usize, &'e Effect)) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let items = effects.iter().enumerate();
-        if self.attack.snapshot().is_some()
-            || self.event_depth != 0
-            || self.attack.owner() != Some(actor)
-            || !self.observes_selection()
-            || self
-                .caster_action(actor)
-                .is_none_or(|active| matches!(active.mode, CastMode::Controlled(_)))
-        {
-            return self.for_each_active(actor, items, step);
-        }
-        self.attack.preview_stack().push(AttackPreview {
-            steps: PreviewTarget::list(effects, 0),
-            ..Default::default()
-        });
-        let result = self.for_each_active(actor, items, |state, (index, effect)| {
-            if state.attack.snapshot().is_none() {
-                let frame = state
-                    .attack
-                    .preview_stack()
-                    .last_mut()
-                    .expect("active preview list");
-                let node = effect.semantics();
-                frame.current = index;
-                // 直接开攻击的节点本身仍待命中。子列表只沿用父节点之后的效果。
-                frame.include_current = node.starts_attack();
-                frame.outer = node.scopes_targets().then_some((
-                    state.bound_target,
-                    state.controlled_opening.pending(),
-                    state.target_context,
-                ));
-                frame.selected.clear();
-            }
-            step(state, (index, effect))
-        });
-        self.attack.preview_stack().pop();
-        result
-    }
-
-    fn pending_preview(&mut self, actor: UnitId) -> Option<&mut AttackPreview> {
-        if self.attack.snapshot().is_none()
-            && self.event_depth == 0
-            && self.attack.owner() == Some(actor)
-        {
-            self.attack.preview_stack().last_mut()
-        } else {
-            None
-        }
-    }
-
-    /// 当前迭代只看剩余效果。还可能继续时，下一次迭代的重选也会影响循环后的主目标。
-    pub(super) fn apply_iteration(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        effects: &[Effect],
-        may_continue: bool,
-    ) -> Result<(), String> {
-        if let Some(frame) = self.pending_preview(actor) {
-            frame.include_current = may_continue;
-        }
-        self.apply_effects(actor, action, effects)
-    }
-
-    /// 组内的首击可能晚于选人。上下文落点沿用本批名单，局部重选不重新展开选区。
-    pub(super) fn keep_selected_targets(&mut self, actor: UnitId, targets: &[UnitId]) {
-        if let Some(frame) = self
-            .pending_preview(actor)
-            .filter(|frame| frame.outer.is_some())
-        {
-            frame.selected.extend_from_slice(targets);
-        }
     }
 
     /// 同一段先通知所有新目标，再逐人结算。动态段展开后的单体伤害复用本次通知。
@@ -241,19 +144,14 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    fn start_attack(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        explicit: Option<&[Effect]>,
-    ) -> Result<(), String> {
+    fn start_attack(&mut self, actor: UnitId, action: EffectOrigin<'_>) -> Result<(), String> {
         if let Some(id) = action.action().filter(|_| self.event_depth == 0) {
-            self.companions.attack_start(actor, id, self.bound_target);
+            self.companions.attack_start(actor, id, self.bound_target());
         }
-        self.attack.start(self.bound_target);
-        self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)?;
+        self.attack.start(self.bound_target());
+        self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target())?;
         if self.observes_selection() && self.event_depth == 0 && !self.attack.listener() {
-            self.announce_attack_selection(actor, action, explicit)?;
+            self.announce_attack_selection(actor, action)?;
         }
         Ok(())
     }
@@ -267,7 +165,7 @@ impl<F: DamageFormula> State<'_, F> {
         if self.attack.snapshot().is_some() {
             return Ok(true);
         }
-        self.start_attack(actor, action, None)?;
+        self.start_attack(actor, action)?;
         Ok(!self.is_linked_actor(actor) || self.can_act(actor))
     }
 
@@ -282,7 +180,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         opened: bool,
     ) -> Result<(), String> {
-        self.end_segment_at(actor, action, opened, self.bound_target)
+        self.end_segment_at(actor, action, opened, self.bound_target())
     }
 
     /// 弹射上报本段落点，动作与攻击边界仍使用原绑定。
@@ -388,7 +286,7 @@ impl<F: DamageFormula> State<'_, F> {
         let target = if event == BattleEvent::AttackCompleted {
             self.attack.original_target()
         } else {
-            self.bound_target
+            self.bound_target()
         };
         self.with_finish_targets(|state| state.attack_event(event, actor, action, target))
     }
@@ -434,10 +332,9 @@ impl<F: DamageFormula> State<'_, F> {
             state.with_damage_context(Default::default(), |state| {
                 state.damage_context.begin_attack();
                 match mode {
-                    Scope::Explicit(effects) | Scope::Linked(effects) => state
-                        .start_attack(actor, action, Some(effects))
-                        .and_then(|()| state.apply_effects(actor, action, effects))
-                        .and_then(|()| state.finish_attack(actor, action)),
+                    Scope::Explicit(effects) | Scope::Linked(effects) => {
+                        state.run_script(actor, action, effects, Script::Instance)
+                    }
                     // 当前效果已经过递归和步数检查。
                     Scope::Listener(effect) => state.apply_effect_inner(actor, action, effect),
                 }

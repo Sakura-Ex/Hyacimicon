@@ -560,8 +560,14 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
 impl<F: DamageFormula> State<'_, F> {
     fn target_context_value(&self, field: TargetContextField) -> Result<f64, String> {
         use TargetContextField::*;
-        let target = self.target_context.target.ok_or("missing context target")?;
-        let frame = self.target_context.frame.ok_or("missing target context")?;
+        let target = self
+            .target_context()
+            .target
+            .ok_or("missing context target")?;
+        let frame = self
+            .target_context()
+            .frame
+            .ok_or("missing target context")?;
         let bounce = || frame.bounce.ok_or("missing bounce context");
         Ok(match field {
             TargetIndex => frame.target_index as f64,

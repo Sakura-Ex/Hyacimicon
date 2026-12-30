@@ -139,7 +139,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: EffectOrigin<'s>,
     ) -> ValueContext<'s, 'a, F> {
-        if self.controlled_opening.pending() && self.event_depth == 0 {
+        if self.controlled_opening().pending() && self.event_depth == 0 {
             ValueContext::Opening(self, actor, action)
         } else {
             ValueContext::Query(self)
@@ -192,7 +192,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 });
             }
             Target::ContextTarget => {
-                let context = self.target_context.target;
+                let context = self.target_context().target;
                 if let BindingUse::Effect(action, validity) = usage {
                     let id = context.ok_or("context target used outside a retarget scope")?;
                     return Ok(self
@@ -223,6 +223,6 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
         if let Self::Opening(state, actor, action) = self {
             state.bind_controlled_primary(*actor, *action)?;
         }
-        Ok(self.bound_target)
+        Ok(self.bound_target())
     }
 }
