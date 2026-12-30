@@ -74,10 +74,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         batch: &mut StatusBatch,
     ) -> Result<(), String> {
-        if self.modifier_index.promotion.is_some() {
-            self.sync_banger_caps();
-        }
-        self.sync_modified_limits(std::mem::take(&mut batch.hp))?;
+        self.settle_status_panel(std::mem::take(&mut batch.hp))?;
         self.freeze_refunds(batch.replacement.as_mut_slice());
         Ok(())
     }

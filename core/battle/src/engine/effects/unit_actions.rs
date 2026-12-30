@@ -133,7 +133,7 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
         target: Target,
     ) -> Result<(), String> {
         // 命中内削韧保留结算预算和面板同步。显式子任务由 UnitContext::effects 派发起止。
-        self.state.effect_step(false, |state| {
+        self.state.effect_step(|state| {
             check_nonnegative(amount, "invalid elemental toughness parameters")?;
             let mode = Reduction::elemental(element, 0., Some(0.), None, Some(break_damage))?;
             state.reduce_toughness(self.owner, self.action, amount, target, mode)

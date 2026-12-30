@@ -383,7 +383,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                                 return Ok(());
                             }
                             s.advance_recipient(actor, action, target, frame.target_index, batch)?;
-                            s.finish_effect(false)?;
+                            s.settle_live_panel()?;
                             if let Some(event) = end {
                                 ends.record((occurrence, event));
                             }
@@ -446,33 +446,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         effect: &Effect,
     ) -> Result<(), String> {
-        let affects_speed = matches!(
-            effect,
-            Effect::AddModifier { .. }
-                | Effect::ApplyModifier { .. }
-                | Effect::ImplantRandomWeakness { .. }
-                | Effect::TransferModifier { .. }
-                | Effect::RedistributeModifier { .. }
-                | Effect::AddModifierStacks { .. }
-                | Effect::RemoveModifier { .. }
-                | Effect::RemoveDots { .. }
-                | Effect::RevokeModifier { .. }
-                | Effect::SetHpFraction { .. }
-                | Effect::ResetHpLoss { .. }
-                | Effect::Speed { .. }
-                | Effect::SetModifierDynamicValue { .. }
-                | Effect::SetModifierDynamicValueIfDefined { .. }
-                | Effect::SetScopedDynamicValue { .. }
-                | Effect::AddAbility { .. }
-                | Effect::RemoveAbility { .. }
-                | Effect::WithAttachedAbility { .. }
-                | Effect::WithDynamicScope { .. }
-        );
         if self.controlled_opening.pending() && self.event_depth == 0 {
             self.bind_controlled_opening(actor, action, effect)?;
         }
         let advance_order = self.advance_order(effect);
-        self.script_step(actor, action, effect, affects_speed, |state| {
+        self.script_step(actor, action, effect, |state| {
             // 即时持续伤害和引爆沿用父攻击的累计值，命中别名从本次监听器开始。
             if state.attack.depth != state.event_depth
                 && matches!(
@@ -503,7 +481,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         key: ModifierId,
         target: Target,
     ) -> Result<(), String> {
-        self.effect_step(true, |state| {
+        self.effect_step(|state| {
             state.add_modifier(
                 owner,
                 state.modifier_index[key].name.into(),
@@ -520,12 +498,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         effect: &Effect,
-        affects_speed: bool,
         apply: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
         self.with_script_step(actor, action, effect, |state, end| {
             apply(state)?;
-            state.finish_effect(affects_speed)?;
+            state.settle_live_panel()?;
             if let Some(event) = end {
                 event.dispatch(state, action, Effect::END)?;
             }
@@ -570,11 +547,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn effect_step(
         &mut self,
-        affects_speed: bool,
         apply: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
         self.counted_effect(apply)?;
-        self.finish_effect(affects_speed)
+        self.settle_live_panel()
     }
 
     fn counted_effect(
@@ -592,18 +568,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let result = apply(self);
         self.effect_depth -= 1;
         result
-    }
-
-    /// 子效果开始前，监听资格和行动轴都应反映已写入的状态。
-    fn finish_effect(&mut self, affects_speed: bool) -> Result<(), String> {
-        if affects_speed
-            && (!self.speed_targets.is_empty()
-                || self.summons.iter().any(|s| !s.speed_links.is_empty()))
-        {
-            self.sync_speeds()?;
-        }
-        self.refresh_ordered()?;
-        self.sync_attribute_peaks()
     }
 
     /// 变身暂离的本人仍保留状态。归零后到判定无法战斗前，也能记录自身损失。

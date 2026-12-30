@@ -478,8 +478,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         reaction: Option<Reaction>,
         context: EventContext,
     ) -> Result<(), String> {
-        self.sync_attribute_peaks()?;
-        self.refresh_ordered()?;
+        self.settle_live_panel()?;
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
@@ -920,8 +919,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: UnitId,
         context: EventContext,
     ) -> Result<bool, String> {
-        self.sync_shared_hp(target);
-        self.sync_sprite_hp(target);
         let loss = context.value(EventValue::HpLoss, None)?;
         if loss > 0.0 {
             let unit = &mut self.units[target];
@@ -930,17 +927,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 "accumulated HP loss",
             )?;
         }
-        // 同一次命中按扣盾扣血后的读数结算。全额吸收时护盾也会改变实时速度。
-        let absorbed = context.damage().is_some_and(|report| report.absorbed > 0.);
-        if (loss > 0. || absorbed) && !self.speed_targets.is_empty() {
-            self.sync_speeds()?;
-        }
         let zero = loss > 0.0 && self.units[target].hp == 0.0;
         if zero {
             self.units[target].pending_zero = true;
         }
-        // 即使没有订阅损血事件，状态监听也应看到每个目标实际扣血的顺序。
-        self.refresh_ordered()?;
+        // 扣盾、扣血、累计损失和濒死标记在同一次命中内一起生效。
+        self.settle_hp_change(target)?;
         Ok(zero)
     }
 
@@ -1127,10 +1119,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         self.units[actor].hp = 0.;
-        self.sync_shared_hp(actor);
-        self.sync_sprite_hp(actor);
-        self.sync_speeds()?;
-        self.refresh_ordered()?;
+        self.settle_hp_change(actor)?;
         let context = EventContext {
             target: Some(actor),
             ..Default::default()

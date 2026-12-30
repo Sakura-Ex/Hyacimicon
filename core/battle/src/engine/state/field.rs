@@ -248,9 +248,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.units[id].hp_owner = Some(owner);
             }
         }
-        self.sync_shared_hp(owner);
-        self.refresh_ordered()?;
-        self.sync_speeds()
+        self.settle_hp_change(owner)
     }
 
     /// 部位保存同一时点的读数，供原有生命表达式、选敌与战斗观测读取。
@@ -610,7 +608,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             for &id in &batch {
                 self.sync_shared_hp(id);
             }
-            self.sync_speeds()?;
+            self.settle_live_panel()?;
             // 同批面板全部就绪后再通知，避免监听器观察到部分换阶段的队伍。
             for (owner, key, source) in removals {
                 self.notify_modifier_removed(owner, key, source)?;

@@ -725,9 +725,7 @@ impl<F: DamageFormula> State<'_, F> {
             .register(listeners::Subscription::ModifierClock(
                 BattleEvent::NormalTurnStartEnd,
             ));
-        if element == Element::Imaginary {
-            self.sync_speeds()?;
-        }
+        self.settle_live_panel()?;
         #[cfg(feature = "diagnostics")]
         if installed.displaced.is_some() {
             trace!(self, "modifier_removed", actor, victim, id);

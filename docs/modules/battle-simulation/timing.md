@@ -16,6 +16,12 @@
 
 动作名、效果类别和状态名均按建场时绑定的名称匹配。参见[动作、任务和独立轴回归](../../../core/battle/tests/effects/task_hooks.rs)与[额度测试](../../../core/battle/tests/effects/event_context.rs)。
 
+## 状态提交与观察顺序
+
+[提交入口](../../../core/battle/src/engine/state/commit.rs)按一笔写入或一组同时生效的写入结算。先同步生命池和忆灵继承，再结清速度、生命上限及其转化依赖，校验最终排期。结算成功后记录属性峰值，复查有序追击资格，再发布这笔变化的通知。回调内的写入另起一笔，结束后继续发布外层已记录的通知。
+
+脚本效果结束、事件分派和持续监听检查共用这个顺序。效果名称、是否登记监听、是否跨过生命上限门槛都不改变观察顺序。例如治疗、直接设定生命或耗血使速度跨过门槛时，变化前后都符合条件的目标保留原来的排队位置。见[跨入口追击回归](../../../core/battle/tests/effects/attributes/health/variables.rs)。
+
 ## 变量写入后的面板与通知
 
 [持久变量和计数器](../../../core/battle/src/engine/state/dynamic/mutation.rs)写入后，先按新值更新受影响单位的实时速度和生命上限，再检查有序追击资格、执行变量通知或计数器奖励。空槽首次赋值也更新面板。速度跨过生命上限门槛时，变化前后都合格的目标保留原来的排队位置。见[有序追击与保命回归](../../../core/battle/tests/effects/attributes/health/variables.rs)。

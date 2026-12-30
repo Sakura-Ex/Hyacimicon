@@ -156,14 +156,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    // 动作扣费和回能都可能跨过速度门槛。按实际余额变化结算，先于本次通知。
-    pub(super) fn sync_energy_panel(&mut self, change: ValueChange) -> Result<(), String> {
-        if change.before != change.after && !self.speed_targets.is_empty() {
-            self.sync_speeds()?;
-        }
-        Ok(())
-    }
-
     pub(super) fn change_energy(
         &mut self,
         actor: UnitId,
@@ -199,7 +191,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return self.notify_energy(actor, recipient, action, event);
         }
         unit.energy = change.after;
-        self.sync_energy_panel(change)?;
+        self.settle_live_panel()?;
         #[cfg(feature = "diagnostics")]
         if origin != ResourceOrigin::Action {
             trace!(

@@ -1,6 +1,5 @@
 //! 属性查询使用实例已保存的贡献，实时绑定沿同一条依赖链追溯施加者或持有者。
 use super::operations::ValueContext;
-use super::resolution_batch::BatchEntries;
 use super::*;
 use crate::expression::{
     Expression, FieldValue, TargetContextField, TargetHealthField, VariableRef,
@@ -46,100 +45,6 @@ impl<F: DamageFormula> State<'_, F> {
         unit.modifiers.speed_dirty = true;
         if !self.speed_targets.contains(&recipient) {
             self.speed_targets.push(recipient);
-        }
-        Ok(())
-    }
-
-    pub(super) fn sync_speeds(&mut self) -> Result<(), String> {
-        self.sync_modified_limits(Vec::new())
-    }
-
-    /// 保留已走距离，收集待校验的轴。返回是否跨过会改变生命上限的速度门槛。
-    pub(super) fn update_speeds(
-        &mut self,
-        hp: &mut Vec<UnitId>,
-        changed_axes: &mut Vec<usize>,
-    ) -> Result<bool, String> {
-        let mut crossed = false;
-        for summon in &mut self.summons {
-            if summon.speed_links.is_empty() {
-                continue;
-            }
-            let axis = &mut self.axes[summon.axis];
-            let book = &self.units[axis.unit()].modifiers;
-            let mut bonus = 0.;
-            summon.speed_links.retain(|&(key, source)| {
-                let Some(status) = book
-                    .instances
-                    .iter()
-                    .find(|m| m.is_from(key, source) && m.link.is_none())
-                else {
-                    return false;
-                };
-                for &(property, value) in &status.values {
-                    if property == Property::SummonSpeedAddedRatio {
-                        bonus += value * f64::from(status.state.stacks);
-                    }
-                }
-                true
-            });
-            let speed = summon.base_speed * (1. + bonus);
-            if !state::has_finite_wait(DISTANCE, speed) {
-                return Err(format!("invalid modified speed for summon {:?}", axis.id));
-            }
-            axis.speed = speed;
-        }
-        for i in (0..self.speed_targets.len()).rev() {
-            let actor = self.speed_targets[i];
-            // 旧镜像已摘下，接收结果尚未确定。保留原轴和待更新标记。
-            if self.pending_mirror(actor).is_some() {
-                continue;
-            }
-            let unit = &self.units[actor];
-            let book = &unit.modifiers;
-            let elation_speed = self.tracks_elation_speed(actor);
-            if !elation_speed && !book.needs_speed_update() {
-                continue;
-            }
-            if !elation_speed
-                && book.speed_dirty
-                && book.inherited(Attribute::Speed).is_none()
-                && !book.instances.iter().any(|m| m.definition.tracks_speed())
-            {
-                self.speed_targets.swap_remove(i);
-            }
-            let speed = self.total(actor, Attribute::Speed)?;
-            let Some(axis) = unit.axis else {
-                continue;
-            };
-            if self.axes[axis].dormant && unit.spec.stats.speed == 0. {
-                self.units[actor].modifiers.speed_dirty = false;
-                continue;
-            }
-            if self.axes[axis].speed != speed {
-                self.axes[axis].speed = speed;
-                changed_axes.record_once(axis);
-            }
-            if self.units[actor].modifiers.update_speed_steps(speed) {
-                hp.record_once(actor);
-                crossed = true;
-            }
-        }
-        Ok(crossed)
-    }
-
-    /// 同批的生命上限变化可能继续改变实时速度。排期只使用最终速度。
-    pub(super) fn validate_speeds(&self, changed_axes: &[usize]) -> Result<(), String> {
-        for &index in changed_axes {
-            let axis = &self.axes[index];
-            let actor = axis.unit();
-            self.check_enemy_spawn_axis(actor, axis.remaining, axis.speed)?;
-            if !state::has_finite_wait(DISTANCE, axis.speed) {
-                return Err(format!(
-                    "invalid modified speed for {:?}",
-                    self.units[actor].spec.rule_id
-                ));
-            }
         }
         Ok(())
     }
@@ -230,7 +135,10 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 只观察已登记的实例与属性。一个父效果内的多次增减也会分别采样。
-    pub(super) fn sync_attribute_peaks(&mut self) -> Result<(), String> {
+    pub(super) fn sync_attribute_peaks(
+        &mut self,
+        _panel: &state::SettledPanel,
+    ) -> Result<(), String> {
         for i in 0..self.attribute_peaks.len() {
             let (owner, stat, peak) = self.attribute_peaks[i];
             if self.units[owner].alive() {

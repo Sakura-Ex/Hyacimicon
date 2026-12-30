@@ -283,7 +283,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             };
             // 控制者执行一个声明任务，受控者逐段命中。开始回调完成后再固定面板。
-            self.script_step(owner, origin, effect, false, |state| {
+            self.script_step(owner, origin, effect, |state| {
                 if !valid_victim(state) {
                     return Ok(());
                 }

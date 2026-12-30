@@ -72,7 +72,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         for &i in actors {
             self.prepare_speed(i, false)?;
         }
-        self.sync_speeds()
+        self.settle_live_panel()
     }
     fn timer(
         &mut self,

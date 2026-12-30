@@ -371,14 +371,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             &self.units,
             rules.map_or(&[], Vec::as_slice),
         )?;
-        if !m.memosprite_status_links.is_empty() {
-            self.bind_status_links(actor, owner)?;
-            if self.units[actor].position.is_none() {
-                return Ok(());
-            }
-        }
-        if self.units[actor].modifiers.speed_dirty {
-            self.sync_speeds()?;
+        self.bind_status_links(actor, owner)?;
+        if self.units[actor].position.is_none() {
+            return Ok(());
         }
         trace!(self, "memosprite_enter", actor, owner);
         self.dispatch_memosprite(BattleEvent::MemospriteEnter, actor, owner)

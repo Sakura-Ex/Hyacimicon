@@ -731,7 +731,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 若纯效果成功入队且需分派入队事件，则立即返回真，由会话重新结算清场、阶段和补位。
     /// 返回假表示本轮扫描完成，此时队列中仍可能有新增请求。
     pub(super) fn check_persistent_requests(&mut self) -> Result<bool, String> {
-        self.refresh_ordered()?;
+        self.settle_live_panel()?;
         for index in 0..self.listeners.persistent.len() {
             let w = self.listeners.persistent[index];
             let request = Pending::for_action(w.actor, w.kind, w.action, None);

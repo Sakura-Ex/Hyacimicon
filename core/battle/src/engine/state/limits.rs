@@ -70,11 +70,98 @@ impl CombatUnit<'_> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 同批所有状态簿写好后先更新行动轴。速度跨过生命门槛时把持有者加入本批。
-    pub(in crate::engine) fn sync_modified_limits(
+    /// 保留已走距离，收集待校验的轴。返回是否跨过会改变生命上限的速度门槛。
+    fn update_speeds(
         &mut self,
-        mut hp: Vec<UnitId>,
-    ) -> Result<(), String> {
+        hp: &mut Vec<UnitId>,
+        changed_axes: &mut Vec<usize>,
+    ) -> Result<bool, String> {
+        let mut crossed = false;
+        for summon in &mut self.summons {
+            if summon.speed_links.is_empty() {
+                continue;
+            }
+            let axis = &mut self.axes[summon.axis];
+            let book = &self.units[axis.unit()].modifiers;
+            let mut bonus = 0.;
+            summon.speed_links.retain(|&(key, source)| {
+                let Some(status) = book
+                    .instances
+                    .iter()
+                    .find(|m| m.is_from(key, source) && m.link.is_none())
+                else {
+                    return false;
+                };
+                for &(property, value) in &status.values {
+                    if property == Property::SummonSpeedAddedRatio {
+                        bonus += value * f64::from(status.state.stacks);
+                    }
+                }
+                true
+            });
+            let speed = summon.base_speed * (1. + bonus);
+            if !has_finite_wait(DISTANCE, speed) {
+                return Err(format!("invalid modified speed for summon {:?}", axis.id));
+            }
+            axis.speed = speed;
+        }
+        for i in (0..self.speed_targets.len()).rev() {
+            let actor = self.speed_targets[i];
+            // 旧镜像已摘下，接收结果尚未确定。保留原轴和待更新标记。
+            if self.pending_mirror(actor).is_some() {
+                continue;
+            }
+            let unit = &self.units[actor];
+            let book = &unit.modifiers;
+            let elation_speed = self.tracks_elation_speed(actor);
+            if !elation_speed && !book.needs_speed_update() {
+                continue;
+            }
+            if !elation_speed
+                && book.speed_dirty
+                && book.inherited(Attribute::Speed).is_none()
+                && !book.instances.iter().any(|m| m.definition.tracks_speed())
+            {
+                self.speed_targets.swap_remove(i);
+            }
+            let speed = self.total(actor, Attribute::Speed)?;
+            let Some(axis) = unit.axis else {
+                continue;
+            };
+            if self.axes[axis].dormant && unit.spec.stats.speed == 0. {
+                self.units[actor].modifiers.speed_dirty = false;
+                continue;
+            }
+            if self.axes[axis].speed != speed {
+                self.axes[axis].speed = speed;
+                changed_axes.record_once(axis);
+            }
+            if self.units[actor].modifiers.update_speed_steps(speed) {
+                hp.record_once(actor);
+                crossed = true;
+            }
+        }
+        Ok(crossed)
+    }
+
+    /// 同批的生命上限变化可能继续改变实时速度。排期只使用最终速度。
+    fn validate_speeds(&self, changed_axes: &[usize]) -> Result<(), String> {
+        for &index in changed_axes {
+            let axis = &self.axes[index];
+            let actor = axis.unit();
+            self.check_enemy_spawn_axis(actor, axis.remaining, axis.speed)?;
+            if !has_finite_wait(DISTANCE, axis.speed) {
+                return Err(format!(
+                    "invalid modified speed for {:?}",
+                    self.units[actor].spec.rule_id
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// 同批所有状态簿写好后先更新行动轴。速度跨过生命门槛时把持有者加入本批。
+    pub(super) fn resolve_limits(&mut self, mut hp: Vec<UnitId>) -> Result<(), String> {
         self.collect_cancelled_mirrors(&mut hp);
         let mut changed_axes = Vec::new();
         self.update_speeds(&mut hp, &mut changed_axes)?;
@@ -135,8 +222,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             seen.push(ratios);
         }
-        self.validate_speeds(&changed_axes)?;
-        self.refresh_ordered()
+        self.validate_speeds(&changed_axes)
     }
 
     /// 先对全队未计入转化的生命上限求和，再将各自的转化量计入固定值区。

@@ -173,7 +173,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let axis = self.primary(entity);
         self.axes[axis].dormant = true;
         self.prepare_speed(entity, false)?;
-        self.sync_speeds()?;
+        self.settle_live_panel()?;
         self.transfer_controlled_summons(actor, entity);
         self.form = Some(Form {
             owner: actor,

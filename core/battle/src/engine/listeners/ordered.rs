@@ -104,17 +104,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    /// 一笔写入可能改变其他单位的速度和生命上限。整批结清后再观察资格，
-    /// 使始终合格的目标保留原来的排队位置。
-    pub(in crate::engine) fn settle_live_panel(&mut self) -> Result<(), String> {
-        if !self.speed_targets.is_empty() {
-            self.sync_speeds()?;
-        }
-        self.refresh_ordered()
-    }
-
-    /// 逐项效果完成和事件回调开始时观察状态。只维护资格，不在回调栈中执行响应。
-    pub(in crate::engine) fn refresh_ordered(&mut self) -> Result<(), String> {
+    /// 仅在本笔写入的速度、上限和峰值都已确定后观察资格。
+    pub(in crate::engine) fn refresh_ordered(
+        &mut self,
+        _panel: state::SettledPanel,
+    ) -> Result<(), String> {
         for index in 0..self.listeners.ordered.len() {
             let rule = self.listeners.ordered[index].rule;
             if matches!(rule.source, OrderedSource::Ranked { .. }) {

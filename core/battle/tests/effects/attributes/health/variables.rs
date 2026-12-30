@@ -118,6 +118,62 @@ fn ordered_follow_up_keeps_the_first_eligible_target_across_speed_thresholds() {
     }
 }
 
+#[test]
+fn hp_changes_preserve_qualification_across_speed_thresholds() {
+    for (before, after, effect) in [
+        (100., 1000., fill()),
+        (
+            100.,
+            1000.,
+            Effect::SetHpFraction {
+                target: Target::SelfUnit,
+                fraction: 1.,
+            },
+        ),
+        (1000., 100., pay(0.9)),
+    ] {
+        let mut s = ordered_scene(before, after);
+        s.allies[0].initial_hp = before;
+        let hp = E::TargetHealth {
+            target: Target::SelfUnit,
+            field: TargetHealthField::Hp,
+        };
+        s.mechanics
+            .modifier_definitions
+            .get_mut("boost")
+            .unwrap()
+            .properties[0]
+            .value = times(hp, 0.2);
+        s.mechanics.triggers.last_mut().unwrap().effects[2] = effect;
+        for listen in [false, true] {
+            if listen {
+                s.mechanics.register_trigger(Trigger::new(
+                    OWNER,
+                    BattleEvent::HpChanged,
+                    vec![Effect::Energy {
+                        target: Target::SelfUnit,
+                        amount: 0.,
+                    }],
+                ));
+            }
+            let r = simulate(&s, 1).unwrap();
+            let first = state(&r, UnitId(2));
+            close(state(&r, OWNER).hp, after);
+            let panel = if after > before {
+                (201., 1500.)
+            } else {
+                (21., 1000.)
+            };
+            assert_eq!((first.speed, first.max_hp), panel);
+            assert_eq!(
+                (state(&r, UnitId(1)).hp, first.hp),
+                (990., 970.),
+                "before={before}, listen={listen}"
+            );
+        }
+    }
+}
+
 fn guard_scene() -> Scenario {
     let mut s = setup();
     s.allies[0].initial_hp = 1000.;

@@ -255,7 +255,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && summon.is_none()
             && self.units[recipient].alive()
         {
-            self.finish_effect(true)?;
+            self.settle_live_panel()?;
             let Some(m) = applied.get(self) else {
                 return Ok(());
             };
@@ -426,7 +426,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if effects.is_empty() {
                     return Ok(());
                 }
-                state.finish_effect(true)?;
+                state.settle_live_panel()?;
                 let frame = state.selected_frame(target, state.bound_target, index + 1);
                 state.with_target_scope(recipient, frame, |s| {
                     s.apply_effects(caster, action, effects)
@@ -503,11 +503,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 // 续期只更新已接收的共享镜像。独立副本保留自己的寿命和变量。
                 if summon.is_none() {
                     self.sync_changed_lifetimes(recipient, Some(key));
-                    // 本次写入的实例变量也能改变其他持有者的实时速度。
-                    if !options.variables.is_empty() && !self.speed_targets.is_empty() {
-                        self.sync_speeds()?;
-                    }
                 }
+                self.settle_live_panel()?;
                 succeed(self, write, WriteKind::Extend)?;
                 continue;
             }

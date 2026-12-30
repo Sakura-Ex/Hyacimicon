@@ -1,4 +1,6 @@
 //! 战斗拥有的可变状态、运行时实例和开场初始化。
+mod commit;
+pub(super) use commit::SettledPanel;
 mod dynamic;
 pub(super) use dynamic::ValueSlot;
 mod field;

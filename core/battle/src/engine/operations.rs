@@ -320,7 +320,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         markers(self)?;
         if let Some((_event, change)) = debit {
-            self.sync_energy_panel(change)?;
+            self.settle_live_panel()?;
             trace!(
                 self,
                 _event,
@@ -1481,13 +1481,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let offset = segment.offset;
         let skill = self.action_table(actor).get(segment.action);
         // 决策阶段只展示候选。提交后才进入选人节点，手动绑定与自动选择共用一次起止。
-        self.script_step(
-            actor,
-            (&skill.id).into(),
-            &skill.effects[offset],
-            false,
-            |state| state.apply_segment_choice(segment, skill, target),
-        )?;
+        self.script_step(actor, (&skill.id).into(), &skill.effects[offset], |state| {
+            state.apply_segment_choice(segment, skill, target)
+        })?;
         segment.index += 1;
         self.advance_segments(segment, offset + 1)
     }

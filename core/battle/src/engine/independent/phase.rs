@@ -111,7 +111,7 @@ impl<F: DamageFormula> State<'_, F> {
             || (old > 0 && matches!(mode, StackMode::ExtendBySource | StackMode::Independent))
         {
             let revision = self.independents.phases[i].revision;
-            self.effect_step(true, |state| {
+            self.effect_step(|state| {
                 state.remove_modifier_from_targets(u, key, source, None, Targets::one(u))
             })?;
             // 独立叠层等模式先移除再写入。移除回调可能切换阶段或清空进度。
@@ -132,7 +132,7 @@ impl<F: DamageFormula> State<'_, F> {
             value: f64::from(count),
         };
         self.with_source_scope(effects::SourceScope::InheritPanel(None), |state| {
-            state.effect_step(true, |state| {
+            state.effect_step(|state| {
                 state.add_modifier(u, entry.name.into(), key, &stacks, Target::SelfUnit)
             })
         })

@@ -51,11 +51,8 @@ impl<F: DamageFormula> State<'_, F> {
     /// 也会改变按当前生命转化的速度。更新时保留已经前进的距离。
     pub(super) fn sync_restored_hp(&mut self, recipient: UnitId) -> Result<(), String> {
         self.clear_pending_death(recipient);
-        // 部位独自复活也从仍绑定的主体读取生命，回调与行动轴都使用同步后的值。
-        self.sync_shared_hp(self.hp_recipient(recipient));
-        self.sync_sprite_hp(recipient);
-        self.refresh_ordered()?;
-        self.sync_speeds()
+        // 部位独自复活时重新读取主体的生命。
+        self.settle_hp_change(self.hp_recipient(recipient))
     }
 
     pub(super) fn set_hp_fraction(
