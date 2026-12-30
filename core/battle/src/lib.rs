@@ -119,6 +119,7 @@ pub mod decision;
 pub mod diagnostics;
 pub mod engine;
 mod entries;
+pub mod loadout;
 pub mod mechanics;
 pub mod model;
 pub mod variables;

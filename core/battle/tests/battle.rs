@@ -9,6 +9,7 @@ mod event_rules;
 mod fields;
 mod hit_groups;
 mod interactions;
+mod loadout;
 mod operation_completion;
 mod outcomes;
 mod profiles;

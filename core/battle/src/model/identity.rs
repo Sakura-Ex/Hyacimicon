@@ -89,6 +89,15 @@ macro_rules! unit_rule_fields {
 pub(crate) use unit_rule_fields;
 
 impl Scenario {
+    /// 按声明编号读取参战队员的开战身份。仅上阵成员、敌人、附加实体、
+    /// 下标与声明编号不一致或尚未登记身份时返回空值。阵亡和暂离不影响查询。
+    pub fn participant_profile(&self, id: UnitId) -> Option<&BattleProfile> {
+        if !self.is_participant(id.index()) || self.allies[id.index()].id != id {
+            return None;
+        }
+        self.mechanics.battle_profiles.get(&id)
+    }
+
     /// 普通波次和队列共用的初始名单，排除尾部的召唤预留位。
     pub(crate) fn regular_wave(&self, index: usize) -> &[Unit] {
         let wave = &self.waves[index];
