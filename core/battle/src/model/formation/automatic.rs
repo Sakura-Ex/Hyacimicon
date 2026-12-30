@@ -1,11 +1,15 @@
 //! 按动作登记的可选评分和预检。未配置的动作沿用原有选人规则。
 use super::*;
 
-/// 单个动作的自动选招和目标选项。由 [`Mechanics::automatic_actions`] 按施放者和动作名绑定。
+/// 单个动作的自动选招和目标选项。由 [`Mechanics::automatic_actions`] 按我方施放者和动作名绑定。
+///
+/// [`Self::minimum_skill_points`] 和 [`Self::minimum_score`] 影响自动选招。手动选招后省略点名时，
+/// 仍按动作的目标规则选人。使用 [`Self::blast_precheck`] 可为选招另设评分，
+/// [`Self::enemy_bonuses`] 则在正式选敌时计入。
 ///
 /// # 示例
 ///
-/// 为已有扩散评分的分段普攻保留主目标。
+/// 为已在 [`Mechanics::break_blast_targets`] 登记评分、顶层含 [`Effect::SelectNextEnemy`] 的普攻保留主目标。
 ///
 /// ```
 /// use battle_core::model::{AutoSegmentTarget, Mechanics, UnitId};
@@ -111,7 +115,7 @@ pub enum AllyScoreAttribute {
     FrontPower,
 }
 
-/// 回合动作在顶层 [`Effect::SelectNextEnemy`] 省略目标时的选敌方式。
+/// 普攻或战技在顶层 [`Effect::SelectNextEnemy`] 省略点名时的选敌方式。
 /// 需要为该动作登记 [`Mechanics::break_blast_targets`] 或 [`Mechanics::enemy_scores`]。
 /// 本段有合法强制嘲讽时优先采用嘲讽来源。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

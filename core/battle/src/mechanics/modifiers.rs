@@ -2,7 +2,7 @@
 //!
 //! 把 [`ModifierDefinition`] 按状态 ID 登记到 [`crate::model::Mechanics::modifier_definitions`]，
 //! 用 [`crate::model::Effect::AddModifier`] 选择持有者。执行效果的单位是来源。
-//! 同一持有者上的同名状态按 [`StackMode`] 匹配，结算结果用 [`ModifierState`] 记录存续实例。
+//! 同一持有者上的同名状态按 [`StackMode`] 匹配。在 [`crate::model::UnitResult::modifiers`] 中逐项读取存续的 [`ModifierState`]。
 //! 状态的数值何时固定、哪些值在命中或属性查询时读取，见 [`PropertyChange`]。
 //!
 //! # 刷新与撤销
@@ -625,6 +625,10 @@ pub struct Lifetime {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 属性状态的叠层、寿命和每层贡献定义。
+///
+/// 按状态名登记到 [`crate::model::Mechanics::modifier_definitions`]。用 [`crate::model::Effect::AddModifier`] 施加状态，
+/// 需要按成功、抵抗或失败执行子效果时用 [`crate::model::Effect::ApplyModifier`]。
+/// 持有者的事件响应见 [`crate::model::ModifierTrigger`]。
 pub struct ModifierDefinition {
     /// 同 ID 状态的来源匹配及叠层方式。
     pub stack_mode: StackMode,

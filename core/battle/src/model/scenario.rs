@@ -334,10 +334,9 @@ pub struct MindControl {
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
 /// 局面运营层组装完成的单场配置，调用方保证静态数据与引用完整。
 ///
-/// 将初始面板、行动预算和各波敌人保存在一份输入中。货币战争乘区按我方阵容顺序传入。
-/// 每次创建 [`crate::engine::BattleSession`] 都从初始状态重新开始。若要从当前决策比较
-/// 不同选择，使用 [`crate::engine::BattleSession::fork`] 保留此前已经发生的行动与随机抽取。
-/// 参见会话页的最小双人场景。
+/// 按 [`Self::validate_declared_order`] 为单位编号，填写初始面板、动作和预算。货币战争乘区按我方阵容顺序传入。
+/// 用 [`crate::engine::PreparedBattle::new`] 校验并复用开战布阵。要在决策处分支，用 [`crate::engine::BattleSession::fork`]。
+/// 建场和试选示例见 [`crate::engine::BattleSession`]。
 pub struct Scenario {
     #[cfg_attr(
         feature = "diagnostics",
@@ -351,7 +350,7 @@ pub struct Scenario {
     /// 全场行动值预算。分轮时等于各轮额度之和，复活扣时最多用完当前轮余额。
     /// 若双方尚未分出胜负，耗尽预算会判负并记录 [`Termination::AvBudgetExhausted`]。
     pub max_av: f64,
-    /// 跨波次累计的动作次数上限，包含终结技。先检查胜负、预算和取消请求。
+    /// 跨波次累计的动作数上限，包含终结技。分段施放沿用同一次动作额度。
     /// 单独达到次数上限时返回 [`Outcome::Incomplete`] 和 [`Termination::ActionLimit`]，
     /// 调用方应将此次模拟标记为未完成。
     pub max_actions: u32,
@@ -487,10 +486,14 @@ macro_rules! define_mechanics {
 define_mechanics! {
     /// 本场选择的时序、状态、元素和行动规则。
     ///
-    /// 从 `Mechanics::default()` 开始，只登记场景实际使用的规则。按实例标识登记时，
-    /// 使用场景中对应单位的 ID，同一角色的不同实例各自拥有变量和资源。
-    /// 用 [`Self::variables_for`] 分配本地变量，用 [`Self::register_trigger`] 登记事件响应。
-    /// 需要在控制解除或目标变化后复查的条件见 [`PersistentListener`]。
+    /// 从 `Mechanics::default()` 开始，按场景中的 [`UnitId`] 登记规则。同一角色的不同实例各自持有变量和资源。
+    ///
+    /// - 为动作设置[自动选招和评分](Self::automatic_actions)，用 [`Self::action_input_permissions`] 限制施放期间的登记。
+    /// - 普通能量由 [`Unit::initial_energy`] 和 [`Unit::max_energy`] 给出。专属终结技资源在 [`Self::resources`] 登记。
+    ///   其他余额在 [`Self::dynamic_values`] 或 [`Self::variables_for`] 设置初值，按需用 [`Self::resource_limits`] 约束范围。
+    ///   用 [`Resource`] 选择余额，供[表达式查询](Resource::read)和[效果写入](Effect::ChangeResource)。
+    /// - 在 [`Self::modifier_definitions`] 定义状态。用 [`Self::register_trigger`] 登记事件响应，
+    ///   等待条件成立的响应放在 [`Self::persistent_listeners`]。
     pub struct Mechanics {
         /// 场景绑定的身份、属性和技能选人覆盖。按规则实例编号登记。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -655,7 +658,7 @@ define_mechanics! {
         /// 登记后由 [`Effect::AddAbility`] 选择实际持有者，初始均未挂载。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub ability_lifecycles: BTreeMap<String, AbilityLifecycle>,
-        /// 本场共用的属性状态规则，按状态 ID 关联。
+        /// 按状态 ID 登记[状态定义](crate::modifiers::ModifierDefinition)，供 [`Effect::AddModifier`] 和 [`Effect::ApplyModifier`] 引用。
         pub modifier_definitions: BTreeMap<String, crate::modifiers::ModifierDefinition>,
         /// 按状态 ID 选择免疫、命中与驱散规则。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -664,7 +667,7 @@ define_mechanics! {
         /// 未登记的普通修饰器保留。此表仅用于驱散筛选。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub other_status_dispellable: BTreeMap<String, bool>,
-        /// 共享阶段定义，键同时作为独立轴名。
+        /// 按独立轴名登记 [`SharedPhase`]，通过 [`Self::phase_members`] 指定参与单位。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub shared_phases: BTreeMap<String, SharedPhase>,
         /// 单位参加的共享阶段。
@@ -720,9 +723,9 @@ define_mechanics! {
         /// 施放者按目标实例登记的有限非负选敌分数。缺项时由选择规则决定是否参加抽取。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub target_scores: BTreeMap<UnitId, BTreeMap<UnitId, f64>>,
-        /// Explicit initial actor variables; missing runtime reads are errors.
+        /// 各实例的持久变量初值。读取缺失的变量会报错，结算后的值见 [`UnitResult::dynamic_values`]。
         pub dynamic_values: BTreeMap<UnitId, BTreeMap<ValueKey, f64>>,
-        /// 持久字段的取值范围。键、初值与余额沿用 [`Self::dynamic_values`]，同名计数器也受此约束。
+        /// 用 [`ResourceLimit`] 限定已有余额。键和初值沿用 [`Self::dynamic_values`]，同名计数器也受此约束。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub resource_limits: BTreeMap<UnitId, BTreeMap<ValueKey, super::ResourceLimit>>,
         /// 各实例的私有变量布局。初值统一取自 dynamic_values，同一键的初值和局部槽共享数值。
@@ -773,16 +776,16 @@ define_mechanics! {
         /// 玩家会话按单位和动作标识限制施放期间的终结技登记。未配置时沿用装配规则。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub action_input_permissions: BTreeMap<UnitId, BTreeMap<String, InputPermission>>,
-        /// 指定前台队员的招式。按施放者、招式、队员配置自动权重，同分优先攻击力高者。
+        /// 按施放者、动作名和队员登记选友权重。同分默认优先攻击力高者，可用 [`AutoActionRule::formation_ties`] 改按阵位比较。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub ally_target_weights: BTreeMap<UnitId, BTreeMap<String, BTreeMap<UnitId, f64>>>,
         /// 优先选择首领和精英，同级优先持有指定状态的目标。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub strong_enemy_targets: BTreeMap<UnitId, BTreeMap<String, String>>,
-        /// 按队员与动作登记自动选敌的属性和评分权重，仅在省略主目标时使用。
+        /// 按队员与动作登记选敌评分，供选招比较和省略点名时使用。预检可另设 [`AutoActionRule::blast_precheck`]。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub break_blast_targets: BTreeMap<UnitId, BTreeMap<String, BlastScoring>>,
-        /// 按施放者和动作登记的分段选敌评分。
+        /// 按施放者和动作登记层数评分。分段重选见 [`AutoActionRule::segment_target`]。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub enemy_scores: BTreeMap<UnitId, BTreeMap<String, EnemyScore>>,
         /// 按施放者和动作限制敌方主目标，要求目标持有施放者本人给予的状态。
@@ -796,7 +799,7 @@ define_mechanics! {
         /// 停用的敌人和忆灵可声明零速度及零基础速度。零速敌人跳过随机入场延迟。
         #[serde(skip_serializing_if = "BTreeSet::is_empty")]
         pub inactive_turns: BTreeSet<UnitId>,
-        /// 生成观测时读取。未配置时使用自动显示。
+        /// 用 [`AxisDisplay`] 配置[可见行动条](crate::decision::Observation::axis)，未配置时使用 [`AxisVisibility::Automatic`]。
         #[serde(skip_serializing_if = "Vec::is_empty")]
         pub axis_visibility: Vec<AxisDisplay>,
         /// 这些单位的终结技由效果请求施放，手动与自动选招均跳过。
@@ -805,7 +808,7 @@ define_mechanics! {
         /// 这些单位的额外回合优先取得操作权。已指定动作时，先执行排在它之前的终结技。
         #[serde(skip_serializing_if = "BTreeSet::is_empty")]
         pub uninterruptible_extra_turns: BTreeSet<UnitId>,
-        /// 指定执行者行动结束时也扣自身回合。同名动作和关联召唤物各自计时。
+        /// 本人动作结束时额外扣减好活和跟随持有者回合开始、结束的状态寿命。监听器与施加者的时钟仍按原事件推进。
         #[serde(skip_serializing_if = "BTreeSet::is_empty")]
         pub turn_ticks_on_actor: BTreeSet<UnitId>,
         /// 这些单位在我方行动期间暂缓自动终结技，保留手动插入窗口。
@@ -826,7 +829,7 @@ define_mechanics! {
         /// 以当前最低生命比例为依据，按施放者与动作分别配置自动治疗。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub auto_healing: BTreeMap<UnitId, BTreeMap<String, AutoHeal>>,
-        /// 按施放者和动作名登记的自动选招与目标选项，建场时绑定到对应动作槽。
+        /// 按我方施放者和动作名登记 [`AutoActionRule`]。选招预检用于自动决策，目标评分也用于手动提交时的默认选人。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub automatic_actions: BTreeMap<UnitId, BTreeMap<String, AutoActionRule>>,
         /// 按单位和动作指定所需状态。true 要求持有，false 要求未持有。
@@ -866,7 +869,7 @@ define_mechanics! {
         /// Enemies that restore their main gauge during a natural turn opening.
         #[serde(skip_serializing_if = "BTreeSet::is_empty")]
         pub toughness_recovery: BTreeSet<UnitId>,
-        /// 按实例 ID 绑定终结技资源。每个持有者共用一份余额，所有终结技的普通能量费用须为零。
+        /// 按实例登记[专属终结技资源](ResourceDefinition)。同一持有者的终结技共享余额，普通能量费用须为零。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub resources: BTreeMap<UnitId, ResourceDefinition>,
         /// 指定变身前的终结技门槛，变身后替换普攻并停用战技。
@@ -949,8 +952,9 @@ impl Mechanics {
 
 /// 终结技资源的初值、写入上限和施放条件。
 ///
-/// 激活仅补足门槛，保留超额部分。普通施放在行动开始前扣费一次。
-/// 资源增减按点数结算，独立于普通能量回复效率。
+/// 在 [`Mechanics::resources`] 登记。门槛与实付相同时可用 [`Self::paid`]，分开设置时填写 [`Self::threshold`] 和 [`Self::cost`]。
+/// [`Effect::ActivateUltimate`] 补足门槛并保留超额余额，[`Effect::FillUltimate`] 补至当前上限。
+/// 用 [`UnitResource::Ultimate`] 读写这份余额，观测和战果见 [`UnitResult::ultimate_resource`]。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]

@@ -4,13 +4,13 @@
 
 ## 哪些操作共用边界
 
-[生命周期声明](../../../core/battle/src/model/events.rs)和[事件派发](../../../core/battle/src/engine/effects/events.rs)使用相同的动作、效果起止标识。`ModifierKey` 的每个订阅方法与实际通知、重入条件共用一条声明。订阅名用于匹配规则，回调内子效果继续使用原动作或变量名。
+用 [`Trigger::new`](../../../core/battle/src/model/events.rs) 指定事件和效果，再调用 `Mechanics::register_trigger` 登记场景监听。[订阅时点](README.md#监听动作效果和状态的执行结果)时，动作和效果的起止用 `Lifecycle`，状态事件用 `ModifierKey`。要让持有指定状态的单位响应事件，用 [`ModifierTrigger`](README.md#状态监听单位事件)。
 
 - [角色施放](../../../core/battle/src/engine/operations.rs)付款时按扣费后的能量更新实时速度和生命上限，再派发 `ActionStart`，按施放方式报告消耗，再派发 `BeforeSkillUse`。角色施放回调随后运行。收尾时结清攻击、去重目标和动作收益，再处理变身、联动、角色回调和连击，最后派发 `ActionEnd`。
 - [排期事件](../../../core/battle/src/engine/independent.rs)和[星槎](../../../core/battle/src/engine/currency_wars/starskiff.rs)以各自的轴为动作主体，省去角色付款和选招。排期事件先消费当前排期，回调可以安排下一次。阿哈时刻共用一次行动预算，各参演者仍有自己的施放时点。
 - [效果节点](../../../core/battle/src/engine/effects.rs)按实际进入的任务派发开始和正常结束，包含同步子任务。一个多段伤害节点只有一对起止。进入监听攻击时移交已经开始的节点，继续使用原来的预算和事件身份。正常结束前先提交实时面板。逐人拉条把结束通知留到整批排期与后置状态提交后，按原接收者和序号派发。动作和自然回合额度在开始响应前打开，在结束响应后关闭。没有监听时也会开闭额度。
 - 起止按声明的效果变体匹配。`DynamicEnergy` 和 `Energy` 分别通知各自的监听器。两者引起的能量变化都可通过 `EnergyChanged` 观察。参演者在命中内调用 `AttackContext::toughness` 直接削韧，通过 `UnitContext::effects` 提交的 `ElementalToughness` 才派发该节点的起止。
-- 分段选人先展示候选。提交后，[脚本执行器](../../../core/battle/src/engine/effects/step.rs)从选人节点进入本段，执行至下一决策点。手动点名和自动选择共用该节点的开始与结束响应。队员子任务在本段内开启攻击时，预告包括返回后仍待命中的确定目标。无人可选而跳过、等待输入和无效提交都不触发起止。开始响应结束后，按当前阵列、选人权限和强制嘲讽复查指定对象。复查结果由本次选人节点接收，结束响应恢复了候选资格也沿用已作出的决定。点名失效时，`SelectNextEnemy` 清空上段主目标，`ChoosePartyMember` 和 `WithScoredEnemy` 跳过本次子任务。选人节点照常结束，继续执行后续效果。省略点名时，按响应后的候选选择或沿用仍合格的上段目标。见[分段资格回归](../../../core/battle/tests/session/segmented_turn/eligibility.rs)。
+- [分段选人](effects.md#提交主目标)先展示候选。提交后，[脚本执行器](../../../core/battle/src/engine/effects/step.rs)从选人节点进入本段，执行至下一决策点。手动点名和自动选择共用该节点的开始与结束响应。队员子任务在本段内开启攻击时，预告包括返回后仍待命中的确定目标。无人可选而跳过、等待输入和无效提交都不触发起止。开始响应结束后，按当前阵列、选人权限和强制嘲讽复查指定对象。复查结果由本次选人节点接收，结束响应恢复了候选资格也沿用已作出的决定。点名失效时，`SelectNextEnemy` 清空上段主目标，`ChoosePartyMember` 和 `WithScoredEnemy` 跳过本次子任务。选人节点照常结束，继续执行后续效果。省略点名时，按响应后的候选选择或沿用仍合格的上段目标。见[分段资格回归](../../../core/battle/tests/session/segmented_turn/eligibility.rs)。
 - 选人后逐次执行单项拉条时，每次入选都保留自己的目标和序号。整批距离写入、就绪排序和后置状态完成后，按选人顺序发布结束通知。开始回调使接收者离场或中断连携时，取消的任务跳过结束通知。批次报错时保留已提交的变化，丢弃待发的结束通知。
 - [攻击](../../../core/battle/src/engine/effects/attack.rs)分别按段、分组和攻击实例报告结果。受击前读取目标的防护状态，扣盾扣血后才有本击结果。`AfterAttack` 按组结算，`AttackCompleted` 读取整次攻击，`ActionTargetResolved` 按整次施放去重。可控召唤物的攻击和效果以召唤轴为主体，实际来源保留主人。
 
@@ -34,7 +34,7 @@
 
 [生命与护盾](../../../core/battle/src/engine/state/vitals.rs)按实扣结果记录累计损失、生命池读数与濒死标记。命中先按盾层顺序算出剩余伤害。通常与扣血一起提交消耗的盾层。若触发前排保命，已消耗的盾随费用一起提交，付款回调中新授的盾留给后续命中。回调换命会取消旧命中余下的扣血。治疗、补给和复活先清除待判死，再同步生命池及按比例继承生命的忆灵。部位单独死亡只归零自身，复活时重新读取主体。
 
-即时命中和分摊都按每份实扣记录派发通知。即时命中在下一击前完成通知和救援，分摊先完成整段扣血，再依序通知、统一救援并判死。损血通知指向生命池主体，命中和破盾指向受击部位。派发中任一方换命或改绑生命池时，该记录尚未发出的响应停止，已扣金额和命中计数保留。复活事件面向新生命，仍能读取致死伤害。见[即时与分摊通知回归](../../../core/battle/tests/effects/damage_resolved/shared.rs)。
+[每份伤害的通知](../../../core/battle/src/engine/effects/events.rs)按结算结果依次派发。实际扣血时先派发损血通知，计作命中时派发 `Hit`，随后派发 `DamageResolved`，最后按破裂的盾层派发 `ShieldBroken`。即时命中在下一击前完成通知和救援，分摊先完成整段扣血，再依序通知、统一救援并判死。损血通知指向生命池主体，命中和破盾指向受击部位。派发中任一方换命或改绑生命池时，该记录尚未发出的响应停止，已扣金额和命中计数保留。复活事件面向新生命，仍能读取致死伤害。见[即时与分摊通知回归](../../../core/battle/tests/effects/damage_resolved/shared.rs)。
 
 忆灵撤场与死亡都移除来源失效的队伍盾。撤场先更新场上名单并注销共享镜像，再统一结算依赖，之后发布离场事件。无链接、无离场监听时也沿用相同顺序。变身结束时保留归队批次，撤场和归还数值一起生效。
 
@@ -117,6 +117,8 @@
 参见[同源续期与镜像](../../../core/battle/tests/effects/status_events/application.rs)、[嵌套移除与失败分支](../../../core/battle/tests/effects/task_hooks/modifier.rs)和[写入后推进寿命](../../../core/battle/tests/effects/status_events/lifetime.rs)。
 
 ## 回调优先级与调度
+
+用 [`Mechanics::register_trigger_at`](../../../core/battle/src/model/events.rs) 指定场景监听的优先级。状态按事件主体或目标分别登记在 `priority_modifier_triggers` 或 `priority_modifier_target_triggers`，按状态名保存 `(优先级, ModifierTrigger)`。插入行动和插入能力另按[调度优先级](../../../core/battle/src/model/priority.rs)排队。
 
 事件内按有符号优先级升序，默认值为零。同档先执行主体状态，再执行目标状态，最后执行场景监听。各组保留实例和登记顺序。存在同档主体响应时，目标收集等它们结束，接纳这一档主体刚施加的目标状态。更早档位移除后重施的同名状态要等下一次事件。执行前复查原实例。濒死救援在目标恢复生命后停止。参见[同档响应测试](../../../core/battle/tests/effects/modifier_priority.rs)。
 

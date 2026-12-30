@@ -1,14 +1,17 @@
-//! Automatic and scripted callers select from the same currently legal operations.
+//! 根据当前可见战况选择一项合法操作。
+//!
+//! 分步会话从 [`Decision`] 读取本次可用的操作和观测，提交方式见 [`crate::engine::BattleSession::submit`]。
+//! 连续选招时，将 [`Policy`] 或同签名的闭包传给 [`crate::engine::simulate_with_policy`]。
 use crate::model::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-/// 当前合法操作中的执行者与技能索引。
+/// 当前决策中的执行者和动作位置。直接从 [`Decision::legal`] 取用，换表后以新决策为准。
 pub struct Operation {
-    /// 公开单位列表中的执行者位置。
+    /// [`Observation::units`] 中从零开始的位置。跨回调识别实例时读取该位置的 [`UnitResult::id`]。
     pub actor: usize,
-    /// 可选动作标识或该执行者动作列表中的索引。
+    /// 执行者当前动作表中从零开始的位置。
     pub action: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +25,8 @@ pub enum DecisionPoint {
     NormalTurn,
     /// 未指定动作的额外回合选招。玩家可先登记合法终结技，继续为当前角色选招。
     ExtraTurn,
-    /// 当前动作独占的分段选敌或选招窗口。
+    /// 当前施放独占的分段窗口。选人时可[查询候选](crate::engine::BattleSession::legal_primary_targets)，
+    /// [吐息](BreathSequence)、[蓄力](ChargeSequence)和[连击](ComboSequence)的子动作选择只需提交操作。
     SegmentTarget,
 }
 #[derive(Clone, Debug)]
@@ -48,8 +52,8 @@ pub struct AxisPosition {
     pub remaining_distance: f64,
     /// 行动条速度。自然推进期间每 AV 扣除对应距离。
     pub speed: f64,
-    /// 预计等待 AV。敌方行动与轮次分别计入各自的暂停时间。
-    /// 无自然排期时为 None。请勿用显示值预测行动。
+    /// 预计等待 AV，分别计入敌方行动或轮次暂停。无自然排期时为 `None`。
+    /// 按排期遍历可见条目用 [`Observation::scheduled_axes`]。
     pub waiting_av: Option<f64>,
     /// 行动条排序用值。零速单位固定显示 999，休眠的正速单位按冻结距离显示。
     pub display_av: f64,
@@ -58,7 +62,8 @@ pub struct AxisPosition {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 /// 当前可供策略读取的资源、行动轴和已入场单位状态。
 pub struct Observation {
-    /// 当前待选目标的段号，从 1 开始。其他决策窗口为空。
+    /// 分段选人或选招的段号，其余窗口为 `None`。回合动作起手算第 1 段，
+    /// 首次续选从第 2 段开始。分段终结技启动后的首次选择从第 1 段开始。
     #[cfg_attr(
         feature = "diagnostics",
         serde(skip_serializing_if = "Option::is_none")
@@ -82,15 +87,15 @@ pub struct Observation {
         serde(skip_serializing_if = "TimelineSuspension::unused")
     )]
     pub cycle_suspension: TimelineSuspension,
-    /// 当前Cycle及后续Cycle的剩余总AV，供外部策略分配预算。
+    /// 本轮和后续轮次的剩余总 AV。
     pub remaining_av: f64,
     /// 我方当前共享战技点。
     pub ally_skill_points: u8,
     /// 敌方当前共享战技点。
     pub enemy_skill_points: u8,
-    /// 按显示 AV 排序的可见行动轴，包含独立单位与关联计时条。
+    /// 按显示 AV 排序的可见行动轴，含独立事件和计时条。显示配置见 [`Mechanics::axis_visibility`]。
     pub axis: Vec<AxisPosition>,
-    /// 已经入场的单位，死亡记录保留。
+    /// 按入场顺序保留的单位记录，包括已死亡或撤下的实例。以 [`Operation::actor`] 读取执行者。
     pub units: Vec<UnitResult>,
     /// 分段会话中与 units 同序的当前站位、资源上限和技能表，按本次决策的形态读取。
     #[cfg(feature = "diagnostics")]
@@ -134,13 +139,12 @@ pub struct ActionInfo {
 }
 
 /// 一个暂停点的观测与合法选项，供自动策略、模型推理和训练读取。
-///
-/// `id`在单个会话内递增；提交时携带它，避免旧决策或重复提交影响新局面。
-/// `None`表示放弃本次插入机会，仅在`Insert`决策点允许。
+/// 在同一会话中用 [`Self::id`] 和 [`Self::legal`] 中的操作[提交选择](crate::engine::BattleSession::submit)。
+/// 仅 [`DecisionPoint::Insert`] 允许提交 `None`。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
 pub struct Decision {
-    /// 所属对象的稳定标识。
+    /// 本会话内递增的决策编号。分支保留分叉时的编号。
     pub id: u64,
     /// 当前选招窗口。
     pub point: DecisionPoint,
@@ -149,9 +153,9 @@ pub struct Decision {
     /// 此暂停点可提交的合法操作。
     pub legal: Vec<Operation>,
 }
-/// Return a member of legal, or None to decline inserts. A turn requires a choice.
+/// 在每次开放的决策中选招。引擎按动作规则选人，策略可保留跨决策的记忆。
 pub trait Policy {
-    /// 从 legal 中选择操作；插入窗口可返回 None 表示放弃。
+    /// 返回 `legal` 中的一项，或在 [`DecisionPoint::Insert`] 返回 `None`。非法选择会终止本次模拟。
     fn decide(
         &mut self,
         point: DecisionPoint,
@@ -178,7 +182,7 @@ impl Policy for Automatic {
         Self::choose(legal)
     }
 }
-/// Script closure receives the same observation and legal list as Automatic.
+/// 闭包接收与其他策略相同的窗口、观测和合法操作。
 impl<F> Policy for F
 where
     F: FnMut(DecisionPoint, &Observation, &[Operation]) -> Option<Operation>,

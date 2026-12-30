@@ -11,13 +11,14 @@ use super::*;
 
 /// 引擎在结算过程中分派的事件，关闭回放记录后仍可监听。
 ///
-/// 事件主体用于匹配 [Trigger::subject]。例如受击前，主体是受击者，来源是攻击者。
+/// 用 [`Mechanics::register_trigger`] 登记监听。事件主体用于匹配 [`Trigger::subject`]，
+/// 效果通过 [`Target::EventSource`] 和 [`Target::EventTarget`] 读取来源与目标。
 /// [Self::BeforeBeingAttacked]、[Self::AfterBeingAttacked]、[Self::HpLost] 和
 /// [Self::DeathRattle] 由接收者本人响应。队友观察损血时用 [Self::UnitHpLost]。
 ///
-/// 分段选敌时，每组收尾可触发 [Self::AfterAttack]，当前目标随分组改变。
-/// 需要汇总整次攻击时用 [Self::AttackCompleted]。一次施放包含多次攻击时，
-/// 用 [Self::ActionTargetResolved] 按施放去重统计目标。
+/// [`Self::BeforeAttackHit`] 预告选中的目标，[`Self::DamageResolved`] 报告已结算的伤害。
+/// 分组收尾用 [`Self::AfterAttack`]，整次攻击收尾用 [`Self::AttackCompleted`]。
+/// 要按一次施放统计预告过的不同敌人，用 [`Self::ActionTargetResolved`]。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -55,7 +56,7 @@ pub enum BattleEvent {
     NormalTurnStartEnd,
     /// 自然回合收尾时分派。
     TurnEnd,
-    /// 完整动作付费后开始执行时分派。
+    /// 施放开始时分派。普通动作在此之前扣费，随后通知适用的消耗，再派发 [`Self::BeforeSkillUse`]。
     ActionStart,
     /// 对敌普攻或战技已确定目标，原动作尚未开始。监听器可用 `Effect::CopyAction` 请求先执行一次副本。
     BeforeActionCopy,
@@ -66,7 +67,8 @@ pub enum BattleEvent {
     /// 显式攻击实例开始，或动作首次执行攻击段。
     /// 可控召唤物从攻击开始到收尾都以召唤轴为主体，事件来源为执行本次攻击的主人。
     AttackStart,
-    /// 动作直接攻击在段内伤害前逐个通知首次选中的敌对目标。主体和来源为攻击者。
+    /// 同一次攻击按敌方目标去重预告。当前段已能确定的落点可提前通知，依赖重选或随机抽取的落点等选定后通知。
+    /// 预告本身不抽取随机目标。核对实际伤害用 [`Self::DamageResolved`]。
     BeforeAttackHit,
     /// 其他单位的一次攻击首次命中该单位（含同阵营），读取本击防御属性之前。主体为受击者，来源为攻击者。
     BeforeBeingAttacked,
@@ -75,11 +77,12 @@ pub enum BattleEvent {
     /// 每个伤害目标在读取防御与命中条件前分派，主体和来源为攻击者。
     /// 可查命中类型、追加伤害和击破标记，伤害量与暴击结果须等到结算后读取。
     BeforeDamage,
-    /// 单次伤害完成扣盾扣血。
+    /// 扣盾扣血后的伤害通知。计作命中时先派发 [`Self::Hit`]。同段分摊先结清各份额，再按顺序通知。
+    /// 目标或共享生命池换命后，旧伤害尚未派发的通知停止，实扣保留。
     DamageResolved,
-    /// 显式攻击实例收尾或执行 AttackFinish。
+    /// 当前攻击组收尾。以 [`Effect::AttackFinish`] 分组时，每组读取当时的主目标。
     AfterAttack,
-    /// 整次攻击收尾一次，携带原主目标和累计命中名单。
+    /// 整次攻击收尾一次，携带攻击开始时的主目标和跨组累计的命中名单。
     AttackCompleted,
     /// 其他单位的攻击收尾时，实际受击且仍存活的单位响应，包含同阵营直接命中。
     AfterBeingAttacked,
@@ -114,7 +117,7 @@ pub enum BattleEvent {
     /// 未选招的额外回合没有动作名。纯效果使用 [Self::InsertEffectsAbort]。
     /// 已转换为保留状态或替代回合的请求、主动撤销和退场清队列均不触发。
     InsertActionAbort,
-    /// 本击扣盾扣血后分派。
+    /// 对计作命中的伤害，在扣盾扣血和适用的损血通知后分派。目标为实际受击单位，损血通知指向生命池持有者。
     Hit,
     /// 韧性从正值扣至零时分派。
     Break,
@@ -209,10 +212,11 @@ pub enum BattleEvent {
     ExtraTurnStart,
     /// 额外回合完成选招或因无招可用而结束。插入终结技已结算，下一额外回合尚未开始。
     ExtraTurnEnd,
-    /// 旁观者在一次攻击首次实际命中敌对目标前响应，主体为攻击者，目标为当次落点。
+    /// 旁观者在本次攻击首次对各敌方目标进行受击判定时响应，主体为攻击者，目标为当次落点。
     /// 弹射与齐射只通知已选中的受击者。受击者自身的响应由 BeforeBeingAttacked 处理。
     BeforeFirstHit,
-    /// 每组攻击首次命中各敌对目标前分派。AttackFinish 后再次命中同一目标会重新分派。
+    /// 每组攻击首次对各敌方目标进行受击判定时分派，早于 [`Self::BeforeFirstHit`]。
+    /// [`Effect::AttackFinish`] 后再次命中同一目标会重新分派。
     BeforeGroupHit,
     /// 本次成功安装一个新状态。独立实例各触发一次，同一来源刷新已有状态时改用刷新事件。
     ModifierAdded,
@@ -256,9 +260,9 @@ pub enum EventValue {
     AttackId,
     /// 攻击实例内的段号，开始事件为零。
     SegmentIndex,
-    /// 当前攻击实例累计命中次数。
+    /// 当前攻击实例累计命中次数。直接伤害的 [`BattleEvent::BeforeDamage`] 预览计入本击，收尾统计已确认的命中。
     HitIndex,
-    /// 当前攻击实例累计命中的不同单位实例数。
+    /// 当前攻击实例命中的不同单位数。与 [`Self::HitIndex`] 使用同一预览时点，重复命中同一实例只计一人。
     TargetCount,
     /// 本次攻击及其附伤的累计结算量，含溢出，排除派生真实伤害。
     /// 延后死亡时若仍在同一攻击内，包含致死命中后的伤害。
@@ -409,9 +413,9 @@ impl BattleEvent {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 后续动作采用的付费、选招及回合调度方式。
 ///
-/// 终结技和额外回合进入插入行动队列。追击和纯效果进入插入能力队列。
-/// 额外战技默认按能力排队，显式登记 [InsertActionRule] 后按行动排队。
-/// 请求入队时确定排序键，轮到执行时再检查资格。
+/// 通过 [`Effect::Request`] 申请。终结技和额外回合按[插入行动](Mechanics::set_insert_action_priority)排队，
+/// 追击和纯效果按[插入能力](Mechanics::set_insert_ability_priority)排队。额外战技默认按能力排队，
+/// 登记 [`InsertActionRule`] 后按行动排队。入队时确定优先级，同级按入队顺序处理，出队时复查资格。
 pub enum RequestKind {
     /// 固定释放终结技，取得执行权后付费。插入终结技不触发额外回合开始事件。
     Ultimate,
@@ -423,7 +427,7 @@ pub enum RequestKind {
     ExtraSkill,
     /// 在行动边界执行指定动作的效果，不计行动次数，不派发施放和行动结束事件。
     InsertEffects,
-    /// 在完整动作边界调度、直接执行的追击。
+    /// 在完整动作边界调度的追击。要沿用队友攻击的主目标，见 [`Effect::RequestFollowUpOnAllyAttack`]。
     FollowUp,
 }
 
@@ -482,9 +486,9 @@ impl Mechanics {
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
-/// 状态持有者是事件主体时，以该状态的原施加者身份执行效果。
-/// 响应存活持有者的事件。濒死救援时，生命已归零的持有者也可响应，成功救援后停止。
-/// 事件来源和目标保持原语义。通过 [Mechanics::priority_modifier_triggers] 指定优先级。
+/// 以状态原施加者的身份响应事件。按状态名登记在 [`Mechanics::modifier_triggers`] 时，持有者是事件主体。
+/// 要让受击者身上的状态响应以攻击者为主体的 [`BattleEvent::Hit`]，登记在 [`Mechanics::modifier_target_triggers`]。
+/// 执行前复查原实例。濒死救援时，生命已归零的持有者也可响应，成功救援后停止。
 ///
 /// ```
 /// use battle_core::model::{BattleEvent, Effect, ModifierTrigger, Target};
@@ -497,7 +501,7 @@ impl Mechanics {
 pub struct ModifierTrigger {
     /// 监听持有者的单位事件。
     pub event: BattleEvent,
-    /// 依次执行。SelfUnit 指施加者，受击事件的 EventTarget 指持有者。
+    /// 依次执行。[`Target::SelfUnit`] 指施加者，[`Target::EventTarget`] 仍指本次事件的目标。
     pub effects: Vec<Effect>,
 }
 
@@ -512,8 +516,8 @@ pub struct ModifierTrigger {
 /// 单位监听按场上实例计次。补位、换波或重召的新实例单独计次。传统召唤物按轴位
 /// 保存自己的监听寿命，主人和召唤物可以分别响应同一事件。
 ///
-/// 使用 [Trigger::new] 创建常驻监听。有限次数在执行效果前扣除，
-/// 到期检查先于该事件的监听执行，避免嵌套事件重复使用最后一次机会。
+/// 用 [`Trigger::new`] 创建常驻监听，再调用 [`Mechanics::register_trigger`] 登记。按动作或效果筛选起止时点见 [`Lifecycle`]。
+/// 先检查到期，再响应事件。有限次数在执行效果前扣除，避免嵌套事件重复使用最后一次机会。
 pub struct Trigger {
     /// 监听器所属的单位或传统召唤物 ID。
     pub owner: EventId,
@@ -800,8 +804,9 @@ impl Mechanics {
         self.triggers.push(trigger);
     }
 
-    /// 在同一事件内按优先级升序响应，平级沿用登记顺序。状态到期始终先于事件响应。
-    /// 一次响应引发的嵌套事件会先结清，然后才继续处理外层事件。
+    /// 按有符号优先级升序响应，默认值为零。到期先于响应，同档依次执行主体状态、目标状态和场景监听。
+    /// 状态响应的优先级见 [`Self::priority_modifier_triggers`] 和 [`Self::priority_modifier_target_triggers`]。
+    /// 同档场景监听按登记顺序执行。嵌套事件先结清，随后继续外层事件。
     pub fn register_trigger_at(&mut self, priority: i32, trigger: Trigger) {
         if priority == 0 {
             self.register_trigger(trigger);

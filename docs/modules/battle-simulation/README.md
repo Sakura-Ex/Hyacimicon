@@ -4,7 +4,7 @@
 
 ## 按任务查接口
 
-在仓库根目录执行以下命令，打开 [`battle-core` 接口手册](../../../core/battle/src/lib.rs)。生成的首页位于 `target/doc/battle_core/index.html`。
+在仓库根目录执行以下命令，生成并打开 `battle-core` 接口手册。首页位于 `target/doc/battle_core/index.html`。
 
 ```powershell
 cargo doc --locked --no-deps --lib -p battle-core --all-features --open
@@ -13,12 +13,13 @@ cargo doc --locked --no-deps --lib -p battle-core --all-features --open
 | 要解决的问题 | 推荐起点 |
 | --- | --- |
 | 运行一场战斗或比较两种操作 | [运行示例](#运行示例)、[Rust 接口](#rust-接口)、[分步示例](../../../core/battle/examples/step_battle.rs) |
-| 配置技能和选人规则 | [动作与效果](effects.md)、[提交主目标](effects.md#提交主目标)、[自动选招](automatic.md) |
-| 判断一次命中用谁的面板 | [执行者、出手者与面板](effects.md#执行者出手者与面板)、[逐命中条件](#逐命中条件)、[最终伤害公式](#最终伤害公式) |
-| 核对状态、变量和资源 | [数值何时确定](effects.md#数值何时确定)、[状态施加结果](#按本次状态施加结果执行效果)、[变量标识](#怎样选择变量标识)、[队伍资源](#阵容身份与队伍资源) |
-| 检查入队、行动或失效原因 | [玩家登记终结技](#在玩家回合中登记终结技)、[行动条显示与排序](#行动条显示与排序)、[单位、生命与状态实例](effects.md#单位生命与状态实例) |
-| 接入策略或装配阵容 | [自动战斗与外部策略](#自动战斗与外部策略)、[整队装配](assembly.md) |
-| 复现一场失败 | 在 Rustdoc 首页查看批次复现示例。手动回放需保存[完整决策脚本](../../../core/battle/examples/team-waves-operations.json)，包括敌方选招和空插入窗口的跳过记录 |
+| 配置技能和选人规则 | [动作范围](effects.md#查询范围与施放对象)、[自动选招](automatic.md)、[提交主目标](effects.md#提交主目标)、[分段选择与预告](effects.md#预告与实际命中) |
+| 核对命中和结算 | [执行者、出手者与面板](effects.md#执行者出手者与面板)、[逐命中条件](#逐命中条件)、[最终伤害公式](#最终伤害公式)、[命中结束时的子效果](#在命中结束时执行子效果) |
+| 配置资源和变量 | [定义余额和范围](#定义资源和范围)、[查询余额](#读资源和实时范围)、[写入和读取本笔结果](#结算一笔资源变更)、[变量标识](#怎样选择变量标识) |
+| 施加状态并响应事件 | [施加结果](#按本次状态施加结果执行效果)、[单位、生命与状态实例](effects.md#单位生命与状态实例)、[触发时点与顺序](timing.md) |
+| 判断何时行动 | [行动条显示与排序](#行动条显示与排序)、[当前回合的行动距离](#当前回合的行动距离)、[登记终结技](#在玩家回合中登记终结技)、[独立事件](#独立事件与状态选招) |
+| 接入策略或装配阵容 | [自动战斗与外部策略](#自动战斗与外部策略)、[实例号与操作位置](#实例号与操作位置)、[整队装配](assembly.md) |
+| 读取战果或复现失败 | [观测与战果](#观测与战果)、[种子与决策脚本](#复现一场战斗) |
 
 默认功能提供单场、分步和批量接口。上述命令也启用了 `diagnostics`，可查 JSON 加载、事件跟踪和回放接口。
 
@@ -47,9 +48,23 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 | 比较两种操作 | [`BattleSession::fork`](../../../core/battle/src/engine/session.rs) | 在决策等待提交时复制会话。两边共享场景和当前只读决策，各自推进队列、状态和随机流 |
 | 批量评估 | [`batch::run_batch`](../../../core/battle/src/batch.rs) | 使用 `BatchRequest` 提供场数和主种子。调用方可请求取消 |
 | 并行批量评估 | [`batch::run_batch_parallel`](../../../core/battle/src/batch/parallel.rs) | 指定线程上限，按串行编号派生种子。取消回调可并发调用，诊断摘要按场次排序。参见[性能基准](performance.md) |
-| 诊断与回放 | [`ScenarioFile`](../../../core/battle/src/diagnostics.rs) 和 [`replay`](../../../core/battle/src/diagnostics/replay.rs) | 启用 `diagnostics` 后读取 JSON、检查场景指纹并记录事件 |
+| 诊断与回放 | [`ScenarioFile`](../../../core/battle/src/diagnostics.rs) 和 [`replay`](../../../core/battle/src/diagnostics/replay.rs) | 启用 `diagnostics` 后加载 JSON，取得场景指纹，按脚本核对事件和战果 |
 
-[观测生成](../../../core/battle/src/engine/observation.rs)在决策边界读取行动轴和入场列表。手动会话与完整观测策略复用同一投影过程。分支共享上一帧时单独构造下一帧，独占时可以复用容器。单位位置、技能和资源上限按当前形态重读，分段会话换表时更新技能名称并移除旧条目。仅选招的策略跳过该过程。
+### 观测与战果
+
+在每个决策点，从 [`Observation::units`](../../../core/battle/src/decision.rs) 按当前位置读取单位，用 `id` 跨决策跟踪同一实例。`axis` 给出[可见行动条](#行动条显示与排序)，`scheduled_axes()` 只遍历其中有自然排期的条目。
+
+在 [`BattleResult`](../../../core/battle/src/model/result.rs) 中先看 `outcome` 和 `termination`，再按实例号查 `units`。`alive` 表示生命值为正，`absent` 标明离场。普通能量和专属终结技余额分别见 `energy` 和 `ultimate_resource`，持久变量按 `ValueKey` 查 `dynamic_values`。双方战技点见战果顶层的 `ally_skill_points` 和 `enemy_skill_points`。
+
+启用 `diagnostics` 后，调用 `diagnostics::simulate(&scene, seed, true)` 可记录整场事件，读取 `events` 时检查 `trace_truncated`。使用 `BattleSession::new_player` 或 `with_interval_events` 时，每次暂停和到达终局后先读 `interval_events()`，战果中的 `events` 为空。
+
+### 复现一场战斗
+
+自动战斗使用相同版本、场景和单场种子重新运行。批量评估用 [`derive_trial_seed`](../../../core/battle/src/batch.rs) 从主种子和从零开始的场次编号派生单场种子。启用 `diagnostics` 后也可直接取 `ledger` 中的 `seed`。
+
+手动回放按 [`BattleSession::new`](../../../core/battle/src/engine/session.rs) 开放的决策顺序编写 [`ReplayScript`](../../../core/battle/src/diagnostics/replay.rs)。`schema_version` 填 `1`。`steps` 包括敌方选招、分段选择和空插入窗口的跳过操作。用 `legal_operation_names(decision_id, &op)` 取得执行者实例号和动作名，手动指定的 `target` 填当前目标的实例号。
+
+省略 `random_outcomes` 时按种子抽取。提供数组时按顺序严格匹配随机判定，空数组表示全程无需记录抽取。开场记录省略 `step`，后续记录填从零开始的步骤下标，覆盖本次提交到下一决策或终局。漏记、多记或判定不匹配都会报错。见[反击场景](../../../core/battle/examples/linked-counter.json)及其[开场、分步和终局检查](../../../core/battle/examples/linked-counter-operations.json)。
 
 ## 规则与执行
 
@@ -86,7 +101,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 - 扣盾、付款和生命复查通过后，原命中在扣血处确认，伤害为零也可确认。每次确认递增 `HitIndex`，首次确认某单位才增加 `TargetCount`。确认的非自身直接命中按首次确认顺序取得本组受击资格。撤销只丢弃对应的预留与未结算份额。已付费用、已扣的盾和已结算的伤害都保留。
 - 付款中执行有效的 `AttackFinish` 时，已确认的受击者在原组收尾。待处理的原命中在下一份分摊或自身扣血前接续当前组，重新检查组内首次响应和盾层。如果响应使原目标退出，剩余份额随原命中一起撤销。整次攻击的命中次数、去重目标和首次响应跨组保留。见[付款重入测试](../../../core/battle/tests/effects/pending_hits/guard_payment/reentry.rs)。
 
-玩家会话分段诊断只为每次攻击中每个目标首次确认的命中保留 `hit_target`，位置取该击受击前响应结束后、幸运一击和分摊之前。撤销的预留不占位置，整场严格回放省略这个标记。见[回放顺序测试](../../../core/battle/tests/session/player/hit_order.rs)。
+[分段事件](#观测与战果)只为每次攻击中每个目标首次确认的命中保留 `hit_target`，位置取该击受击前响应结束后、幸运一击和分摊之前。撤销的预留不占位置，整场回放省略这个标记。见[回放顺序测试](../../../core/battle/tests/session/player/hit_order.rs)。
 
 星槎沿用独立轴来源和原有火伤公式，按已确认的火伤通知受击者。额外真伤仍由原选区中存活的目标均分。独立轴沿用自身的攻击结束标记，不分配单位攻击编号。见[独立轴回归](../../../core/battle/tests/effects/barrier.rs)。
 
@@ -152,19 +167,25 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 三种直接伤害公式都在计算前派发 `BeforeDamage`。此时 `HitIndex` 和 `TargetCount` 预览本击生效后的序号与去重目标数。若回调让目标死亡、复活或转阶段，原命中取消，攻击收尾仅统计实际命中的目标。联动出手者在 `BeforeBreak` 或 `BeforeDamage` 回调中被召回时，取消待结算的直接命中、尚未扣除的主韧性及其击破伤害、独立追加的击破伤害。超击破倍率在削韧段开始时取快照，取消的段不计入攻击组，先前有效段仍按原值结算。共生部位和主体任一方复活或换阶段时，旧生命的逐段转化、攻击组转化和自然韧性回填停止。后续新段重新累计。同一段跨多条韧性时，一旦扣过韧，后续击破被中断也保留该段的一次完整转化。重召的忆灵无法接续原命中。已扣除韧性并派发击破事件的结算继续完成。
 
+### 定义资源和范围
+
+在 [`Mechanics::resources`](../../../core/battle/src/model/scenario.rs) 按实例号登记专属终结技余额，持有者的终结技将 `energy_cost` 设为零。门槛和费用相同时用 `ResourceDefinition::paid`，两者不同时分别填 `threshold` 和 `cost`。
+
+要与已有变量共用余额，用 `dynamic_key` 指定持有者的字段，`initial` 填零，`cost` 填 `None`。初值取自变量，扣减由效果完成。要限制变量的取值范围，按同一个键[声明上下限](#为已有资源字段声明范围)。
+
 ### 读资源和实时范围
 
-用 [`Resource`](../../../core/battle/src/model/resource.rs) 选择余额，`read(ResourceField::Amount)` 生成可直接放进公式和 `Condition::Compare` 的表达式。把字段换成 `Minimum` 或 `Maximum` 可以读取当前生效的端点。查询无界端点、缺失的余额或未绑定的目标会报错。
+用 [`Resource`](../../../core/battle/src/model/resource.rs) 选择余额 `resource`。`resource.read(ResourceField::Amount)` 生成可用于公式和 `Condition::Compare` 的[表达式](../../../core/battle/src/mechanics/expression.rs)。换用 `Minimum` 或 `Maximum` 可读当前端点。查询无界端点、缺失的余额或未绑定的目标会报错。
 
-- `Target` 使用求值者、施放者、事件来源、主目标等现有绑定。对群体逐人查询时，在 `WithTargets` 内用 `ContextTarget`。命中加成沿用攻击者和本击目标两种绑定。
-- `Unit` 按场景声明的实例号查找已入场的持有者。读表时可以指定普通能量、专属终结技余额、好活、具名变量或局部编号。计数器用注册时的字段名读取。多个单位可以引用同一持有者的同一字段。
+- `Resource::Target` 用 `UnitResource` 指定余额，使用求值者、施放者、事件来源、主目标等现有绑定。对群体逐人查询时，在 `WithTargets` 内用 `ContextTarget`。命中加成沿用攻击者和本击目标两种绑定。
+- `Resource::Unit` 按场景声明的实例号查找已入场的持有者。读表时可以指定普通能量、专属终结技余额、好活、具名变量或局部编号。计数器用注册时的字段名读取。多个单位可以引用同一持有者的同一字段。
 - 战技点可以跟随持有者阵营，也可以通过 `SkillPoints` 按求值者的友方或对方直接定位。`Punchlines` 读取全场笑点。好活和笑点都包含尚未消耗的临时额度。
 
 [合成用例](../../../core/battle/tests/effects/resource_access.rs) 覆盖敌方读取我方变量和能量、同侧余额、显式选人和无效引用。
 
 ### 结算一笔资源变更
 
-`Effect::ChangeResource` 使用[同一份定位](#读资源和实时范围)。`Add` 和 `Subtract` 接受非负点数，`Set` 接受目标余额。读取当前余额、扣除费用和通知监听器时，各方都访问[同一个字段](../../../core/battle/src/engine/resources/access.rs)。生命、护盾、伤害与行动计时沿用各自的结算流程。
+[`Effect::ChangeResource`](../../../core/battle/src/model/action.rs) 使用[同一份定位](#读资源和实时范围)。`ResourceOperation::Add` 和 `Subtract` 接受非负点数，`Set` 接受目标余额。生命、护盾、伤害与行动计时沿用各自的结算流程。
 
 单位定位按有效目标逐人处理。金额表达式中的 `SelfUnit` 指执行者，`ContextTarget` 指当前接收者。上一人的通知和结果列表全部结束后，才为下一人求值。一个 `ChangeResource` 命中同一阵营多人时，战技点按首个有效接收者结算一次。按阵营直接定位和全场笑点都只结算一次，沿用外层目标上下文。若把效果放进 `WithTargets` 等显式循环，每轮都构成新请求。
 
@@ -177,11 +198,13 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 | `Actual` | 本笔实际增减量，扣除为负 |
 | `Overflow`、`Underflow` | 超出上限的点数、低于下限的缺口，都取非负值 |
 
-例如能量为 97/100，申请设为 108。快照依次给出 97、100、108、3、8、0。旧事件按本次申请增加的 11 点通知。若监听器立即扣掉 20 点，结果列表内查询当前能量得到 80，`After` 仍是 100。可以直接把 `Overflow` 存到持久变量，或把它作为另一种资源的增量。见[跨入口与嵌套回调测试](../../../core/battle/tests/effects/resource_access.rs)。
+例如能量为 97/100，申请设为 108。快照依次给出 97、100、108、3、8、0。`EnergyChanged` 中的 `RequestedEnergy` 为 11。若监听器立即扣掉 20 点，结果列表内查询当前能量得到 80，`After` 仍是 100。可以直接把 `Overflow` 存到持久变量，或把它作为另一种资源的增量。见[跨入口与嵌套回调测试](../../../core/battle/tests/effects/resource_access.rs)。
 
-普通能量走固定点数，按恢复效率回能仍用 `RegenerateEnergy`。普通能量上限为零且持有专属余额的单位只接收普通能量请求，实收、上溢、下限缺口都为零。专属余额使用 `UnitResource::Ultimate`。战技点按整数结算，设值时恢复事件使用目标与原余额之差。正式动作付款要求足额支付。
+普通能量走固定点数，按恢复效率回能仍用 `RegenerateEnergy`。普通能量上限为零且持有专属余额的单位收到普通能量请求时，实收、上溢和下限缺口都为零。专属余额使用 `UnitResource::Ultimate`。战技点按整数结算，设值时恢复事件使用目标与原余额之差。正式动作付款要求足额支付。
 
 笑点和好活保留[临时额度](../../../core/battle/tests/effects/elation/turn.rs)的消费顺序。好活的正向申请先按原规则分流，再按本人当时的上限入账，分出的份额不计入个人溢出。扣减沿用原消费流程。
+
+战斗结束后，从[战果](#观测与战果)按持有者的实例号读取最终余额。
 
 ### 阵容身份与队伍资源
 
@@ -201,13 +224,13 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 | 普通能量 | `RegenerateEnergy` 使用接收者的恢复效率。`Energy` 和 `DynamicEnergy` 按固定点数增减，`TaggedEnergy` 可用 `EventFlag::EnergyTag` 区分来源 |
 | 终结技专属资源 | `UltimateResource` 按实际余额变化结算。`ActivateUltimate` 补至施放门槛并保留超额余额，`FillUltimate` 补至当前上限。见[终结技资源上限](#终结技资源上限) |
 
-按能量上限比例设置余额时，用 `WithTargets` 逐人绑定 `ContextTarget`，以 `TargetMaxEnergy` 乘比例再减 `TargetEnergy`，把差额交给 `DynamicEnergy`。
+按能量上限比例设置余额时，用 `ChangeResource` 选中接收者的 `UnitResource::Energy`，操作设为 `Set`。金额表达式对 `ContextTarget` 读取该余额的 `Maximum`，再乘所需比例。
 
 `EnergyChanged` 在余额写入后按每笔非零请求或显式带标签的请求通知一次。监听器用 `EventFlag::EnergyTag` 匹配来源标签，用 `RequestedEnergy` 读取截断前的有符号点数，用 `EnergyDelta` 读取实际增减，用 `EnergyOverflowAmount` 读取本笔上溢量。三项读数在同一笔能量事件中保持不变。`ResourceAmount` 在收支事件中返回绝对值，在溢出事件中返回上溢量。随后按实际收支和溢出量分别通知。只有专属资源的单位也可响应普通能量请求，由监听器决定是否转换。通知顺序和零值处理按合成场景验证，见[能量事件测试](../../../core/battle/tests/effects/event_context/resources.rs)。
 
 ### 为已有资源字段声明范围
 
-在 `Mechanics::dynamic_values` 或 `variables_for` 中登记初值，再按持有者和同一个键填写 `Mechanics::resource_limits`。[`ResourceLimit`](../../../core/battle/src/model/resource.rs) 指定下限、固定上限或作为上限的同一持有者字段，以及连续数值或整数点数。整数余额和端点的绝对值最多为 2^53 − 1。建场检查初值、端点、上限引用和循环依赖。上限字段和受限字段均须保留，不能清空或兼作计时条。
+在 `Mechanics::dynamic_values` 或 [`Mechanics::variables_for`](../../../core/battle/src/variables.rs) 中登记初值，再按持有者和同一个键填写 `Mechanics::resource_limits`。[`ResourceLimit`](../../../core/battle/src/model/resource.rs) 指定下限、固定上限或作为上限的同一持有者字段，以及连续数值或整数点数。整数余额和端点的绝对值最多为 2^53 − 1。建场检查初值、端点、上限引用和循环依赖。上限字段和受限字段均须保留，不能清空或兼作计时条。
 
 整数跨零时先按宽整数计算落点和缺口，结果字段按表达式的 `f64` 精度返回。战技点的请求和溢出可以大于 255。设值时直接保留目标余额，笑点和好活按消耗顺序的反向保留各批额度。若余额、实际变化或事件所需的有符号能量请求无法表示为有限数，结算返回错误。
 
@@ -219,24 +242,9 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 ### 声明装配变量
 
-[`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。
+用 [`variables!` 声明字段并绑定](../../../core/battle/src/variables.rs)。调用 `Skill::bind(&mut rules.variables_for(owner))` 时，`owner` 是持有者的 `UnitId`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时，调用方需回滚已登记的字段或丢弃本次装配副本。
 
-```rust
-use battle_core::{model::Mechanics, variables};
-
-variables! {
-    Fields {
-        stacks = 0.;
-        limit = 3.;
-    }
-}
-
-let mut rules = Mechanics::default();
-let fields = Fields::bind(&mut rules.variables_for("actor")).unwrap();
-let effect = fields.stacks.set(fields.limit.read());
-```
-
-`read()` 与 `read_or()` 按当前求值单位的编号读取，`set()` 写入施放者自身。不要拿一个持有者的编号指代另一个持有者的同名字段。已登记的空槽可用 `read_or()` 指定默认值，未登记的编号会报错。字段默认使用 Rust 标识符，显式命名可写 `count as "stacks" = 0.;`。
+`read()` 与 `read_or()` 按当前求值单位的编号读取，`set()` 写入施放者自身。跨持有者访问时，按目标持有者的登记信息选择字段。已登记的空槽可用 `read_or()` 指定默认值，未登记的编号会报错。字段默认使用 Rust 标识符，显式命名可写 `count as "stacks" = 0.;`。
 
 ### 怎样选择变量标识
 
@@ -278,7 +286,7 @@ let effect = fields.stacks.set(fields.limit.read());
 
 [助战](../../../core/battle/tests/session/assist.rs)在第一个变量回调前结清能量、战技点和本次使用的次数。变量变化按本人标记、搭档下标、次数的顺序通知。以额外战技施放时支付能量，保留次数和战技点。[前台保命](../../../core/battle/tests/effects/event_context/prevention.rs)同时写入使用标记和扣费后的余额，按这个顺序通知，随后执行 `after_payment`。每个回调读取本次写入的前后值，直接查询变量则得到包含嵌套写入的最新余额。
 
-`Battle::clear` 用于消费普通标记，调用方用 `?` 传递错误。重复清除同一标记成功，清除后读取可使用缺省值。清除终结技余额、参演者绑定资源或活动纯计时条会返回错误并保留原值。需要取消计时条时，用 `SetTimer` 将余量设为零。
+`Battle::clear` 用于消费普通标记，调用方用 `?` 传递错误。重复清除同一标记成功，清除后读取可使用缺省值。清除终结技余额、参演者绑定资源、受限字段及其动态上限、活动计时条或变身倒计时会返回错误并保留原值。需要取消计时条时，用 `SetTimer` 将余量设为零。
 
 ### 监听持久变量变化
 
@@ -335,7 +343,7 @@ let effect = fields.stacks.set(fields.limit.read());
 
 ### 监听动作、效果和状态的执行结果
 
-从 `battle_core::model` 导入 `Lifecycle`，把 `action.on_start()`、`effect.on_end()` 或 `EffectKind::Damage.on_end()` 传给 `Trigger::new`。动作按标识匹配，效果按变体匹配。同一变体的不同参数共享时点。用 `subject` 进一步指定执行者。开始通知在执行前发出，结束通知在同步子效果正常返回后发出。空目标和判定失败也可能正常返回。执行报错时没有结束通知。效果起止和状态回调的重入保护、动作额度和专用通知见[战斗事件的时钟与回调](timing.md)及[执行边界测试](../../../core/battle/tests/effects/task_hooks.rs)。
+从 `battle_core::model` 导入 [`Lifecycle`](../../../core/battle/src/model/events.rs)，把 `action.on_start()`、`effect.on_end()` 或 `EffectKind::Damage.on_end()` 传给 `Trigger::new`，再用 [`Mechanics::register_trigger`](../../../core/battle/src/model/events.rs) 登记。动作按标识匹配，效果按变体匹配。同一变体的不同参数共享时点。用 `subject` 进一步指定执行者。开始通知在执行前发出，结束通知在同步子效果正常返回后发出。空目标和判定失败也可能正常返回。执行报错时没有结束通知。效果起止和状态回调的重入保护、动作额度和专用通知见[战斗事件的时钟与回调](timing.md)及[执行边界测试](../../../core/battle/tests/effects/task_hooks.rs)。
 
 [写入后的通知顺序](timing.md#写入后怎么通知)按施加、续期、转移和直接加层区分。监听单位身上的状态时，用 `let mark = ModifierKey::new("cw/status/mark");` 选中具体定义。下表列出可以传给 `Trigger::new` 的时点。
 
@@ -379,7 +387,7 @@ let effect = fields.stacks.set(fields.limit.read());
 
 `BuffApplied` 和 `DebuffApplied` 以接收者为事件主体和目标，以本次施加者为来源。`AppliedModifier` 和 `AppliedModifierGroup` 可以匹配本次写入的状态。每次成功施加、刷新或 `ExtendBySource` 同源续期，增益派发一次 `BuffApplied`，负面或控制派发一次 `DebuffApplied`。带弱点的状态先派发一次 `WeaknessApplied`。回调按更新后的速度选人。逐个施加全队增益时跳过先前回调已收回的忆灵。`AddModifierStacks` 直接加层时，每个确实增加层数的目标派发一次。满层、状态缺失和同步副本跳过。参见[状态事件测试](../../../core/battle/tests/effects/status_events.rs)。
 
-在 `Mechanics.modifier_triggers` 中按状态 ID 注册 `ModifierTrigger`。引擎先结清到期，再按优先级执行响应。同档依次执行主体状态、目标状态和场景监听，详见[回调优先级与调度](timing.md#回调优先级与调度)。每个实例按规则响应一次，层数和忆灵共享副本不增加次数。同源叠层和满层刷新保留本次事件尚未执行的响应。移除或替换使原实例尚未执行的响应失效。同档主体状态刚施加的目标状态可参加本档的目标收集。
+按状态名登记 `ModifierTrigger`。持有者是事件主体时用 `Mechanics::modifier_triggers`，是事件目标时用 `Mechanics::modifier_target_triggers`。引擎先结清到期，再按优先级执行响应。同档依次执行主体状态、目标状态和场景监听，详见[回调优先级与调度](timing.md#回调优先级与调度)。每个实例按规则响应一次，层数和忆灵共享副本不增加次数。同源叠层和满层刷新保留本次事件尚未执行的响应。移除或替换使原实例尚未执行的响应失效。同档主体状态刚施加的目标状态可参加本档的目标收集。
 
 效果沿用状态原施加者的身份，即使施加者已倒下。`SelfUnit` 指施加者，事件来源和目标保持原义。例如在 `AfterBeingAttacked` 中，`EventTarget` 指受击的状态持有者。
 
@@ -453,9 +461,9 @@ let effect = fields.stacks.set(fields.limit.read());
 
 扩散、标记群攻和治疗可显式指定对照普攻。两招在当前窗口都可用时，战技得分严格高于普攻才胜出，同分选普攻。调换两招的登记顺序，比较结果保持一致。手动列表保留声明顺序。
 
-普攻和扩散战技按各自阵列内的可选目标计算完整分值。`Health`、`HealthWithDotBonus` 和 `HealthWithNeighborFactor` 都按配置的标记或强敌偏好确定主目标，再用该目标的分值比较招式。嘲讽优先于选敌偏好，计算邻位分时保留两侧可命中的目标。选招和默认选敌共用同一套评分。
+普攻和扩散战技各自在当前阵列中比较可选中心，计算邻位分时保留两侧可命中的目标。可通过 [`blast_precheck`](automatic.md#战技预检) 单独配置选招评分。正式选敌重新读取动作的评分和偏好，`enemy_bonuses` 只在正式选敌时加分。
 
-按 4.8 模拟约定，单攻、弱点击破和邻位权重全为零时，基础分为 100。`HealthWithNeighborFactor` 按目标强度档位另加 `strength × 档位` 分，`HealthWithDotBonus` 给带持续伤害的目标另加 50 分，多个来源和层数只加一次。启用 `prefer_lowest_hp` 时，可选主目标中当前生命最低的首个单位再加 1 分。
+按 4.8 模拟约定，单攻、弱点击破和邻位权重全为零时，默认基础分为 100，`HealthWithBase` 可指定底分。`HealthWithNeighborFactor` 按目标强度档位另加 `strength × 档位` 分，`HealthWithDotBonus` 给带持续伤害的目标另加 50 分，多个来源和层数只加一次。启用 `prefer_lowest_hp` 时，可选主目标中当前生命最低的首个单位再加 1 分。
 
 标记群攻按覆盖范围统计标记，指定队友的治疗按合法人选计算最低生命比例。随机目标在动作执行时抽取。见[自动选招与目标配置](automatic.md)、[阵列与操作顺序测试](../../../core/battle/tests/session/detached.rs)和[自动评分测试](../../../core/battle/tests/session/detached/scoring.rs)。
 
@@ -472,9 +480,9 @@ let effect = fields.stacks.set(fields.limit.read());
 - [优先级表](../../../core/battle/src/model/priority.rs)区分事件、插入行动和插入能力。持续条件在结算边界复查，纯效果用 `Action::insert_effects` 登记。追击通过独立动作执行。敌人战吼在救援队友之后、阶段切换之前执行。纯效果可用 `InsertAbilityRule.condition` 在出队和开始通知后复查资格，失败时分派 `InsertEffectsAbort`。持续监听还会在申请前检查该条件。
 - 单位的插入动作出队后若因控制、施放条件、目标或费用失效，在施放前派发一次 `InsertActionAbort`。监听可按执行者和预选动作名清理准备状态，`EventTarget` 沿用原先绑定的主目标。未选招的额外回合没有动作名。已改为保存状态或重放替代回合、撤销排队、换波清队列以及模拟取消均独立处理。见[插入动作中止测试](../../../core/battle/tests/effects/insert_abort.rs)。
 
-在逐目标作用域内，使用 `Condition::CanAct` 查询指定单位的行动权限，用 `HasStatusKind` 查询控制等状态，用 `ToughnessBroken` 查询击破。三者读取同一已绑定的存活目标。仅禁止追击时仍可行动，控制状态包含共享状态、不可驱散控制和击破控制。
+- 在逐目标作用域内，使用 `Condition::CanAct` 查询指定单位的行动权限，用 `HasStatusKind` 查询控制等状态，用 `ToughnessBroken` 查询击破。三者读取同一已绑定的存活目标。仅禁止追击时仍可行动，控制状态包含共享状态、不可驱散控制和击破控制。
 - `SuspendEnemyActions` 暂停敌方行动，`SuspendCycleCountdown` 暂停轮次。通过 `mechanics.currency_wars_revival` 安装复活倒计时，个人正罚时要求场景已安装倒计时。
-- 传统召唤物直接配置 `speed`。状态随 `turn_ticks_on_actor` 指定的执行者计时，灼烧采用火属性持续伤害。弹射和盾量上限都接受表达式，固定值使用常量。
+- 传统召唤物直接配置 `speed`。`turn_ticks_on_actor` 的计时范围见[到期前后能读到什么](timing.md#到期前后能读到什么)。灼烧采用火属性持续伤害。弹射和盾量上限都接受表达式，固定值使用常量。
 
 ## 规则与验证
 
@@ -490,10 +498,8 @@ let effect = fields.stacks.set(fields.limit.read());
 - [助战](../../../core/battle/tests/session/assist.rs)先由登记者付费，再给交出行动的队员回能。回能监听能改变剩余资源，施放时用已支付的数额派发一次费用事件。每一段的控制权和回合类型跟随交出行动的队员。助战可按技能配置绑定友方主目标，最后一段结束后再结算返还行动。
 - 助战与普攻强化或取消共用动作时，按当前选招者决定用途。本人预览和取消时不接受主目标，保留助战次数。取消后回到零费档。队友选择同一动作时，按助战配置选人，由登记者消耗助战次数，回合仍归交出行动的队员。见[共享操作测试](../../../core/battle/tests/session/enhancement.rs)。
 - 急救执行效果，保留原有动作计数。若时间、动作数、轮次和波次均未变化，连续调度超过 10,000 次会返回错误。这项检查也覆盖同一次施放内的分段操作和反复切换的普攻强化档位。连续策略和分步会话在[切换档位](../../../core/battle/tests/session/enhancement.rs)后都能响应取消。下一档普攻必须可以在当前回合直接选择，才能使用强化。自动策略跳过某一档时，手动选招仍可进入该档。充能必须消耗剩余次数，释放必须减少蓄力值且不能增加剩余次数。整次施放计一个动作，见[蓄力与释放测试](../../../core/battle/tests/session/charge_sequence.rs)。
-- 同一事件先比较优先级，同级按登记顺序执行。监听引发的事件当场结算，然后继续外层事件。状态的快照在施加时读取指定属性区。替换旧状态时，新值的表达式能读到旧状态，刷新时需要排除自身的效果应先移除旧状态。
-- `Mechanics::register_trigger_at` 按有符号整数升序登记场景监听。状态以持有者为事件主体时用 `priority_modifier_triggers`，以事件目标为持有者时用 `priority_modifier_target_triggers`。两者按状态名保存 `(优先级, ModifierTrigger)`。默认优先级为零。同档依次响应主体状态、目标状态和场景监听，各组保持实例及登记顺序。主体状态全部响应后，再收集同档的目标状态响应。例如主体在 `Hit` 中给目标施加的状态可通过同档 `modifier_target_triggers` 响应这次命中。移除状态会使旧实例的剩余响应失效。更早优先级的监听重加的状态从下次事件开始响应。濒死救援允许待判定的持有者响应，生命恢复后停止后续救援。见[状态回调优先级测试](../../../core/battle/tests/effects/modifier_priority.rs)。
+- 同一事件按[回调优先级](timing.md#回调优先级与调度)执行。监听引发的事件当场结算，然后继续外层事件。状态的快照在施加时读取指定属性区。替换旧状态时，新值的表达式能读到旧状态，刷新时需要排除自身的效果应先移除旧状态。
 - 复活、保命、治疗和直接恢复生命会刷新依赖存活或当前生命的速度。行动轴保留已走距离，剩余距离按新速度计算。参见[属性回归](../../../core/battle/tests/effects/attributes.rs)。
-- 终结技资源按实例存入 `mechanics.resources`。固定费用用 `ResourceDefinition::paid`，不同的施放门槛和实付费用分别填 `threshold` 与 `cost`。同一实例重复声明余额会报错。
 - 新机制先在[战斗测试](../../../core/battle/tests/battle.rs)中用可手算的单位复现。检查临界值、触发顺序、目标变化和分支独立性。涉及随机行为时记录场景、种子和操作序列。
 - 伤害、治疗、护盾和行动值以 [HSR_Nous 的固定版本](https://github.com/pzc2004/HSR_Nous/tree/f8935ddb407b297732fbd3c624d55897e3e648b9)为参考。随模块保留 [MIT 许可声明](../../../core/battle/HSR_NOUS_LICENSE)。本项目使用 [GPL-3.0-only](../../../LICENSE)。
 
@@ -632,7 +638,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 ## 独立事件与状态选招
 
-`Mechanics::scheduled_events` 声明事件速度、阵营和效果。`ScheduleEvent` 按标准行动距离排期，同名事件复用一个轴位。到点消耗一次行动，发出独立来源的施放事件，在排期者上下文中执行效果。开场扣血回调可以排期。触发器用 `EventId::Axis` 和独立事件名匹配施放者。开场战斗事件与独立事件、传统召唤或已登记的计时轴重名时，建场返回错误。开始执行时消耗当前排期，保留动作和回调写入的新排期。未重排时回到待命状态，失去排期者时跳过。用 `delay: None` 取消。独立事件不占参战位置。
+`Mechanics::scheduled_events` 声明事件速度、阵营和效果。`ScheduleEvent` 按标准行动距离排期，同名事件复用一个轴位。到点消耗一次行动，发出独立来源的施放事件，在排期者上下文中执行效果。开场扣血回调可以排期。触发器用 `EventId::Axis` 和独立事件名匹配施放者。开场战斗事件与独立事件、传统召唤或已登记的计时轴重名时，建场返回错误。开始执行时消耗当前排期，保留动作和回调写入的新排期。未重排时回到待命状态，失去排期者时跳过。`delay: Some(0.0)` 表示立即就绪，`delay: None` 取消排期。独立事件不占参战位置。
 
 [时间线](../../../core/battle/src/engine/timeline/scheduling.rs)在自然推进时选定部署和排期版本，恢复执行前再核对。相同轴位、排期者和距离重新登记也会更换版本。共享阶段到期时先停表再排队切换。星槎和常规阿哈时刻保留原排期到最后一段，结束时仅重置本次排期。额外阿哈时刻借用轴名派发事件，用指定笑点结算，保留常规时刻的排期。
 
@@ -700,7 +706,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 | `Persistent` | 额外显示暂停自然回合的正速普通单位，按冻结距离与当前速度计算位置 |
 | `Hidden` | 隐藏条目，仍可按原规则行动、到期或参与技能选人 |
 
-计时条和独立事件只在激活期间显示。`Observation::axis` 按 `display_av` 升序排列。`AxisPosition::waiting_av` 现为可选值，无自然排期时返回 `None`（诊断 JSON 为 `null`）。策略可用 `scheduled_axes()` 遍历有排期的可见条目。引擎选人使用包含隐藏轴的实际排期，`NextAction` 同刻按就绪组优先、其余按轴登记顺序处理。扩散中心限定候选范围，同刻也按行动顺序选择，见[忆灵与主人同刻就绪测试](../../../core/battle/tests/timeline/memosprites/order.rs)。敌方和轮次暂停分别计入预计等待。
+计时条和独立事件只在激活期间显示。[`Observation::axis`](../../../core/battle/src/decision.rs) 按 `display_av` 升序排列。无自然排期时，`AxisPosition::waiting_av` 返回 `None`（诊断 JSON 为 `null`）。策略可用 `scheduled_axes()` 遍历有排期的可见条目。引擎选人使用包含隐藏轴的实际排期，`NextAction` 同刻按就绪组优先、其余按轴登记顺序处理。扩散中心限定候选范围，同刻也按行动顺序选择，见[忆灵与主人同刻就绪测试](../../../core/battle/tests/timeline/memosprites/order.rs)。敌方和轮次暂停分别计入预计等待。
 
 按玩家提供的实测，零速单位显示 999 AV，时间推进与拉条均不改变其位置。999 只用于显示排序，实际等待超过 999 的单位仍排在其后。自然回合由 `inactive_turns` 控制，正速休眠单位仍可改变距离，禁止接受拉条另用 `Permission::ReceiveAdvance`。零速轴同时禁止拉条，两种限制在客户端是否独立配置尚待验证。
 

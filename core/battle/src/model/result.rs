@@ -47,7 +47,7 @@ impl TimelineSuspension {
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 /// 一场战斗的胜负或未完成状态。
 pub enum Outcome {
-    /// 全部敌方波次或有限队列已清空。
+    /// 清空敌方波次或有限队列，或达到 [`Termination::ChallengeProgressReached`] 对应的挑战进度。
     Victory,
     /// 我方全灭或倒计时额度耗尽。
     Defeat,
@@ -70,9 +70,9 @@ pub enum Termination {
     AlliesDefeated,
     /// 双方均被击败。
     BothDefeated,
-    /// 最终 Cycle 的额度已经结算完毕。
+    /// 最后一轮的行动值预算已耗尽。
     AvBudgetExhausted,
-    /// 达到完整 Action 的程序上限。
+    /// 达到 [`super::Scenario::max_actions`] 规定的动作数上限。
     ActionLimit,
     /// 调用方请求取消。
     Cancelled,
@@ -80,7 +80,10 @@ pub enum Termination {
 
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
-/// 供策略及最终结果共用的当前单位状态。
+/// 决策观测和战果共用的单位快照。
+///
+/// 按 [`Self::id`] 查找实例。撤下的单位仍可保留生命，判断在场存活时检查 `alive && !absent`。
+/// 能量、专属终结技资源和持久变量分别见 [`Self::energy`]、[`Self::ultimate_resource`] 和 [`Self::dynamic_values`]。
 pub struct UnitResult {
     /// 本场站位对应的有效强度，扣除来自其他单位的强度转化。没有货币战争面板时为空。
     #[cfg_attr(
@@ -88,7 +91,7 @@ pub struct UnitResult {
         serde(skip_serializing_if = "Option::is_none")
     )]
     pub unconverted_strength: Option<f64>,
-    /// 暂离或已撤下的临时实体保留生命值。
+    /// 单位是否暂离或已撤下。离场时可以保留生命值。
     #[cfg_attr(
         feature = "diagnostics",
         serde(skip_serializing_if = "std::ops::Not::not")
@@ -98,11 +101,12 @@ pub struct UnitResult {
         feature = "diagnostics",
         serde(skip_serializing_if = "Option::is_none")
     )]
+    /// 变身实体对应的原队员实例号。其他单位为 `None`。
     pub form_owner: Option<UnitId>,
     /// 直接伤害的综合减免，含基础、活动状态和货币战争面板。
     #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "zero_reduction"))]
     pub damage_reduction: f64,
-    /// None means no natural-weakness input, not an empty natural weakness set.
+    /// 当前公开的弱点。`None` 表示未提供天然弱点配置，区别于已配置的空集合。
     #[cfg_attr(
         feature = "diagnostics",
         serde(skip_serializing_if = "Option::is_none")
@@ -126,13 +130,13 @@ pub struct UnitResult {
     pub shield: f64,
     /// 当前能量。
     pub energy: f64,
-    /// 专属终结技资源的当前余额。绑定动态变量时读取同一个值，未配置资源时为 None。
+    /// [专属终结技资源](super::Mechanics::resources)的当前余额。绑定变量时读取同一字段，未配置时为 `None`。
     #[cfg_attr(
         feature = "diagnostics",
         serde(skip_serializing_if = "Option::is_none")
     )]
     pub ultimate_resource: Option<f64>,
-    /// Whether the unit is alive and present for battle rules.
+    /// 当前生命值是否大于零。在场情况另见 [`Self::absent`]。
     pub alive: bool,
     /// 本场剩余即时复活次数。
     pub revivals_left: u8,
@@ -140,7 +144,7 @@ pub struct UnitResult {
     pub remaining_distance: f64,
     /// 行动条速度。自然推进期间每 AV 扣除对应距离。
     pub speed: f64,
-    /// 单位当前韧性或按单位关联的初始韧性。
+    /// 当前韧性。
     pub toughness: f64,
     /// 当前是否处于击破状态。强制退出后韧性值可以仍为零。
     #[cfg_attr(feature = "diagnostics", serde(default))]
@@ -150,9 +154,9 @@ pub struct UnitResult {
     pub toughness_bars: u8,
     /// 当前额外韧条剩余值。原韧性仍按零报告，未生成或已耗尽时此值为零。
     pub exo_toughness: f64,
-    /// 单位持久变量表或按单位关联的初始变量。
+    /// 按 [`crate::variables::ValueKey`] 查询当前持久变量，包括通过局部编号写入的值。
     pub dynamic_values: std::collections::BTreeMap<crate::variables::ValueKey, f64>,
-    /// 当前活动属性状态。
+    /// 当前状态实例。相同名称和来源也可能有多条[独立记录](crate::modifiers::StackMode::Independent)。
     pub modifiers: Vec<crate::modifiers::ModifierState>,
 }
 
@@ -168,7 +172,7 @@ pub struct SummonAxisResult {
     pub speed: f64,
     /// 距下次行动的剩余距离。
     pub remaining_distance: f64,
-    /// 主人仍在场时为真。
+    /// 召唤轴是否激活。主人须在场存活，召唤轴须已启用且速度为正。
     pub present: bool,
     /// 轴位自身的标记。
     pub modifiers: Vec<crate::modifiers::ModifierState>,
@@ -188,7 +192,7 @@ pub struct QueueResult {
 
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize))]
-/// 单场执行结果，交给局面运营层完成整局结算。
+/// 单场战果。先按 [`Self::outcome`] 和 [`Self::termination`] 判断结束原因，再核对预算与单位快照。
 pub struct BattleResult {
     /// 传统召唤物的独立行动条，保留已离场的记录。
     #[cfg_attr(feature = "diagnostics", serde(skip_serializing_if = "Vec::is_empty"))]
@@ -225,7 +229,7 @@ pub struct BattleResult {
     pub remaining_av: f64,
     /// 实际扣除的复活罚时合计。
     pub penalty_av: f64,
-    /// 已执行的完整 Action 数。
+    /// 已计入 [`super::Scenario::max_actions`] 的次数。一次分段施放共用一个动作额度。
     pub actions: u32,
     /// 已经清空的波次数。
     pub waves_cleared: usize,
@@ -233,9 +237,9 @@ pub struct BattleResult {
     pub ally_skill_points: u8,
     /// 敌方当前共享战技点。
     pub enemy_skill_points: u8,
-    /// 已经入场的单位，死亡记录保留。
+    /// 按入场顺序保留的单位记录。按 [`UnitResult::id`] 查找，重召实例和原实例各占一项。
     pub units: Vec<UnitResult>,
-    /// 诊断构建专用的顺序回放。
+    /// 整场跟踪的事件序列。分段会话在 [`crate::engine::BattleSession::interval_events`] 中提供本段记录。
     #[cfg(feature = "diagnostics")]
     pub events: Vec<crate::diagnostics::Event>,
     /// 诊断回放是否达到记录上限。

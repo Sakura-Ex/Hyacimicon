@@ -1,4 +1,6 @@
-//! 使用显式操作序列驱动会话，并将每一步和诊断事件关联。
+//! 按完整决策脚本复现战斗，核对事件、观测和战果。
+//!
+//! 将操作文件解析为 [`ReplayScript`]，再调用 [`replay`]。返回的 [`ReplayReport`] 借用脚本。
 use super::{
     replay_checks::{provided, provided_object, ResultExpectation, StateExpectation},
     BattleReport, Event, ScenarioFile,
@@ -10,10 +12,19 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-/// 按顺序提交到单场会话的诊断输入。
+/// 按通用会话的决策顺序提交操作的 JSON 脚本。
 ///
-/// 操作中的执行者和主目标使用数值形式的战斗实例 ID。回放在每个决策点
-/// 将执行者与技能匹配到公开操作列表。事件还可用轴名或带主人和键的计时条。
+/// `schema_version` 填 `1`。`steps` 按 [`BattleSession::new`] 实际开放的窗口排列，包括敌方选招、
+/// 分段选择和空插入窗口。每步的 `point` 对应 [`DecisionPoint`]。在 `choice` 中用 `kind: "action"`、
+/// 执行者实例号 `actor` 和动作名 `action` 选招，可用 `target` 点名。插入窗口用 `kind: "skip"` 放弃。
+/// 记录操作时用 [`BattleSession::legal_operation_names`] 将候选位置转换为实例号和动作名。
+///
+/// 省略 `random_outcomes` 时按种子抽取。提供数组时启用严格回放，空数组表示全程没有需要记录的随机判定。
+/// 开场记录省略 `step`，其后填从零开始的步骤下标，涵盖提交至下一次决策或终局之间的抽取。
+/// 每条记录按顺序匹配执行者、动作和判定类型，命中判定还要匹配受击者。唯一候选和确定暴击结果无需记录。
+///
+/// 可用 `expect_opening` 检查首个决策或开场终局，用每步的 `expect_after` 检查下一次暂停时的状态，
+/// 用 `expect_result` 核对战果。每步的 `expect` 按从本次提交开始计数的事件偏移 `offset` 检查事件。
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplayScript {
@@ -162,7 +173,11 @@ struct ReplayStep<'a> {
     event_end: usize,
 }
 
-/// 兼有普通战斗报告与逐步操作索引的诊断结果。
+/// 按决策顺序保留观测和整场跟踪记录的回放结果。
+///
+/// 用 [`Self::decision_observations`] 读取提交前的战况，最后用 [`Self::battle_result`] 核对战果。
+/// 序列化后，每步的事件范围为 `event_start..event_end`，`event_after_submit` 分隔提交和推进产生的事件。
+/// 严格回放成功时，报告还包含已用完的 `random_outcomes`。
 #[derive(Debug, Serialize)]
 pub struct ReplayReport<'a> {
     /// 战斗结果与完整事件数组。
@@ -187,7 +202,42 @@ impl ReplayReport<'_> {
     }
 }
 
-/// 执行完整脚本。操作缺失、多余、非法、事件不符或回放截断都会返回错误。
+/// 在新会话中执行完整脚本，返回提交前的观测和终局战果。
+///
+/// # 示例
+///
+/// 单挑场景的第一步放弃插入，第二步施放普攻。严格回放用第 1 号步骤的记录指定本击暴击。
+///
+/// ```
+/// use battle_core::{
+///     diagnostics::{replay::{replay, ReplayScript}, ScenarioFile},
+///     model::Outcome,
+/// };
+///
+/// let file = ScenarioFile::from_slice(include_bytes!(concat!(
+///     env!("CARGO_MANIFEST_DIR"), "/examples/duel.json"
+/// )))?;
+/// let script: ReplayScript = serde_json::from_str(r#"{
+///     "schema_version": 1,
+///     "steps": [
+///         {"point":"insert", "choice":{"kind":"skip"}},
+///         {"point":"normal_turn", "choice":{"kind":"action", "actor":0, "action":"basic"}}
+///     ],
+///     "random_outcomes": [
+///         {"step":1, "actor":0, "action":"basic",
+///          "result":{"kind":"critical", "target":1, "critical":true}}
+///     ]
+/// }"#).map_err(|e| e.to_string())?;
+/// let report = replay(&file, 42, &script)?;
+/// assert_eq!(report.decision_observations().count(), 2);
+/// assert_eq!(report.battle_result().outcome, Outcome::Victory);
+/// # Ok::<(), String>(())
+/// ```
+///
+/// # 错误
+///
+/// 步骤缺失、多余或非法，随机记录不匹配，事件或状态与预期不符，跟踪截断或模拟失败时返回错误。
+/// 可修正脚本后用原场景重新回放。
 pub fn replay<'a>(
     file: &ScenarioFile,
     seed: u64,

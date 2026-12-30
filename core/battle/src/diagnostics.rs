@@ -1,4 +1,7 @@
-//! 开发工具专用的场景来源、输入指纹、回放与临时结算。
+//! 加载诊断场景、跟踪事件并核对回放。
+//!
+//! 用 [`ScenarioFile::from_slice`] 解析场景。要查看自动战斗的事件，调用 [`simulate`] 并开启跟踪。
+//! 要按操作脚本核对每一步，使用 [`replay::replay`]。
 use crate::model::{AttackType, BattleResult, EventId, Scenario};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -59,7 +62,7 @@ pub struct ScenarioFile {
     pub provenance: Provenance,
     /// 人工近似与假设。
     pub assumptions: Vec<String>,
-    /// 场景 JSON 去除装配展示名后的 SHA-256。
+    /// 解析后的场景 JSON 去除装配展示名后的 SHA-256，包含来源和假设等附加信息。
     pub fingerprint: String,
     /// 开发示例使用的临时整局结算。
     pub settlement: Option<settlement::SettlementPolicy>,
@@ -91,8 +94,8 @@ fn take_field<T: DeserializeOwned>(
 impl ScenarioFile {
     /// 解析开发 JSON，拆出附加信息并构造战斗配置。
     ///
-    /// 输入为完整 UTF-8 JSON。此处检查文件结构、自动选敌评分和结算权重引用。
-    /// 战斗规则与实例顺序由组装方核对。解析失败时返回具体错误。
+    /// 输入为完整的 UTF-8 JSON。解析时检查实例编号、选敌配置和结算权重引用，并计算 [`Self::fingerprint`]。
+    /// 要在开战前校验场景并绑定动作、状态和监听器，用 [`crate::engine::PreparedBattle::new`]。
     pub fn from_slice(bytes: &[u8]) -> Result<Self, String> {
         let scenario_json::UniqueValue(mut value) =
             serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
@@ -182,7 +185,7 @@ mod replay_checks;
 mod scenario_json;
 pub mod settlement;
 
-/// 以默认策略运行开发场景，trace 决定是否记录逐事件回放。
+/// 运行内置自动战斗。`trace` 为真时记录整场事件，读取前请检查 [`BattleResult::trace_truncated`]。
 pub fn simulate(input: &Scenario, seed: u64, trace: bool) -> Result<BattleResult, String> {
     simulate_cancellable(input, seed, trace, &mut || false)
 }

@@ -399,7 +399,8 @@ impl TargetOrder {
 ///
 /// 执行 [`Effect::WithTargets`] 时，先按 `side` 和 `area` 产生候选，再排序和抽取。
 /// [`Effect::WithFilteredTargets`] 在排序前逐人检查条件。最终名单保留重复项，
-/// 执行期间跳过失效位置，其余位置的序号和分摊份额保持不变。
+/// 执行期间跳过失效位置，其余位置的序号和分摊份额保持不变。用 [`crate::expression::TargetContextField::SelectionCount`]
+/// 读取名单长度，用 [`EventValue::TargetCount`] 读取本次攻击实际命中的不同单位数。
 ///
 /// # 优先照顾生命比例最低的另一位队友
 ///

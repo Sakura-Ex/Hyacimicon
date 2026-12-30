@@ -1,19 +1,19 @@
-//! 战斗组装输入和执行结果的公开入口。
+//! 在 [`Scenario`] 中组装单场输入，运行后从 [`BattleResult`] 读取战果。
 //!
-//! # 从一条被动规则开始
+//! 1. 按 [`Scenario::validate_declared_order`] 为每个实例分配 [`UnitId`]。
+//!    在 [`Unit::actions`] 登记 [`Action`]，按结算顺序排列 [`Action::effects`]。
+//!    完整建场与分支试算见 [`crate::engine::BattleSession`]。
+//! 2. 用 [`TargetPattern::with_effects`] 声明单体、扩散或群体。需要筛选和排序时用 [`TargetSelection`]。
+//!    [`Target::AbilityTarget`] 指技能主目标，[`Target::ContextTarget`] 指当前接收者。
+//!    省略点名时的评分见 [`Mechanics::automatic_actions`]。
+//! 3. 在 [`Mechanics`] 配置资源、状态和监听器。用 [`Resource::read`] 查询余额，
+//!    用 [`Effect::ChangeResource`] 写入并[读取结果](ResourceChangeField::read)。
+//!    状态的施加、叠层和移除见 [`crate::modifiers`]。
+//! 4. 在 [`BattleEvent`] 发生时响应，用 [`Mechanics::register_trigger`] 登记 [`Trigger`]。
+//!    需要等到满足条件再申请动作时，用 [`PersistentListener`]。
 //!
-//! 1. 在 [`Scenario`] 中准备参战单位，把共用规则放进 [`Mechanics`]。
-//!    [`crate::engine::BattleSession`] 提供从零创建场景和分支试算的完整示例。
-//! 2. 用 [`Action`] 声明费用和效果。用 [`TargetPattern`] 组织常用范围，
-//!    用 [`TargetSelection`] 设置排序和人数。[`Target`] 说明各个效果如何取得单位。
-//! 3. 逐击响应可在 [`BattleEvent::Hit`] 登记 [`Trigger`]。等待资源或行动权限就绪时，
-//!    参见 [`PersistentListener`]。
-//! 4. 用 [`crate::variables!`] 登记跨次保留的值。把 [`crate::expression::Expression`]
-//!    交给效果或 [`crate::modifiers::PropertyChange`]，由使用位置决定何时求值。
-//!
-//! 队友受击时，监听器可以给另一名队员加攻。[`Target::EventTarget`] 指受击者，
-//! [`Target::SelfUnit`] 指当前效果执行者，[`Target::ContextTarget`] 可指逐人选出的受益者。
-//! 跨回调查看单位身份和生命状态见 [`UnitId`] 与 [`UnitLifeState`]。
+//! 例如队友受击时，监听 [`BattleEvent::Hit`]，通过 [`Target::EventTarget`] 取得受击者。
+//! [`Target::SelfUnit`] 指监听效果的执行者。跨回调判断单位是否仍在场见 [`UnitLifeState`]。
 mod action;
 pub mod links;
 pub use links::LinkSignal;

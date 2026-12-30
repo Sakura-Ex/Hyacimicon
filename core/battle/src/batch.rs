@@ -1,4 +1,6 @@
-//! 按场次独立派生随机种子的串行与并行评估，胜负频率只统计完成场次。
+//! 用 [`BatchRequest`] 指定场数和主种子，由 [`run_batch`] 或 [`run_batch_parallel`] 运行独立的自动战斗。
+//!
+//! [`BatchResult`] 只按已完成场次统计胜率。用 [`derive_trial_seed`] 和 [`crate::engine::simulate`] 重跑指定场次。
 mod parallel;
 mod pool;
 #[cfg(feature = "diagnostics")]
@@ -110,7 +112,7 @@ pub struct BatchResult {
 
 /// 按主种子和场次索引派生独立种子，各场不消费其他场的随机流。
 ///
-/// 候选配置可以共用主种子进行比较；各场实际创建独立引擎状态。
+/// 场次从零开始。不同配置可共用主种子进行比较，每场分别创建引擎状态。
 pub fn derive_trial_seed(master_seed: u64, index: u64) -> u64 {
     let mut hash = Sha256::new();
     hash.update(SEED_DOMAIN);
@@ -122,7 +124,7 @@ pub fn derive_trial_seed(master_seed: u64, index: u64) -> u64 {
     u64::from_le_bytes(first)
 }
 
-/// Two-sided 95% Wilson score interval. No observations yields None, not [0, 0].
+/// 计算双侧 95% Wilson 区间。没有观测时返回 `None`。成功次数超过总数时报错。
 pub fn wilson_interval(successes: u64, trials: u64) -> Result<Option<WilsonInterval>, String> {
     if successes > trials {
         return Err("Wilson successes cannot exceed trials".into());

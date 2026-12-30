@@ -5,7 +5,7 @@ use crate::{
     variables::{ValueKey, VariableId},
 };
 
-/// 通过持有者访问的余额。具名变量和局部编号共用持有者的登记表。
+/// 按持有者选择资源种类。搭配 [`Resource::Target`] 引用当前绑定，或用 [`Resource::Unit`] 指定实例。
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -13,9 +13,9 @@ use crate::{
     serde(tag = "kind", deny_unknown_fields, rename_all = "snake_case")
 )]
 pub enum UnitResource {
-    /// 普通能量。即使有专属资源，也读取独立的普通能量槽。
+    /// 普通能量。即使持有专属资源，也读取独立的 [普通能量槽](super::UnitResult::energy)。
     Energy,
-    /// 专属终结技余额。按当前形态和状态解析上限。
+    /// 在 [`super::Mechanics::resources`] 登记的专属终结技余额。按当前形态和状态解析上限。
     Ultimate,
     /// 持有者所在阵营共用的战技点。
     SkillPoints,
@@ -33,7 +33,10 @@ pub enum UnitResource {
     Banger,
 }
 
-/// 在表达式中定位一个余额。按阵营或全场共享的资源直接使用对应作用域。
+/// 选择效果或表达式要访问的余额。
+///
+/// 在 [`super::Mechanics`] 中配置初值和范围。用 [`Self::read`] 生成读取当前值或端点的表达式。
+/// 用 [`super::Effect::ChangeResource`] 增减或设置余额，结算快照见 [`ResourceChangeField::read`]。
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -41,7 +44,7 @@ pub enum UnitResource {
     serde(tag = "scope", deny_unknown_fields, rename_all = "snake_case")
 )]
 pub enum Resource {
-    /// 沿用当前表达式或效果的目标绑定。标量查询要求单个已绑定的单位。
+    /// 沿用目标绑定。标量查询需要一个已绑定的单位。写入时可用群体选择器逐人结算。
     Target {
         /// 表达式中的自己指求值者，当前选人结果用 [Target::ContextTarget]。
         target: Target,
@@ -50,7 +53,7 @@ pub enum Resource {
     },
     /// 指定场景声明的实例，按 [Scenario::validate_declared_order](super::Scenario::validate_declared_order) 编号。
     Unit {
-        /// 查询时须已入场。替换实例或新召唤物应使用当前绑定。
+        /// 须已入场。写入时跳过已倒下或撤下的实例。要跟随重召后的新实例，使用 [`Self::Target`] 和当前绑定。
         unit: UnitId,
         /// 要访问的余额。
         kind: UnitResource,
@@ -79,7 +82,10 @@ pub enum ResourceField {
 }
 
 impl Resource {
-    /// 创建可用于公式和条件比较的余额读取表达式。
+    /// 生成 [`Expression::Resource`]，供公式或 [`super::Condition::Compare`] 在求值时查询。
+    ///
+    /// 读数时缺少余额、缺少单体绑定或所选端点无界都会报错。逐人查询时，在 [`super::Effect::WithTargets`]
+    /// 中用 [`Target::ContextTarget`] 选中当前接收者。
     ///
     /// ```
     /// use battle_core::{expression::Expression, model::*};
@@ -118,7 +124,10 @@ pub enum ResourceOperation {
     Set,
 }
 
-/// 每笔结算的快照字段，在 [Effect::ChangeResource](super::Effect::ChangeResource) 的结果列表中读取。
+/// 一笔 [`super::Effect::ChangeResource`] 在通知前保存的结算快照。
+///
+/// 用 [`Self::read`] 在 `on_result` 中读取。回调再次修改余额时，本笔快照保持原值。
+/// 要取得回调后的余额，改用 [`Resource::read`]。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -236,8 +245,9 @@ pub enum ResourceMaximum {
 
 /// 通过 [`Mechanics::resource_limits`](super::Mechanics::resource_limits) 约束已有字段。
 ///
-/// 建场检查初值和端点，写入时按实时上限截断。与专属终结技余额共用字段时，
-/// 实际范围取两者的交集。严格付款要求原数额可写，不能靠截断支付。
+/// 建场检查初值和端点，写入时按实时上限截断。与[终结技资源](super::ResourceDefinition::dynamic_key)共用字段时，
+/// 实际范围取两者的交集。严格付款要求足额支付。用 [`UnitResource::Variable`] 或 [`UnitResource::Local`]
+/// 访问同一字段，结算后按原键查询 [`super::UnitResult::dynamic_values`]。
 ///
 /// ```
 /// use battle_core::model::{Mechanics, ResourceDomain, ResourceLimit, ResourceMaximum, UnitId};

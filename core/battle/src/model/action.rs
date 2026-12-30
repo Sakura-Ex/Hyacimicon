@@ -2,22 +2,6 @@
 //!
 //! 把按结算顺序排列的 [`Effect`] 放入 [`Action::effects`]，再把动作加入 [`Unit::actions`]。
 //! [`crate::engine::simulate`] 选招后按 [`Target`] 绑定目标，遇到分支时读取 [`Condition`]。
-//! 例如，以下普攻命中两次，完成时回复一个战技点。
-//!
-//! ```
-//! use battle_core::model::{Action, ActionKind, Effect, Scale, Target};
-//!
-//! let basic = Action {
-//!     id: "strike".into(), kind: ActionKind::Basic,
-//!     sp_cost: 0, sp_gain: 1, energy_cost: 0., energy_gain: 0.,
-//!     effects: vec![Effect::Damage {
-//!         scale: Scale::Attack, ratio: 0.5, flat: 0., hits: 2,
-//!         can_crit: true, target: Target::AbilityTarget,
-//!     }],
-//! };
-//! assert_eq!(basic.sp_gain, 1);
-//! assert_eq!(basic.effects.len(), 1);
-//! ```
 use super::*;
 use crate::elements::{DamageElement, Element};
 use crate::expression::Expression;
@@ -126,7 +110,8 @@ pub enum Target {
     ActionCaster,
     /// 逐目标执行时当前绑定的单位。离开选人范围后恢复外层绑定，普通效果缺少绑定时返回错误。
     ContextTarget,
-    /// 读取动作或插入请求绑定的主目标。分段重选后读取新的绑定。
+    /// 读取动作或插入请求绑定的主目标。由 [`Effect::SelectNextEnemy`] 更新，
+    /// [`Effect::ChoosePartyMember`] 只在子效果内绑定 [`Self::ContextTarget`]。
     /// 在扩散选区内仍指主目标，逐一作用于中心和邻位时用 [`Self::ContextTarget`]。
     AbilityTarget,
     /// 优先选择强制嘲讽来源，否则选择生命比例最低的可选敌人。
@@ -485,7 +470,8 @@ define_effects! {
 /// - [`Self::AddModifier`] 引用场景的状态定义。按目标移除用 [`Self::RemoveModifier`]，
 ///   按施加者清理所有持有者用 [`Self::RevokeModifier`]。
 /// - 按名字跨效果传值用 [`Self::SetDynamicValue`]，单次调用内共享临时值用 [`Self::WithDynamicScope`]。
-///   固定回能用 [`Self::Energy`]，需要应用能量恢复效率时用 [`Self::RegenerateEnergy`]。
+///   固定回能用 [`Self::Energy`]，按能量恢复效率回能用 [`Self::RegenerateEnergy`]。
+///   需要设定余额或读取溢出时用 [`Self::ChangeResource`]。
 /// - [`Self::Advance`] 调整当前距离，[`Self::AdvanceNext`] 留到下次重排，
 ///   [`Self::RequestExtraTurn`] 单独申请额外回合。
 ///
@@ -993,10 +979,11 @@ pub enum Effect {
     /// 后续附伤和削韧仍可计入整次攻击。[`BattleEvent::AttackCompleted`] 等到可能补充攻击的效果结束。
     /// [`Self::AttackInstance`] 在子效果结束时自行收尾。
     AttackFinish,
-    /// 让子效果共用一个攻击段。结束时分派一次段结束事件。要让整个选区共用段号，
+    /// 让子效果共用一个攻击段。结束时分派一次 [`BattleEvent::AttackSegmentEnd`]。要让整个选区共用段号，
     /// 把 [`Self::WithTargets`] 放在段内。要让每位接收者各有一段，按相反顺序嵌套。
     AttackSegment { effects: Vec<Effect> },
-    /// 独立统计命中和受击名单。进入时分派攻击开始，退出时自动收尾并恢复外层攻击。
+    /// 独立统计命中和受击名单。进入时分派 [`BattleEvent::AttackStart`]，退出时自动收尾并恢复外层攻击。
+    /// 按组与按整次攻击统计的时点见 [`BattleEvent::AfterAttack`] 与 [`BattleEvent::AttackCompleted`]。
     AttackInstance { effects: Vec<Effect> },
     /// 联合攻击范围。各攻击保留自己的出手者和事件，伤害事件按目标累计整个范围的伤害。
     /// 同一列表内紧邻的 AttackInstance 和 LinkedAttackInstance 自动形成一组。
@@ -1131,7 +1118,8 @@ pub enum Effect {
         /// 选中名单为空时，在外层选人上下文中执行一次。
         empty_effects: Vec<Effect>,
     },
-    /// 按敌方动态值最高者绑定 ContextTarget。终结技顶层 manual 段在执行前独占选敌。
+    /// 按 `key` 选择动态值最高的敌人，子效果用 [`Target::ContextTarget`] 读取。
+    /// 在终结技顶层设置 `manual: true` 可在启动后逐段点名，省略点名时按当时的候选选择。
     WithScoredEnemy {
         key: ValueKey,
         manual: bool,
@@ -1167,13 +1155,15 @@ pub enum Effect {
         repeat_factor: f64,
         effects: Vec<Effect>,
     },
-    /// 由我方选择一名可选参战角色，子效果通过 ContextTarget 读取角色。
-    /// 回合动作顶层可暂停提交，自动结算按施放者的目标评分选择。
+    /// 选择一名我方可选参战角色，子效果通过 [`Target::ContextTarget`] 读取，保留原主目标。
+    /// 回合动作顶层可暂停选人。省略点名时按施放者的目标评分选择。
     ChoosePartyMember {
         /// 无候选时跳过的子效果。
         effects: Vec<Effect>,
     },
-    /// 回合动作顶层的分段选敌点。手动提交新主目标，自动按指定选择器重选。
+    /// 在回合动作顶层开启[分段窗口](crate::decision::DecisionPoint::SegmentTarget)，更新 [`Target::AbilityTarget`]。
+    /// 省略点名时优先使用 [`AutoActionRule::segment_target`]，未配置时按 `target` 重选。
+    /// 本段无人可选或点名在开始响应中失效时，清空原主目标并继续后续效果。
     SelectNextEnemy {
         /// 仅接受最低生命比例、按嘲讽权重随机或均匀随机三种单敌选择器。
         target: Target,
@@ -1365,10 +1355,10 @@ pub enum Effect {
         /// 仅当键存在时在执行者的上下文中求值。
         value: Expression,
     },
-    /// 按余额逐笔求值并结算。单位定位绑定 [Target::ContextTarget]，执行者仍为 [Target::SelfUnit]。
-    /// 同一效果选到同阵营多人时，战技点只按首个有效接收者计算一次。
-    /// 每笔收到收支通知后执行结果列表，实得为零时也可以保存溢出。
-    /// 嵌套写入拥有自己的快照。用 [ResourceChangeField::read] 读取本笔结果。
+    /// 按余额逐笔求值并结算。单位定位绑定 [`Target::ContextTarget`]，金额由 [`Target::SelfUnit`] 求值。
+    /// 同一效果选到同阵营多人时，战技点只按首个有效接收者计算一次。按阵营和全场定位时保留外层目标。
+    /// 每笔通知结束后执行 `on_result`，实际变化为零时也执行。用 [`ResourceChangeField::read`] 读取本笔快照，
+    /// 用 [`Resource::read`] 查询通知后的余额。嵌套写入结束后恢复外层快照。
     ChangeResource {
         /// 与 [Expression::Resource] 共用的定位，单位目标也可选择多人。
         resource: Resource,
@@ -1829,7 +1819,8 @@ pub enum Effect {
     /// 完成本次动作和插队后，在当前自然或额外回合重新选招。
     ContinueTurn,
     /// 登记后续终结技、额外回合、额外战技、追击或插入效果。
-    /// InsertEffects 由本人执行，target 选择单个主目标，响应中用 AbilityTarget 读取。
+    /// 按 [`RequestKind`] 选择队列，执行前复查资格。纯效果由本人执行，`target` 选择主目标，
+    /// 响应中用 [`Target::AbilityTarget`] 读取。申请示例见 [`Self::request_insert_effects`]。
     Request {
         /// 决定走回合队列还是能力队列的请求类别。
         kind: RequestKind,
@@ -2516,6 +2507,27 @@ pub struct BreakDamage {
 /// 用 [`Self::target_pattern`] 查询技能范围，用 [`SkillAudience`] 表示施放对象。
 /// 例如友方扩散的主目标是一名队友，子效果可同时作用于其邻位。
 /// 要查看当前操作可提交的主目标，使用 [`crate::engine::BattleSession::legal_primary_targets`]。
+/// 正常施放先结清费用，再派发 [`BattleEvent::ActionStart`]。完成攻击和动作收益结算后派发 [`BattleEvent::ActionEnd`]。
+/// 要按动作名监听起止，见 [`Lifecycle`]。
+///
+/// # 示例
+///
+/// 例如，以下普攻命中两次，完成时回复一个战技点。
+///
+/// ```
+/// use battle_core::model::{Action, ActionKind, Effect, Scale, Target};
+///
+/// let basic = Action {
+///     id: "strike".into(), kind: ActionKind::Basic,
+///     sp_cost: 0, sp_gain: 1, energy_cost: 0., energy_gain: 0.,
+///     effects: vec![Effect::Damage {
+///         scale: Scale::Attack, ratio: 0.5, flat: 0., hits: 2,
+///         can_crit: true, target: Target::AbilityTarget,
+///     }],
+/// };
+/// assert_eq!(basic.sp_gain, 1);
+/// assert_eq!(basic.effects.len(), 1);
+/// ```
 pub struct Action {
     /// 执行者动作表中的标识。纯插入效果的标识须非空白，且与同表所有其他动作区分。
     pub id: String,

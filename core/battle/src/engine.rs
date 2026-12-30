@@ -1,4 +1,7 @@
-//! 分步会话与同步运行入口，共用同一套战斗推进。
+//! 创建 [`BattleSession`] 逐步选招，或调用 [`simulate`] 直接取得战果。
+//!
+//! [`BattleSession`] 的示例从一份 [`Scenario`] 启动会话，在同一决策处分支试选。
+//! 要从开场重跑多次，可复用 [`PreparedBattle`]。
 use crate::{
     decision::*,
     elements::{DamageElement, Element},
@@ -128,14 +131,15 @@ const TRACE_LIMIT: usize = 100_000;
 
 /// 使用内置自动战斗完成一场战斗，输入配置保持只读。
 ///
-/// seed initializes independent target, critical, element, and optional birth-delay streams.
+/// `seed` 初始化本场的随机流。选招和选人规则在 [`Mechanics::automatic_actions`] 等字段中登记。
+/// 场景校验或执行失败时返回错误。达到动作数上限时的战果见 [`Termination`]。需要中途停止时用 [`simulate_cancellable`]。
 pub fn simulate(input: &Scenario, seed: u64) -> Result<BattleResult, String> {
     simulate_cancellable(input, seed, &mut || false)
 }
 
 /// 使用内置自动战斗运行，并在完整动作边界检查取消。
 ///
-/// 取消得到 Incomplete/Cancelled；清场及已到期的 Turn/Cycle 收尾按规则先结算。
+/// 取消时返回 [`Outcome::Incomplete`] 和 [`Termination::Cancelled`]。已到期的回合与轮次优先收尾。
 pub fn simulate_cancellable(
     input: &Scenario,
     seed: u64,
@@ -146,7 +150,8 @@ pub fn simulate_cancellable(
 
 /// 让外部策略从当前合法操作中选招，执行规则由同一会话维护。
 ///
-/// policy 可以保存自身记忆；cancel 在调度边界轮询，执行错误保持为 Err。
+/// 每次开放决策时调用 [`Policy::decide`]。策略可以保留记忆，主目标由引擎选择。
+/// 需要手动点名时用 [`BattleSession::submit_targeted`]。非法选择和执行错误通过 `Err` 返回。
 pub fn simulate_with_policy(
     input: &Scenario,
     seed: u64,

@@ -22,6 +22,7 @@
 //!
 //! - [`crate::model::Effect::SetDynamicValue`] 按接收者求值，直接传入的事件字段在本批首次写入前读取。
 //! - [`crate::model::Effect::DynamicDamage`] 逐段逐人求值。读取名单序号或弹射次数见 [`TargetContextField`]。
+//! - 用 [`crate::model::Resource::read`] 查询实时余额或端点，用 [`crate::model::ResourceChangeField::read`] 读取本笔结算结果。
 //! - 状态在施加、查询属性和结算命中时使用不同的数值，见 [`crate::modifiers::PropertyChange`]。
 use crate::{
     dynamic_scope::DynamicScope,
@@ -44,12 +45,13 @@ use crate::{
 /// 带 `target` 的读取要求能解析到一个单位，例如 [`Target::SelfUnit`]、
 /// [`Target::AbilityTarget`] 或 [`Target::ContextTarget`]。群体选择器或缺失的绑定会报错。
 pub enum Expression {
-    /// 读取当前 [crate::model::Effect::ChangeResource] 的结算快照。离开结果列表后恢复外层绑定。
+    /// 用 [`crate::model::ResourceChangeField::read`] 在 [`crate::model::Effect::ChangeResource`] 的 `on_result` 中读取快照。
+    /// 嵌套写入返回后恢复外层快照。缺少结果上下文时求值报错。
     ResourceChange {
         /// 需要保存或参与计算的字段。
         field: crate::model::ResourceChangeField,
     },
-    /// 查询指定持有者的资源。条件比较和伤害等公式共用当前求值环境。
+    /// 用 [`crate::model::Resource::read`] 查询当前余额或端点。条件比较和伤害公式共用当前求值环境。
     Resource {
         /// 目标、阵营或全场共享余额。
         resource: crate::model::Resource,
@@ -471,7 +473,7 @@ pub enum TargetHealthField {
 pub enum TargetContextField {
     /// 当前目标是主目标时返回 1，否则返回 0。
     IsPrimary,
-    /// 筛选条件中为当前候选在选区中的序号，子效果中为排序和抽取后的序号。
+    /// 筛选时按候选顺序从 1 编号，子效果按排序和抽取后的顺序重新从 1 编号。
     /// 重复入选分别编号，跳过失效目标时保留其位置。
     TargetIndex,
     /// 本次选定的名单长度，含重复抽取。选人条件中尚无此值。

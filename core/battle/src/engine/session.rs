@@ -278,7 +278,8 @@ impl<'input> BattleSession<'input> {
     }
 
     /// 创建玩家会话。敌方自动选招，己方可在选招、动作执行前和结算后逐次登记终结技。
-    /// 纯登记窗口没有可选操作时自动推进。启用 `diagnostics` 后可用 `interval_events` 读取本段事件。
+    /// 没有可登记操作时跳过纯登记窗口。登记权限见 [`Mechanics::action_input_permissions`]。
+    /// 启用 `diagnostics` 后可用 `interval_events` 读取本段事件。
     ///
     /// 每次登记后调用 [Self::advance] 获取新的决策。选定的动作和主目标在登记期间保持不变。
     /// 纯登记窗口提交 `None` 可结束本次登记。换波时撤销未执行的请求，已消耗的资源保留。
@@ -330,7 +331,8 @@ impl<'input> BattleSession<'input> {
     }
 
     /// 读取开局或上次成功提交以来的事件。仅分段会话在等待决策或终局时可读。
-    /// 每段从零编号，重复读取不消费事件，超过诊断容量返回错误。
+    /// 每段从零编号，重复读取保留事件，超过诊断容量返回错误。
+    /// 最后一段仍由会话保存，请在 [`Self::into_result`] 前读取。分段会话的 [`BattleResult::events`] 为空。
     /// 每次攻击中，同一目标首次实际命中时保留一条 `hit_target`。它排在本击的受击前响应之后、
     /// 幸运判定和分摊伤害之前。撤销的命中不占位置，付款回调中的有效命中保留自己的位置。
     /// [整场回放](Self::with_trace)和严格回放脚本沿用原有事件序列，不含这个分段标记。
@@ -403,10 +405,10 @@ impl BattleSession<'_> {
         self.advance_cancellable(&mut || false)
     }
 
-    /// 在动作边界检查取消；等待决策及提交插入后恢复推进时也检查取消。
+    /// 在调度边界检查取消，包括等待决策和提交插入后恢复推进时。
     ///
-    /// 已完成的结果优先返回。取消产生`Incomplete/Cancelled`快照，
-    /// 完整Action执行期间保持原子性。运行错误结束会话并保留错误原因。
+    /// 已有终局时返回原战果。取消时返回 [`Outcome::Incomplete`] 和 [`Termination::Cancelled`]，
+    /// 保留已结算的费用和效果。运行错误结束会话并保留错误原因。
     pub fn advance_cancellable(
         &mut self,
         cancel: &mut impl FnMut() -> bool,
@@ -417,7 +419,7 @@ impl BattleSession<'_> {
     /// 从当前位置连续选招，完成后返回完整战果。用法见 [`BattleSession`] 示例。
     ///
     /// 回调按 [`DecisionPoint`] 和公开操作顺序选择一项。插入窗口允许返回
-    /// `None` 放弃本次插入。每次提交沿用 [`Self::submit`] 的校验和默认选敌。
+    /// `None` 放弃本次插入。每次提交沿用 [`Self::submit`] 的校验和默认选人。
     /// 适用于按操作顺序回放或仅依赖可选动作的策略，跳过中间面板及行动轴快照。
     /// 需要逐步观测时可用 [`Self::advance`] 或 [`super::simulate_with_policy`]。
     ///
@@ -461,8 +463,8 @@ impl BattleSession<'_> {
     /// 单体和扩散默认按动作规则选择主目标，点名时用 [Self::submit_targeted]。群体直接按范围执行。
     /// 玩家会话会在动作执行前检查是否开放登记窗口。
     /// 终结技在实际开始时支付费用。`None` 仅用于结束本次插入选择。
-    /// 逐段选敌的终结技在启动后才选择目标，每段可用 `submit_targeted` 指定敌人。
-    /// 锁定目标的连击在启动时选敌，后续每段从合法子动作中选招。执行错误会终止会话。
+    /// 逐段选敌的终结技在启动后才选择目标，每段可用 [`Self::submit_targeted`] 指定敌人。
+    /// [分段窗口](DecisionPoint::SegmentTarget)要求选招时，提交当前子动作。执行错误会终止会话。
     pub fn submit(&mut self, decision_id: u64, choice: Option<Operation>) -> Result<(), String> {
         dispatch!(&mut self.inner, submit_choice(decision_id, choice, None))
     }
@@ -483,7 +485,7 @@ impl BattleSession<'_> {
     /// 按在场顺序返回当前操作可指定的主目标实例号。
     ///
     /// 传入当前决策编号和其中一项合法操作。单体返回候选对象，扩散返回可选中心，
-    /// 邻位在执行效果时确定。锁定目标的连击进入子动作选择后返回空列表。
+    /// 邻位在执行效果时确定。[分段窗口](DecisionPoint::SegmentTarget)要求选择子动作时返回空列表。
     ///
     /// # 错误
     ///
