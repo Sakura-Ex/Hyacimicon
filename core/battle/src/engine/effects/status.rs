@@ -553,6 +553,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .map(|stats| std::sync::Arc::new((element, stats)))
                 })
                 .transpose()?;
+            let links = self.prepare_status_links(recipient, summon, key, actor)?;
             let displaced =
                 self.replace_group_member(actor, key, definition.stack_mode, recipient, summon)?;
             #[cfg(feature = "diagnostics")]
@@ -576,6 +577,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 key,
                 displaced.or(installed.displaced),
                 None,
+                links,
             )?;
             if let Some(fraction) = delay {
                 if let Some(axis) = self.effect_axis(recipient, target) {
@@ -738,6 +740,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Ok(());
             }
         }
+        let links = self.prepare_status_links(to, None, key, actor)?;
         if definition.tracks_speed() {
             self.prepare_speed(to, definition.uses_base_speed())?;
         }
@@ -752,7 +755,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let stacks = instance.state.stacks;
         let (installed, _) = self.units[to].modifiers.install(None, instance);
         let write = StatusWrite::capture(to, None, installed, None, kind);
-        let pending = self.sync_status_write(write.reference, key, displaced, Some(from))?;
+        let pending = self.sync_status_write(write.reference, key, displaced, Some(from), links)?;
         #[cfg(feature = "diagnostics")]
         self.trace_modifier_change(actor, to, None, key, Some(stacks));
         self.settle_replacement(pending, None)?;
@@ -855,6 +858,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         key: ModifierId,
         displaced: Option<RemovedModifier>,
         from: Option<UnitId>,
+        links: state::StatusLinks<'a>,
     ) -> Result<StatusBatch, String> {
         let recipient = reference.id().holder;
         if reference.id().summon.is_some() {
@@ -883,9 +887,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.update_shared_links(recipient, key, &[], &mut batch.hp);
             }
         }
-        if self.has_status_links() {
-            self.transfer_status_links(reference, key, &mut batch)?;
-        }
+        self.transfer_status_links(reference, links, &mut batch)?;
         self.sync_status_batch(&mut batch)?;
         Ok(batch)
     }

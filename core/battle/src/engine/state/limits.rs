@@ -75,6 +75,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         mut hp: Vec<UnitId>,
     ) -> Result<(), String> {
+        self.collect_cancelled_mirrors(&mut hp);
         let mut changed_axes = Vec::new();
         self.update_speeds(&mut hp, &mut changed_axes)?;
         if hp.is_empty() {
@@ -96,7 +97,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let mut invalid = None;
             for &actor in &hp {
-                if self.awaiting_mirror(actor)
+                if self.pending_mirror(actor).is_some()
                     || self.hp_inheritance.iter().any(|link| link.sprite == actor)
                 {
                     continue;
@@ -109,7 +110,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             for link in &self.hp_inheritance {
-                if self.awaiting_mirror(link.sprite) {
+                if self.pending_mirror(link.sprite).is_some() {
                     continue;
                 }
                 let value = before(link.sprite, self.units[link.sprite].hp);

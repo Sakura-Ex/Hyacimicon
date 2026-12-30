@@ -19,6 +19,7 @@ use super::resources::{ChangeReason, ValueChange};
 use super::*;
 use field::FieldIndex;
 use memosprites::HpInheritance;
+pub(super) use status_links::StatusLinks;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, VecDeque},
@@ -967,8 +968,8 @@ pub(super) struct State<'a, F> {
     /// 同一场战斗及其所有分支共享状态名称和关联规则。
     pub(super) modifier_index: ModifierIndex<'a>,
     status_links: Vec<status_links::ActiveLink<'a>>,
-    /// 免控回调期间待投射的原件及其接收者。
-    pending_mirrors: Vec<(ModifierRef, UnitId)>,
+    /// 免控和独立副本回调期间尚待判定的状态链接。
+    pending_mirrors: Vec<Option<status_links::PendingMirror>>,
     /// 触发后保护同一行动内的持有者，按控制来源区分嵌套攻击。
     pub(super) resisted_controls: Vec<(UnitId, UnitId)>,
     /// 本行动受保护的单位。首次免死取走治疗比例，余下各段保留生命下限。

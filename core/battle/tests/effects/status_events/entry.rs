@@ -1,4 +1,6 @@
 //! 免控保护的移除回调可再次施加控制、改写原件或收回忆灵。
+mod linked_panels;
+
 use super::*;
 use battle_core::expression::Expression;
 

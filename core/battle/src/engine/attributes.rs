@@ -91,6 +91,10 @@ impl<F: DamageFormula> State<'_, F> {
         }
         for i in (0..self.speed_targets.len()).rev() {
             let actor = self.speed_targets[i];
+            // 旧镜像已摘下，接收结果尚未确定。保留原轴和待更新标记。
+            if self.pending_mirror_speed(actor, Read::Total).is_some() {
+                continue;
+            }
             let unit = &self.units[actor];
             let book = &unit.modifiers;
             let elation_speed = self.tracks_elation_speed(actor);
@@ -235,6 +239,10 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn basic_speed(&self, actor: UnitId) -> Result<f64, String> {
+        self.attribute::<false>(actor, Attribute::Speed, Read::Basic, None)
     }
 
     pub(super) fn total(&self, actor: UnitId, stat: Attribute) -> Result<f64, String> {
@@ -664,6 +672,11 @@ impl<F: DamageFormula> State<'_, F> {
         read: Read,
         parent: Option<&Path<'_>>,
     ) -> Result<f64, String> {
+        if stat == Attribute::Speed {
+            if let Some(speed) = self.pending_mirror_speed(actor, read) {
+                return Ok(speed);
+            }
+        }
         let unit = &self.units[actor];
         let stats = unit.spec.stats;
         let inactive = &self.rules().inactive_turns;

@@ -3,7 +3,7 @@ use super::*;
 use crate::engine::{effects::StatusBatch, resolution_batch::BatchEntries};
 use crate::{
     entries::Entries,
-    modifiers::{ModifierDefinition, StackGain},
+    modifiers::{ModifierDefinition, StackGain, StackMode},
 };
 
 #[derive(Clone, Copy)]
@@ -13,6 +13,39 @@ pub(super) struct ActiveLink<'a> {
     key: ModifierId,
     rule: &'a MemospriteStatusLink,
     definition: &'a ModifierDefinition,
+}
+
+#[derive(Default)]
+pub(in crate::engine) struct StatusLinks<'a>(Entries<Recipient<'a>>);
+
+#[derive(Clone, Copy)]
+struct Recipient<'a> {
+    link: ActiveLink<'a>,
+    // 写入原件前的基本区速度。总速度仍保存在行动轴上。
+    basic_speed: Option<f64>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PendingMirror {
+    original: ModifierRef,
+    target: UnitId,
+    basic_speed: Option<f64>,
+}
+
+impl PendingMirror {
+    // 同源保护已拒收整组控制。退场或重入换掉原件时，旧传递也随之取消。
+    fn waiting<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        state.units[self.target].position.is_some()
+            && self.original.get(state).is_some_and(|m| {
+                let control = state.modifier_index[m.state.id]
+                    .status
+                    .is_some_and(|rule| rule.kind == StatusKind::Control);
+                !control
+                    || !state
+                        .resisted_controls
+                        .contains(&(m.state.source, self.target))
+            })
+    }
 }
 
 impl<'a> ActiveLink<'a> {
@@ -42,7 +75,7 @@ impl<'a> ActiveLink<'a> {
         state: &mut State<'a, F>,
         applied: Option<ModifierRef>,
         batch: &mut StatusBatch,
-        remaining: &[Self],
+        remaining: &[Recipient<'a>],
     ) -> Result<(), String> {
         // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
         let (from, target) = self.endpoints();
@@ -91,8 +124,10 @@ impl<'a> ActiveLink<'a> {
             if self.definition.tracks_hp() {
                 batch.hp.record_once(target);
             }
-            if displaced.is_some() {
-                // 独立副本换源会独立回能，首个回调前同时确定原件的资格。
+            if displaced.is_some_and(|old| {
+                old.energy > 0 || state.listeners.observes(BattleEvent::ModifierRemoved)
+            }) {
+                // 只有回能或移除事件会打断本批传递，此时先固定原件和副本的资格。
                 state.with_pending_mirrors(reference, remaining, batch, |s, batch| {
                     s.sync_status_batch(batch)?;
                     s.finish_replacement(target, displaced)
@@ -118,42 +153,67 @@ impl<'a, F: DamageFormula> State<'a, F> {
         !self.status_links.is_empty()
     }
 
-    /// 免控和独立副本换源都可能重入。后续链接尚未判定接收，保留其批前生命。
+    // 保留尚未判定的面板。回调中的嵌套写入单独结算，返回后继续按原顺序传递。
     fn with_pending_mirrors(
         &mut self,
-        reference: ModifierRef,
-        remaining: &[ActiveLink<'a>],
+        original: ModifierRef,
+        remaining: &[Recipient<'a>],
         batch: &mut StatusBatch,
         settle: impl FnOnce(&mut Self, &mut StatusBatch) -> Result<(), String>,
     ) -> Result<(), String> {
         let start = self.pending_mirrors.len();
-        for link in remaining {
-            let next = link.endpoints().1;
-            if batch.hp.contains(&next)
+        for &Recipient { link, basic_speed } in remaining {
+            let target = link.endpoints().1;
+            if basic_speed.is_some()
+                || batch.hp.contains(&target)
                 || link.definition.tracks_hp()
                 || link.definition.tracks_speed()
             {
-                self.pending_mirrors.push((reference, next));
+                self.pending_mirrors.push(Some(PendingMirror {
+                    original,
+                    target,
+                    basic_speed,
+                }));
             }
         }
         let result = settle(self, batch);
-        for (_, next) in self.pending_mirrors.drain(start..) {
-            if self.units[next].position.is_some() {
-                batch.hp.record_once(next);
-            }
+        for pending in self.pending_mirrors.drain(start..).flatten() {
+            batch.hp.record_once(pending.target);
         }
         result
     }
 
-    /// 同源免控一经登记，整组接收者就已拒收。重入换掉原件时，旧投射也随之失效。
-    pub(super) fn awaiting_mirror(&self, target: UnitId) -> bool {
-        self.pending_mirrors.iter().any(|&(reference, next)| {
-            next == target
-                && self.units[target].position.is_some()
-                && reference
-                    .get(self)
-                    .is_some_and(|m| !self.resisted_controls.contains(&(m.state.source, target)))
+    pub(super) fn pending_mirror(&self, target: UnitId) -> Option<&PendingMirror> {
+        self.pending_mirrors
+            .iter()
+            .rev()
+            .flatten()
+            .find(|p| p.target == target)
+    }
+
+    pub(in crate::engine) fn pending_mirror_speed(
+        &self,
+        target: UnitId,
+        read: Read,
+    ) -> Option<f64> {
+        let basic = self.pending_mirror(target)?.basic_speed?;
+        Some(match read {
+            Read::Basic => basic,
+            Read::Total => self.panel_speed(target),
         })
+    }
+
+    // 撤镜后再取消传递时，移除路径已找不到旧镜像。把接收者交给当前批次，
+    // 留空的位置等外层回调返回时一起收回，保持嵌套批次的起点不变。
+    pub(super) fn collect_cancelled_mirrors(&mut self, hp: &mut Vec<UnitId>) {
+        for i in 0..self.pending_mirrors.len() {
+            if let Some(pending) = self.pending_mirrors[i] {
+                if !pending.waiting(self) {
+                    self.pending_mirrors[i] = None;
+                    hp.record_once(pending.target);
+                }
+            }
+        }
     }
 
     pub(super) fn validate_status_links(m: &Mechanics) -> Result<(), String> {
@@ -223,10 +283,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn unbind_status_links(&mut self, sprite: UnitId) -> Result<(), String> {
         let mut batch = StatusBatch::default();
-        // 外层换源可能已撤下旧件，回调收回忆灵后不再等待新镜像。
-        if self.pending_mirrors.iter().any(|&(_, next)| next == sprite) {
-            batch.hp.push(sprite);
-        }
         self.status_links.retain(|link| {
             if link.sprite != sprite {
                 return true;
@@ -245,24 +301,55 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.sync_status_batch(&mut batch)
     }
 
-    /// 施加或转移成功时，按原持有者的实例号传递状态。
+    // 忆灵可能实时继承主人速度，必须在改写主人状态前取值。
+    pub(in crate::engine) fn prepare_status_links(
+        &self,
+        holder: UnitId,
+        summon: Option<SummonId>,
+        id: ModifierId,
+        source: UnitId,
+    ) -> Result<StatusLinks<'a>, String> {
+        let mut links = StatusLinks::default();
+        if summon.is_some() {
+            return Ok(links);
+        }
+        for &link in &self.status_links {
+            let (from, target) = link.endpoints();
+            if link.key != id || from != holder {
+                continue;
+            }
+            // 只有后续接收者在撤镜与接收之间可能遇到前一项的回调。
+            let mode = link.definition.stack_mode;
+            let replacing = !links.0.as_slice().is_empty()
+                && (self.pending_mirror(target).is_some()
+                    || self.units[target].modifiers.instances.iter().any(|m| {
+                        m.shared()
+                            && !m.is_from(id, source)
+                            && match mode {
+                                StackMode::ReplaceGroup(_) => m.definition.stack_mode == mode,
+                                _ => mode.global() && m.state.id == id,
+                            }
+                    }));
+            links.0.push(Recipient {
+                link,
+                basic_speed: replacing.then(|| self.basic_speed(target)).transpose()?,
+            });
+        }
+        Ok(links)
+    }
+
+    // 抵抗或副本换源的回调可能收回、重召忆灵或重施原件。每条链接复查原实例。
     pub(in crate::engine) fn transfer_status_links(
         &mut self,
         reference: ModifierRef,
-        id: ModifierId,
+        links: StatusLinks<'a>,
         batch: &mut StatusBatch,
     ) -> Result<(), String> {
-        let holder = reference.id().holder;
-        // 抵抗或副本换源的回调可能收回、重召忆灵或重施原件。每条链接复查原实例。
-        let links: Entries<_> = self
-            .status_links
-            .iter()
-            .copied()
-            .filter(|link| link.key == id && link.endpoints().0 == holder)
-            .collect();
-        for (index, &link) in links.iter().enumerate() {
-            let remaining = &links.as_slice()[index + 1..];
-            link.transfer(self, Some(reference), batch, remaining)?;
+        let mut pending = links.0.as_slice();
+        while let Some((next, remaining)) = pending.split_first() {
+            next.link
+                .transfer(self, Some(reference), batch, remaining)?;
+            pending = remaining;
         }
         Ok(())
     }
