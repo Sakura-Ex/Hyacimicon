@@ -62,10 +62,38 @@ impl Targets {
         mut frame: state::TargetFrame,
     ) -> impl Iterator<Item = TargetOccurrence> + '_ {
         frame.selection_count = self.selection_count();
+        self.positions(frame, false)
+    }
+
+    /// 直接操作独立选人时重新编号。引用当前接收者时保留外层序号和名单长度。
+    pub(in crate::engine) fn effect_occurrences(
+        &self,
+        selector: Target,
+        mut frame: state::TargetFrame,
+    ) -> impl Iterator<Item = TargetOccurrence> + '_ {
+        frame.selection_count = frame.selection_count.or(self.selection_count());
+        self.positions(frame, selector == Target::ContextTarget)
+    }
+
+    fn positions(
+        &self,
+        frame: state::TargetFrame,
+        inherit: bool,
+    ) -> impl Iterator<Item = TargetOccurrence> + '_ {
         self.as_slice()
             .iter()
             .copied()
             .enumerate()
-            .map(move |(index, target)| TargetOccurrence::at(target, frame, index + 1))
+            .map(move |(index, target)| {
+                TargetOccurrence::at(
+                    target,
+                    frame,
+                    if inherit {
+                        frame.target_index
+                    } else {
+                        index + 1
+                    },
+                )
+            })
     }
 }

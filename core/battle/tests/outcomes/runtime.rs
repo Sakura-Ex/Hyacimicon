@@ -216,3 +216,79 @@ fn later_steps_recheck_the_life_after_a_nested_hit() {
     assert!(!state(&r, FOE).dynamic_values.contains_key(&"after".into()));
     assert_eq!(value(&r, HERO, "still_readable"), 1.);
 }
+
+#[test]
+fn direct_receipts_retain_enemy_permissions_and_positions() {
+    use battle_core::expression::TargetContextField;
+    let target = Target::AllEnemies;
+    let scale = Scale::Attack;
+    for (effect, expected_hp) in [
+        (
+            Effect::Heal {
+                scale,
+                ratio: 0.,
+                flat: 1.,
+                target,
+            },
+            1000.,
+        ),
+        (
+            Effect::Shield {
+                scale,
+                ratio: 0.,
+                flat: 1.,
+                max_total: 1.,
+                duration_turns: 1,
+                target,
+            },
+            1000.,
+        ),
+        (
+            energy(target, Expression::Constant { value: 0. }, vec![]),
+            1000.,
+        ),
+        (damage(2., target), 998.),
+    ] {
+        let mut s = scene(effect.clone());
+        let second = UnitId(3);
+        s.waves[0].push(unit(second, 1.));
+        let hide = restrict_turn(
+            &mut s,
+            "after_selection",
+            Permission::Target,
+            Target::ContextTarget,
+            None,
+        );
+        let size = Effect::SetDynamicValue {
+            key: "size".into(),
+            target: Target::ContextTarget,
+            value: Expression::TargetContext {
+                field: TargetContextField::SelectionCount,
+            },
+        };
+        let index = Effect::DynamicEnergy {
+            target: Target::ContextTarget,
+            amount: Expression::TargetContext {
+                field: TargetContextField::TargetIndex,
+            },
+        };
+        s.allies[0].actions = vec![action(
+            "basic",
+            vec![wrap(
+                effect.clone(),
+                vec![hide, damage(10., Target::ContextTarget), index, size],
+                vec![],
+            )],
+        )];
+        let r = simulate(&s, 6).unwrap();
+        assert_eq!([FOE, second].map(|id| value(&r, id, "size")), [2., 2.]);
+        assert_eq!(
+            [FOE, second].map(|id| {
+                let u = state(&r, id);
+                (u.hp, u.energy)
+            }),
+            [(expected_hp, 1.), (expected_hp, 2.)],
+            "{effect:?}"
+        );
+    }
+}

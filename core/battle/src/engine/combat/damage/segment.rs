@@ -196,14 +196,16 @@ impl<F: DamageFormula> State<'_, F> {
             state.with_hit_boundary(|s| s.apply_planned_hits(action, hits, &mut batch.outcomes))
         })?;
         for entry in batch.outcomes {
-            self.with_target_scope(entry.life.id(), entry.frame, |state| {
-                let (status, amounts) = match entry.amounts {
-                    Some(amounts) => (EffectStatus::Applied, amounts),
-                    None => (EffectStatus::Interrupted, OutcomeAmounts::default()),
-                };
-                state.record_outcome(OutcomeKind::Damage, Some(entry.life), status, amounts);
-                Ok(())
-            })?;
+            let (status, amounts) = match entry.amounts {
+                Some(amounts) => (EffectStatus::Applied, amounts),
+                None => (EffectStatus::Interrupted, OutcomeAmounts::default()),
+            };
+            self.record_outcome(
+                OutcomeKind::Damage,
+                Some((entry.life, entry.frame)),
+                status,
+                amounts,
+            );
         }
         Ok(())
     }

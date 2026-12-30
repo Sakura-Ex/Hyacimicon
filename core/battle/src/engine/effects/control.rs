@@ -328,28 +328,40 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 逐名持有者记录直接驱散。按名称分配名额时，一份名额可以移除多个实例。
     /// 无上限时请求量取本轮固定的候选实例数。复活清理直接调用内部驱散。
+    /// 按原名单编号后再跳过失效接收者。移除通知可能改变场上状态，故在驱散前保存生命和选区。
     pub(super) fn dispel_effect(
         &mut self,
         actor: UnitId,
-        recipient: UnitId,
+        recipients: Targets,
         target: Target,
+        include_defeated: bool,
         order: DispelOrder<'_>,
     ) -> Result<usize, String> {
-        let life = self.unit_life(recipient);
-        let (status, requested, removed) = self.resolve_dispel(actor, recipient, target, order)?;
-        self.record_outcome(
-            OutcomeKind::Dispel,
-            Some(life),
-            status,
-            OutcomeAmounts {
-                requested: requested as f64,
-                actual: removed as f64,
-                ..Default::default()
-            },
-        );
-        Ok(removed)
+        let base = self.selected_frame(target, self.bound_target(), 1);
+        let mut total = 0;
+        for occurrence in recipients.effect_occurrences(target, base) {
+            let recipient = occurrence.target;
+            let frame = occurrence.frame;
+            if !include_defeated && !self.units[recipient].alive() {
+                continue;
+            }
+            let life = self.unit_life(recipient);
+            let (status, requested, removed) =
+                self.resolve_dispel(actor, recipient, target, order)?;
+            self.record_outcome(
+                OutcomeKind::Dispel,
+                Some((life, frame)),
+                status,
+                OutcomeAmounts {
+                    requested: requested as f64,
+                    actual: removed as f64,
+                    ..Default::default()
+                },
+            );
+            total += removed;
+        }
+        Ok(total)
     }
-
     pub(super) fn dispel(
         &mut self,
         actor: UnitId,

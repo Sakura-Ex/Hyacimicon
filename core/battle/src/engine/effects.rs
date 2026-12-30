@@ -271,13 +271,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
         mut run: impl FnMut(&mut Self, UnitId) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.for_each_effect_occurrence(actor, action, target, |state, id, _| run(state, id))
+    }
+
+    /// 同批入选位置在首次回调前固定。保留选人来源供后续回执使用，正文仍在调用者原作用域求值。
+    pub(in crate::engine) fn for_each_effect_occurrence(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: Target,
+        mut run: impl FnMut(&mut Self, UnitId, state::TargetFrame) -> Result<(), String>,
+    ) -> Result<(), String> {
         let targets = self.targets(actor, action, target)?;
-        self.for_each_active(actor, targets, |state, i| {
-            if state.units[i].alive() {
-                run(state, i)?;
-            }
-            Ok(())
-        })
+        let base = self.selected_frame(target, self.bound_target(), 1);
+        self.for_each_active(
+            actor,
+            targets.effect_occurrences(target, base),
+            |state, occurrence| {
+                if state.units[occurrence.target].alive() {
+                    run(state, occurrence.target, occurrence.frame)?;
+                }
+                Ok(())
+            },
+        )
     }
 
     fn apply_selected_targets(
@@ -896,17 +912,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if count == Some(0) {
                     return Err("dispel requires a positive count".into());
                 }
-                for recipient in self.targets(actor, action, target)? {
-                    if !self.units[recipient].alive() {
-                        continue;
-                    }
-                    self.dispel_effect(
-                        actor,
-                        recipient,
-                        target,
-                        control::DispelOrder::Oldest { kind, count },
-                    )?;
-                }
+                let recipients = self.targets(actor, action, target)?;
+                self.dispel_effect(
+                    actor,
+                    recipients,
+                    target,
+                    false,
+                    control::DispelOrder::Oldest { kind, count },
+                )?;
             }
             DispelLatest { target, .. }
             | DispelMatching { target, .. }
@@ -959,13 +972,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         any_of,
                         options,
                     };
-                    for recipient in
-                        self.dispel_targets(actor, action, target, options.include_defeated)?
-                    {
-                        if options.include_defeated || self.units[recipient].alive() {
-                            removed += self.dispel_effect(actor, recipient, target, order)?;
-                        }
-                    }
+                    let recipients =
+                        self.dispel_targets(actor, action, target, options.include_defeated)?;
+                    removed = self.dispel_effect(
+                        actor,
+                        recipients,
+                        target,
+                        options.include_defeated,
+                        order,
+                    )?;
                 }
                 if let Some(key) = count_key {
                     self.write_dynamic_value(actor, actor, key, removed as f64)?;

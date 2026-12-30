@@ -336,7 +336,19 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let request = operation.request(state.effect_value(actor, action, amount)?)?;
             // 入账通知可能让接收者换命。本笔沿用入账前的生命和结算层保存的数值。
-            let recipient = target.map(|id| state.unit_life(id));
+            let recipient = target.map(|id| {
+                let mut frame = state
+                    .target_context()
+                    .frame
+                    .unwrap_or_else(|| state.target_scope(state.bound_target(), 1));
+                if resource.target() == Some(Target::AbilityTarget) {
+                    frame.impact = crate::engine::state::ContextImpact::Primary;
+                }
+                frame
+                    .selection_count
+                    .get_or_insert(std::num::NonZeroUsize::MIN);
+                (state.unit_life(id), frame)
+            });
             let receipt = state.apply_resource(actor, action, account, request, FixedEffect)?;
             state.record_outcome(
                 OutcomeKind::Resource,

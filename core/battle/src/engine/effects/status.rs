@@ -378,17 +378,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err("summon axis cannot resolve periodic damage".into());
         }
         let applied_kind = kind.or(dot.as_ref().map(|_| StatusKind::Debuff));
-        let (mut recipients, includes_roster) = match target {
+        let (recipients, includes_roster) = match target {
             Target::EnemyAuraRecipients => (self.enemy_field(caster, false), false),
             Target::TeamAuraRecipients => (self.team_aura_recipients(), true),
             Target::ParticipantRoster => (self.participant_ids().collect(), true),
             _ => (self.state_targets(caster, action, target)?, false),
         };
-        let recipients = recipients.as_mut_slice();
-        for (index, &recipient) in recipients.iter().enumerate() {
+        let base = self.selected_frame(target, self.bound_target(), 1);
+        for (index, occurrence) in recipients.effect_occurrences(target, base).enumerate() {
+            let recipient = occurrence.target;
+            let frame = occurrence.frame;
             let life = self.unit_life(recipient);
             let record = |state: &mut Self, status, amounts| {
-                state.record_outcome(OutcomeKind::Modifier, Some(life), status, amounts);
+                state.record_outcome(OutcomeKind::Modifier, Some((life, frame)), status, amounts);
             };
             let requested = f64::from(amounts.stacks);
             let uncommitted = OutcomeAmounts {
@@ -415,7 +417,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Ok(());
                 }
                 state.settle_live_panel()?;
-                let frame = state.selected_frame(target, state.bound_target(), index + 1);
                 state.with_target_scope(recipient, frame, |s| {
                     s.apply_effects(caster, action, effects)
                 })
@@ -471,7 +472,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     )
                 };
                 let result = if options.chance.is_some() {
-                    let frame = self.selected_frame(target, self.bound_target(), index + 1);
                     self.with_target_scope(recipient, frame, check)?
                 } else {
                     check(self)?
@@ -502,13 +502,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     delta.unsigned_abs(),
                 )?;
             }
-            let initial = self.modifier_inputs(
-                caster,
-                action,
-                recipient,
-                self.selected_frame(target, self.bound_target(), index + 1),
-                &options.variables,
-            )?;
+            let initial =
+                self.modifier_inputs(caster, action, recipient, frame, &options.variables)?;
             if let Some(original) = extend {
                 let write = self
                     .write_values(|batch| batch.extend_modifier(original, initial, applied_kind))?;
@@ -516,7 +511,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             // 最后一个目标接手原快照。单项贡献直接复制，多个目标各自持有独立的值。
-            let contributions = if index + 1 == recipients.len() {
+            let contributions = if index + 1 == recipients.as_slice().len() {
                 std::mem::take(&mut values)
             } else {
                 values.clone()

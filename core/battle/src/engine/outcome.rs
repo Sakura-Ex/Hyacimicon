@@ -1,6 +1,6 @@
 //! 直接效果在提交数值时登记回执。操作结束后冻结整批统计，按登记顺序执行逐笔分支。
 use super::*;
-use state::{TargetContext, UnitLife};
+use state::{TargetContext, TargetFrame, UnitLife};
 
 /// 领域结算保存的原始读数。未涉及的数量默认为零。
 #[derive(Clone, Copy, Default)]
@@ -19,8 +19,7 @@ pub(super) struct OutcomeAmounts {
 
 #[derive(Clone, Copy)]
 struct Entry {
-    target: Option<UnitLife>,
-    context: TargetContext,
+    target: Option<(UnitLife, TargetFrame)>,
     status: EffectStatus,
     amounts: OutcomeAmounts,
 }
@@ -127,22 +126,21 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    /// 在直接操作确定结果后登记一笔。目标生命由操作开始时的选人决定。
+    /// 在直接操作确定结果后登记一笔。选人时一并保存接收者生命和选区帧，
+    /// 使逐笔分支沿用本次选人的落点权限、中心和序号。阵营和全场资源传入 `None`。
     pub(super) fn record_outcome(
         &mut self,
         kind: OutcomeKind,
-        target: Option<UnitLife>,
+        target: Option<(UnitLife, TargetFrame)>,
         status: EffectStatus,
         amounts: OutcomeAmounts,
     ) {
         if !self.captures_outcome(kind) {
             return;
         }
-        let context = self.target_context();
         if let Some(capture) = &mut self.outcomes.capture {
             capture.entries.push(Entry {
                 target,
-                context,
                 status,
                 amounts,
             });
@@ -196,19 +194,14 @@ impl<F: DamageFormula> State<'_, F> {
                     .as_mut()
                     .ok_or("missing outcome report")?
                     .current = Some(entry);
-                let Some(life) = entry.target else {
+                let Some((life, frame)) = entry.target else {
                     // 阵营和全场资源沿用调用者当前选区。
                     return state.apply_effects(actor, action, on_each);
                 };
-                let context =
-                    if entry.context.target == Some(life.id()) && entry.context.frame.is_some() {
-                        entry.context
-                    } else {
-                        TargetContext {
-                            target: Some(life.id()),
-                            frame: Some(state.target_scope(state.bound_target(), 1)),
-                        }
-                    };
+                let context = TargetContext {
+                    target: Some(life.id()),
+                    frame: Some(frame),
+                };
                 state.with_outcome_target(context, Some(life), |state| {
                     state.apply_effects(actor, action, on_each)
                 })

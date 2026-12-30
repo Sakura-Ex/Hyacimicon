@@ -424,14 +424,14 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         // 选人前校验一次基础量，逐人读取前一轮回调结束后的治疗属性。
         let healing = ValueBinding::Live(nonnegative(base, "base healing")?);
-        self.for_each_effect_target(source.caster, action, target, |state, recipient| {
+        self.for_each_effect_occurrence(source.caster, action, target, |state, recipient, frame| {
             let life = state.unit_life(recipient);
             let (status, amounts) = if source.available(state) {
                 state.apply_healing(source, action, recipient, &healing)?
             } else {
                 (EffectStatus::Interrupted, OutcomeAmounts::default())
             };
-            state.record_outcome(OutcomeKind::Heal, Some(life), status, amounts);
+            state.record_outcome(OutcomeKind::Heal, Some((life, frame)), status, amounts);
             Ok(())
         })
     }

@@ -234,10 +234,12 @@ impl<F: DamageFormula> State<'_, F> {
             turns: 0,
         };
         let life = self.unit_life(actor);
+        let mut frame = self.target_scope(self.bound_target(), 1);
+        frame.selection_count = Some(std::num::NonZeroUsize::MIN);
         let grant = self.write_values(|write| write.grant_team_shield(actor, layer))?;
         self.record_outcome(
             OutcomeKind::Shield,
-            Some(life),
+            Some((life, frame)),
             EffectStatus::Applied,
             grant.amounts,
         );
@@ -347,12 +349,12 @@ impl<F: DamageFormula> State<'_, F> {
         if layer.amount == 0.0 || cap == 0.0 {
             return Ok(());
         }
-        self.for_each_effect_target(actor, action, target, |state, recipient| {
+        self.for_each_effect_occurrence(actor, action, target, |state, recipient, frame| {
             let life = state.unit_life(recipient);
             if state.convert_support(recipient, action, layer.amount)? {
                 state.record_outcome(
                     OutcomeKind::Shield,
-                    Some(life),
+                    Some((life, frame)),
                     EffectStatus::Blocked,
                     OutcomeAmounts {
                         requested: layer.amount,
@@ -365,7 +367,7 @@ impl<F: DamageFormula> State<'_, F> {
                 state.write_values(|write| write.grant_shield(recipient, layer, cap, mode))?;
             state.record_outcome(
                 OutcomeKind::Shield,
-                Some(life),
+                Some((life, frame)),
                 EffectStatus::Applied,
                 grant.amounts,
             );
