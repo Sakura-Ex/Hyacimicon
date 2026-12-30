@@ -97,6 +97,74 @@ fn a_missing_friendly_center_leaves_only_the_fallback_on_either_side() {
 }
 
 #[test]
+fn a_teammate_requirement_keeps_the_legacy_opening_and_the_next_enemy_choice_independent() {
+    let ally = UnitId(1);
+    let enemies = [UnitId(2), UnitId(3)];
+    for bind_ally in [false, true] {
+        let mut s = scene(vec![
+            gain(
+                if bind_ally {
+                    Target::AbilityTarget
+                } else {
+                    Target::SelfUnit
+                },
+                2.,
+            ),
+            select(),
+            damage(10., Target::AbilityTarget),
+        ]);
+        s.mechanics.triggers.clear();
+        s.allies.push(unit(ally, 1.));
+        number_enemies(&mut s);
+        s.mechanics.ally_action_rules.insert(
+            CASTER,
+            [(
+                "split".into(),
+                AllyActionRule {
+                    other_character: true,
+                    ..Default::default()
+                },
+            )]
+            .into(),
+        );
+        if bind_ally {
+            s.mechanics
+                .ally_target_actions
+                .insert(CASTER, ["split".into()].into());
+        }
+
+        let mut b = BattleSession::new(&s, 42).unwrap();
+        let (id, op) = choice_at(&mut b, DecisionPoint::NormalTurn);
+        let expected = if bind_ally {
+            std::slice::from_ref(&ally)
+        } else {
+            &enemies[..]
+        };
+        assert_eq!(b.legal_primary_targets(id, &op).unwrap(), expected);
+        let invalid = if bind_ally { enemies[0] } else { ally };
+        b.submit_targeted(id, op.clone(), invalid).unwrap_err();
+        let opening = if bind_ally { ally } else { enemies[1] };
+        b.submit_targeted(id, op, opening).unwrap();
+        let (id, op) = segment(&mut b);
+        assert_eq!(b.legal_primary_targets(id, &op).unwrap(), enemies);
+        let mut manual = b.fork().unwrap();
+        manual.submit_targeted(id, op.clone(), enemies[1]).unwrap();
+        b.submit(id, Some(op)).unwrap();
+
+        let check = |result: BattleResult, hp: [f64; 2]| {
+            assert_eq!(enemies.map(|i| state(&result, i).hp), hp);
+            close(
+                state(&result, if bind_ally { ally } else { CASTER }).energy,
+                2.,
+            );
+        };
+        check(done(manual), [900., 990.]);
+        check(done(b), [890., 1000.]);
+        check(simulate(&s, 42).unwrap(), [890., 1000.]);
+    }
+}
+
+#[test]
 fn a_lost_primary_is_cleared_even_if_the_target_returns_before_the_next_effect() {
     for (s, pick, point) in choices() {
         for permission in [Permission::Target, Permission::PrimaryTarget] {

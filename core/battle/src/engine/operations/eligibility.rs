@@ -244,13 +244,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: UnitId,
     ) -> bool {
         let selection = self.selection(actor, id);
-        let eligible = if selection.required_enemy_mark.is_some() {
-            self.action_targets(actor, id).selectable(target)
-        } else {
-            // 普通绑定沿用原目标。明确要求另一名队员或前排时才复查当前可选性。
-            !self.requires_eligible_ally(actor, id) || self.selectable(actor, target)
-        };
-        eligible && self.primary_rule_matches(actor, id, target)
+        let check_selection = selection.required_enemy_mark.is_some()
+            || (selection.profile.friendly_primary && self.requires_eligible_ally(actor, id));
+        (!check_selection || self.action_targets(actor, id).selectable(target))
+            && self.primary_rule_matches(actor, id, target)
     }
 
     /// 已通过选择范围检查的目标仍需符合动作自身的标记或队员要求。
@@ -260,14 +257,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         id: ActionId,
         target: UnitId,
     ) -> bool {
-        if !self.can_choose_primary(actor, id, target) {
-            return false;
-        }
         let selection = self.selection(actor, id);
-        if let Some(mark) = selection.required_enemy_mark {
-            let unit = &self.units[target];
-            return self.units[actor].ally != unit.ally && unit.modifiers.has_source(mark, actor);
+        if self.units[target].ally == self.units[actor].ally {
+            return selection.required_enemy_mark.is_none()
+                && self.ally_rule_matches(actor, id, target);
         }
+        !selection.profile.friendly_primary
+            && self.can_choose_primary(actor, id, target)
+            && selection
+                .required_enemy_mark
+                .is_none_or(|mark| self.units[target].modifiers.has_source(mark, actor))
+    }
+
+    /// 从本阵营候选中检查队员、前排和忆灵。独立在场要求与友方点名共用这些规则。
+    pub(super) fn ally_rule_matches(&self, actor: UnitId, id: ActionId, target: UnitId) -> bool {
+        let selection = self.selection(actor, id);
         let front_only = self.front_only(actor, id);
         if front_only && !self.units[target].on_row(BattleRow::Front) {
             return false;
@@ -284,9 +288,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return false;
         }
         !front_only
-            || (self.units[target].ally == self.units[actor].ally
-                && (self.units[actor].position != Some(BattlePosition::Beyond)
-                    || self.is_participating_character(target)))
+            || self.units[actor].position != Some(BattlePosition::Beyond)
+            || self.is_participating_character(target)
     }
 
     /// 仅主动选取敌方主目标时检查隐身，范围内的邻位和随机命中仍沿用可选阵列。

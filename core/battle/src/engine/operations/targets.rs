@@ -168,15 +168,16 @@ impl<F: DamageFormula> State<'_, F> {
                     .get(id)
                     .next_target_segment(0)
                     .is_none());
-        if required {
-            return self.window_candidates(actor, id, None).next().is_some();
+        if required && self.window_candidates(actor, id, None).next().is_none() {
+            return false;
         }
-        // 动作可单独要求队友或前排在场，仍按原声明决定是否开放点名。
-        !self.requires_eligible_ally(actor, id)
+        // 友方中心已通过队员要求。其余动作按施放者所在阵营单独检查队员是否在场。
+        (required && selection.profile.friendly_primary)
+            || !self.requires_eligible_ally(actor, id)
             || self
-                .action_candidates(actor, id, self.units[actor].ally)
-                .next()
-                .is_some()
+                .action_targets(actor, id)
+                .candidates(self.units[actor].ally)
+                .any(|i| self.ally_rule_matches(actor, id, i))
     }
 
     /// 已通过操作校验的动作可手动指定的实例，含分段与嘲讽限制。

@@ -350,6 +350,66 @@ fn ally_requirements_apply_even_when_the_action_has_no_primary_target() {
 }
 
 #[test]
+fn preparation_rechecks_the_required_teammate_separately_from_enemy_selection() {
+    let mut s = setup();
+    s.mechanics.triggers.clear();
+    s.allies.push(unit(UnitId(1), 1.));
+    s.waves[0].push(unit(UnitId(3), 1.));
+    number_enemies(&mut s);
+    s.mechanics.ally_action_rules.insert(
+        USER,
+        [(
+            "setup".into(),
+            AllyActionRule {
+                other_character: true,
+                ..Default::default()
+            },
+        )]
+        .into(),
+    );
+    let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(1),
+        BattleEvent::SkillPointsSpent,
+        vec![hide],
+    ));
+    s.allies[0].actions[0]
+        .effects
+        .push(damage(7., Target::AbilityTarget));
+
+    let mut b = BattleSession::new(&s, 42).unwrap();
+    let mut prepared = false;
+    while let BattleStep::Decision(d) = b.advance().unwrap() {
+        let id = d.id;
+        if d.point == DecisionPoint::Insert {
+            b.submit(id, None).unwrap();
+            continue;
+        }
+        assert_eq!(d.point, DecisionPoint::NormalTurn);
+        let op = d.legal[0].clone();
+        if prepared {
+            assert_eq!(d.legal.len(), 1);
+            assert_eq!(op.action, 1);
+            b.submit(id, Some(op)).unwrap();
+        } else {
+            assert_eq!(op.action, 0);
+            assert_eq!(
+                b.legal_primary_targets(id, &op).unwrap(),
+                [UnitId(2), UnitId(3)]
+            );
+            b.submit_targeted(id, op, UnitId(3)).unwrap();
+            prepared = true;
+        }
+    }
+    let hp = |r: BattleResult| {
+        assert_eq!((r.actions, r.ally_skill_points), (1, 1));
+        [UnitId(2), UnitId(3)].map(|i| state(&r, i).hp)
+    };
+    assert_eq!(hp(b.into_result().unwrap()), [1000., 993.]);
+    assert_eq!(hp(simulate(&s, 42).unwrap()), [993., 1000.]);
+}
+
+#[test]
 fn a_preparation_needs_a_selectable_friendly_center_even_in_a_branch() {
     for pattern in [TargetPattern::Single, TargetPattern::Blast] {
         let mut s = setup();

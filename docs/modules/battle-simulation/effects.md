@@ -31,6 +31,8 @@
 
 回合动作按首个 `SelectNextEnemy` 之前的效果检查起手资格。手动菜单、自动选招和准备输入都要求友方单体或扩散有可选中心，以施放者所在阵营为准。仅后段需要敌方中心时，起手仍接受合法点名，缺少主目标候选也能发动。受控普攻同样按起手要求检查，只有点名受限的对手仍可被群攻命中。[动作复制](../../../core/battle/tests/effects/action_copy.rs)前后复查原目标时也按这项要求判断。扩散起手可以自由点选合法中心，后段单体的嘲讽限制在重选时生效。`ChoosePartyMember` 只给子效果绑定 `ContextTarget`，不替换主目标。见[分段选人回归](../../../core/battle/tests/session/segmented_turn/eligibility.rs)。
 
+`other_character` 和 `front_only` 可单独要求其他参战队员或前排单位在场。目标为友方时，所选中心必须满足这些条件。目标为敌方时，起手点名和后段重选按各自的选敌规则处理。每次[准备输入](../../../core/battle/tests/session/preparation.rs)都会重新检查是否有符合条件的队友。
+
 `Conditional` 的两个分支都要求敌方主目标时，普通动作才会为这项条件预选敌人。准备战技以 `PrepareSkill` 开头，只要任一分支需要敌方主目标，就在准备时考虑该要求。静态分类保留分支可能的范围，实际执行只进入满足条件的分支。
 
 [受控普攻](README.md#控制状态指定动作)在选队员后仍按首次读取的时点选敌。队员的子效果首次读取 `AbilityTarget` 时，后续效果沿用这次抽取。子效果内的 `SelectNextEnemy` 在返回时释放，外层仍保留原绑定或等待首次读取。
