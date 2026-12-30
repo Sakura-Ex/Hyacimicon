@@ -137,6 +137,38 @@ fn an_ultimate_cannot_return_the_interrupted_choice_to_a_revived_actor() {
 }
 
 #[test]
+fn only_cycle_start_reopens_registration_after_an_idle_countdown() {
+    for first in [false, true] {
+        let mut s = ready_after_extra_turn();
+        s.max_av = 60.;
+        s.mechanics.cycles = vec![30., 30.];
+        s.mechanics.unit_before_cycle = first;
+        s.allies[0].initial_energy = 100.;
+        let mut player = BattleSession::new_player(&s, 42).unwrap();
+        for cycle in 1..=2 {
+            let BattleStep::Decision(d) = player.advance().unwrap() else {
+                panic!("missing cycle start");
+            };
+            assert_eq!(
+                (d.point, d.observation.cycle),
+                (DecisionPoint::Insert, cycle)
+            );
+            close(d.observation.now, 30. * (cycle - 1) as f64);
+            assert_eq!(d.legal.len(), 1);
+            let id = d.id;
+            player.submit(id, None).unwrap();
+        }
+        let BattleStep::Finished(r) = player.advance().unwrap() else {
+            panic!("reopened the final decline");
+        };
+        assert_eq!(
+            (r.termination, r.actions),
+            (Termination::AvBudgetExhausted, 0)
+        );
+    }
+}
+
+#[test]
 fn a_lost_scheduled_source_cannot_reopen_registration() {
     let mut s = ready_after_extra_turn();
     s.max_av = 60.;

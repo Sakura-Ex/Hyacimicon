@@ -364,20 +364,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.cycle_av()
         };
         let mut delta = cycle.min(unlock);
-        // 单独恢复轮次计时不会解锁敌方请求，沿用本次插入回答。
-        let mut next = if cycle_unlock < enemy_unlock {
-            Next::Continue
-        } else {
-            Next::Boundary
-        };
         let unit_first = self.rules().unit_before_cycle && cycle < unlock;
+        let mut due = None;
         for (i, axis) in self.advancing_axes() {
             let wait = axis.wait_av();
-            if wait < delta || (unit_first && matches!(next, Next::Boundary) && wait == delta) {
+            if wait < delta || (unit_first && due.is_none() && wait == delta) {
                 delta = wait;
-                next = Next::Act(DueAxis(self.axis_ref(i)));
+                due = Some(DueAxis(self.axis_ref(i)));
             }
         }
+        // 同刻行动权与插入回答分开仲裁。敌方解锁会释放积压请求，单纯到期或恢复轮次计时
+        // 仍沿用本次回答，换轮时再由 CycleStart 开放新窗口。
+        let mut next = match due {
+            Some(axis) => Next::Act(axis),
+            None if delta == enemy_unlock => Next::Boundary,
+            None => Next::Continue,
+        };
         if let Some(wait) = self.form_wait()?.filter(|&wait| wait <= delta) {
             delta = wait;
             next = Next::Boundary;
