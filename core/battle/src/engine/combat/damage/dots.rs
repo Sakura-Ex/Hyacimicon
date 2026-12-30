@@ -5,9 +5,8 @@ use crate::mechanics::binding::CapturePoint;
 use crate::modifiers::{ActiveDot, DotBase, DotBinding, DotFormula, DotSnapshot};
 
 /// 来源面板保存在快照中。受控攻击可把实际命中归给另一个单位。
-#[derive(Clone, Copy)]
 pub(in crate::engine) enum DotTick {
-    Attack(Target),
+    Attack(Target, super::PendingHit),
     Instant {
         source: UnitId,
         nonlethal: bool,
@@ -272,7 +271,7 @@ impl<F: DamageFormula> State<'_, F> {
             _ => dot.source,
         };
         let interrupted = |state: &Self| {
-            matches!(tick, DotTick::Attack(_))
+            matches!(tick, DotTick::Attack(..))
                 && state.is_linked_actor(source)
                 && !state.can_act(source)
         };
@@ -284,8 +283,8 @@ impl<F: DamageFormula> State<'_, F> {
                 ..
             } => (f64::from(stacks), multiplier, burn),
             _ => {
-                let preview = if matches!(tick, DotTick::Attack(_)) {
-                    DamagePreview::Attack(AttackType::Dot)
+                let preview = if let DotTick::Attack(_, ref pending) = tick {
+                    DamagePreview::Attack(AttackType::Dot, pending, batch)
                 } else {
                     DamagePreview::Periodic
                 };
@@ -339,7 +338,7 @@ impl<F: DamageFormula> State<'_, F> {
         );
         // 登记命中和分摊前再次确认目标生命与联动出手者。
         let event_source = match tick {
-            DotTick::Attack(_) => self.attack_source(source),
+            DotTick::Attack(_, ref pending) => pending.source(),
             _ => source.into(),
         };
         if !self.before_dot_hit(event_source, victim, id, Some(AttackType::Dot))?
@@ -367,10 +366,10 @@ impl<F: DamageFormula> State<'_, F> {
             |state| {
                 // 分组标记按本次持续伤害的类别和别名登记，随后随原命中一起确认。
                 let origin = match tick {
-                    DotTick::Attack(target) => {
-                        DamageOrigin::Attack(state.prepare_hit_credit(source, victim, target))
+                    DotTick::Attack(target, pending) => {
+                        DamageOrigin::Attack(state.prepare_hit_credit(pending, target))
                     }
-                    _ => DamageOrigin::Direct,
+                    _ => DamageOrigin::Independent(super::IndependentDamage::Plain),
                 };
                 let plan = state.plan_hit(source, victim, hit, origin);
                 state.split_hit(batch, id, plan, |state, target, _| {

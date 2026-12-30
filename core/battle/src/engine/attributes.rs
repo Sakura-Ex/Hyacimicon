@@ -315,7 +315,7 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
         use Expression::*;
         Ok(match *node {
             Attribute { stat, read } => self.expression_attribute(owner, stat, read, path)?,
-            Event { field } => self.event.value(field, self.attack.snapshot.as_ref())?,
+            Event { field } => self.event.value(field, self.attack.snapshot().as_ref())?,
             Instance { target } => (self.expression_target(owner, target)?.index() + 1) as f64,
             Field { field } => self.field_value(owner, field)?,
             LuckyHitRate => {

@@ -103,6 +103,93 @@ fn payment_and_sequential_hits_dispatch_each_first_hit_response_once() {
 }
 
 #[test]
+fn payment_finish_renews_the_group_but_keeps_attack_first_responses() {
+    for next in [
+        None,
+        Some(damage(20., Target::AllEnemies)),
+        Some(Effect::MaxHpTrueDamage {
+            target: Target::AllEnemies,
+            ratio: 0.02,
+        }),
+    ] {
+        let expected = match &next {
+            None => (2., 55., 50., 945.),
+            Some(Effect::MaxHpTrueDamage { .. }) => (3., 55., 50., 925.),
+            Some(_) => (3., 65., 60., 935.),
+        };
+        let mut payment = vec![damage(10., Target::AllEnemies), Effect::AttackFinish];
+        payment.extend(next);
+        let mut s = payer_attack(
+            vec![damage(100., Target::AllEnemies), Effect::AttackFinish],
+            payment,
+        );
+        s.allies[0].initial_hp = 50.;
+        share_enemy_damage(&mut s, HERO);
+        for (event, subject, amount) in [
+            (BattleEvent::BeforeGroupHit, HERO, 1.),
+            (BattleEvent::BeforeFirstHit, HERO, 10.),
+            (BattleEvent::BeforeBeingAttacked, OWNER, 10.),
+        ] {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(subject.into()),
+                ..Trigger::new(subject, event, vec![reward(amount)])
+            });
+        }
+        let r = simulate(&s, 42).unwrap();
+        assert_payment(&r);
+        assert_completed(&r, HERO, expected.0, 1., expected.1);
+        let enemy = state(&r, OWNER);
+        // 分摊付款期间已结算的 5 点属于首组。外层原命中归入下一组，真伤单独扣血。
+        assert_eq!(
+            (enemy.dynamic_values[&"received".into()], enemy.hp),
+            (expected.2, expected.3)
+        );
+        assert_eq!((state(&r, HERO).energy, enemy.energy), (12., 12.));
+    }
+}
+
+#[test]
+fn payment_finish_captures_the_new_groups_shield_before_absorption() {
+    let mut s = payer_attack(
+        vec![damage(100., Target::AllEnemies), Effect::AttackFinish],
+        vec![damage(10., Target::AllEnemies), Effect::AttackFinish],
+    );
+    s.allies[0].initial_hp = 50.;
+    share_enemy_damage(&mut s, HERO);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: Some(HERO.into()),
+        ..Trigger::new(
+            OWNER,
+            BattleEvent::AfterAttack,
+            vec![Effect::TeamShield {
+                key: 7,
+                amount: Expression::Constant { value: 10. },
+            }],
+        )
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(OWNER.into()),
+        ..Trigger::new(
+            OWNER,
+            BattleEvent::UnitAttacked,
+            vec![Effect::Conditional {
+                condition: Condition::AttackedWithShield { key: 7 },
+                then_effects: vec![reward(20.)],
+                else_effects: vec![],
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    assert_payment(&r);
+    assert_completed(&r, HERO, 2., 1., 55.);
+    // 第一组首次受击时没有护盾。下一组先记录盾层，再以外层命中击碎它。
+    let enemy = state(&r, OWNER);
+    assert_eq!((enemy.energy, enemy.hp), (22., 955.));
+    assert_eq!(enemy.dynamic_values[&"received".into()], 50.);
+}
+
+#[test]
 fn revoking_one_preview_keeps_additional_damage_to_the_surviving_target() {
     for cancel in [false, true] {
         let mut s = payer_attack(vec![damage(100., Target::AllEnemies)], vec![]);

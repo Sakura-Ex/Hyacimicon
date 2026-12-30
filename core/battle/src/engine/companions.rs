@@ -113,7 +113,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         self.resolve_true_damage(actor.into(), target, action.into(), amount)
     }
     fn attacked(&self) -> &[UnitId] {
-        &self.attack.targets
+        self.attack.targets()
     }
     fn target(&self) -> Option<UnitId> {
         self.bound_target

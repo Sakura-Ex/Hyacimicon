@@ -124,8 +124,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         axis: usize,
     ) -> Result<(), String> {
         trace!(self, "starskiff_turn", Source::Axis(axis), None);
-        self.run_axis_action(axis, ACTION, |state, source, action| {
-            state.resolve_starskiff(id, source, action)
+        self.run_axis_action(axis, ACTION, |state, _, action| {
+            state.with_axis_attack(axis, action, |state, source| {
+                state.resolve_starskiff(id, source, action)
+            })?;
+            state.starskiff(id)?.0.damage_total = 0.0;
+            trace!(
+                state,
+                "starskiff_damage_reset",
+                Source::Axis(axis),
+                None,
+                ACTION,
+                0.0
+            );
+            Ok(())
         })?;
         trace!(self, "action_end", Source::Axis(axis), None, ACTION);
         Ok(())
@@ -157,44 +169,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let fire = Some(Element::Fire);
         let attacker =
             Self::element_stats(config.stats.clone(), Some(&config.element_profile), fire)?;
-        let outer_blocks = std::mem::take(&mut self.attack.blocked_targets);
-        let mut targets: Vec<_> = self.living_side(false).map(|i| (i, 0.)).collect();
-        for (victim, original) in &mut targets {
-            let victim = *victim;
-            if !self.units[victim].alive() {
-                continue;
+        let mut targets: Vec<_> = self.living_side(false).collect();
+        for &victim in &targets {
+            if self.units[victim].alive() {
+                self.axis_direct_hit(victim, action, |state| {
+                    let (input, retention) =
+                        state.hit_input(None, victim, config.fire_base_damage, &attacker, fire)?;
+                    math::damage_with_retention(&input, false, retention)
+                })?;
             }
-            // 火伤和后续分摊真伤属于同一次星槎攻击。
-            if !self.before_being_attacked(source, victim, action, None)? {
-                continue;
-            }
-            let (input, retention) =
-                self.hit_input(None, victim, config.fire_base_damage, &attacker, fire)?;
-            let amount = math::damage_with_retention(&input, false, retention)?;
-            *original = self
-                .resolve_hit(source, victim, action, combat::DamageOrigin::Direct, amount)?
-                .unwrap_or(0.);
         }
-        targets.retain(|&(i, _)| self.units[i].alive());
+        // 真伤仍按原选区中存活的单位均分，受击资格由火伤的实际确认决定。
+        targets.retain(|&i| self.units[i].alive());
         if split > 0.0 && !targets.is_empty() {
             let amount = split / targets.len() as f64;
-            for &(victim, _) in &targets {
+            for &victim in &targets {
                 if self.units[victim].alive() {
                     self.resolve_true_damage(source, victim, action, amount)?;
                 }
             }
         }
-        self.dispatch_attack_marker(source, action)?;
-        if self.observes_received_attack() {
-            for (victim, damage) in targets {
-                if self.units[victim].alive() {
-                    self.dispatch_received_attack(source, victim, action, damage)?;
-                }
-            }
-        }
-        self.attack.blocked_targets = outer_blocks;
-        self.starskiff(id)?.0.damage_total = 0.0;
-        trace!(self, "starskiff_damage_reset", source, None, ACTION, 0.0);
         Ok(())
     }
 }

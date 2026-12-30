@@ -143,173 +143,6 @@ pub(super) struct GroupSuperBreak {
     pub(super) team: Vec<(UnitId, Vec<BreakPart>)>,
 }
 
-/// 嵌套攻击整帧保存和恢复。攻击编号计数器属于整场战斗，独立保存在 State。
-#[derive(Clone, Default)]
-pub(super) struct AttackFrame {
-    /// 前台攻击在命中时见到的敌方状态。击杀转移和收尾回调不能倒改本次命中。
-    pub(super) hit_modifiers: Vec<ModifierId>,
-    // 本组命中时的施加者、状态与追击分类。目标被击杀后仍可结算。
-    pub(super) group_marks: Vec<(UnitId, ModifierId, bool)>,
-    /// 同时监听分组和完整攻击时，保留先前分组命中过的状态。
-    pub(super) prior_hit_modifiers: Vec<ModifierId>,
-    pub(super) owner: Option<UnitId>,
-    pub(super) depth: u32,
-    pub(super) snapshot: Option<AttackSnapshot>,
-    /// 攻击开启时的主目标。分段选敌只改变后续效果的当前绑定。
-    pub(super) original_target: Option<UnitId>,
-    /// 完整攻击保留起始目标的命中记录。每组单独记录最后实际命中的主目标。
-    pub(super) original_hit: bool,
-    pub(super) group_primary_hit: Option<UnitId>,
-    /// 分组结束事件可多次派发，完整攻击在尾部效果前或动作结束时只结算一次。
-    pub(super) completed: bool,
-    /// 首次伤害开启隐式攻击时，一并计入先前的削韧。
-    pub(super) opening_toughness_loss: f64,
-    /// 按首次可转化的削韧顺序记录，每次攻击组收尾时取走。
-    pub(super) group_super_breaks: Vec<GroupSuperBreak>,
-    pub(super) in_segment: bool,
-    /// 此帧由施放者的搭档执行。后续段仅在原出手实例仍可行动时继续。
-    pub(super) linked: bool,
-    pub(super) boundary: AttackBoundary,
-    /// 直接命中的首次确认顺序。收尾监听器的临时重选候选另存。
-    pub(super) targets: Vec<UnitId>,
-    /// 破盾之前可能已经命中，首次实际损血单独记录。
-    pub(super) hp_loss_targets: Vec<UnitId>,
-    /// 动作直接攻击已通知的目标。实际受击前可能退场，故与命中名单分开。
-    pub(super) announced_targets: Vec<UnitId>,
-    /// 隐式攻击首次开启之前，各层当前效果与尚未执行的预告。
-    pub(super) preview: Vec<effects::AttackPreview>,
-    /// 已完成受击前响应、正在等待直接命中的生命。同帧的附伤和分摊可先在这里累计。
-    pub(super) pending_hits: Vec<(combat::DamageLife, f64)>,
-    /// 只有确认的直接命中获得组末受击资格，按首次确认顺序累计本组伤害。
-    pub(super) segment_targets: Option<Vec<(UnitId, f64)>>,
-    /// 本组首次受击前的（持盾者、施加者、盾编号），破盾不改写快照。
-    pub(super) hit_shields: Vec<(UnitId, UnitId, u32)>,
-    /// 手动收尾可在同一攻击编号下重复，前台两类通知各自只派发一次。
-    pub(super) front_character_notified: bool,
-    pub(super) insert_hit: bool,
-    /// 已结束各组的追击标记，供完整攻击监听器读取。
-    pub(super) any_insert_hit: bool,
-    pub(super) front_target_notified: bool,
-    /// 逐人展开选人组时保留最低生命比例候选。独立攻击使用自己的名单。
-    pub(super) guard_candidate: Option<UnitId>,
-    pub(super) guard_offered: bool,
-    pub(super) guarded_target: Option<UnitId>,
-    /// 本攻击组实际触发屏障的受击者。独立攻击帧分别记录。
-    pub(super) blocked_targets: Vec<UnitId>,
-    /// 收尾事件期间，仅攻击者的随机重选可以使用自己在监听器中新增的目标。
-    listener_targets: Option<Vec<UnitId>>,
-}
-
-impl AttackFrame {
-    /// 独立攻击沿用场景的分组统计开关，拥有自己的受击和重选名单。
-    pub(super) fn nested(
-        &self,
-        actor: UnitId,
-        depth: u32,
-        linked: bool,
-        boundary: AttackBoundary,
-    ) -> Self {
-        Self {
-            owner: Some(actor),
-            depth,
-            linked,
-            boundary,
-            segment_targets: self.segment_targets.as_ref().map(|_| Vec::new()),
-            ..Default::default()
-        }
-    }
-
-    pub(super) fn finishing(&self) -> bool {
-        self.listener_targets.is_some()
-    }
-
-    /// 只有原攻击者能从监听器追加的命中中随机选人，遍历与分摊始终查正式名单。
-    pub(super) fn listener_targets(&self, actor: UnitId) -> &[UnitId] {
-        self.listener_targets
-            .as_deref()
-            .filter(|_| self.owner == Some(actor))
-            .unwrap_or_default()
-    }
-
-    pub(super) fn hit_primary(&self) -> Option<UnitId> {
-        if self.completed {
-            self.original_target.filter(|_| self.original_hit)
-        } else {
-            self.group_primary_hit
-        }
-    }
-
-    pub(super) fn is_current(&self, actor: UnitId, depth: u32) -> bool {
-        self.depth == depth && self.owner == Some(actor)
-    }
-
-    /// 普通动作复用两份名单的容量，嵌套攻击已经在退出时恢复外层。
-    pub(super) fn clear_action(&mut self) {
-        debug_assert!(self.depth == 0 && !self.in_segment && !self.finishing());
-        self.owner = None;
-        self.snapshot = None;
-        self.original_target = None;
-        self.original_hit = false;
-        self.group_primary_hit = None;
-        self.completed = false;
-        self.insert_hit = false;
-        self.any_insert_hit = false;
-        self.opening_toughness_loss = 0.;
-        self.group_super_breaks.clear();
-        self.guard_candidate = None;
-        self.guard_offered = false;
-        self.guarded_target = None;
-        self.blocked_targets.clear();
-        self.boundary = AttackBoundary::Action;
-        self.targets.clear();
-        self.hp_loss_targets.clear();
-        self.announced_targets.clear();
-        self.pending_hits.clear();
-        self.hit_shields.clear();
-        self.hit_modifiers.clear();
-        self.group_marks.clear();
-        self.prior_hit_modifiers.clear();
-        if let Some(segment) = &mut self.segment_targets {
-            segment.clear();
-            self.front_character_notified = false;
-            self.front_target_notified = false;
-        }
-    }
-}
-
-impl<F> State<'_, F> {
-    /// 只在当前收尾事件内开放附加的随机重选候选。失败时也收回。
-    pub(super) fn with_finish_targets<T>(&mut self, dispatch: impl FnOnce(&mut Self) -> T) -> T {
-        let outer = self.attack.listener_targets.replace(Vec::new());
-        let result = dispatch(self);
-        self.attack.listener_targets = outer;
-        result
-    }
-
-    /// 切换整个攻击帧。回到父帧时只向同一出手者的收尾重选开放监听器命中。
-    pub(super) fn with_attack_frame<T>(
-        &mut self,
-        frame: AttackFrame,
-        run: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        use super::resolution_batch::BatchEntries;
-        let listener = frame.boundary == AttackBoundary::Listener;
-        let parent = std::mem::replace(&mut self.attack, frame);
-        let result = run(self);
-        let child = std::mem::replace(&mut self.attack, parent);
-        if listener && self.attack.owner == child.owner {
-            if let Some(extra) = &mut self.attack.listener_targets {
-                for target in child.targets {
-                    if !self.attack.targets.contains(&target) {
-                        extra.record_once(target);
-                    }
-                }
-            }
-        }
-        result
-    }
-}
-
 /// 受控普攻首次选敌时固定落点。此前创建的选人上下文共用该次选择和原格。
 #[derive(Clone, Copy)]
 pub(super) enum ControlledOpening {
@@ -1093,7 +926,7 @@ pub(super) struct State<'a, F> {
     pub(super) ability_depth: u8,
     pub(super) target_context: TargetContext,
     pub(super) attack_serial: u64,
-    pub(super) attack: AttackFrame,
+    pub(super) attack: combat::AttackFrame,
     /// 联合攻击的事件深度与逐目标累计值。嵌套监听的独立攻击使用自己的统计。
     pub(super) joint_damage: Option<(u32, Vec<(UnitId, f64)>)>,
     /// 由动作中的明确边界控制，普通攻击沿用逐段死亡判定。
@@ -1588,10 +1421,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             deferred_deaths: None,
             hit_tasks: Vec::new(),
             death_record: None,
-            attack: AttackFrame {
-                segment_targets: opening.track_segments.then(Vec::new),
-                ..Default::default()
-            },
+            attack: combat::AttackFrame::new(opening.track_segments),
             current_summon: None,
             reaction: None,
             event: EventContext::default(),

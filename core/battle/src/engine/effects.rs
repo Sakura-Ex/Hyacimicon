@@ -176,8 +176,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 队友仅在本次攻击的直接收尾回调中共享名单。嵌套附伤也可能携带原攻击编号。
     fn attack_recipients(&self, actor: UnitId) -> Result<&[UnitId], String> {
-        if self.attack.owner == Some(actor) {
-            return Ok(&self.attack.targets);
+        if self.attack.owner() == Some(actor) {
+            return Ok(self.attack.targets());
         }
         self.finished_attack_recipients(actor)
             .ok_or_else(|| "attack target list does not belong to callback owner".into())
@@ -193,13 +193,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn ally_attack_hit_enemy(&self, actor: UnitId) -> bool {
-        self.attack.owner != Some(actor) && self.finished_attack_hit_enemy(actor)
+        self.attack.owner() != Some(actor) && self.finished_attack_hit_enemy(actor)
     }
 
     /// 攻击者和同侧监听者共用直接收尾时的正式命中名单。
     pub(super) fn finished_attack_recipients(&self, actor: UnitId) -> Option<&[UnitId]> {
         let source = self.event.source.and_then(Source::unit)?;
-        if self.attack.owner != Some(source) || self.units[source].ally != self.units[actor].ally {
+        if self.attack.owner() != Some(source) || self.units[source].ally != self.units[actor].ally
+        {
             return None;
         }
         self.finished_hit_list()
@@ -211,11 +212,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return None;
         };
         (frame.finishing()
-            && self.event_depth == frame.depth + 1
+            && self.event_depth == frame.depth() + 1
             && frame
-                .snapshot
+                .snapshot()
                 .is_some_and(|current| current.id == attack.id))
-        .then_some(frame.targets.as_slice())
+        .then_some(frame.targets())
     }
 
     /// 真伤按已选名单逐人结算，先前的回调可能让后续目标退场。
@@ -270,9 +271,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             TargetValidity::Impact
         };
-        let saved = self.attack.guard_candidate;
-        self.attack.guard_candidate =
-            self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
+        let candidate = self.guard_candidate(actor, Target::AllEnemies, targets.as_mut_slice());
+        let saved = self.attack.replace_guard_candidate(candidate);
         self.keep_selected_targets(actor, targets.as_slice());
         let occurrences = targets.occurrences(frame);
         let result = self.for_each_active(actor, occurrences, |state, occurrence| {
@@ -311,7 +311,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Ok(())
             })
         });
-        self.attack.guard_candidate = saved;
+        self.attack.replace_guard_candidate(saved);
         result
     }
 
@@ -356,7 +356,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let advance_order = self.advance_order(effect);
         self.script_step(actor, action, effect, |state| {
             // 即时持续伤害和引爆沿用父攻击的累计值，命中别名从本次监听器开始。
-            if state.attack.depth != state.event_depth
+            if state.attack.depth() != state.event_depth
                 && matches!(
                     effect,
                     Effect::InstantDot { .. }
@@ -569,7 +569,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !matches!(self.reaction, Some(Reaction::Guard)) {
                     return Err("guard requires before_front_character_damage".into());
                 }
-                self.attack.guarded_target = self.event.target;
+                self.attack.accept_guard();
             }
             PreventDeathByHealer { ratio, flat } => {
                 self.prevent_death_by_healer(actor, action, ratio, flat)?
@@ -1957,22 +1957,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                                 .target_context
                                 .target
                                 .ok_or("missing DOT attack target")?;
-                            if !state.before_attack_damage(
+                            let Some(pending) = state.reserve_attack_hit(
                                 actor,
                                 victim,
                                 action,
-                                state.attack.guard_candidate,
+                                state.attack.guard_candidate(),
                                 batch,
-                            )? {
+                            )?
+                            else {
                                 return Ok(());
-                            }
+                            };
                             let snapshot = state.capture_dot(actor, element, ratio)?;
                             state.stage_dot(
                                 batch,
                                 victim,
                                 action,
                                 &snapshot,
-                                combat::DotTick::Attack(target),
+                                combat::DotTick::Attack(target, pending),
                             )
                         })
                     })?;

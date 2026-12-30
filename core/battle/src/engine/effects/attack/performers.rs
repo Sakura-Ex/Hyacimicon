@@ -42,7 +42,7 @@ impl<F: DamageFormula> State<'_, F> {
             .base_damage;
         let origin = EffectOrigin::from(hit.action);
         // 固定本次命中名单。上次附伤可能击杀目标，下一次抽取前复核存活。
-        let mut snapshot: Targets = self.attack.targets.iter().copied().collect();
+        let mut snapshot: Targets = self.attack.targets().iter().copied().collect();
         let mut targets = snapshot.as_mut_slice();
         for _ in 0..hit.repeats {
             let mut live = 0;

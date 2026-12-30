@@ -417,7 +417,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                     })
             }
             AttackIncludesFollowUp => {
-                self.finished_hit_list().is_some() && self.attack.any_insert_hit
+                self.finished_hit_list().is_some() && self.attack.includes_follow_up()
             }
             AllyAttackHitEnemy => self.ally_attack_hit_enemy(actor),
             EnemyAttackHitFront => {
@@ -442,7 +442,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 self.finished_hit_list().is_some()
                     && self
                         .attack
-                        .owner
+                        .owner()
                         .is_some_and(|owner| owner != actor && !self.is_opening_event(owner))
             }
             DotElement { element } => {
@@ -640,22 +640,23 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             }),
             GroupHitOwnedModifier { id, follow_up } => {
                 self.finished_hit_list().is_some()
-                    && self.modifier_index.resolve(id).is_some_and(|key| {
-                        self.attack.group_marks.contains(&(actor, key, *follow_up))
-                    })
+                    && self
+                        .modifier_index
+                        .resolve(id)
+                        .is_some_and(|key| self.attack.hit_mark(actor, key, *follow_up))
             }
             TeammateAttackHitModifier { id } | FrontAttackHitModifier { id } => {
                 let eligible = if matches!(condition, TeammateAttackHitModifier { .. }) {
                     self.finished_hit_list().is_some()
                         && self
                             .attack
-                            .owner
+                            .owner()
                             .is_some_and(|owner| owner != actor && same_team(owner))
                 } else {
                     self.current_summon.is_none()
                         && self
                             .attack
-                            .owner
+                            .owner()
                             .is_some_and(|owner| self.units[owner].on_row(BattleRow::Front))
                         && self.finished_attack_recipients(actor).is_some()
                 };
@@ -663,7 +664,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                     && self
                         .modifier_index
                         .resolve(id)
-                        .is_some_and(|key| self.attack.hit_modifiers.contains(&key))
+                        .is_some_and(|key| self.attack.hit_modifier(key))
             }
             PhasingEnemyHasModifier { id } => self.modifier_index.resolve(id).is_some_and(|key| {
                 self.pending_phases.iter().any(|&i| {
@@ -703,7 +704,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             AttackedWithShield { key } => {
                 matches!(self.event.change, EventResult::Received(_, _))
                     && event_target
-                        .is_some_and(|i| self.attack.hit_shields.contains(&(i, actor, *key)))
+                        .is_some_and(|i| self.attack.received_with_shield(i, actor, *key))
             }
             RemovedModifier { id } => matches!(
                 self.event.change, EventResult::RemovedModifier(key)

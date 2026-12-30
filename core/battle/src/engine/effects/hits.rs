@@ -89,25 +89,22 @@ impl<F: DamageFormula> State<'_, F> {
                 if !state.can_hit(victim) {
                     continue;
                 }
-                let source = state.attack_source(actor);
-                if !state.before_being_attacked(source, victim, action, None)?
-                    || !state.offer_guard_and_recheck(actor, victim, action, guard, None)?
-                {
+                let Some(pending) = state.reserve_attack_hit(
+                    actor,
+                    victim,
+                    action,
+                    guard,
+                    &mut combat::DamageBatch::default(),
+                )?
+                else {
                     continue;
-                }
+                };
                 let unit = &state.units[victim];
                 let amount = match max_hp_ratio {
                     Some(ratio) => finite(unit.health.max_hp * ratio, "true damage")?,
                     None => unit.hp,
                 };
-                let credit = state.prepare_hit_credit(actor, victim, target);
-                state.resolve_hit(
-                    source,
-                    victim,
-                    action,
-                    combat::DamageOrigin::Attack(credit),
-                    amount,
-                )?;
+                state.resolve_direct_hit(pending, target, action, amount)?;
             }
             Ok(())
         })?;
@@ -376,11 +373,11 @@ impl<F: DamageFormula> State<'_, F> {
         // 命中前监听可重选后续效果的目标。本段的主目标与受击名单一起固定。
         let primary = self.bound_target;
         let count = victims.selection_count();
-        let saved = self.attack.guard_candidate;
+        let saved = self.attack.guard_candidate();
         let mut batch = if DAMAGE {
             self.before_attack_hits(actor, action, victims.as_mut_slice())?;
-            self.attack.guard_candidate =
-                self.guard_candidate(actor, target, victims.as_mut_slice());
+            let candidate = self.guard_candidate(actor, target, victims.as_mut_slice());
+            self.attack.replace_guard_candidate(candidate);
             self.damage_batch(victims.as_mut_slice())
         } else {
             combat::DamageBatch::default()
@@ -396,7 +393,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Ok(())
         });
-        self.attack.guard_candidate = saved;
+        self.attack.replace_guard_candidate(saved);
         result?;
         self.finish_damage_batch(action, batch)
     }

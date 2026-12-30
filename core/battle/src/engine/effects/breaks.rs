@@ -1,7 +1,7 @@
 //! 按目标实时弱点削韧。击破伤害和附带状态共享施加时的击破特攻。
 use super::notifications::{StatusWrite, WriteKind};
 use super::*;
-use crate::engine::combat::{BreakPhase, DamageOrigin, DamagePreview};
+use crate::engine::combat::{BreakPhase, DamagePreview, IndependentDamage};
 mod super_break;
 use crate::engine::state::{BreakPart, ExoToughness};
 use crate::mechanics::binding::{CapturePoint, ValueBinding};
@@ -328,12 +328,7 @@ impl<F: DamageFormula> State<'_, F> {
                         state.reveal_weakness(recipient, element);
                     }
                     if count_loss {
-                        let total = if let Some(snapshot) = &mut state.attack.snapshot {
-                            &mut snapshot.toughness_loss
-                        } else {
-                            &mut state.attack.opening_toughness_loss
-                        };
-                        *total = finite(*total + loss, "attack toughness loss")?;
+                        state.attack.record_toughness(loss)?;
                     }
                     Ok(())
                 };
@@ -447,7 +442,13 @@ impl<F: DamageFormula> State<'_, F> {
                 notify_break(self, BattleEvent::Break)?;
                 // 击破监听可能击杀或复活目标，后续伤害不能跨越本次生命。
                 if let Some((amount, snapshot)) = damage.filter(|_| life.is_current(self)) {
-                    self.resolve_hit(actor, recipient, action, DamageOrigin::Break, amount)?;
+                    self.resolve_independent_damage(
+                        actor,
+                        recipient,
+                        action,
+                        IndependentDamage::Break,
+                        amount,
+                    )?;
                     if !multi
                         && matches!(mode, Reduction::Elemental { .. })
                         && life.is_current(self)
@@ -523,7 +524,7 @@ impl<F: DamageFormula> State<'_, F> {
             },
             BreakPhase::Additional,
         )?;
-        self.resolve_hit(actor, victim, action, DamageOrigin::Break, amount)
+        self.resolve_independent_damage(actor, victim, action, IndependentDamage::Break, amount)
             .map(drop)
     }
 
@@ -849,11 +850,11 @@ impl<F: DamageFormula> State<'_, F> {
             }
             self.reveal_weakness(victim, element);
             let origin = if element.supports_dot() {
-                DamageOrigin::BreakDot(element)
+                IndependentDamage::BreakDot(element)
             } else {
-                DamageOrigin::Break
+                IndependentDamage::Break
             };
-            self.resolve_hit(actor, victim, id.into(), origin, amount)?;
+            self.resolve_independent_damage(actor, victim, id.into(), origin, amount)?;
             if element == Element::Ice && life.is_current(self) {
                 frozen = true;
                 self.shift_axis(

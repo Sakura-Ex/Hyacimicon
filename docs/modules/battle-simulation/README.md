@@ -77,15 +77,24 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 `Effect::TrackAttributePeak` 从登记时开始记录当前实例的属性总值。用 `FieldValue::AttributePeak` 读取峰值。登记前读取会返回错误，重复登记保留历史。采样覆盖子效果结束和状态到期，单个效果内部没有事件或子效果边界的中间值不计入峰值。
 
+### 攻击帧与命中确认
+
+[攻击帧](../../../core/battle/src/engine/combat/damage/frame.rs)维护整次攻击的确认顺序、首次响应和当前组。普通直击、主动持续伤害、主动真伤和独立轴火伤在首次受击响应前取得一份预留，绑定攻击、组、受击部位与实际生命池。即时结算持有本击的预留，[分摊段](../../../core/battle/src/engine/combat/damage/segment.rs)按登记顺序持有各原命中及其份额。
+
+- 受击前的回调读取已确认命中和本批仍有效的前序原命中。直接伤害的 `BeforeDamage` 再计入本击。预览在副本上使用正式计数规则。付款重入读取当时已确认的次数和已结算金额。
+- 每组首次受击前记录盾层。单位对敌时按组派发 `BeforeGroupHit`，按整次攻击派发 `BeforeFirstHit`。受击者本人的 `BeforeBeingAttacked` 也按整次攻击派发，包含同阵营其他单位的直接命中。派发前即记下该次响应，同一生命重入时沿用。首次确认前换命或改绑生命池时，新生命重新进入首次响应。
+- 扣盾、付款和生命复查通过后，原命中在扣血处确认，伤害为零也可确认。每次确认递增 `HitIndex`，首次确认某单位才增加 `TargetCount`。确认的非自身直接命中按首次确认顺序取得本组受击资格。撤销只丢弃对应的预留与未结算份额。已付费用、已扣的盾和已结算的伤害都保留。
+- 付款中执行有效的 `AttackFinish` 时，已确认的受击者在原组收尾。尚未扣血的原命中恢复时接续当前组，重新检查组内首次响应和盾层。整次攻击的命中次数、去重目标和首次响应跨组保留。见[付款重入测试](../../../core/battle/tests/effects/pending_hits/guard_payment/reentry.rs)。
+
+玩家会话分段诊断只为每次攻击中每个目标首次确认的命中保留 `hit_target`，位置取该击受击前响应结束后、幸运一击和分摊之前。撤销的预留不占位置，整场严格回放省略这个标记。见[回放顺序测试](../../../core/battle/tests/session/player/hit_order.rs)。
+
+星槎沿用独立轴来源和原有火伤公式，按已确认的火伤通知受击者。额外真伤仍由原选区中存活的目标均分。独立轴沿用自身的攻击结束标记，不分配单位攻击编号。见[独立轴回归](../../../core/battle/tests/effects/barrier.rs)。
+
 ### 同段分摊与保命
 
 同一分摊段先逐份结算伤害和抵挡致命伤害的费用，再依次派发损血通知、处理濒死救援和死亡。仍在场且等待死亡判定的单位可响应队友的 `BeforeIncapacitation`，用自己的变量和状态支付救援次数。本人损血时也可以消耗自身状态。普通损血监听仍要求旁观者存活。
 
 [前台保命](../../../core/battle/tests/effects/pending_hits/guard_payment.rs)在抵扣护盾后、扣除生命前付款。使用标记通知、余额通知和 `after_payment` 中的重选只在当前响应内生效。返回来袭动作时恢复原主目标。付款结束后重新核对受击者和生命池，分摊还要核对原目标和它的生命池。复活、转阶段、退场或改绑生命池会取消对应的待结算伤害。只替换付款者时，原受击者仍获得保护。
-
-命中预览供结算前的回调读取。付款期间再次命中同一生命时，沿用首次受击前的盾层快照。同组已经派发的 `BeforeGroupHit` 和同次攻击已经派发的 `BeforeFirstHit`、`BeforeBeingAttacked` 都不重复派发。原命中确认前换命，重试时重新检查新生命。
-
-实际命中按确认顺序记入攻击。已选中且等待确认的目标可以先承受同组的附伤或分摊。付款期间的内层命中也能读到这部分累计。目标首次直接命中后才获得组末受击资格。撤销其他目标的预览或外层命中时，保留已经确认的次数、去重目标和累计伤害。已付费用、实扣盾量和已结算的分摊份额也会保留。见[付款重入测试](../../../core/battle/tests/effects/pending_hits/guard_payment/reentry.rs)。
 
 [忆灵代偿](../../../core/battle/tests/timeline/memosprites.rs)先按保底生命结算受击者的实际损失，再消耗守护者的生命。代偿回调让受击者复活时，攻击仍保留这次命中及伤害总量，新的生命跳过旧命中尚未派发的损血、命中和破盾通知。主动耗血先完成本人的损血回调，代偿者在此期间复活或离场时跳过旧费用。这些时点是引擎约定，仍待实测。
 
@@ -343,7 +352,9 @@ let effect = fields.stacks.set(fields.limit.read());
 
 ### 联合攻击与受击累计
 
-伤害事件（含致命伤害的 DeathRattle）可用 `EventValue::TargetAttackDamage` 读取截至本击、该受击者本组的扣盾前伤害。普通攻击沿用逐目标统计，独立伤害取本击。UnitAttacked 保留原先的单组口径。各目标分别累计，包含溢出。场景声明读取该字段时才额外启用逐目标记录。
+伤害事件（含致命伤害的 DeathRattle）可用 `EventValue::TargetAttackDamage` 读取截至本击、该受击者本组的扣盾前伤害，包含溢出。组内累计启用时，攻击方对敌方造成的附伤、分摊可以先于接收者的第一次直击入账。首次直接确认之前按部位和生命池的本次生命累计，确认后按该单位保留本组累计与资格。只有附伤或分摊的目标没有组末受击资格。见[逐目标累计测试](../../../core/battle/tests/effects/damage_resolved.rs)。
+
+`UnitAttacked` 读取组末受击名单冻结时的组内累计。持续伤害计入本组逐目标金额，整次 `AttackDamage` 排除持续伤害。真伤的单笔事件保留本击金额，两项累计均排除真伤。独立伤害取本击。读取逐目标伤害或使用受击回调等机制时，引擎才启用组内记录。
 
 同一效果列表中相邻的 AttackInstance 与 LinkedAttackInstance 自动组成联合攻击。其他带联合标签的攻击可用 `Effect::JointAttack` 包住各次出手。伤害事件的 `EventFlag::JointAttack` 在范围内成立，逐目标累计跨出手者保留，嵌套监听独立。攻击编号、来源、每次攻击的收尾和整场实际伤害保持各自原有语义。参见[联合攻击用例](../../../core/battle/tests/timeline/memosprites/joint_attack.rs)和[亡语用例](../../../core/battle/tests/effects/death_rattle.rs)。
 

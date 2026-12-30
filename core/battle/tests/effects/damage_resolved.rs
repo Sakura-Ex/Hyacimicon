@@ -283,6 +283,158 @@ fn flagged(flag: EventFlag, then_effects: Vec<Effect>) -> Effect {
 }
 
 #[test]
+fn early_additions_accumulate_per_life_without_creating_recipients() {
+    use BattleEvent::*;
+    for callback in [BeforeGroupHit, BeforeFirstHit, BeforeDamage] {
+        for all in [false, true] {
+            let target = if all {
+                Target::AllEnemies
+            } else {
+                Target::EnemyLowestHp
+            };
+            let mut s = scene(vec![damage(100., target)]);
+            let (hero, first, second) = (UnitId(0), UnitId(1), UnitId(2));
+            s.waves[0][0].initial_hp = 900.;
+            s.waves[0].push(unit(second, 1.));
+            install_profiles(&mut s);
+            s.mechanics.triggers = vec![
+                Trigger {
+                    uses: 1,
+                    ..listen(callback, vec![additional(5., false)])
+                },
+                listen(
+                    DamageResolved,
+                    vec![flagged(
+                        EventFlag::AdditionalDamage,
+                        vec![
+                            record("addition", EventValue::AttackId),
+                            record("added", EventValue::TargetAttackDamage),
+                        ],
+                    )],
+                ),
+                listen(
+                    Hit,
+                    vec![
+                        record("direct", EventValue::AttackId),
+                        record("total", EventValue::AttackDamage),
+                        record("target", EventValue::TargetAttackDamage),
+                    ],
+                ),
+                listen(
+                    AttackCompleted,
+                    vec![
+                        record("hits", EventValue::HitIndex),
+                        record("targets", EventValue::TargetCount),
+                    ],
+                ),
+            ];
+            for recipient in [first, second] {
+                s.mechanics.register_trigger(Trigger {
+                    subject: Some(recipient.into()),
+                    ..Trigger::new(
+                        recipient,
+                        UnitAttacked,
+                        vec![
+                            reward(1.),
+                            record("received", EventValue::TargetAttackDamage),
+                        ],
+                    )
+                });
+            }
+            let r = simulate(&s, 1).unwrap();
+            let v = &state(&r, hero).dynamic_values;
+            let count = if all { 2. } else { 1. };
+            assert_eq!(v[&"addition".into()], v[&"direct".into()]);
+            assert_eq!((v[&"hits".into()], v[&"targets".into()]), (count, count));
+            assert_eq!((v[&"added".into()], v[&"target".into()]), (5., 105.));
+            assert_eq!(v[&"total".into()], 10. + count * 100.);
+            let a = state(&r, first);
+            let b = state(&r, second);
+            assert_eq!(
+                (a.hp, a.energy, a.dynamic_values[&"received".into()]),
+                (795., 1., 105.)
+            );
+            if all {
+                assert_eq!(
+                    (b.hp, b.energy, b.dynamic_values[&"received".into()]),
+                    (895., 1., 105.)
+                );
+            } else {
+                assert_eq!((b.hp, b.energy), (995., 0.));
+            }
+        }
+    }
+}
+
+#[test]
+fn an_addition_survives_cancellation_but_does_not_follow_a_revived_target() {
+    use BattleEvent::*;
+    let (hero, victim) = (UnitId(0), UnitId(1));
+    let mut s = scene(vec![
+        damage(80., Target::AllEnemies),
+        damage(100., Target::AllEnemies),
+    ]);
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    install_profiles(&mut s);
+    s.mechanics.triggers = vec![
+        Trigger {
+            uses: 1,
+            ..listen(
+                BeforeDamage,
+                vec![
+                    additional(5., false),
+                    Effect::TrueDamage {
+                        target: Target::EventTarget,
+                        amount: Expression::Constant { value: 1000. },
+                    },
+                ],
+            )
+        },
+        listen(BeforeGroupHit, vec![reward(1.)]),
+        listen(BeforeFirstHit, vec![reward(10.)]),
+        listen(
+            AttackCompleted,
+            vec![
+                record("hits", EventValue::HitIndex),
+                record("targets", EventValue::TargetCount),
+                record("total", EventValue::AttackDamage),
+            ],
+        ),
+        Trigger::new(victim, BeforeBeingAttacked, vec![reward(1.)]),
+        Trigger::new(
+            victim,
+            UnitAttacked,
+            vec![
+                reward(10.),
+                record("received", EventValue::TargetAttackDamage),
+            ],
+        ),
+    ];
+    let r = simulate(&s, 1).unwrap();
+    let actor = state(&r, hero);
+    let values = &actor.dynamic_values;
+    assert_eq!(
+        (values[&"hits".into()], values[&"targets".into()]),
+        (1., 1.)
+    );
+    assert_eq!((actor.energy, values[&"total".into()]), (22., 105.));
+    // 首击实扣的附伤留在整次攻击。原生命没有受击资格，新生命重新进入首次响应。
+    let target = state(&r, victim);
+    assert_eq!(
+        (
+            target.hp,
+            target.energy,
+            target.dynamic_values[&"received".into()]
+        ),
+        (400., 12., 100.)
+    );
+}
+
+#[test]
 fn additional_damage_can_notify_hit_without_extending_the_attack() {
     use BattleEvent::*;
     use EventValue::*;

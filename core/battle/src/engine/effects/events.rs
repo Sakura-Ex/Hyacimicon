@@ -1,6 +1,5 @@
 //! 监听器到期、事件分派、复活与回放记录。
 use crate::engine::listeners::HookOwner;
-use crate::engine::resolution_batch::BatchEntries;
 use crate::engine::*;
 
 /// 收集响应时固定实例身份、效果和施加时的面板。嵌套回调可刷新或移除原实例。
@@ -202,127 +201,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
-    /// 直伤和主动持续伤害在预览本击前，先完成受击响应与护卫。
-    pub(in crate::engine) fn before_attack_damage(
-        &mut self,
-        actor: UnitId,
-        victim: UnitId,
-        action: EffectOrigin<'_>,
-        guard: Option<UnitId>,
-        batch: &mut combat::DamageBatch,
-    ) -> Result<bool, String> {
-        let source = self.attack_source(actor);
-        if !self.before_being_attacked(source, victim, action, Some(batch))? {
-            return Ok(false);
-        }
-        self.offer_guard_and_recheck(actor, victim, action, guard, Some(batch))
-    }
-
-    /// 护卫回调后复查受击者和共生主体的生命。逐人结算的真伤没有待结算批次。
-    pub(super) fn offer_guard_and_recheck(
-        &mut self,
-        actor: UnitId,
-        victim: UnitId,
-        action: EffectOrigin<'_>,
-        guard: Option<UnitId>,
-        batch: Option<&mut combat::DamageBatch>,
-    ) -> Result<bool, String> {
-        if guard != Some(victim) {
-            return Ok(true);
-        }
-        let life = self.damage_life(victim);
-        self.offer_attack_guard(actor, action, victim)?;
-        if let Some(batch) = batch {
-            self.recheck_damage_batch(batch);
-        }
-        Ok(life.is_current(self) && (!self.is_linked_actor(actor) || self.can_act(actor)))
-    }
-
-    /// 每次攻击前回调结束时复查受击者和共生主体，旧命中在生命切换处停止。
-    pub(in crate::engine) fn before_being_attacked(
-        &mut self,
-        attacker: Source,
-        recipient: UnitId,
-        action: EffectOrigin<'_>,
-        mut batch: Option<&mut combat::DamageBatch>,
-    ) -> Result<bool, String> {
-        let life = self.damage_life(recipient);
-        // 付款可能在原命中确认前重入同一攻击。沿用这条生命已经收到的前置响应和盾层快照。
-        if self
-            .attack
-            .pending_hits
-            .iter()
-            .any(|&(pending, _)| pending == life)
-        {
-            return Ok(true);
-        }
-        // 回调也可能改变先前目标的生命池。下一事件的快照需要从有效命中重新读取。
-        let mut dispatch = |state: &mut Self, event, subject| -> Result<bool, String> {
-            let context = state.attack_event_context(attacker, Some(recipient));
-            state.dispatch_event(event, Some(subject), Some(action), None, context)?;
-            if let Some(batch) = batch.as_deref_mut() {
-                state.recheck_damage_batch(batch);
-            }
-            Ok(life.is_current(state)
-                && !attacker
-                    .unit()
-                    .is_some_and(|actor| state.is_linked_actor(actor) && !state.can_act(actor)))
-        };
-        // 先记录首次受击前的盾层，再执行本人受击响应和护卫。
-        let first_in_group = self
-            .attack
-            .segment_targets
-            .as_ref()
-            .is_some_and(|targets| !targets.iter().any(|&(i, _)| i == recipient))
-            && self.attack.owner.is_some_and(|owner| owner != recipient);
-        if first_in_group {
-            self.capture_hit_shields(recipient);
-        }
-        if first_in_group
-            && self.listeners.observes(BattleEvent::BeforeGroupHit)
-            && self
-                .attack
-                .owner
-                .is_some_and(|owner| self.units[owner].ally != self.units[recipient].ally)
-            && !dispatch(self, BattleEvent::BeforeGroupHit, attacker)?
-        {
-            return Ok(false);
-        }
-        let event = BattleEvent::BeforeBeingAttacked;
-        let first = BattleEvent::BeforeFirstHit;
-        if !self.listeners.observes(event) && !self.listeners.observes(first) {
-            return Ok(true);
-        }
-        if let Some(actor) = attacker.combatant(self) {
-            if self.attack.owner != Some(actor)
-                || actor == recipient
-                || self.attack.targets.contains(&recipient)
-            {
-                return Ok(true);
-            }
-        }
-        let friendly = attacker
-            .combatant(self)
-            .is_some_and(|i| self.units[i].ally == self.units[recipient].ally);
-        if friendly && !self.listeners.observes(event) {
-            return Ok(true);
-        }
-        if !friendly && self.listeners.observes(first) {
-            let current = dispatch(self, first, attacker)?;
-            if !current || !self.listeners.observes(event) {
-                return Ok(current);
-            }
-        }
-        trace!(
-            self,
-            "before_being_attacked",
-            attacker,
-            recipient,
-            action.label()
-        );
-        dispatch(self, event, recipient.into())
-    }
-
     /// 本人受击响应和旁观者共用同一份逐目标名单。
     pub(in crate::engine) fn observes_received_attack(&self) -> bool {
         use BattleEvent::{AfterBeingAttacked, UnitAttacked};
@@ -335,10 +213,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn dispatch_received_attack(
         &mut self,
         attacker: Source,
-        recipient: UnitId,
         action: EffectOrigin<'_>,
-        damage: f64,
+        receipt: &combat::Receipt,
     ) -> Result<(), String> {
+        let recipient = receipt.victim();
         trace!(
             self,
             "after_being_attacked",
@@ -352,7 +230,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             recipient,
             action,
             Reaction::Received {
-                blocked: self.attack.blocked_targets.contains(&recipient),
+                blocked: receipt.blocked(),
                 recipient,
                 source: attacker,
             },
@@ -373,7 +251,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Some(action),
                 None,
                 EventContext {
-                    change: EventResult::Received(context.attack_snapshot(), damage),
+                    change: EventResult::Received(context.attack_snapshot(), receipt.damage()),
                     ..context
                 },
             )?;
@@ -382,26 +260,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 本人受击处理完毕后，沿首次命中顺序一次找出两类前台受击者。
-    pub(super) fn dispatch_front_attacks(
+    pub(in crate::engine) fn dispatch_front_attacks(
         &mut self,
         attacker: UnitId,
         action: EffectOrigin<'_>,
-        recipients: &[(UnitId, f64)],
+        recipients: &[combat::Receipt],
     ) -> Result<(), String> {
         use BattleEvent::{AfterFrontCharacterAttacked, AfterFrontTargetAttacked};
         if self.units[attacker].ally {
             return Ok(());
         }
         let observes = |event: BattleEvent| self.listeners.observes(event);
-        let characters =
-            !self.attack.front_character_notified && observes(AfterFrontCharacterAttacked);
-        let targets = !self.attack.front_target_notified && observes(AfterFrontTargetAttacked);
+        let characters = observes(AfterFrontCharacterAttacked);
+        let targets = observes(AfterFrontTargetAttacked);
         if !characters && !targets {
             return Ok(());
         }
         let mut front = recipients
             .iter()
-            .map(|&(i, _)| i)
+            .map(combat::Receipt::victim)
             .filter(|&i| {
                 let u = &self.units[i];
                 u.ally && u.alive() && u.on_row(BattleRow::Front)
@@ -413,8 +290,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             None
         };
-        self.attack.front_character_notified |= character.is_some();
-        self.attack.front_target_notified |= target.is_some();
+        let (character, target) = self.attack.claim_front(character, target);
         for (event, receiver) in [
             (AfterFrontCharacterAttacked, character),
             (AfterFrontTargetAttacked, target),
@@ -924,13 +800,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 state.dispatch_event(event, Some(target.into()), Some(action), reaction, context)
             };
             let observes_loss = self.listeners.observes(HpLost);
-            if self.units[target].ally && self.listeners.observes(AllyHpLostOncePerAttack) {
-                let in_attack = context.attack_snapshot().is_some_and(|hit| {
-                    self.attack.snapshot.is_some_and(|frame| frame.id == hit.id)
-                });
-                if !in_attack || self.attack.hp_loss_targets.record_once(target) {
-                    notify(self, AllyHpLostOncePerAttack, None)?;
-                }
+            if self.units[target].ally
+                && self.listeners.observes(AllyHpLostOncePerAttack)
+                && self.attack.claim_hp_loss(context.attack_snapshot(), target)
+            {
+                notify(self, AllyHpLostOncePerAttack, None)?;
             }
             if !zero && self.units[target].ally && self.listeners.observes(AllyHpLost) {
                 notify(self, AllyHpLost, None)?;

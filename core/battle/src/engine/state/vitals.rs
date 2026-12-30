@@ -75,17 +75,12 @@ pub(in crate::engine) struct Debit {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 护盾快照只借用只读账本。重试时丢弃上次未登记命中的预读。
-    pub(in crate::engine) fn capture_hit_shields(&mut self, recipient: UnitId) {
-        let unit = &self.units[recipient];
+    /// 交给当前攻击帧决定是否采集该条生命本组的首次盾层快照。
+    pub(in crate::engine) fn begin_group_response(&mut self, life: combat::DamageLife) -> bool {
+        let unit = &self.units[life.victim];
         let team = &self.team_shields[usize::from(unit.ally)];
-        self.attack.hit_shields.retain(|&(i, _, _)| i != recipient);
-        self.attack.hit_shields.extend(
-            unit.shields
-                .keyed_layers()
-                .chain(team.keyed_layers())
-                .map(|(source, key)| (recipient, source, key)),
-        );
+        self.attack
+            .begin_group_response(life, unit.shields.keyed_layers().chain(team.keyed_layers()))
     }
 
     pub(in crate::engine) fn team_shields(&self, ally: bool) -> &ShieldBook {
@@ -99,7 +94,7 @@ impl<F: DamageFormula> State<'_, F> {
         amount: f64,
         nonlethal: bool,
         action: EffectOrigin<'_>,
-        bound: impl FnOnce(&Self) -> bool,
+        bound: impl FnOnce(&mut Self) -> Result<bool, String>,
     ) -> Result<Option<Impact>, String> {
         let unit = &self.units[victim];
         let copy = |book: &ShieldBook| (amount > 0. && book.total() > 0.).then(|| book.clone());
@@ -131,7 +126,7 @@ impl<F: DamageFormula> State<'_, F> {
             floor: Some(floor),
         };
         let paid = lethal && !protected && self.pay_front_guard(pool, action, &mut impact)?;
-        if paid && !bound(self) {
+        if paid && !bound(self)? {
             return Ok(None);
         }
         if protected || paid {

@@ -193,6 +193,60 @@ fn starskiff_reports_damage_after_the_barrier() {
 }
 
 #[test]
+fn independent_axis_only_notifies_confirmed_fire_targets() {
+    let (actor, first, second) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut revived = unit(first, 1.);
+    revived.revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    let mut s = scenario(vec![unit(actor, 1.)], vec![vec![revived, unit(second, 1.)]]);
+    s.max_actions = 1;
+    for id in [first, second] {
+        s.mechanics.element_profiles.insert(id, fire_panel());
+        for (event, amount) in [
+            (BattleEvent::AfterBeingAttacked, 1.),
+            (BattleEvent::UnitAttacked, 10.),
+        ] {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(id.into()),
+                ..Trigger::new(
+                    id,
+                    event,
+                    vec![Effect::Energy {
+                        amount,
+                        target: Target::SelfUnit,
+                    }],
+                )
+            });
+        }
+    }
+    s.mechanics.starskiff = Some(Starskiff {
+        id: "fleet".into(),
+        stats: unit(actor, 200.).stats,
+        element_profile: fire_panel(),
+        members: vec![actor],
+        fire_base_damage: 100.,
+        trait_level: 1,
+        true_damage_ratio: 0.,
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(first.into()),
+        ..Trigger::new(
+            first,
+            BattleEvent::BeforeBeingAttacked,
+            vec![Effect::ForceDefeatSelf],
+        )
+    });
+    let r = simulate(&s, 0).unwrap();
+    // 第一人换命后仍然在场，旧火伤的受击资格没有确认。
+    assert_eq!((state(&r, first).hp, state(&r, first).energy), (500., 0.));
+    assert_eq!(state(&r, second).energy, 11.);
+    close(state(&r, second).hp, 900.);
+}
+
+#[test]
 fn fixed_base_damage_still_consumes_the_barrier() {
     let s = battle(
         true,

@@ -44,7 +44,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 监听器沿用外层攻击帧时仍按自身的执行资格结算。
     #[inline]
     pub(in crate::engine) fn is_linked_actor(&self, actor: UnitId) -> bool {
-        self.attack.linked && self.attack.is_current(actor, self.event_depth)
+        self.attack.linked() && self.attack.is_current(actor, self.event_depth)
     }
 
     /// 普通效果直接遍历，连携在每次子操作前核对原实例。
@@ -65,7 +65,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Ok(())
         };
-        if self.attack.depth != self.event_depth {
+        if self.attack.depth() != self.event_depth {
             self.with_listener_aliases(run)
         } else {
             run(self)
@@ -74,8 +74,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn attack_snapshot(&self) -> Option<state::AttackSnapshot> {
         self.attack
-            .snapshot
-            .filter(|_| self.attack.depth == self.event_depth)
+            .snapshot()
+            .filter(|_| self.attack.depth() == self.event_depth)
     }
 
     fn observes_selection(&self) -> bool {
@@ -91,9 +91,9 @@ impl<F: DamageFormula> State<'_, F> {
         mut step: impl FnMut(&mut Self, (usize, &'e Effect)) -> Result<(), String>,
     ) -> Result<(), String> {
         let items = effects.iter().enumerate();
-        if self.attack.snapshot.is_some()
+        if self.attack.snapshot().is_some()
             || self.event_depth != 0
-            || self.attack.owner != Some(actor)
+            || self.attack.owner() != Some(actor)
             || !self.observes_selection()
             || self
                 .caster_action(actor)
@@ -106,7 +106,7 @@ impl<F: DamageFormula> State<'_, F> {
             ..Default::default()
         });
         let result = self.for_each_active(actor, items, |state, (index, effect)| {
-            if state.attack.snapshot.is_none() {
+            if state.attack.snapshot().is_none() {
                 let frame = state
                     .attack
                     .preview
@@ -130,9 +130,9 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn pending_preview(&mut self, actor: UnitId) -> Option<&mut AttackPreview> {
-        if self.attack.snapshot.is_none()
+        if self.attack.snapshot().is_none()
             && self.event_depth == 0
-            && self.attack.owner == Some(actor)
+            && self.attack.owner() == Some(actor)
         {
             self.attack.preview.last_mut()
         } else {
@@ -172,13 +172,14 @@ impl<F: DamageFormula> State<'_, F> {
         victims: &[UnitId],
     ) -> Result<(), String> {
         let event = BattleEvent::BeforeAttackHit;
-        if !self.observes_selection() || self.event_depth != 0 || self.attack.owner != Some(actor) {
+        if !self.observes_selection() || self.event_depth != 0 || self.attack.owner() != Some(actor)
+        {
             return Ok(());
         }
         for &victim in victims {
             if self.units[actor].ally != self.units[victim].ally
                 && self.can_hit(victim)
-                && self.attack.announced_targets.record_once(victim)
+                && self.attack.claim_announcement(victim)
             {
                 if self.listeners.observes(BattleEvent::ActionTargetResolved)
                     && self.acting_unit() == Some(actor)
@@ -227,7 +228,7 @@ impl<F: DamageFormula> State<'_, F> {
         let AttackIdentity { source, subject } = self.attack_identity(actor);
         let front_hit = event == BattleEvent::AttackCompleted
             && !self.units[actor].ally
-            && self.attack.targets.iter().any(|&i| {
+            && self.attack.targets().iter().any(|&i| {
                 let unit = &self.units[i];
                 unit.ally && unit.alive() && unit.on_row(BattleRow::Front)
             });
@@ -247,21 +248,12 @@ impl<F: DamageFormula> State<'_, F> {
         explicit: Option<&[Effect]>,
     ) -> Result<(), String> {
         self.attack_serial += 1;
-        self.attack.original_target = self.bound_target;
         if let Some(id) = action.action().filter(|_| self.event_depth == 0) {
             self.companions.attack_start(actor, id, self.bound_target);
         }
-        self.attack.snapshot = Some(state::AttackSnapshot {
-            id: self.attack_serial,
-            damage_total: 0.,
-            toughness_loss: std::mem::take(&mut self.attack.opening_toughness_loss),
-            ..Default::default()
-        });
+        self.attack.start(self.attack_serial, self.bound_target);
         self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)?;
-        if self.observes_selection()
-            && self.event_depth == 0
-            && self.attack.boundary != AttackBoundary::Listener
-        {
+        if self.observes_selection() && self.event_depth == 0 && !self.attack.listener() {
             self.announce_attack_selection(actor, action, explicit)?;
         }
         Ok(())
@@ -273,7 +265,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<bool, String> {
-        if self.attack.snapshot.is_some() {
+        if self.attack.snapshot().is_some() {
             return Ok(true);
         }
         self.start_attack(actor, action, None)?;
@@ -282,17 +274,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 动态段已包住全部目标，弹射段已包住全部子效果，内部命中沿用该段。
     pub(in crate::engine) fn begin_segment(&mut self) -> bool {
-        if self.attack.in_segment {
-            return false;
-        }
-        let attack = self
-            .attack
-            .snapshot
-            .as_mut()
-            .expect("attack started before segment");
-        attack.segment_index += 1;
-        self.attack.in_segment = true;
-        true
+        self.attack.begin_segment()
     }
 
     pub(in crate::engine) fn end_segment(
@@ -315,7 +297,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !opened {
             return Ok(());
         }
-        self.attack.in_segment = false;
+        self.attack.end_segment();
         self.attack_event(BattleEvent::AttackSegmentEnd, actor, action, target)
     }
 
@@ -328,16 +310,9 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.attack.is_current(actor, self.event_depth) {
             return self.dispatch_attack_marker(actor.into(), action);
         }
-        let Some(attack) = self.attack.snapshot else {
-            return Ok(());
-        };
-        // 弹射先开段再执行子效果，隐式攻击在首次命中前仍由动作负责收尾。
-        if self.attack.boundary == AttackBoundary::Instance
-            || (self.attack.boundary == AttackBoundary::Action && attack.hit_index == 0)
-        {
+        if !self.attack.mark_group_end() {
             return Ok(());
         }
-        self.attack.boundary = AttackBoundary::Manual;
         self.finish_attack_group(actor, action)
     }
 
@@ -361,7 +336,7 @@ impl<F: DamageFormula> State<'_, F> {
         effects: &[Effect],
         following: &[Effect],
     ) -> Result<(), String> {
-        if self.attack.completed
+        if self.attack.completed()
             || (self.listeners.performers.attacks.is_empty()
                 && !self.listeners.observes(BattleEvent::AttackCompleted))
         {
@@ -376,7 +351,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let (body, tail) = effects.split_at(end);
         self.apply_effects(actor, action, body)?;
-        if self.attack.boundary == AttackBoundary::Manual {
+        if self.attack.manual() {
             self.complete_attack(actor, action)?;
         }
         self.apply_effects(actor, action, tail)
@@ -387,7 +362,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        if self.attack.boundary != AttackBoundary::Manual {
+        if !self.attack.manual() {
             self.finish_attack_group(actor, action)?;
         }
         self.complete_attack(actor, action)
@@ -395,17 +370,13 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 一次完整攻击共用命中名单。先结算附伤，再让完成事件看到各组命中过的状态。
     fn complete_attack(&mut self, actor: UnitId, action: EffectOrigin<'_>) -> Result<(), String> {
-        if self.attack.completed {
+        if !self.attack.complete() {
             return Ok(());
         }
-        self.attack.completed = true;
         self.performer_attack_completed(actor, action)?;
         if !self.listeners.observes(BattleEvent::AttackCompleted) {
             return Ok(());
         }
-        self.attack
-            .hit_modifiers
-            .append(&mut self.attack.prior_hit_modifiers);
         self.dispatch_attack_finish(BattleEvent::AttackCompleted, actor, action)
     }
 
@@ -416,7 +387,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         let target = if event == BattleEvent::AttackCompleted {
-            self.attack.original_target
+            self.attack.original_target()
         } else {
             self.bound_target
         };
@@ -430,13 +401,12 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
         debug_assert!(self.attack.is_current(actor, self.event_depth));
-        debug_assert!(self.attack.snapshot.is_some() && !self.attack.finishing());
+        debug_assert!(self.attack.snapshot().is_some() && !self.attack.finishing());
         self.finish_group_super_breaks(actor, action)?;
         if let Some(id) = action.action().filter(|_| self.event_depth == 0) {
             Links::dispatch(self, LinkEvent::GroupEnd(actor, id))?;
         }
-        let insert_hit = std::mem::take(&mut self.attack.insert_hit);
-        self.attack.any_insert_hit |= insert_hit;
+        let insert_hit = self.attack.finish_follow_up();
         if self.current_summon.is_none() {
             self.performer_event(
                 actor,
@@ -446,41 +416,8 @@ impl<F: DamageFormula> State<'_, F> {
         }
         if self.listeners.observes(BattleEvent::AfterAttack) {
             self.dispatch_attack_finish(BattleEvent::AfterAttack, actor, action)?;
-            if self.attack.boundary == AttackBoundary::Manual {
-                self.finish_group_modifiers();
-            }
         }
-        self.attack.group_primary_hit = None;
-        if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {
-            if self.observes_received_attack() {
-                let source = self.attack_source(actor);
-                for &(recipient, damage) in &segment {
-                    if self.units[recipient].alive() {
-                        self.dispatch_received_attack(source, recipient, action, damage)?;
-                    }
-                }
-            }
-            self.dispatch_front_attacks(actor, action, &segment)?;
-            segment.clear();
-            self.attack.hit_shields.clear();
-            self.attack.segment_targets = Some(segment);
-        }
-        // 组末监听可以追加计作命中的伤害。把它归入整次攻击，并在下一组开始前取走。
-        self.attack.any_insert_hit |= std::mem::take(&mut self.attack.insert_hit);
-        self.attack.blocked_targets.clear();
-        Ok(())
-    }
-
-    /// 下一组只看新命中的状态，完整攻击还要看到各组曾命中过的状态。
-    fn finish_group_modifiers(&mut self) {
-        self.attack.group_marks.clear();
-        if !self.listeners.observes(BattleEvent::AttackCompleted) {
-            self.attack.hit_modifiers.clear();
-            return;
-        }
-        for id in self.attack.hit_modifiers.drain(..) {
-            self.attack.prior_hit_modifiers.record_once(id);
-        }
+        self.finish_received_attacks(action)
     }
 
     pub(super) fn attack_scope(

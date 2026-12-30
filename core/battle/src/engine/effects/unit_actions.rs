@@ -68,7 +68,7 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
         self.state.total(self.owner, Attribute::Attack)
     }
     fn damage_total(&self) -> f64 {
-        self.state.attack.snapshot.map_or(0., |s| s.damage_total)
+        self.state.attack.snapshot().map_or(0., |s| s.damage_total)
     }
     fn draw(&mut self, min: u32, max: u32) -> Result<u32, String> {
         self.state

@@ -1,6 +1,5 @@
 //! 每段独立判断转化资格。普通来源逐段结算，攻击组来源保留到本组结束。
 use super::*;
-use crate::engine::state::{AttackBoundary, GroupSuperBreak};
 
 /// 削韧段开始时的转化来源和攻击侧乘区。目标防御、易伤和破韧状态逐笔读取。
 pub(super) struct SuperBreakSnapshot {
@@ -59,7 +58,7 @@ impl<F: DamageFormula> State<'_, F> {
         let personal = self.current_summon.is_none() && (grants.skill > 0. || grants.trace > 0.);
         let grouped = (personal || !grants.team.is_empty())
             && self.attack.is_current(actor, self.event_depth)
-            && self.attack.boundary != AttackBoundary::Listener;
+            && !self.attack.listener();
         let immediate = super_break.is_some() || !grants.segment.is_empty();
         if !immediate && !grouped {
             return Ok(None);
@@ -103,7 +102,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        for item in std::mem::take(&mut self.attack.group_super_breaks) {
+        for item in self.attack.take_group_super_breaks() {
             let victim = item.life.victim;
             for parts in [item.skill, item.trace]
                 .into_iter()
@@ -130,24 +129,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let life = self.damage_life(victim);
         if snapshot.grouped {
-            let element = snapshot.part.element;
-            let pending = &mut self.attack.group_super_breaks;
-            let entry = if let Some(entry) = pending
-                .iter_mut()
-                .find(|item| item.life == life && item.element == element)
-            {
-                entry
-            } else {
-                let index = pending.len();
-                pending.push(GroupSuperBreak {
-                    life,
-                    element,
-                    skill: Vec::new(),
-                    trace: Vec::new(),
-                    team: Vec::new(),
-                });
-                &mut pending[index]
-            };
+            let entry = self.attack.group_super_break(life, snapshot.part.element);
             let collect = |parts: &mut Vec<BreakPart>, ratio| {
                 accumulate(
                     parts,
@@ -208,7 +190,13 @@ impl<F: DamageFormula> State<'_, F> {
                 self.break_amount(actor, victim, action, *part, BreakPhase::Super(factor))?;
             amount = finite(amount + damage, "total super break damage")?;
         }
-        self.resolve_hit(actor, victim, action, DamageOrigin::SuperBreak, amount)
-            .map(drop)
+        self.resolve_independent_damage(
+            actor,
+            victim,
+            action,
+            IndependentDamage::SuperBreak,
+            amount,
+        )
+        .map(drop)
     }
 }

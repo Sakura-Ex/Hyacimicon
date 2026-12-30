@@ -61,22 +61,27 @@ impl<T> ResolutionBatch<T> {
         self.hits.push(hit);
     }
 
-    /// 按登记顺序移除失效记录。撤销回调返回是否需要用幸存记录重建预览。
-    /// 即使全部取消，也要把空切片交给调用方恢复批次前的统计。
+    /// 预览仅读取仍待提交的工作，不能替换或重排登记项。
+    pub(super) fn iter(&self) -> impl Iterator<Item = &T> {
+        self.hits.iter()
+    }
+
+    /// 按登记顺序复查各项和其子项。撤销回调决定是否返回幸存记录。
+    /// 请求查看幸存记录时，即使全部取消也返回空切片。
     pub(super) fn recheck(
         &mut self,
-        current: impl Fn(&T) -> bool,
+        mut current: impl FnMut(&mut T) -> bool,
         mut cancel: impl FnMut(&T) -> bool,
-    ) -> Option<&mut [T]> {
+    ) -> Option<&[T]> {
         let mut rebuild = false;
-        self.hits.retain(|hit| {
+        self.hits.retain_mut(|hit| {
             if current(hit) {
                 return true;
             }
             rebuild |= cancel(hit);
             false
         });
-        rebuild.then_some(&mut self.hits)
+        rebuild.then_some(&self.hits)
     }
 
     /// 一次性交出按命中顺序排列的迭代器。空批跳过回调，失败时保留已经写入的战斗结果。
@@ -121,17 +126,17 @@ mod tests {
         }
         let mut cancelled = Vec::new();
         let remaining = batch.recheck(
-            |&(id, _)| id == 1,
+            |&mut (id, _)| id == 1,
             |&(_, index)| {
                 cancelled.push(index);
                 index == 20
             },
         );
         assert_eq!(cancelled, [20, 40]);
-        assert_eq!(remaining.as_deref(), Some(&[(1, 10), (1, 30)][..]));
-        // 取消未登记预览的记录无需重建。撤销最后一次登记则需要回到前缀。
+        assert_eq!(remaining, Some(&[(1, 10), (1, 30)][..]));
+        // 只有撤销回调请求查看幸存项时才返回切片。
         assert!(batch
-            .recheck(|&(_, index)| index == 30, |_| false)
+            .recheck(|&mut (_, index)| index == 30, |_| false)
             .is_none());
         let mut last = Vec::new();
         let remaining = batch.recheck(
@@ -142,6 +147,6 @@ mod tests {
             },
         );
         assert_eq!(last, [(1, 30)]);
-        assert_eq!(remaining.as_deref(), Some(&[][..]));
+        assert_eq!(remaining, Some(&[][..]));
     }
 }

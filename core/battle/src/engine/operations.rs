@@ -736,7 +736,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             RequestReactiveFollowUp { .. } => ("request_reactive_follow_up", true),
             _ => {
                 let own = matches!(trigger, RequestFollowUpOnOwnAttack { .. });
-                if own != (self.attack.owner == Some(actor))
+                if own != (self.attack.owner() == Some(actor))
                     || !self.finished_attack_hit_enemy(actor)
                 {
                     return Ok(());
@@ -762,10 +762,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .filter(|_| *prefer_source),
             // 分组继承最后命中的主目标，完整攻击继承已命中的起始主目标。
             _ => self.attack.hit_primary().filter(|&i| {
-                self.attack.depth == 0
+                self.attack.depth() == 0
                     && self.units[i].ally != self.units[actor].ally
                     && self.current_action.is_some_and(|active| {
-                        self.attack.owner == Some(active.actor) || self.attack.linked
+                        self.attack.owner() == Some(active.actor) || self.attack.linked()
                     })
             }),
         };
@@ -794,7 +794,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 同一监听器内部开启的独立攻击保留事件上下文，但已切换到自己的攻击帧。
         if self
             .attack
-            .snapshot
+            .snapshot()
             .is_none_or(|current| current.id != attack.id)
             || self.current_summon.is_some()
             || !self.roster_on_row(actor, row)
@@ -1687,7 +1687,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mode = active.payment_mode();
         self.continue_turn = false;
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
-        self.attack.owner = Some(actor);
+        self.attack.begin_cast(actor);
         let spent = match receipt {
             Some(Receipt(points)) => points,
             None if matches!(
@@ -1736,7 +1736,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         summon: Option<SummonId>,
     ) -> Result<(), String> {
         let origin = action.lifecycle_name().into();
-        if self.attack.snapshot.is_some() && !self.attack.completed {
+        if self.attack.snapshot().is_some() && !self.attack.completed() {
             self.finish_attack(actor, origin)?;
         }
         self.resolve_action_targets(actor, origin)?;

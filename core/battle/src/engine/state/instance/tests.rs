@@ -51,7 +51,13 @@ fn shared_damage_checks_binding_and_each_revival_separately() -> Result<(), Stri
     let member = state.life_ref(PART);
     let second = state.damage_life(PART);
     assert!(second.is_current(&state));
-    state.resolve_hit(HERO, PART, "hit".into(), combat::DamageOrigin::Direct, 200.)?;
+    state.resolve_independent_damage(
+        HERO,
+        PART,
+        "hit".into(),
+        combat::IndependentDamage::Plain,
+        200.,
+    )?;
     assert_eq!(state.units[OWNER].revivals_left, 0);
     assert!(member.is_current(&state));
     assert!(!owner.is_current(&state));
@@ -76,7 +82,13 @@ fn pending_phase_blocks_hits_before_it_changes_the_pool_version() -> Result<(), 
     state.share_hp(OWNER, &[PART])?;
     let hit = state.damage_life(PART);
     let member = state.life_ref(PART);
-    state.resolve_hit(HERO, PART, "hit".into(), combat::DamageOrigin::Direct, 200.)?;
+    state.resolve_independent_damage(
+        HERO,
+        PART,
+        "hit".into(),
+        combat::IndependentDamage::Plain,
+        200.,
+    )?;
     assert_eq!(state.units[PART].hp, 0.);
     assert!(hit.same_life(&state));
     assert!(!hit.is_current(&state));
@@ -166,7 +178,13 @@ fn modifier_refs_follow_slots_across_compaction_but_reject_replacements() -> Res
     let other = ModifierRef::capture(OWNER, None, &state.units[OWNER].modifiers.instances[1]);
     assert_eq!(middle.serial(), other.serial());
     assert!(middle != other);
-    state.resolve_hit(HERO, OWNER, "hit".into(), combat::DamageOrigin::Direct, 1.)?;
+    state.resolve_independent_damage(
+        HERO,
+        OWNER,
+        "hit".into(),
+        combat::IndependentDamage::Plain,
+        1.,
+    )?;
     assert_eq!(state.units[HERO].energy, 7.);
     let replacement = ModifierRef::capture(HERO, None, &state.units[HERO].modifiers.instances[0]);
     // 中间项原位替换后，安装序号逆序，末项移位并继续叠层。
