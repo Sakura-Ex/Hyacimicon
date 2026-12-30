@@ -251,6 +251,16 @@ impl<F: DamageFormula> State<'_, F> {
         owner: UnitId,
         field: ValueField,
     ) -> Result<Range, String> {
+        self.field_range_after(owner, field, &[])
+    }
+
+    /// 明确指定了新上限时，整笔付款都按新值试算。其余字段从当前余额取上限。
+    pub(in crate::engine) fn field_range_after(
+        &self,
+        owner: UnitId,
+        field: ValueField,
+        assignments: &[(&ValueKey, f64)],
+    ) -> Result<Range, String> {
         let unit = &self.units[owner];
         let ultimate = unit
             .field_balance(field)
@@ -262,7 +272,10 @@ impl<F: DamageFormula> State<'_, F> {
             .and_then(|limits| limits.get(unit.dynamic_values.field_key(field)));
         let ceiling = limit.and_then(|limit| match &limit.maximum {
             ResourceMaximum::Fixed(_) => None,
-            ResourceMaximum::Variable(key) => unit.dynamic_values.get(key).copied(),
+            ResourceMaximum::Variable(key) => assignments
+                .iter()
+                .find_map(|&(name, amount)| (name == key).then_some(amount))
+                .or_else(|| unit.dynamic_values.get(key).copied()),
         });
         Range::field(limit, ceiling, ultimate)
     }
@@ -275,6 +288,9 @@ impl<F: DamageFormula> State<'_, F> {
         key: &ValueKey,
         cost: f64,
     ) -> Result<Option<f64>, String> {
+        if finite(cost, "payment cost")? < 0. {
+            return Err("payment cost must be nonnegative".into());
+        }
         let values = &self.units[owner].dynamic_values;
         let Some(field) = values.field(key) else {
             return Ok(None);
@@ -282,17 +298,20 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(before) = values.read_field(field) else {
             return Ok(None);
         };
-        let after = before - cost;
-        let range = self.field_range(owner, field)?;
+        // 先校验请求的数值域，防止大整数减去小数后舍入成另一笔合法费用。
+        let debit = self.field_range(owner, field)?.settle(
+            before,
+            Request::Delta(-cost),
+            ChangeReason::Payment,
+        )?;
         if before < cost
-            || (cost > 0. && after == before)
-            || after < range.minimum
-            || after > range.maximum
+            || (cost > 0. && debit.actual == 0.)
+            || debit.underflow > 0.
+            || debit.overflow > 0.
         {
             return Ok(None);
         }
-        range.balance(after)?;
-        Ok(Some(after))
+        Ok(Some(debit.after))
     }
 
     pub(in crate::engine) fn ultimate_range(

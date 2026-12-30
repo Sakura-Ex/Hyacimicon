@@ -203,6 +203,18 @@ mod battle {
             assert_eq!(value(&state, "capacity"), Some(5.));
             assert_eq!(value(&state, "stock"), Some(4.));
         }
+        // 余额和上限同时扩大，按任一顺序声明都能写入新的合法区间。
+        for writes in [[(&cap, 7.), (&stock, 6.)], [(&stock, 6.), (&cap, 7.)]] {
+            let mut next = state.clone();
+            let fields = next.prepare_payment_fields(OWNER, OWNER, writes).unwrap();
+            next.write_values(|batch| {
+                fields.stage(batch);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(value(&next, "capacity"), Some(7.));
+            assert_eq!(value(&next, "stock"), Some(6.));
+        }
         let fields = state
             .prepare_payment_fields(OWNER, OWNER, [(&cap, 2.), (&stock, 1.)])
             .unwrap();
@@ -412,6 +424,42 @@ mod battle {
             assert_eq!(value(&state, "reserve"), Some(1.));
             assert_eq!(state.field_debit(OWNER, &reserve, 1.).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn payment_checks_the_requested_cost_before_subtraction() {
+        let mut scene = duel();
+        let stock = ValueKey::from("stock");
+        let largest = 9_007_199_254_740_991.;
+        scene
+            .mechanics
+            .dynamic_values
+            .insert(OWNER, [(stock.clone(), largest)].into());
+        scene
+            .mechanics
+            .resource_limits
+            .entry(OWNER)
+            .or_default()
+            .insert(
+                stock.clone(),
+                ResourceLimit {
+                    minimum: 0.,
+                    maximum: ResourceMaximum::Fixed(largest),
+                    domain: ResourceDomain::Integer,
+                },
+            );
+        let state = start(&scene);
+        for cost in [0.5, -1., f64::INFINITY, f64::NAN] {
+            assert!(
+                state.field_debit(OWNER, &stock, cost).is_err(),
+                "cost={cost}"
+            );
+        }
+        assert_eq!(
+            state.field_debit(OWNER, &stock, 1.).unwrap(),
+            Some(largest - 1.)
+        );
+        assert_eq!(value(&state, "stock"), Some(largest));
     }
 
     #[test]

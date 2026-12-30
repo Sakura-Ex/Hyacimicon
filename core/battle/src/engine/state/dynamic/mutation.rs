@@ -192,7 +192,7 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
     ) -> Result<(), String> {
         let change = self
             .state
-            .field_assignment(recipient, field, amount, reason)?;
+            .field_assignment(recipient, field, amount, reason, &[])?;
         self.field(actor, recipient, field, change)
     }
 
@@ -314,18 +314,27 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: UnitId,
         values: impl IntoIterator<Item = (&'k ValueKey, f64)>,
     ) -> Result<PaymentFields<'k>, String> {
-        let mut writes = Entries::default();
+        // 先收齐本笔声明，允许同批写入上限和余额，通知顺序仍由声明顺序决定。
+        let mut requested = Entries::<_, 3>::default();
         for (key, amount) in values {
-            if writes.iter().any(|&(saved, _)| saved == key) {
+            if requested.iter().any(|&(saved, _)| saved == key) {
                 return Err(format!("duplicate payment field {key:?}"));
             }
-            finite(amount, "payment field")?;
+            requested.push((key, finite(amount, "payment field")?));
+        }
+        let mut writes = Entries::default();
+        for &(key, amount) in &requested {
             let change = if let Some(field) = self.units[recipient].dynamic_values.field(key) {
                 if let ValueField::Slot(slot) = field {
                     self.check_variable_slot(recipient, slot, ChangeReason::Payment)?;
                 }
-                let change =
-                    self.field_assignment(recipient, field, amount, ChangeReason::Assign)?;
+                let change = self.field_assignment(
+                    recipient,
+                    field,
+                    amount,
+                    ChangeReason::Assign,
+                    requested.as_slice(),
+                )?;
                 if change.after != amount {
                     return Err(format!("payment outside resource limits for {key:?}"));
                 }
@@ -437,11 +446,12 @@ impl<F: DamageFormula> State<'_, F> {
         field: ValueField,
         amount: f64,
         reason: ChangeReason,
+        assignments: &[(&ValueKey, f64)],
     ) -> Result<ValueChange, String> {
         let unit = &self.units[recipient];
         // 空槽首次写入建立基线。专属余额和计数器在建场时已有初值。
         let before = unit.dynamic_values.read_field(field).unwrap_or(amount);
-        self.field_range(recipient, field)?
+        self.field_range_after(recipient, field, assignments)?
             .settle(before, Request::Set(amount), reason)
     }
 

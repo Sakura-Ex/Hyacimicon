@@ -26,7 +26,7 @@
 
 [持久变量和计数器](../../../core/battle/src/engine/state/dynamic/mutation.rs)写入后，先按新值更新受影响单位的实时速度和生命上限，再检查有序追击资格、执行变量通知或计数器奖励。空槽首次赋值也更新面板。速度跨过生命上限门槛时，变化前后都合格的目标保留原来的排队位置。见[有序追击与保命回归](../../../core/battle/tests/effects/attributes/health/variables.rs)。
 
-前排保命和[助战](../../../core/battle/tests/session/assist/payment.rs)先写完整笔费用和标记，再结算面板，按字段声明顺序通知。回调内再次写入时先结清嵌套变化。余下通知沿用原付款的前后值，直接读取的面板和余额包含嵌套变化。`after_payment` 和 `ActionStart` 使用当时的面板。[变身归队](../../../core/battle/tests/session/extra_turn/returned_values.rs)时，全部变量交还后统一更新面板。
+前排保命和[助战](../../../core/battle/tests/session/assist/payment.rs)按[同一笔费用](../../../core/battle/src/engine/state/dynamic/mutation.rs)核对标记和余额。费用必须是非负有限值，整数资源按整数扣费。同笔写入上限和余额时，按新上限校验。全部字段到账后统一结算面板，再按字段声明顺序通知。回调内再次写入时先结清嵌套变化。余下通知沿用原付款的前后值，直接读取的面板和余额包含嵌套变化。`after_payment` 和 `ActionStart` 使用当时的面板。[变身归队](../../../core/battle/tests/session/extra_turn/returned_values.rs)时，全部变量交还后统一更新面板。
 
 [数值提交](../../../core/battle/src/engine/state/commit.rs)独占可写余额。普通能量、专属余额、战技点和上限、变量、计数器及计时槽都通过这个入口写入。初始装载直接填充私有存储。运行中先写完本批所有字段，统一结算面板，再按顺序发布通知。变身归还和参演者手写计数器静默生效，参演回调在发奖、施加团队效果和返回前交还本批修改，重入后沿用最新余额。
 
