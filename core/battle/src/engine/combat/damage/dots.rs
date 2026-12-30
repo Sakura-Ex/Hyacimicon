@@ -262,9 +262,23 @@ impl<F: DamageFormula> State<'_, F> {
             .ok_or("DOT hit requires a unit source")?;
         let panel = self.unit_participants(dot.source);
         let interrupted = |state: &Self| {
-            matches!(tick, DotTick::Attack(..))
-                && state.is_linked_actor(source)
-                && !state.can_act(source)
+            if !matches!(tick, DotTick::Attack(..)) {
+                return false;
+            }
+            if !state.can_resume_effects(source) {
+                return true;
+            }
+            if state.attack_source_current() {
+                return false;
+            }
+            // 忆灵自身行动已预留的这一击可在召回后结算。联动和下一击仍要求在场。
+            let recalled = !state.is_linked_actor(source)
+                && state.units[source].position.is_none()
+                && state.declared_memosprite_owner(source).is_some()
+                && binding
+                    .participants()
+                    .is_some_and(|roles| roles.available(state));
+            !recalled
         };
         let (stacks, multiplier, burn) = match tick {
             DotTick::Periodic {

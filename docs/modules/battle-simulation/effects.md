@@ -96,7 +96,11 @@
 
 逐人列表中的直接命中沿用这次选区的剩余名单。某次入选进入条件、概率或循环子列表时，子列表只预告当前接收者，返回后继续读取逐人列表的后缀。名单保留选区的来源，普通敌方落点由实际出手者复查可达性。离开选区或空名单分支时，后续预告使用外层主目标。预告本身不抽取随机目标。`BeforeAttackHit` 在同一攻击中按敌方目标去重，`ActionTargetResolved` 按整次施放去重。核对实际命中时用 `Hit`，核对伤害结算时用 `DamageResolved`。见[命中确认](README.md#攻击帧与命中确认)和[预告与选人回放](../../../core/battle/tests/diagnostics/recorded_random/callback_targets.rs)。
 
-`AttackStart` 和目标预告返回后先复查开帧的执行者。若出手失效，跳过尚未进行的选敌和暴击抽取，已建立的动作攻击帧仍会收尾。弹射首段在开帧前确定落点。见[开始响应与随机记录](../../../core/battle/tests/diagnostics/recorded_random/callback_targets.rs)和[攻击收尾顺序](README.md#攻击收尾与触发次数)。
+攻击帧在出手时记录单位、共享生命池的版本和当时的存活状态。活着出手的单位须保持原生命且仍在场。亡语和反伤可由已经倒下的原生命发起。监听器中的独立攻击和新开的 `AttackInstance` 各自绑定，返回外层后继续核对外层帧。
+
+`AttackStart` 返回后、逐人登记预告前和受击前响应返回后都要复查出手者。例如，首名敌人的 `BeforeAttackHit` 使出手者复活，本次攻击保留首人的预告，跳过其余名单、后续段和未抽取的目标、元素与暴击。施放收尾时仍向符合条件的首人派发 `ActionTargetResolved`。若两人都已预告才发生中断，两人都保留登记。已经扣除的伤害、确认的命中和已开启的段、组与攻击的收尾也保留。目标换命只撤销该目标待确认的命中，后续段可重新选中它。
+
+以上时序由[分段合成测试](../../../core/battle/tests/effects/damage_resolved/segments.rs)验证，实机时序待核对。弹射首段在开帧前确定落点。见[开始响应与随机记录](../../../core/battle/tests/diagnostics/recorded_random/callback_targets.rs)和[攻击收尾顺序](README.md#攻击收尾与触发次数)。
 
 ### 主目标与副阵列
 

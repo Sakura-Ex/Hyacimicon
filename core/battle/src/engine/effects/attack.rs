@@ -114,6 +114,10 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         for &victim in victims {
+            // 上一个目标的监听可能让出手者换命。先复查，再写入攻击和施放的去重名单。
+            if !self.attack_source_current() {
+                break;
+            }
             if self.units[actor].ally != self.units[victim].ally
                 && self.can_hit(victim)
                 && self.attack.claim_announcement(victim)
@@ -129,7 +133,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 事件回调可能改变其他目标的生存状态，逐个结算时只跳过已退场的目标。
+    /// 预告成立后归整次施放所有。原攻击中断仍按登记顺序通知，逐人跳过已退场的目标。
     /// 在原敌人身上读写状态，伤害等选敌效果仍会排除转阶段中的零生命单位。
     pub(in crate::engine) fn resolve_action_targets(
         &mut self,

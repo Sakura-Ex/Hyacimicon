@@ -660,7 +660,10 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.before_damage_roll(victim, action, preview)? {
             return Ok(());
         }
-        if !self.can_resume_effects(actor) || !source.available(self) {
+        if (!additional && !self.attack_source_current())
+            || !self.can_resume_effects(actor)
+            || !source.available(self)
+        {
             return Ok(());
         }
         let ty = self.classify_hit(actor.into(), attack_type);

@@ -221,6 +221,13 @@ impl<F: DamageFormula> State<'_, F> {
         effect: &Effect,
         input: Option<SegmentInput>,
     ) -> Result<(), String> {
+        // 失效帧的下一段连开始事件也跳过。监听器和独立攻击会建立自己的帧。
+        if self.attack.is_current(actor, self.event_depth)
+            && effect.semantics().starts_attack()
+            && !self.attack_source_current()
+        {
+            return Ok(());
+        }
         if self.controlled_opening().pending() && self.event_depth == 0 {
             self.bind_controlled_opening(actor, action, effect)?;
         }

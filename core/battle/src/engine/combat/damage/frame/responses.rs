@@ -28,7 +28,10 @@ impl<F: DamageFormula> State<'_, F> {
         guard: Option<UnitId>,
         batch: &mut DamageBatch,
     ) -> Result<Option<PendingHit>, String> {
-        if !roles.available(self) || !self.can_resume_effects(roles.actor()) {
+        if !self.attack_source_current()
+            || !roles.available(self)
+            || !self.can_resume_effects(roles.actor())
+        {
             return Ok(None);
         }
         let actor = roles.actor();
@@ -177,7 +180,8 @@ impl<F: DamageFormula> State<'_, F> {
             context,
         )?;
         self.recheck_damage_batch(batch);
-        Ok(pending.life.can_receive_hit(self)
+        Ok(self.attack_source_current()
+            && pending.life.can_receive_hit(self)
             && pending.belongs_to(&self.attack)
             && pending.binding().retains_roles(self)
             && pending

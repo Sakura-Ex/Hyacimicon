@@ -980,3 +980,37 @@ fn preview_uses_the_segment_decision_after_start_even_if_the_target_returns_at_e
         assert_eq!(report["units"][2]["energy"], 0.);
     }
 }
+
+#[test]
+fn interrupted_attack_skips_later_targets_and_critical_rolls() {
+    for event in [
+        BattleEvent::BeforeAttackHit,
+        BattleEvent::BeforeFirstHit,
+        BattleEvent::BeforeDamage,
+    ] {
+        let mut s = input(vec![
+            strike(10., Target::AllEnemies, true),
+            strike(20., Target::EnemyRandomUniform, true),
+        ]);
+        s.allies[0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        observe_targets(&mut s);
+        s.mechanics
+            .register_trigger(trigger(event, vec![Effect::ForceDefeatSelf]));
+        let report = run(&s, normal_script(None, vec![]), 42).unwrap();
+        assert_eq!(report["units"][0]["hp"], 500.);
+        assert!(damage_events(&report).is_empty());
+        assert_eq!(report["units"][1]["energy"], 6.);
+        assert_eq!(
+            report["units"][2]["energy"],
+            if event == BattleEvent::BeforeAttackHit {
+                0.
+            } else {
+                6.
+            }
+        );
+    }
+}

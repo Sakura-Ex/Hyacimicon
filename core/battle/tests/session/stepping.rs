@@ -998,28 +998,35 @@ fn zero_budget_does_not_interrupt_an_entered_turn_and_turn_end_precedes_cycle_en
 }
 
 #[test]
-fn elimination_is_an_independent_trigger_and_can_finish_before_the_countdown_turn() {
-    for kill_at_end in [false, true] {
-        let mut s = exhausted_during_action();
-        if kill_at_end {
-            s.mechanics.triggers.push(hook(
-                UnitId(0),
-                BattleEvent::TurnEnd,
-                vec![damage(1000.0, Target::AllEnemies)],
-            ));
-        } else {
-            s.allies[0].actions[0].effects = vec![
-                damage(1.0, Target::AllEnemies),
-                damage(1000.0, Target::AllEnemies),
-            ];
-        }
-        let result = simulate(&s, 7, true).unwrap();
-        assert_eq!(result.outcome, Outcome::Victory);
-        assert_eq!(result.termination, Termination::EnemiesDefeated);
-        assert_eq!(result.actions, 1);
-        close(result.remaining_av, 0.0);
-        assert!(!result.events.iter().any(|e| e.kind == "cycle_end"));
-    }
+fn revival_exhausts_the_countdown_and_interrupts_the_original_attack() {
+    let mut s = exhausted_during_action();
+    s.allies[0].actions[0]
+        .effects
+        .push(damage(1000.0, Target::AllEnemies));
+    let result = simulate(&s, 7, true).unwrap();
+    assert_eq!(result.outcome, Outcome::Defeat);
+    assert_eq!(result.termination, Termination::AvBudgetExhausted);
+    close(state(&result, UnitId(1)).hp, 999.0);
+    assert_eq!(result.actions, 1);
+    close(result.remaining_av, 0.0);
+    assert!(result.events.iter().any(|e| e.kind == "cycle_end"));
+}
+
+#[test]
+fn independent_turn_end_kill_precedes_the_countdown_turn() {
+    let mut s = exhausted_during_action();
+    s.mechanics.triggers.push(hook(
+        UnitId(0),
+        BattleEvent::TurnEnd,
+        vec![damage(1000.0, Target::AllEnemies)],
+    ));
+    let result = simulate(&s, 7, true).unwrap();
+    assert_eq!(result.outcome, Outcome::Victory);
+    assert_eq!(result.termination, Termination::EnemiesDefeated);
+    close(state(&result, UnitId(1)).hp, 0.0);
+    assert_eq!(result.actions, 1);
+    close(result.remaining_av, 0.0);
+    assert!(!result.events.iter().any(|e| e.kind == "cycle_end"));
 }
 
 #[test]

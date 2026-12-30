@@ -450,7 +450,7 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 受控普攻由搭档先出手时，先检查搭档的在场与行动资格。首次需要主目标时，按原施放者的动作槽和当前嘲讽选敌，再检查搭档能否攻击该目标。搭档无法行动或命中分支未触发时，保留下一次随机抽取。同段双方共用主目标，原目标死亡后取消依赖它的联动攻击。
 
-联动者在每次出手和处理下一名目标前复查行动资格。联动忆灵使用 `DotAttack` 时，引擎在 `BeforeDamage` 和 `BeforeDotHit` 回调结束后分别复查原实例的行动权限。若忆灵被召回或失去行动权限，跳过本击余下的回调、命中登记、伤害和分摊，目标的隐藏弱点保持原状。先前有效的命中和分摊保留。重召的忆灵可参与下一次联动攻击。见[联动中断测试](../../../core/battle/tests/timeline/memosprites/joint_attack/interruptions.rs)。
+忆灵在自身行动的 `DotAttack` 中被召回时，已预留的当前一击继续结算，后续目标停止。联动者在每次出手和处理下一名目标前复查行动资格。联动忆灵使用 `DotAttack` 时，引擎在 `BeforeDamage` 和 `BeforeDotHit` 回调结束后分别复查原实例的行动权限。若忆灵被召回或失去行动权限，跳过本击余下的回调、命中登记、伤害和分摊，目标的隐藏弱点保持原状。先前有效的命中和分摊保留。重召的忆灵可参与下一次联动攻击。见[联动中断测试](../../../core/battle/tests/timeline/memosprites/joint_attack/interruptions.rs)。
 
 ### 亡语与同阵营受击
 
@@ -734,7 +734,7 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 | `AfterAttack` | 每组先结算组末超击破、适用的联动和参演者奖励，再按当前主目标派发。同步追加的附伤仍可计入本组 |
 | `AfterBeingAttacked` | `AfterAttack` 返回后，按首次确认顺序固定本组受击名单。逐人复查存活，依次处理本人响应、适用的受击治疗和 `UnitAttacked`。之后处理前台受击通知，再进入下一组 |
 | `AttackCompleted` | 所有组及受击响应完成后，先结算适用的整次攻击附伤，再以开帧时的主目标通知一次。读数覆盖本次攻击的各组 |
-| `ActionTargetResolved` | 施放收尾时，按施放者预告敌方目标的先后顺序去重，逐一通知仍存活或待转阶段的目标。动作收益随后结算 |
+| `ActionTargetResolved` | 施放收尾时，按[已成立的预告](effects.md)顺序去重，保留中断前的登记，逐一通知仍存活或待转阶段的目标。动作收益随后结算 |
 
 动作的隐式攻击在首次直接命中确认后可用 `AttackFinish` 手动收组。首击前的标记保留自动收组，已有命中后连续标记可以结束空组。正在收尾的组跳过重入标记。后续直接命中确认或登记新的组末超击破时，重新开启一组。各组共用攻击编号、命中序号和去重目标。
 

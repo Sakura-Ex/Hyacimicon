@@ -290,6 +290,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         use PreviewTarget as P;
         for step in steps {
+            if !self.attack_source_current() {
+                break;
+            }
             let plan = match step {
                 P::Skip => continue,
                 P::Reselect => {
@@ -317,6 +320,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         selected
                     };
                     for &id in roster {
+                        if !self.attack_source_current() {
+                            break;
+                        }
                         if self.context_target_valid(actor, action, id, TargetValidity::Impact) {
                             self.before_attack_hits(actor, action, &[id])?;
                         }
