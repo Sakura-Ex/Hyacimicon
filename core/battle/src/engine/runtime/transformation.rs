@@ -57,6 +57,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Err(format!("unknown transformation skill {owner:?}/{id:?}"));
                 }
             }
+            for id in rule.required.keys() {
+                if !actions.contains(id) {
+                    return Err(format!(
+                        "form {:?} required references unknown action {id:?}",
+                        rule.entity_id
+                    ));
+                }
+            }
             // 诊断模式按实体布局核对持久变量句柄。条件值等到对应动作参与选招时再读。
             #[cfg(feature = "diagnostics")]
             for (action, conditions) in &rule.required {

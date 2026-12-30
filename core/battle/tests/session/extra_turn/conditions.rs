@@ -41,6 +41,22 @@ fn check_error(s: &Scenario, action: &str, reason: &str) {
 }
 
 #[test]
+fn a_requirement_must_name_an_action_on_the_temporary_entity() {
+    let mut s = single_turn_form();
+    let rule = form(&mut s);
+    rule.required
+        .insert("strkie".into(), vec![positive(ResourceField::Amount)]);
+    let error = match battle_core::engine::PreparedBattle::new(&s) {
+        Ok(_) => panic!("accepted a requirement for a missing action"),
+        Err(error) => error,
+    };
+    assert!(
+        error.contains("strkie") && error.contains("required"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_fallback_cannot_hide_a_failed_requirement() {
     let s = with_fallback(vec![positive(ResourceField::Maximum)]);
     check_error(&s, "strike", "resource maximum");

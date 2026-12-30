@@ -263,6 +263,7 @@ pub struct Transformation {
     /// 手动选招沿用 [`Self::required`]，跳过这里的额外条件。
     pub actions: Vec<(String, Vec<Condition>)>,
     /// 按动作名登记手动、自动选招和请求复查共用的资格条件。
+    /// 建场时检查每个名称能否在 [`entity_actions`](Self::entity_actions) 中找到。
     ///
     /// 动作通过当前窗口的费用、权限和起手目标检查后，由变身实体依次求值。
     /// 空列表直接通过。遇到首个假值就停止检查，该动作本次不可用。
