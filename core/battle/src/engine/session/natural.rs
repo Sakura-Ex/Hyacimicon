@@ -10,7 +10,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
         let axis = deployment.slot();
-        if matches!(self.state.axes[axis].kind, AxisKind::Independent(_)) {
+        if matches!(self.state.axes[axis].kind(), AxisKind::Independent(_)) {
             return self.start_action(ResumeAction::Independent(axis), automatic);
         }
         let turn = self.state.begin_natural_turn(deployment)?;
@@ -20,7 +20,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         self.record_axis(
             "normal_turn_start",
             axis,
-            Some(self.state.axes[axis].remaining),
+            Some(self.state.axes[axis].remaining()),
         );
         if summon.is_none() {
             self.state.tick_shields(actor)?;
@@ -86,7 +86,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             _turn.axis(),
             _turn
                 .current(&self.state)
-                .then(|| self.state.axes[_turn.axis()].remaining),
+                .then(|| self.state.axes[_turn.axis()].remaining()),
         );
         Ok(())
     }

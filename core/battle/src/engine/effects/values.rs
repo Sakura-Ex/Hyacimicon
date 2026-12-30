@@ -388,7 +388,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                         }))
             }
             NoReadyEnemy => !self.active_axes().any(|(axis, a)| {
-                a.remaining == 0. && a.is_enemy(&self.units) && !self.is_turn_axis(axis)
+                a.remaining() == 0. && a.is_enemy(&self.units) && !self.is_turn_axis(axis)
             }),
             EnemyTimelineSuspended => self.enemy_timeline_suspension.active(),
             CycleCountdownSuspended => self.cycle_suspension.active(),

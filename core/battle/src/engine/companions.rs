@@ -58,12 +58,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         if !self.accepts_advance(i) {
             return;
         }
-        let axis = self.primary(i);
-        if self.is_turn_axis(axis) {
-            self.axes[axis].next_shift = DISTANCE;
-        } else {
-            self.axes[axis].remaining = 0.;
-        }
+        self.grant_natural_action(i, timeline::ShiftTiming::ByTurn);
     }
     fn invalidate_speed(&mut self, i: UnitId) {
         self.units[i].modifiers.speed_dirty = true;

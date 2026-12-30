@@ -82,11 +82,11 @@ pub(in crate::engine) struct Axis {
     generation: u64,
     version: ReadyVersion,
     pub id: EventId,
-    pub kind: AxisKind,
+    pub(super) kind: AxisKind,
     pub speed: f64,
-    pub remaining: f64,
-    pub next_shift: f64,
-    pub dormant: bool,
+    pub(super) remaining: f64,
+    pub(super) next_shift: f64,
+    pub(super) dormant: bool,
 }
 
 impl Axis {
@@ -101,6 +101,21 @@ impl Axis {
             next_shift: 0.0,
             dormant: false,
         }
+    }
+
+    pub(in crate::engine) fn initially_dormant(mut self, dormant: bool) -> Self {
+        self.dormant = dormant;
+        self
+    }
+
+    pub(in crate::engine) fn remaining(&self) -> f64 {
+        self.remaining
+    }
+    pub(in crate::engine) fn dormant(&self) -> bool {
+        self.dormant
+    }
+    pub(in crate::engine) fn kind(&self) -> AxisKind {
+        self.kind
     }
 
     pub(in crate::engine) fn countdown(budget: f64) -> Self {
@@ -222,7 +237,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .expect("scheduled unit has a primary axis")
     }
 
-    pub(in crate::engine) fn axis_ref(&self, index: usize) -> AxisRef {
+    pub(super) fn axis_ref(&self, index: usize) -> AxisRef {
         let axis = &self.axes[index];
         axis.version.bind(axis.deployment(index))
     }
@@ -232,7 +247,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .ready
             .iter()
             .copied()
-            .filter(|entry| entry.is_current(self) && self.axes[entry.slot()].remaining == 0.)
+            .filter(|&entry| self.ready_for_queue(entry))
             .map(AxisRef::slot)
     }
 
@@ -247,6 +262,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn active_axes(&self) -> impl Iterator<Item = (usize, &Axis)> {
         self.axes_in_tie_order()
             .filter(|(_, axis)| axis.active(&self.units))
+    }
+
+    /// 推进时和轮次归零时共用同一组候选。暂停不会隐藏观测中的敌方轴。
+    fn advancing_axes(&self) -> impl Iterator<Item = (usize, &Axis)> {
+        let locked = self.enemy_timeline_suspension.active();
+        self.axes_in_tie_order()
+            .filter(move |(_, axis)| axis.can_advance(&self.units, locked))
+    }
+
+    pub(in crate::engine) fn has_due_axis(&self) -> bool {
+        self.advancing_axes().any(|(_, axis)| axis.remaining == 0.)
+    }
+
+    pub(super) fn ready_for_queue(&self, reference: AxisRef) -> bool {
+        let index = reference.slot();
+        reference.is_current(self)
+            && self.axes[index].remaining == 0.
+            && self.axes[index].active(&self.units)
+            && !self.is_turn_axis(index)
     }
 
     /// 观测按规则编号匹配，队列补位和重召使用各自的公开实例编号输出。
@@ -324,10 +358,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Next::Boundary
         };
         let unit_first = self.rules().unit_before_cycle && cycle < unlock;
-        for (i, axis) in self.active_axes() {
-            if enemy_locked && axis.is_enemy(&self.units) {
-                continue;
-            }
+        for (i, axis) in self.advancing_axes() {
             let wait = axis.wait_av();
             if wait < delta || (unit_first && matches!(next, Next::Boundary) && wait == delta) {
                 delta = wait;

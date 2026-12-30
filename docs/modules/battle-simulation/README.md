@@ -651,6 +651,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 召唤物在回合开始时被撤下，新部署从自己的排期开始等待。原回合仍以原主体派发结束事件。结束回调里的重召和提前立即作用于新部署，[原回合的收尾](../../../core/battle/src/engine/timeline/turns.rs)仅能重置自己的距离和下次提前量。变身移交控制权时沿用原部署。
 
+[时间线](../../../core/battle/src/engine/timeline/movement.rs)按实际位移处理当前距离和下回合预存量。当前轴按部署识别，`AdvanceByTurn` 对正在行动的部署预存位移，`AdvanceNext` 始终预存。立即行动参与就绪排序，忆灵机制和互妨触发的自然归零沿用自然同刻顺序。轮次、独立事件和变身时钟按各自的触发点排期。
+
 直接群拉按一批处理。`WithTargets` 或 `WithFilteredTargets` 选人后，若唯一的子效果是对 `ContextTarget` 拉条，整份名单也按一批处理。选区内有多项子效果时，逐人按声明顺序执行。
 
 `Advance`、`AdvanceByTurn`、`MakeTargetReady`、`SetActionDistance`、`AdvanceAxes` 和 `AdvanceWithSummons` 在本批第一次拉条开始回调前记下排期。归零的轴按当时的预计等待时间排列。同刻先沿用批前就绪组的顺序，其余按轴登记顺序排列。`AdvanceAxes` 的各条轴使用各自的排期，`AdvanceWithSummons` 的整组使用领队的排期。
@@ -666,6 +668,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 ### 行动条变更来源
 
 `AdvanceWithSummons` 把同时归零的主人和召唤物排成一组，整组沿用主人的原排期。主人先行动，随后是传统召唤物和在场忆灵，两类各按声明顺序排列。重召的忆灵使用当前实例。主人正在行动时，由组内首条可提前的召唤轴领队。先选中或重复选中忆灵时，联动组内仍只登记一次。单独拉到零的忆灵按自己的排期入队。
+
+[组内次序](../../../core/battle/src/engine/timeline/order.rs)独立于每个成员的原排期。提交前剔除已撤下、被延后或已失去行动资格的成员，再按声明顺序确定领队。若原领队在两次命中间退场，下一位有效成员用自己的批前排期带队。重召后再次被命中的成员按新部署的排期和原声明次序参加。
 
 `excluded` 按声明编号排除主人及其全部召唤物，也可以单独排除一只忆灵。直接选中的忆灵独立检查拉条权限。主人拒绝拉条时，获准的直接目标仍按自己的排期入队。见[多召唤物联动测试](../../../core/battle/tests/timeline/advance_order/summons.rs)。
 

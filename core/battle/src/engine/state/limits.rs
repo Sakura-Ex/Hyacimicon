@@ -128,7 +128,7 @@ impl<F: DamageFormula> State<'_, F> {
             let Some(axis) = unit.axis else {
                 continue;
             };
-            if self.axes[axis].dormant && unit.spec.stats.speed == 0. {
+            if self.axes[axis].dormant() && unit.spec.stats.speed == 0. {
                 self.units[actor].modifiers.speed_dirty = false;
                 continue;
             }
@@ -149,7 +149,7 @@ impl<F: DamageFormula> State<'_, F> {
         for &index in changed_axes {
             let axis = &self.axes[index];
             let actor = axis.unit();
-            self.check_enemy_spawn_axis(actor, axis.remaining, axis.speed)?;
+            self.check_enemy_spawn_axis(actor, axis.remaining(), axis.speed)?;
             if !has_finite_wait(DISTANCE, axis.speed) {
                 return Err(format!(
                     "invalid modified speed for {:?}",

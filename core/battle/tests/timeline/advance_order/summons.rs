@@ -153,6 +153,43 @@ fn only_a_new_deployment_replaces_the_summons_original_wait() {
 }
 
 #[test]
+fn repeated_links_promote_the_first_remaining_member_in_declaration_order() {
+    for (responses, first_damage) in [
+        (vec![control_helper(true)], 10.),
+        (vec![control_helper(false)], 20.),
+        (vec![control_helper(false), control_helper(true)], 10.),
+    ] {
+        let mut s = pair();
+        s.allies.truncate(1);
+        number_enemies(&mut s);
+        s.mechanics.controlled_summons.insert("helper".into(), true);
+        // 第一只等待最久。它退场后，第二只带队，第三只仍然跟在它后面。
+        for (id, speed, power) in [
+            ("helper", 100., 10.),
+            ("second", 400., 20.),
+            ("third", 300., 30.),
+        ] {
+            s.mechanics.traditional_summons.push(TraditionalSummon {
+                id: id.into(),
+                owner: UnitId(0),
+                speed,
+                action: Action {
+                    kind: ActionKind::FollowUp,
+                    ..action(id, vec![damage(power, Target::AllEnemies)])
+                },
+            });
+        }
+        let link = with_summons(Target::ContextTarget);
+        on_selected_start(&mut s, 0, &link, 2, responses);
+        start(&mut s, 0, Effect::ActImmediately);
+        s.allies[0].actions[0] = action("link", vec![draw(2, link)]);
+        let r = check(&s, &[0], [0]);
+        close(r.elapsed_av, 0.);
+        close(state(&r, UnitId(1)).hp, 1000. - first_damage);
+    }
+}
+
+#[test]
 fn a_new_summon_can_lead_the_group_while_its_owner_acts() {
     let mut s = sprite_team(3);
     controlled_helper(&mut s, 2);

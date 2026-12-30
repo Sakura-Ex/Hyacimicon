@@ -100,8 +100,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let action = IndependentAction::Scheduled(i, e.enemy, None);
             let id = self.independents.register(action);
-            let mut axis = id.axis(&e.id, e.speed);
-            axis.dormant = true;
+            let axis = id.axis(&e.id, e.speed).initially_dormant(true);
             self.independents.opening_axes.push(axis);
         }
         Ok(())
@@ -167,20 +166,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .chain(&mut self.independents.opening_axes)
             .find(|a| a.named(name))
             .ok_or_else(|| format!("unknown event {name}"))?;
-        let AxisKind::Independent(id) = axis.kind else {
+        let AxisKind::Independent(id) = axis.kind() else {
             return Err("expected independent axis".into());
         };
         let IndependentAction::Scheduled(_, _, source) = &mut self.independents.entries[id.0]
         else {
             return Err("expected scheduled event".into());
         };
-        let distance = delay.unwrap_or(0.) * DISTANCE;
-        if distance < 0. || !distance.is_finite() || !(distance / axis.speed).is_finite() {
-            return Err("invalid event delay".into());
-        }
+        axis.schedule_event(delay)?;
         *source = delay.map(|_| actor);
-        axis.remaining = distance;
-        axis.dormant = delay.is_none();
         Ok(())
     }
     pub(super) fn act_independent(&mut self, id: IndependentId, axis: usize) -> Result<(), String> {
@@ -192,12 +186,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             IndependentAction::Scheduled(i, _, actor) => {
                 // 先消费本次排期。开始、效果和结束回调写入的都是下一次排期。
-                self.axes[axis].dormant = true;
                 let actor = actor.take().ok_or("event has no source")?;
+                let index = *i;
+                self.pause_independent(axis);
                 if !self.units[actor].alive() {
                     return Ok(());
                 }
-                let index = *i;
                 let event = &self.rules().scheduled_events[index];
                 return self.run_axis_action(axis, &event.id, |state, _, action| {
                     state.apply_effects(actor, action, &event.effects)
@@ -208,11 +202,5 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }?;
         self.reset_independent_axis(axis);
         Ok(())
-    }
-
-    /// 全部施放及结束通知结清后才重排行动轴，下次自然同刻按登记顺序行动。
-    pub(super) fn reset_independent_axis(&mut self, axis: usize) {
-        self.timeline.forget_ready(axis);
-        self.axes[axis].remaining = DISTANCE;
     }
 }

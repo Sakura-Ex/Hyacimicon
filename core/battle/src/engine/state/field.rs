@@ -95,8 +95,8 @@ impl FieldIndex {
         axes: &mut Vec<Axis>,
         rules: &Mechanics,
     ) {
-        let mut axis = Axis::new(actor.into(), unit.spec.stats.speed, AxisKind::Normal(actor));
-        axis.dormant = rules.inactive_turns.contains(&unit.spec.rule_id);
+        let axis = Axis::new(actor.into(), unit.spec.stats.speed, AxisKind::Normal(actor))
+            .initially_dormant(rules.inactive_turns.contains(&unit.spec.rule_id));
         unit.axis = Some(self.append_axis(axes, axis));
         if unit.ally {
             self.members.insert(self.ally_count, actor);
@@ -171,7 +171,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let ratios = &self.rules().enemy_spawn_delay_ratios;
         if ratios.is_empty()
-            || (self.units[actor].spec.stats.speed == 0. && self.axes[self.primary(actor)].dormant)
+            || (self.units[actor].spec.stats.speed == 0.
+                && self.axes[self.primary(actor)].dormant())
         {
             return Ok(());
         }
@@ -181,8 +182,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.draw_enemy_spawn_delay(actor, ratios.len())?
         };
         let distance = DISTANCE * (1.0 + ratios[choice]);
-        let axis = self.primary(actor);
-        self.axes[axis].remaining = distance;
+        self.place_enemy_axis(actor, distance);
         trace!(self, "enemy_spawn_delay", actor, None, None, distance);
         Ok(())
     }
@@ -479,8 +479,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if let Some(pool) = self.units[id].hp_owner {
             self.sync_shared_hp(pool);
         }
-        let axis = self.primary(id);
-        self.axes[axis].remaining = distance;
+        self.place_enemy_axis(id, distance);
         lineup.insert(slot, id);
         self.place_enemies(group, lineup);
         #[cfg(feature = "diagnostics")]

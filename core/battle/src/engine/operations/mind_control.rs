@@ -218,8 +218,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && self.controlled_by(target, owner, c.mutual)
             && self.allows_advance(owner, Some(target))
         {
-            let axis = self.primary(target);
-            self.axes[axis].remaining = 0.;
+            self.grant_natural_action(target, timeline::ShiftTiming::Current);
         }
         Ok(())
     }

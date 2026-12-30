@@ -672,7 +672,14 @@ impl<F: DamageFormula> State<'_, F> {
         let key = self.modifier_index.break_id(element);
         let axis = self.units[victim].axis;
         if let Some(i) = axis {
-            self.shift_axis(actor, action, i, -0.25, false, None)?;
+            self.shift_axis(
+                actor,
+                action,
+                i,
+                -0.25,
+                timeline::ShiftTiming::Current,
+                None,
+            )?;
         }
         let block = self.block_incoming_status(actor, victim, kind)?;
         if block.blocked() {
@@ -696,7 +703,14 @@ impl<F: DamageFormula> State<'_, F> {
             return self.publish_rejection(action, Some(context), result, |_| Ok(()));
         }
         if let Some(i) = axis.filter(|_| s.extra_delay > 0.) {
-            self.shift_axis(actor, action, i, -s.extra_delay, false, None)?;
+            self.shift_axis(
+                actor,
+                action,
+                i,
+                -s.extra_delay,
+                timeline::ShiftTiming::Current,
+                None,
+            )?;
         }
         let mut values = crate::modifiers::ModifierValues::Empty;
         if element == Element::Ice {
@@ -842,7 +856,14 @@ impl<F: DamageFormula> State<'_, F> {
             self.resolve_hit(actor, victim, id.into(), origin, amount)?;
             if element == Element::Ice && life.is_current(self) {
                 frozen = true;
-                self.shift_axis(actor, id.into(), self.primary(victim), 0.5, true, None)?;
+                self.shift_axis(
+                    actor,
+                    id.into(),
+                    self.primary(victim),
+                    0.5,
+                    timeline::ShiftTiming::Next,
+                    None,
+                )?;
             }
         }
         Ok(frozen)

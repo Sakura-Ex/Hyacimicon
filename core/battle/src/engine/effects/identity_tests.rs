@@ -339,7 +339,7 @@ fn summoned_attack_distinguishes_execution_listener_and_unit_sources() {
         (2, single, single, true),
         (3, controlled_single, unit, true),
     ] {
-        assert_eq!(state.axes[state.summons[index].axis].dormant, dormant);
+        assert_eq!(state.axes[state.summons[index].axis].dormant(), dormant);
         state
             .with_source_scope(SourceScope::InheritPanel(Some(SummonId(index))), |state| {
                 let identity = state.attack_identity(OWNER);
@@ -370,7 +370,7 @@ fn timer_has_a_scheduling_owner_but_no_combatant() {
     let timer = state
         .axes
         .iter()
-        .position(|axis| matches!(axis.kind, AxisKind::Timer { .. }))
+        .position(|axis| matches!(axis.kind(), AxisKind::Timer { .. }))
         .unwrap();
     assert_eq!(state.axes[timer].owner(), Some(OWNER));
     assert_eq!(Source::Axis(timer).combatant(&state), None);

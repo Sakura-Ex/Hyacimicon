@@ -54,14 +54,11 @@ impl Timeline {
         self.ready.retain(|entry| field.contains(&entry.slot()));
     }
 
-    pub(in crate::engine) fn forget_ready(&mut self, index: usize) {
+    pub(super) fn forget_ready(&mut self, index: usize) {
         self.ready.retain(|entry| entry.slot() != index);
     }
 
-    pub(in crate::engine) fn prepend_ready(
-        &mut self,
-        entries: impl Iterator<Item = AxisRef> + Clone,
-    ) {
+    pub(super) fn prepend_ready(&mut self, entries: impl Iterator<Item = AxisRef> + Clone) {
         self.ready
             .retain(|old| !entries.clone().any(|entry| old.slot() == entry.slot()));
         self.ready.splice(..0, entries);
@@ -116,6 +113,29 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(turn)
     }
 
+    /// 变身移交可控召唤物时保留原部署及其排期。
+    pub(in crate::engine) fn transfer_controlled_summons(&mut self, from: UnitId, to: UnitId) {
+        for summon in self.summons.iter().filter(|s| s.controlled) {
+            if let AxisKind::Summon { owner, .. } = &mut self.axes[summon.axis].kind {
+                if *owner == from {
+                    *owner = to;
+                }
+            }
+        }
+    }
+
+    /// 永久退场后保留最后一帧的距离供快照读取。
+    pub(in crate::engine) fn dismiss_summons(&mut self, owner: UnitId) {
+        for i in 0..self.summons.len() {
+            let axis = self.summons[i].axis;
+            if self.axes[axis].unit() == owner && !self.axes[axis].dormant {
+                self.timeline.forget_ready(axis);
+                trace!(self, "summon_despawn", TraceAxis(axis), owner);
+            }
+        }
+        self.pending.remove_summons(owner);
+    }
+
     /// 无效的重复开关保持部署和排期，真正重新出场才创建新身份。
     pub(in crate::engine) fn set_summon_active(
         &mut self,
@@ -149,7 +169,7 @@ impl<F: DamageFormula> State<'_, F> {
         trace!(self, "summon_despawn", TraceAxis(axis), _owner);
     }
 
-    pub(in crate::engine) fn delay_ready_axis(&mut self, index: usize) -> Result<(), String> {
+    pub(super) fn delay_ready_axis(&mut self, index: usize) -> Result<(), String> {
         if self.axes[index].remaining == 0. {
             self.axes[index].invalidate_ready_position()?;
         }

@@ -1097,7 +1097,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             ResumeAction::Moment(paused) => self.state.resume_moment(paused),
             ResumeAction::Summon(i) => self.state.act_summon(i),
             ResumeAction::Independent(axis) => {
-                let AxisKind::Independent(id) = self.state.axes[axis].kind else {
+                let AxisKind::Independent(id) = self.state.axes[axis].kind() else {
                     return Err("missing independent axis".into());
                 };
                 self.state.act_independent(id, axis)
@@ -1517,9 +1517,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if self.drain_death_rattles(cancel)? || self.settle_elimination() == FieldStatus::Finished {
             return Ok(());
         }
-        if self.state.timeline.next_cycle()? {
+        if self.state.begin_next_cycle()? {
             self.phase = Phase::Boundary(InsertWindow::Open);
-            self.state.axes[COUNTDOWN].remaining = self.state.timeline.budget();
             self.state.dispatch(BattleEvent::CycleStart, None, None)?;
         } else {
             self.state.exhausted = true;
@@ -1549,11 +1548,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     .as_ref()
                     .is_some_and(|f| f.distance == 0. || f.selecting)
                 || self.state.has_ready_request()
-                || self.state.active_axes().any(|(_, u)| {
-                    u.remaining == 0.0
-                        && !(self.state.enemy_timeline_suspension.active()
-                            && u.is_enemy(&self.state.units))
-                }))
+                || self.state.has_due_axis())
     }
 
     /// 亡语也能打空下一条血，开始选招前先结清这一批变动。

@@ -156,22 +156,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         turn: timeline::NaturalTurn,
     ) -> Result<(), String> {
         let axis = turn.axis();
-        match self.axes[axis].kind {
-            AxisKind::Normal(id) => self.dispatch(event, Some(id), None),
-            AxisKind::Summon { .. } => self.dispatch_event(
-                event,
-                Some(Source::Axis(axis)),
-                None,
-                None,
-                EventContext {
-                    source: Some(Source::Axis(axis)),
-                    ..Default::default()
-                },
-            ),
-            AxisKind::Timer { .. } | AxisKind::Independent(_) | AxisKind::Countdown => {
-                unreachable!("natural turn")
-            }
+        if turn.summon().is_none() {
+            return self.dispatch(event, Some(turn.actor()), None);
         }
+        let source = Some(Source::Axis(axis));
+        self.dispatch_event(
+            event,
+            source,
+            None,
+            None,
+            EventContext {
+                source,
+                ..Default::default()
+            },
+        )
     }
 
     /// 先处理适用状态到期，再按同一事件的优先级和登记顺序运行监听器。

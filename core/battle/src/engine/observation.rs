@@ -89,7 +89,7 @@ impl<F: DamageFormula> State<'_, F> {
         // 沿用已分配的轴和名称容量。常见的一两条召唤轴直接保留字符串。
         let clock = &self.axes[COUNTDOWN];
         let visible_clock =
-            matches!(clock.kind, AxisKind::Independent(_)).then_some((COUNTDOWN, clock));
+            matches!(clock.kind(), AxisKind::Independent(_)).then_some((COUNTDOWN, clock));
         let mut old = axis.drain(..).filter_map(|position| match position.id {
             EventId::Axis(name) => Some(name),
             _ => None,
@@ -112,7 +112,7 @@ impl<F: DamageFormula> State<'_, F> {
             let waiting_av = self.axis_wait(index);
             let display_av = match waiting_av {
                 Some(wait) => wait,
-                None if matches!(u.kind, AxisKind::Normal(_))
+                None if matches!(u.kind(), AxisKind::Normal(_))
                     && u.owner_present(&self.units)
                     && (visibility == AxisVisibility::Persistent || u.speed == 0.) =>
                 {
@@ -120,11 +120,11 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 None => continue,
             };
-            let (speed, remaining_distance) = if let AxisKind::Timer { slot, .. } = u.kind {
+            let (speed, remaining_distance) = if let AxisKind::Timer { slot, .. } = u.kind() {
                 let timer = &self.timers[slot];
-                (timer.speed, timer.speed * u.remaining)
+                (timer.speed, timer.speed * u.remaining())
             } else {
-                (u.speed, u.remaining)
+                (u.speed, u.remaining())
             };
             let id = if let EventId::Axis(name) = &u.id {
                 let mut storage = names.next().unwrap_or_default();
@@ -135,7 +135,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             axis.push(AxisPosition {
                 id,
-                summon_owner: match u.kind {
+                summon_owner: match u.kind() {
                     AxisKind::Summon { owner, .. } => Some(self.public_ids.unit(owner)),
                     _ => None,
                 },

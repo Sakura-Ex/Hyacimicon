@@ -93,7 +93,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if immediate {
                 break;
             }
-            if self.axes[axis].dormant {
+            if self.axes[axis].dormant() {
                 return self.set_summon_active(index, owner, true);
             }
         }
@@ -115,31 +115,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             primary_target: None,
             target_policy,
         })
-    }
-
-    pub(super) fn accepts_advance(&self, unit: UnitId) -> bool {
-        let holder = &self.units[unit];
-        holder.axis.is_none_or(|i| self.axes[i].speed > 0.)
-            && !holder.modifiers.restricted(Permission::ReceiveAdvance)
-    }
-
-    pub(in crate::engine) fn allows_advance(&self, actor: UnitId, target: Option<UnitId>) -> bool {
-        if let Some(i) = target {
-            let unit = &self.units[i];
-            if !self.accepts_advance(i)
-                || (actor != i && unit.modifiers.restricted(Permission::ExternalAdvance))
-            {
-                return false;
-            }
-            if actor == i || self.units[actor].ally != unit.ally {
-                return true;
-            }
-        }
-        let owner = self.memosprite_owner_or_self(actor);
-        !self.units[owner]
-            .modifiers
-            .restricted(Permission::AdvanceOthers)
-            || target.is_some_and(|i| owner == self.memosprite_owner_or_self(i))
     }
 
     fn self_summon(&self, target: Target) -> Option<SummonId> {
@@ -611,7 +586,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         effect: &Effect,
-        advance_order: Vec<advance::ReadyAxis>,
+        advance_order: timeline::AdvanceOrder,
     ) -> Result<(), String> {
         if !self.attack.is_current(actor, self.event_depth) && effect.semantics().starts_attack() {
             return self.attack_scope(actor, action, attack::Scope::Listener(effect));
@@ -791,22 +766,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .axes
                     .iter()
                     .position(|axis| {
-                        axis.named(MOMENT_AXIS) && matches!(axis.kind, AxisKind::Independent(_))
+                        axis.named(MOMENT_AXIS) && matches!(axis.kind(), AxisKind::Independent(_))
                     })
                     .ok_or("missing moment axis")?;
-                if fraction > 0. {
-                    let ready = self.ready_position(index);
-                    let axis = &mut self.axes[index];
-                    axis.remaining = (axis.remaining - DISTANCE * fraction).max(0.);
-                    self.prioritize_advanced(ready.into_iter().collect());
-                }
+                self.advance_moment_axis(index, fraction);
                 #[cfg(feature = "diagnostics")]
                 self.emit(
                     "advance",
                     actor,
                     Some(Source::Axis(index)),
                     Some(action.label()),
-                    TraceData::Value(Some(self.axes[index].remaining)),
+                    TraceData::Value(Some(self.axes[index].remaining())),
                 );
             }
             EmanatorDamage { ratio } => {
@@ -1751,8 +1721,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.set_timer_speed(actor, key, speed)?;
             }
             ActImmediately => {
-                let ready = self.make_unit_ready(actor)?;
-                self.prioritize_advanced(ready.into_iter().collect());
+                let mut order = timeline::AdvanceOrder::default();
+                order.record(self.make_unit_ready(actor)?);
+                self.commit_advances(order);
             }
             TrackAttributePeak { stat } => self.track_attribute_peak(actor, stat)?,
             SetLocalVariable { id, ref value } => {
@@ -2002,10 +1973,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     let Some(axis) = self.effect_axis(recipient, target) else {
                         continue;
                     };
-                    if self.axes[axis].dormant && self.units[recipient].spec.stats.speed == 0. {
+                    if self.axes[axis].dormant() && self.units[recipient].spec.stats.speed == 0. {
                         continue;
                     }
-                    self.check_enemy_spawn_axis(recipient, self.axes[axis].remaining, value)?;
+                    self.check_enemy_spawn_axis(recipient, self.axes[axis].remaining(), value)?;
                     let unit = &mut self.axes[axis];
                     if let Some(i) = unit.summon() {
                         if !value.is_finite() || value <= 0.0 {

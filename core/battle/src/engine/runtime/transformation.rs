@@ -162,8 +162,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         let entity = self.enter_unit(unit);
         self.formula.register_form(entity, actor)?;
-        let axis = self.primary(entity);
-        self.axes[axis].dormant = true;
+        self.use_form_clock(entity);
         self.prepare_speed(entity, false)?;
         self.settle_live_panel()?;
         self.transfer_controlled_summons(actor, entity);
@@ -180,16 +179,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         });
         trace!(self, "form_enter", entity, actor, action);
         self.apply_effects(entity, action.into(), &rule.enter_effects)
-    }
-
-    fn transfer_controlled_summons(&mut self, from: UnitId, to: UnitId) {
-        for summon in self.summons.iter().filter(|s| s.controlled) {
-            if let AxisKind::Summon { owner, .. } = &mut self.axes[summon.axis].kind {
-                if *owner == from {
-                    *owner = to;
-                }
-            }
-        }
     }
 
     pub(in crate::engine) fn form_speed(&self, form: &Form<'_>) -> f64 {

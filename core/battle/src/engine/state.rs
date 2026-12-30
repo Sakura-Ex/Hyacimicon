@@ -1721,7 +1721,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let index = SummonId(self.summons.len());
             self.listeners.bind_summon(id, index);
-            let mut slot = Axis::new(
+            let slot = Axis::new(
                 EventId::Axis(id.clone()),
                 speed,
                 AxisKind::Summon {
@@ -1730,7 +1730,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 },
             );
             let control = rules.controlled_summons.get(id);
-            slot.dormant = action.is_single_use_summon() || control == Some(&false);
+            let slot =
+                slot.initially_dormant(action.is_single_use_summon() || control == Some(&false));
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
                 declaration,
@@ -1747,7 +1748,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action,
                 modifiers: ModifierBook::default(),
             });
-            if self.axes[axis].dormant {
+            if self.axes[axis].dormant() {
                 continue;
             }
             trace!(self, "summon_spawn", TraceAxis(axis), owner);
@@ -1917,21 +1918,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             })
     }
 
-    /// Retain departed instances for snapshots and invalidate their pending requests.
-    pub(super) fn dismiss_summons(&mut self, owner: UnitId) {
-        if self.summons.is_empty() {
-            return;
-        }
-        #[cfg(feature = "diagnostics")]
-        for i in 0..self.summons.len() {
-            let axis = self.summons[i].axis;
-            if self.axes[axis].unit() == owner && !self.axes[axis].dormant {
-                trace!(self, "summon_despawn", TraceAxis(axis), owner);
-            }
-        }
-        self.pending.remove_summons(owner);
-    }
-
     /// 公开顺序只在尾部追加，复用位置始终对应同一实例。
     fn write_unit_snapshot(
         &self,
@@ -1976,7 +1962,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             absent: unit.absent,
             form_owner: unit.form_owner.map(|owner| self.public_ids.unit(owner)),
             revivals_left: unit.revivals_left,
-            remaining_distance: axis.map_or(0., |a| a.remaining),
+            remaining_distance: axis.map_or(0., |a| a.remaining()),
             speed: axis.map_or(0., |a| a.speed),
             toughness: unit.toughness,
             toughness_broken: unit.toughness_broken,

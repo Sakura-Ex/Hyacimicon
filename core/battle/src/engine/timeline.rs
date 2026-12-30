@@ -1,9 +1,14 @@
 //! 按剩余行动距离与速度选择下一行动者，维护轮次 AV 预算。
 //! 单位在 TurnEnd 时重排行动距离。
 pub(super) mod axis;
+mod movement;
+mod order;
+mod scheduling;
 pub(super) mod timer;
 mod turns;
 
+pub(super) use movement::ShiftTiming;
+pub(super) use order::AdvanceOrder;
 pub(super) use turns::NaturalTurn;
 
 use super::finite;

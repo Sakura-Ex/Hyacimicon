@@ -54,7 +54,7 @@ impl<F: DamageFormula> State<'_, F> {
             let axis = r.speed.map(|s| {
                 let (_, a) =
                     self.register_independent(name, s, IndependentAction::SharedPhase(i, r.enemy));
-                self.axes[a].dormant = true;
+                self.pause_independent(a);
                 a
             });
             self.independents.phases.push(Phase {
@@ -210,8 +210,7 @@ impl<F: DamageFormula> State<'_, F> {
             phase.revision += 1;
         }
         if let Some(a) = phase.axis {
-            self.axes[a].dormant = !active;
-            self.axes[a].remaining = DISTANCE;
+            self.start_phase_axis(a, active);
         }
     }
 
@@ -358,7 +357,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(super) fn expire_phase(&mut self, i: usize, axis: usize) -> Result<(), String> {
-        self.axes[axis].dormant = true;
+        self.pause_independent(axis);
         let r = &self.rules().shared_phases[&self.independents.phases[i].name];
         self.pending.queue_phase(i, r.priority)
     }

@@ -583,7 +583,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         action,
                         axis,
                         -fraction,
-                        self.is_turn_axis(axis),
+                        timeline::ShiftTiming::ByTurn,
                         summon,
                     )?;
                 }

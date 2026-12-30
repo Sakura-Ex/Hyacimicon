@@ -58,7 +58,7 @@ impl<F: DamageFormula> State<'_, F> {
             .register(IndependentAction::RevivalCountdown(RevivalCountdown {
                 charged: 0.,
             }));
-        self.axes[COUNTDOWN].kind = AxisKind::Independent(id);
+        self.bind_countdown(id);
         self.listeners.register(listeners::Subscription::AfterDeath(
             id,
             |state, id, target, action| state.revive_from_countdown(id, target, action),
@@ -67,7 +67,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     pub(in crate::engine) fn revival_penalty(&self) -> f64 {
-        if let AxisKind::Independent(id) = self.axes[COUNTDOWN].kind {
+        if let AxisKind::Independent(id) = self.axes[COUNTDOWN].kind() {
             if let IndependentAction::RevivalCountdown(clock) = self.independents.get(id) {
                 return clock.charged;
             }
@@ -93,13 +93,12 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(false);
         };
         self.restore_reviving_unit(target, action)?;
+        let applied = rule.av_penalty.min(self.cycle_av());
         let IndependentAction::RevivalCountdown(clock) = self.independents.get_mut(id) else {
             unreachable!("revival listener")
         };
-        let remaining = &mut self.axes[COUNTDOWN].remaining;
-        let applied = rule.av_penalty.min(*remaining);
         clock.charged = finite(clock.charged + applied, "cumulative revival AV penalty")?;
-        *remaining -= applied;
+        self.charge_cycle(applied);
         trace!(
             self,
             "revival_av_penalty",

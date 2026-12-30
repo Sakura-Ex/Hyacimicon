@@ -409,7 +409,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let axis = self
             .axes
             .iter_mut()
-            .find(|a| a.named(MOMENT_AXIS) && matches!(a.kind, AxisKind::Independent(_)))
+            .find(|a| a.named(MOMENT_AXIS) && matches!(a.kind(), AxisKind::Independent(_)))
             .ok_or("missing moment axis")?;
         axis.speed = finite(axis.speed + amount, "moment speed")?;
         Ok(())
