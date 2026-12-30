@@ -806,7 +806,7 @@ fn lucky_hit_records_are_independent_of_crit_and_check_the_target() {
         .currency_wars
         .push(CurrencyWarsPanel::default());
     let script = |target: UnitId| {
-        normal_script(
+        let mut script = normal_script(
             Some(UnitId(2)),
             vec![
                 crit(Some(1), "strike", UnitId(2), true),
@@ -816,11 +816,23 @@ fn lucky_hit_records_are_independent_of_crit_and_check_the_target() {
                     json!({"kind":"lucky_hit","target":target,"lucky":true}),
                 ),
             ],
-        )
+        );
+        // 整场回放的固定偏移保留幸运判定和伤害的相邻位置。
+        script["steps"][1]["expect"] = json!([
+            {"offset":2, "kind":"lucky_hit", "actor":0, "target":2, "action":"strike", "amount":2.0},
+            {"offset":3, "kind":"damage", "actor":0, "target":2, "action":"strike", "amount":400.0}
+        ]);
+        script
     };
     for seed in [2, 17] {
         let report = run(&battle, script(UnitId(2)), seed).unwrap();
         assert_eq!(damage_events(&report), [(UnitId(2), 400.0, true)]);
+        assert!(report["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .all(|(i, e)| e["index"] == i && e["kind"] != "hit_target"));
     }
     assert!(run(&battle, script(UnitId(1)), 2)
         .unwrap_err()

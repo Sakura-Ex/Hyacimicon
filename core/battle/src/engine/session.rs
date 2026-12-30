@@ -306,6 +306,9 @@ impl<'input> BattleSession<'input> {
 
     /// 读取开局或上次成功提交以来的事件。仅分段会话在等待决策或终局时可读。
     /// 每段从零编号，重复读取不消费事件，超过诊断容量返回错误。
+    /// 每次攻击中，同一目标首次实际命中时保留一条 `hit_target`。它排在本击的受击前响应之后、
+    /// 幸运判定和分摊伤害之前。撤销的命中不占位置，付款回调中的有效命中保留自己的位置。
+    /// [整场回放](Self::with_trace)和严格回放脚本沿用原有事件序列，不含这个分段标记。
     ///
     /// ```
     /// use battle_core::{diagnostics::ScenarioFile, engine::{BattleSession, BattleStep}};
@@ -1948,4 +1951,37 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
         }
     }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+#[test]
+fn a_truncated_interval_is_reset_only_after_a_successful_submission() {
+    let file =
+        crate::diagnostics::ScenarioFile::from_slice(include_bytes!("../../examples/duel.json"))
+            .unwrap();
+    let mut session = BattleSession::new_player(&file.battle, 42).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("expected a decision")
+    };
+    let (id, op) = (d.id, d.legal[0].clone());
+    let Mode::Standard(core) = &mut session.inner else {
+        panic!("expected standard damage")
+    };
+    for _ in core.state.events.len()..=TRACE_LIMIT {
+        trace!(core.state, "turn", UnitId(0), None);
+    }
+    assert_eq!(
+        session.interval_events().unwrap_err(),
+        "battle trace was truncated"
+    );
+    assert!(session.submit(id + 1, Some(op.clone())).is_err());
+    assert_eq!(
+        session.interval_events().unwrap_err(),
+        "battle trace was truncated"
+    );
+    session.submit(id, Some(op)).unwrap();
+    session.advance().unwrap();
+    let next = session.interval_events().unwrap();
+    assert!(next.iter().any(|event| event.kind == "hit_target"));
+    assert!(next.iter().enumerate().all(|(i, e)| e.index as usize == i));
 }

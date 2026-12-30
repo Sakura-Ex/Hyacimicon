@@ -25,6 +25,9 @@ impl AttackType {
 #[derive(Default)]
 pub(in crate::engine) struct HitCredit {
     actor: Option<UnitId>,
+    /// 受击响应结束后、计算伤害前的回放位置。命中失效时直接丢弃。
+    #[cfg(feature = "diagnostics")]
+    trace_position: usize,
     primary: bool,
     modifiers: Vec<ModifierId>,
     entanglement: Option<state::BreakRef>,
@@ -33,34 +36,78 @@ pub(in crate::engine) struct HitCredit {
     group_marks: Vec<(UnitId, ModifierId, bool)>,
 }
 
-impl HitCredit {
-    fn confirm<F: DamageFormula>(&self, state: &mut State<'_, F>, victim: UnitId, amount: f64) {
+/// 一次即时结算或整批分摊共用的记录。付款中嵌套的伤害使用自己的批次。
+#[derive(Default)]
+struct DamageSettlement {
+    /// 护卫先承担分摊、稍后直接受击时，再把先前份额计入本组。
+    pending: Vec<(UnitId, f64)>,
+    #[cfg(feature = "diagnostics")]
+    inserted_targets: usize,
+}
+
+impl DamageSettlement {
+    fn confirm<F: DamageFormula>(
+        &mut self,
+        state: &mut State<'_, F>,
+        credit: &HitCredit,
+        victim: UnitId,
+        amount: f64,
+    ) {
         // 联动按本击查询到的出手者记录，命中名单归所属攻击帧。
-        if let Some(index) = self.companion {
+        if let Some(index) = credit.companion {
             state.companions.record(index, victim, amount);
         }
-        let Some(actor) = self.actor else {
+        let Some(actor) = credit.actor else {
             return;
         };
-        if self.primary {
+        if credit.primary {
             state.attack.group_primary_hit = Some(victim);
             state.attack.original_hit |= state.attack.original_target == Some(victim);
         }
-        for &id in &self.modifiers {
+        for &id in &credit.modifiers {
             state.attack.hit_modifiers.record_once(id);
         }
-        for &mark in &self.group_marks {
+        for &mark in &credit.group_marks {
             state.attack.group_marks.record_once(mark);
         }
         if state.register_hit(actor, victim) {
             #[cfg(feature = "diagnostics")]
-            if state.interval_trace {
-                trace!(state, "hit_target", state.attack_source(actor), victim);
+            if state.interval_trace && state.trace {
+                self.trace_target(state, actor, victim, credit.trace_position);
             }
             // 首次实际命中才叠层。回调驱散或重挂后，旧实例的引用会失效。
-            if let Some(status) = self.entanglement.and_then(|r| r.get_mut(state)) {
+            if let Some(status) = credit.entanglement.and_then(|r| r.get_mut(state)) {
                 status.add_stacks(1);
             }
+        }
+    }
+
+    /// 原命中按预览顺序提交。只有本批先前补入的目标会移动后续预留位置。
+    /// 付款回调从批次预览结束后开始写入，嵌套命中的位置由它自己的批次维护。
+    #[cfg(feature = "diagnostics")]
+    fn trace_target<F: DamageFormula>(
+        &mut self,
+        state: &mut State<'_, F>,
+        actor: UnitId,
+        victim: UnitId,
+        position: usize,
+    ) {
+        let start = position + self.inserted_targets;
+        // 分摊或付款回调写满了区间。保留按事件顺序截取的前缀，让末条为更早的命中腾位。
+        if start < TRACE_LIMIT && state.events.len() == TRACE_LIMIT {
+            state.events.pop();
+            state.trace_truncated = true;
+        }
+        let end = state.events.len();
+        trace!(state, "hit_target", state.attack_source(actor), victim);
+        if state.events.len() == end {
+            return;
+        }
+        self.inserted_targets += 1;
+        let shifted = &mut state.events[start..];
+        shifted.rotate_right(1);
+        for (i, event) in shifted.iter_mut().enumerate() {
+            event.index = (start + i) as u32;
         }
     }
 }
@@ -732,6 +779,8 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let mut credit = HitCredit {
             actor: Some(actor),
+            #[cfg(feature = "diagnostics")]
+            trace_position: self.events.len(),
             ..Default::default()
         };
         // 直接选中的对象就是本击的主目标。弹射、扩散等上下文保留选人时的中心，
@@ -977,7 +1026,7 @@ impl<F: DamageFormula> State<'_, F> {
             action,
             &mut hit.into(),
             &origin,
-            &mut [],
+            &mut DamageSettlement::default(),
         )?
         else {
             return Ok(None);
@@ -1148,7 +1197,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         hit: &mut DamageResult,
         origin: &DamageOrigin,
-        pending: &mut [(UnitId, f64)],
+        settlement: &mut DamageSettlement,
     ) -> Result<Option<AppliedHit>, String> {
         use DamageOrigin::*;
         let victim = life.victim;
@@ -1266,7 +1315,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         if let Attack(credit) = origin {
-            credit.confirm(self, victim, hit.amount);
+            settlement.confirm(self, credit, victim, hit.amount);
         }
         let target = &mut self.units[pool];
         let hp_loss = if protected || paid {
@@ -1308,7 +1357,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         let (target_total, joint) =
-            self.record_damage_totals(actor, victim, kind, amount, pending)?;
+            self.record_damage_totals(actor, victim, kind, amount, &mut settlement.pending)?;
         self.mark_reporter_hit(actor, victim, action)?;
         let report = DamageReport {
             tag: self.damage_context.tag,

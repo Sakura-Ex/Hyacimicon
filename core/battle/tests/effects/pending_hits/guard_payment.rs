@@ -448,33 +448,64 @@ fn cancelling_a_share_keeps_the_nested_hit_and_later_originals() {
 
 #[cfg(feature = "diagnostics")]
 #[test]
-fn a_nested_hit_on_the_cancelled_target_owns_the_only_target_event() {
+fn payment_reentry_on_the_same_target_keeps_the_nested_hits_trace_position() {
     use battle_core::engine::{BattleSession, BattleStep};
-    let s = payer_attack(
-        vec![damage(1000., Target::SelfUnit)],
-        vec![damage(5., Target::SelfUnit), Effect::ForceDefeatSelf],
-    );
-    let mut session = BattleSession::new_player(&s, 42).unwrap();
-    let BattleStep::Decision(d) = session.advance().unwrap() else {
-        panic!("expected attack")
-    };
-    let (id, op) = (d.id, d.legal[0].clone());
-    session.submit(id, Some(op)).unwrap();
-    let BattleStep::Finished(result) = session.advance().unwrap() else {
-        panic!("expected one action")
-    };
-    assert_completed(result, HERO, 1., 1., 0.);
-    let events = session.interval_events().unwrap();
-    let targets: Vec<_> = events
-        .iter()
-        .filter(|e| e.kind == "hit_target")
-        .map(|e| e.target.clone())
-        .collect();
-    assert_eq!(targets, [Some(HERO.into())]);
-    assert!(events
-        .iter()
-        .enumerate()
-        .all(|(i, e)| e.index as usize == i));
+    for (replace_life, hits, hp) in [(false, 2., 1.), (true, 1., 500.)] {
+        let mut response = vec![
+            reward(2.),
+            Effect::Damage {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 5.,
+                hits: 1,
+                can_crit: true,
+                target: Target::SelfUnit,
+            },
+        ];
+        if replace_life {
+            response.push(Effect::ForceDefeatSelf);
+        }
+        let mut s = payer_attack(vec![damage(1000., Target::SelfUnit)], response);
+        s.mechanics.currency_wars.push(CurrencyWarsPanel {
+            lucky_hit_rate: 1.,
+            ..Default::default()
+        });
+        let mut session = BattleSession::new_player(&s, 42).unwrap();
+        let BattleStep::Decision(d) = session.advance().unwrap() else {
+            panic!("expected attack")
+        };
+        let (id, op) = (d.id, d.legal[0].clone());
+        session.submit(id, Some(op)).unwrap();
+        let BattleStep::Finished(result) = session.advance().unwrap() else {
+            panic!("expected one action")
+        };
+        assert_payment(result);
+        assert_completed(result, HERO, hits, 1., 0.);
+        assert_eq!(state(result, HERO).hp, hp);
+
+        // 付款后的回能标出重入位置。外层命中无论是否保留，都由内层首击报告目标。
+        let events = session.interval_events().unwrap();
+        let order: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                matches!(e.kind.as_str(), "hit_target" | "lucky_hit")
+                    || (e.kind == "energy" && e.amount == Some(2.))
+            })
+            .map(|e| (e.kind.as_str(), e.target.clone()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("energy", Some(HERO.into())),
+                ("hit_target", Some(HERO.into())),
+                ("lucky_hit", Some(HERO.into())),
+            ]
+        );
+        assert!(events
+            .iter()
+            .enumerate()
+            .all(|(i, e)| e.index as usize == i));
+    }
 }
 
 #[test]

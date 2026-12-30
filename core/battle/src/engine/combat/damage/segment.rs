@@ -220,16 +220,15 @@ impl<F: DamageFormula> State<'_, F> {
         mut batch: DamageBatch,
     ) -> Result<(), String> {
         self.recheck_damage_batch(&mut batch);
-        let mut pending = Vec::new();
+        let mut settlement = DamageSettlement::default();
         if let Some(prefix) = batch.prefix {
-            // 护卫可以先承担分摊，随后才直接受击。预留这部分伤害，等本人的命中确认后并入。
             if let Some(group) = &mut self.attack.segment_targets {
-                pending = group.split_off(prefix.group_targets);
+                settlement.pending = group.split_off(prefix.group_targets);
             }
             prefix.restore(&mut self.attack);
         }
         batch.hits.commit(self, |state, hits| {
-            state.with_hit_boundary(|s| s.apply_planned_hits(action, hits, &mut pending))
+            state.with_hit_boundary(|s| s.apply_planned_hits(action, hits, &mut settlement))
         })
     }
 
@@ -239,7 +238,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         action: EffectOrigin<'_>,
         hits: std::vec::IntoIter<PlannedHit>,
-        pending: &mut [(UnitId, f64)],
+        settlement: &mut DamageSettlement,
     ) -> Result<(), String> {
         let mut applied: Vec<AppliedHit> = Vec::with_capacity(hits.len());
         let mut first_share = 0;
@@ -262,7 +261,7 @@ impl<F: DamageFormula> State<'_, F> {
                 action,
                 &mut plan.hit,
                 &plan.origin,
-                pending,
+                settlement,
             )?;
             // 付款中还可能另有命中。原命中取消时，已扣的份额保留付款结束时的计数。
             if plan.attack_actor().is_some() && first_share < applied.len() {
@@ -377,6 +376,41 @@ mod tests {
         state
             .split_hit(batch, "basic".into(), plan, |_, _, hit| Ok(hit.amount))
             .unwrap();
+    }
+
+    #[test]
+    fn confirmed_targets_keep_the_reserved_prefix_when_shares_fill_the_trace() {
+        let scene = scene();
+        let mut state = attack(&scene);
+        let (first, guard, last) = (UnitId(1), UnitId(2), UnitId(3));
+        share(&mut state, guard);
+        // 只剩两个位置。护卫先扣血，第一份分摊就能写满区间。
+        let start = TRACE_LIMIT - 2;
+        for _ in state.events.len()..start {
+            trace!(state, "turn", ACTOR, None);
+        }
+        let mut batch = state.damage_batch(&[first, guard, last]);
+        for target in [first, guard, last] {
+            stage(&mut state, &mut batch, target, 10.);
+        }
+        assert_eq!(state.events.len(), start);
+        assert!(!state.trace_truncated);
+        state.finish_damage_batch("basic".into(), batch).unwrap();
+
+        assert!(state.trace_truncated);
+        assert_eq!(state.events.len(), TRACE_LIMIT);
+        let tail: Vec<_> = state.events[start..]
+            .iter()
+            .map(|e| (e.kind.as_str(), e.target.clone(), e.index as usize))
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                ("hit_target", Some(first.into()), start),
+                ("hit_target", Some(guard.into()), start + 1),
+            ]
+        );
+        assert_eq!(state.attack.targets, [first, guard, last]);
     }
 
     #[test]

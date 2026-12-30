@@ -1,4 +1,6 @@
 //! 同种子下对照完整诊断轨迹，核对玩家会话跳过的窗口和保留的事件。
+mod hit_order;
+
 use battle_core::{
     diagnostics::ScenarioFile,
     engine::{BattleSession, BattleStep},
