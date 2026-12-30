@@ -393,6 +393,9 @@ impl<'a, F> Registry<'a, F> {
             });
         }
         // 编号和监听引用同一批具名实例。开场事件虽无自然轴，也有公开的轴名。
+        for summon in &mechanics.traditional_summons {
+            registry.names.bind(&summon.id);
+        }
         let summons = || mechanics.traditional_summons.iter().map(|s| s.id.as_str());
         let independent = || {
             mechanics
@@ -428,6 +431,9 @@ impl<'a, F> Registry<'a, F> {
         let mut sources = ValueSources::default();
         for (priority, t) in mechanics.ordered_triggers().rev() {
             for reference in std::iter::once(&t.owner).chain(&t.subject) {
+                if let EventId::Axis(name) = reference {
+                    registry.names.bind(name);
+                }
                 match reference {
                     EventId::Unit(id) if id.index() < units.len() => {}
                     EventId::Axis(name) if summons().any(|id| id == name) => {}
@@ -441,7 +447,7 @@ impl<'a, F> Registry<'a, F> {
                     if name == EffectKind::WithResult.name() {
                         return Err("WithResult shares the inner effect lifecycle; subscribe to the inner effect kind".into());
                     }
-                    if !EffectKind::recognizes(name) {
+                    if EffectKind::from_name(name).is_none() {
                         return Err(format!("unknown effect kind {name}"));
                     }
                 }
@@ -537,8 +543,9 @@ impl<'a, F> Registry<'a, F> {
     /// 召唤轴建立后，将同名持有者的全部监听绑定到本场轴位。
     /// 运行时沿用 `HookOwner::Summon` 中的 `SummonId`，同名轴的绑定集中在这里完成。
     pub(super) fn bind_summon(&mut self, name: &str, id: SummonId) {
+        let key = self.names.known(name);
         for hook in &mut self.hooks {
-            if matches!(&hook.spec.owner, EventId::Axis(axis) if axis == name) {
+            if matches!(&hook.spec.owner, EventId::Axis(axis) if self.names.known(axis) == key) {
                 hook.owner = HookOwner::Summon(Some(id));
             }
         }
@@ -564,7 +571,7 @@ impl<'a, F> Registry<'a, F> {
         if hooks.has_other_work() {
             return true;
         }
-        let name = self.names.lookup(kind.lifecycle_name());
+        let name = self.names.effect(kind);
         let mut next = hooks.first;
         while let Some(hook) = self.hooks.get(next) {
             if hook.matches_name(name) {

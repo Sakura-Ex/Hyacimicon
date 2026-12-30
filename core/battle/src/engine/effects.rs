@@ -2280,7 +2280,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             (Some(name), Some(axis)) => {
                                 // 传统召唤轴只持有自己的追击，槽位与主人的动作表独立。
                                 if self.summons[axis.id().0].action_name
-                                    != self.axis_names.known(name)
+                                    != self.listeners.names.known(name)
                                 {
                                     return Err(format!("unknown requested action {name}"));
                                 }

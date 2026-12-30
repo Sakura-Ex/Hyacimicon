@@ -154,10 +154,11 @@ impl Audience {
 
 /// 没有普通动作槽的传统召唤物和心控动作，在建场时绑定事件名和动作分类。
 #[derive(Default)]
-pub(in crate::engine) struct ActionProfiles {
-    controls: std::collections::BTreeMap<String, (Vec<ActionProfile>, Option<EventNameId>)>,
+pub(in crate::engine) struct ActionProfiles<'a> {
+    controls: std::collections::HashMap<declarations::Declaration<'a, Action>, ControlledProfile>,
     summons: Vec<SummonProfile>,
 }
+type ControlledProfile = (Vec<ActionProfile>, Option<EventNameId>);
 struct SummonProfile {
     owner: UnitId,
     original: ActionProfile,
@@ -165,10 +166,10 @@ struct SummonProfile {
     event_name: Option<EventNameId>,
 }
 
-impl ActionProfiles {
+impl<'a> ActionProfiles<'a> {
     pub(in crate::engine) fn bind(
         units: &[state::CombatUnit<'_>],
-        rules: &Mechanics,
+        rules: &'a Mechanics,
         events: &EventNames<'_>,
         mut ids: std::ops::RangeFrom<u32>,
     ) -> Result<Self, String> {
@@ -186,9 +187,10 @@ impl ActionProfiles {
                     bind(profile, ids.next().unwrap())
                 })
                 .collect();
-            result
-                .controls
-                .insert(action.id.clone(), (profiles, events.lookup(&action.id)));
+            result.controls.insert(
+                declarations::Declaration(action),
+                (profiles, events.lookup(&action.id)),
+            );
         }
         // 受控召唤物会在变身时移交给实体，实体没有独立资料时沿用主人资料。
         for summon in &rules.traditional_summons {
@@ -235,7 +237,8 @@ impl<F: DamageFormula> State<'_, F> {
                 (profile, binding.event_name)
             }
             CastSource::Controlled => {
-                let (profiles, name) = &self.action_profiles.controls[&action.id];
+                let (profiles, name) =
+                    &self.action_profiles.controls[&declarations::Declaration(action)];
                 (profiles[unit.spec.rule_id.index()], *name)
             }
         }
@@ -245,6 +248,27 @@ impl<F: DamageFormula> State<'_, F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn same_named_control_actions_keep_separate_profiles() {
+        let mut rules = Mechanics::default();
+        for status in ["left", "right"] {
+            rules
+                .control_actions
+                .insert(status.into(), Action::insert_effects("shared", vec![]));
+        }
+        let mut names = EventNames::default();
+        for action in rules.control_actions.values() {
+            names.bind(&action.id);
+        }
+        let profiles = ActionProfiles::bind(&[], &rules, &names, 1..).unwrap();
+        let keys = |status: &str| declarations::Declaration(&rules.control_actions[status]);
+        assert_eq!(profiles.controls.len(), 2);
+        assert_eq!(
+            profiles.controls[&keys("left")].1,
+            profiles.controls[&keys("right")].1
+        );
+    }
+
     fn selection(side: TargetSide, pattern: TargetPattern) -> Effect {
         Effect::WithTargets {
             selection: pattern.selection(side),

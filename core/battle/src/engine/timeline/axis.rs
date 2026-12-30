@@ -140,7 +140,7 @@ impl Axis {
 
     pub(in crate::engine) fn named_axis(
         name: &str,
-        names: &independent::AxisNames<'_>,
+        names: &independent::AxisDefinitions<'_>,
         speed: f64,
         kind: AxisKind,
     ) -> Self {
@@ -204,7 +204,10 @@ impl Axis {
         self.kind
     }
 
-    pub(in crate::engine) fn countdown(budget: f64, names: &independent::AxisNames<'_>) -> Self {
+    pub(in crate::engine) fn countdown(
+        budget: f64,
+        names: &independent::AxisDefinitions<'_>,
+    ) -> Self {
         Self {
             remaining: budget,
             ..Self::named_axis(independent::COUNTDOWN_NAME, names, 1., AxisKind::Countdown)

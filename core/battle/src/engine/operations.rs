@@ -450,7 +450,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .target
                 .ok_or("missing ally skill context")?;
             let name = requested
-                .filter(|id| !id.trim().is_empty())
+                .filter(|id| !self.listeners.names.blank(id))
                 .ok_or("missing ally skill action")?;
             match actions.unique_request(name, RequestKind::ExtraSkill.action_kinds()) {
                 Err(RequestError::Unknown) => return Err(format!("unknown ally skill {name:?}")),
@@ -470,7 +470,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else if let Some(index) = actions
             .choices
             .assist
-            .filter(|&slot| requested == Some(actions.get(slot).id.as_str()))
+            .filter(|&slot| requested.is_some_and(|name| actions.named(name).contains(&slot)))
         {
             if target != Target::SelfUnit {
                 return Err("assist requires self_unit".into());

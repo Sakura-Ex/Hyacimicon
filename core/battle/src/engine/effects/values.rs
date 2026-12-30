@@ -163,7 +163,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .opening
                 .as_ref()
                 .filter(|(actor, _)| *actor == unit)
-                .and(self.axis_names.opening_event),
+                .and(self.axis_definitions.opening_event),
             None => None,
         })
     }
@@ -241,7 +241,12 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .is_some_and(|i| !self.is_opening_event(i) && self.units[i].ally == *ally),
             HasAbility { id, target } => self
                 .condition_binding(actor, target, "ability owner")?
-                .is_some_and(|owner| self.attached_abilities.contains_key(&(owner, id.as_str()))),
+                .is_some_and(|owner| {
+                    self.listeners
+                        .names
+                        .lookup(id)
+                        .is_some_and(|key| self.attached_abilities.contains_key(&(owner, key)))
+                }),
             AtTeamPosition {
                 target,
                 ally,
@@ -677,7 +682,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             ActionKind { kind } => self.current_action.is_some_and(|a| a.kind == *kind),
             ActionName { name } => self
                 .current_action
-                .is_some_and(|a| a.definition.id == *name),
+                .is_some_and(|a| self.listeners.names.same(&a.definition.id, name)),
             CopiedAction => self.current_action.is_some_and(|a| a.is_copy()),
             ExtraSkill => self.current_action.is_some_and(|a| a.mode.is_extra_skill()),
             HasShield { target, key } => self.any_status_target(actor, target, |state, unit| {
@@ -691,7 +696,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             }
             RemovedModifier { id } => matches!(
                 self.event.change, EventResult::RemovedModifier(key)
-                    if self.modifier_index[key].name == id.as_str()
+                    if self.modifier_index.resolve(id) == Some(key)
             ),
             RemovedModifierGroup { group } => matches!(
                 self.event.change, EventResult::RemovedModifier(key)
@@ -702,7 +707,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             OutcomeIs { status } => self.outcome_is(*status),
             AppliedModifier { id } => matches!(
                 self.event.change, EventResult::AppliedModifier { key, .. } | EventResult::ModifierWrite { key, .. }
-                    if self.modifier_index[key].name == id.as_str()
+                    if self.modifier_index.resolve(id) == Some(key)
             ),
             AppliedModifierGroup { group } => matches!(
                 self.event.change, EventResult::AppliedModifier { key, .. } | EventResult::ModifierWrite { key, .. }

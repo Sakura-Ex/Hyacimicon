@@ -30,7 +30,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         for (i, (name, r)) in m.shared_phases.iter().enumerate() {
-            let key = self.axis_names.known(name);
+            let key = self.listeners.names.known(name);
             if name.is_empty()
                 || r.threshold == 0
                 || r.gain.is_global()
@@ -301,7 +301,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
     /// 只在已登记阶段中查找，未定义的引用在执行该效果时报告。
     fn phase_index(&self, key: &str) -> Result<usize, String> {
-        let id = self.axis_names.known(key);
+        let id = self.listeners.names.known(key);
         self.independents
             .phases
             .iter()

@@ -1,4 +1,5 @@
 //! 技能定义、决策槽位与事件来源名称的绑定。
+use super::declarations::Declaration;
 use super::{modifier_index::ModifierIndex, ModifierId};
 use super::{Action, ActionKind, BreathSequence, ChargeSequence, ComboSequence, Effect, Mechanics};
 use super::{AllyActionRule, AllyPreference, DesignationRules, EnemyScore};
@@ -120,6 +121,7 @@ pub(super) struct Selection<'a> {
     pub mark: Option<ModifierId>,
     /// 主目标必须持有当前施放者施加的这个状态。
     pub required_enemy_mark: Option<ModifierId>,
+    pub comparison: Option<EventNameId>,
     pub heal_attack: Option<BlastScoring>,
     pub request_only: bool,
     pub event_name: Option<EventNameId>,
@@ -166,6 +168,7 @@ pub(super) struct ActionTable<'a> {
     pub(super) choices: Arc<Choices<'a>>,
     definitions: &'a [Action],
     names: Option<Arc<Names<'a>>>,
+    bound: Option<Arc<BoundActions<'a>>>,
 }
 
 impl<'a> ActionTable<'a> {
@@ -182,6 +185,7 @@ impl<'a> ActionTable<'a> {
             choices: Arc::default(),
             definitions,
             names,
+            bound: None,
         }
     }
 
@@ -386,11 +390,22 @@ impl<'a> ActionTable<'a> {
             } else {
                 Opening::ImplicitEnemy
             };
+            let automatic = action_rule(owner, id, &m.automatic_actions);
+            let comparison = match (blast, marked, heal) {
+                (Some((rule, ..)), _, _) => Some(&rule.attack),
+                (_, Some((rule, ..)), _) => Some(&rule.attack),
+                (_, _, Some(AutoHeal::CompareAttack { attack, .. })) => Some(attack),
+                _ => automatic
+                    .and_then(|a| a.compare_enemy_scores.as_ref())
+                    .map(|r| &r.attack),
+            }
+            .and_then(|name| events.lookup(name));
             choices.selections.push(Selection {
+                comparison,
                 opening,
                 targets,
                 preparation,
-                automatic: action_rule(owner, id, &m.automatic_actions),
+                automatic,
                 input_permission: m.input_permission(owner, a),
                 profile: ActionProfile::bind(a, profile, audience, friendly, ids.next().unwrap()),
                 ally,
@@ -451,6 +466,18 @@ impl<'a> ActionTable<'a> {
                 heal,
             });
         }
+        let mut slots = HashMap::<_, Entries<ActionId>>::new();
+        for (slot, action) in self.entries() {
+            slots
+                .entry(events.known(&action.id))
+                .or_default()
+                .push(slot);
+        }
+        self.bound = Some(Arc::new(BoundActions {
+            names: events.clone(),
+            slots,
+        }));
+        self.names = None;
         if let Some(slot) = Arc::get_mut(&mut self.choices) {
             *slot = choices;
         } else {
@@ -480,6 +507,13 @@ impl<'a> ActionTable<'a> {
 
     /// 以当前动作表的声明顺序返回同名槽位。调用方可以匹配单元素切片来检查唯一性。
     pub(super) fn named(&self, name: &str) -> &[ActionId] {
+        if let Some(table) = &self.bound {
+            return table
+                .names
+                .lookup(name)
+                .and_then(|id| table.slots.get(&id))
+                .map_or(&[], Entries::as_slice);
+        }
         match self.definitions {
             [only] if only.id == name => &[ActionId(0)],
             _ => self
@@ -547,24 +581,166 @@ impl<'a> ActionTable<'a> {
     }
 }
 
-/// 监听器按全场名称匹配，覆盖不同单位的同名技能及状态、独立事件等来源。
-#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) static EVENT_ORIGIN: &str = "event";
+pub(super) static OPENING_HP: &str = "opening_hp_loss";
+pub(super) static OPENING_SHIELD: &str = "opening_shield";
+
+struct BoundActions<'a> {
+    names: EventNames<'a>,
+    slots: HashMap<EventNameId, Entries<ActionId>>,
+}
+
+/// 同一场景内按完整名称分配。身份与单位、动作类别、表内下标相互独立。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct EventNameId(usize);
 
 #[derive(Clone, Default)]
-pub(super) struct EventNames<'a>(Option<Arc<HashMap<&'a str, EventNameId>>>);
+struct Symbols<'a> {
+    external: HashMap<&'a str, EventNameId>,
+    declarations: HashMap<Declaration<'a>, EventNameId>,
+    entries: Vec<(&'a str, bool)>,
+    effects: HashMap<crate::model::EffectKind, EventNameId>,
+    deferred: HashMap<Declaration<'a, [Effect]>, &'a [Effect]>,
+    abilities: HashMap<EventNameId, &'a super::AbilityLifecycle>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct EventNames<'a>(Arc<Symbols<'a>>);
 
 impl<'a> EventNames<'a> {
-    /// 建场时把监听声明的名称登记为 `EventNameId`。匹配事件时直接比较已绑定的编号。
+    /// 建场期间按内容合并同名声明。分支和各阶段的动作表共享冻结后的编号。
     pub(super) fn bind(&mut self, name: &'a str) -> EventNameId {
-        let names = Arc::make_mut(self.0.get_or_insert_with(Arc::default));
-        let next = EventNameId(names.len());
-        *names.entry(name).or_insert(next)
+        let names = Arc::make_mut(&mut self.0);
+        let id = *names.external.entry(name).or_insert_with(|| {
+            let id = EventNameId(names.entries.len());
+            names.entries.push((name, name.trim().is_empty()));
+            id
+        });
+        if let Some(kind) = crate::model::EffectKind::from_name(name) {
+            names.effects.insert(kind, id);
+        }
+        names.declarations.insert(Declaration(name), id);
+        id
     }
 
-    /// 按事件名查询监听编号。动作已绑定时沿用其 `event_name`。
-    /// `EventNameId` 在本场按名称共享，不能用单个动作表的 `ActionId` 代替。
+    pub(super) fn effect(&self, kind: crate::model::EffectKind) -> Option<EventNameId> {
+        self.0.effects.get(&kind).copied()
+    }
+    pub(super) fn bind_deferred(&mut self, effects: &'a [Effect]) {
+        Arc::make_mut(&mut self.0)
+            .deferred
+            .insert(Declaration(effects), effects);
+    }
+
+    /// 延迟任务借用场景中登记的原列表，保留每个子声明的绑定地址。
+    pub(super) fn deferred(&self, effects: &[Effect]) -> std::borrow::Cow<'a, [Effect]> {
+        match self.0.deferred.get(&Declaration(effects)) {
+            Some(list) => std::borrow::Cow::Borrowed(*list),
+            None => std::borrow::Cow::Owned(effects.to_vec()),
+        }
+    }
+
+    pub(super) fn origin(&self, name: &str) -> std::borrow::Cow<'a, str> {
+        match self.0.declarations.get(&Declaration(name)) {
+            Some(id) => std::borrow::Cow::Borrowed(self.0.entries[id.0].0),
+            None => std::borrow::Cow::Owned(name.to_owned()),
+        }
+    }
+
+    pub(super) fn bind_ability(&mut self, name: &'a str, rule: &'a super::AbilityLifecycle) {
+        let id = self.bind(name);
+        Arc::make_mut(&mut self.0).abilities.insert(id, rule);
+    }
+
+    pub(super) fn ability(&self, name: &str) -> Option<(EventNameId, &'a super::AbilityLifecycle)> {
+        let id = self.lookup(name)?;
+        Some((id, *self.0.abilities.get(&id)?))
+    }
+
+    /// 只按声明地址和长度取号。调用方持有原始场景中的动作定义。
+    pub(super) fn known(&self, name: &str) -> EventNameId {
+        self.0.declarations[&Declaration(name)]
+    }
+
+    pub(super) fn blank(&self, name: &str) -> bool {
+        self.0
+            .declarations
+            .get(&Declaration(name))
+            .map_or_else(|| name.trim().is_empty(), |id| self.0.entries[id.0].1)
+    }
+
+    pub(super) fn same(&self, left: &str, right: &str) -> bool {
+        match (self.lookup(left), self.lookup(right)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// 场景外临时构造的表达式可按内容解析。声明地址始终由只读场景借用保证有效。
     pub(super) fn lookup(&self, name: &str) -> Option<EventNameId> {
-        self.0.as_ref()?.get(name).copied()
+        self.0
+            .declarations
+            .get(&Declaration(name))
+            .copied()
+            .or_else(|| self.0.external.get(name).copied())
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+    use std::borrow::Cow;
+
+    #[test]
+    fn declarations_share_names_but_tables_own_their_slots() -> Result<(), String> {
+        let first = [
+            Action::insert_effects("shared", vec![]),
+            Action::insert_effects("shared", vec![]),
+        ];
+        let second = [
+            Action::insert_effects("other", vec![]),
+            Action::insert_effects("shared", vec![]),
+        ];
+        let request = String::from("shared");
+        let missing = String::from("missing");
+        let mut names = EventNames::default();
+        let shared = names.bind(&request);
+        names.bind(&missing);
+        for action in first.iter().chain(&second) {
+            names.bind(&action.id);
+        }
+        assert_eq!(shared, names.known(&first[0].id));
+        assert_ne!(shared, names.known(&second[0].id));
+        let rules = Mechanics::default();
+        let index = ModifierIndex::new(&rules);
+        let mut table = ActionTable::new(&first);
+        table.bind(UnitId(0), &rules, &index, &names, &mut (1..))?;
+        let fork = table.clone();
+        table = ActionTable::new(&second);
+        table.bind(UnitId(0), &rules, &index, &names, &mut (3..))?;
+        assert_eq!(fork.named(&request), &[ActionId(0), ActionId(1)]);
+        assert_eq!(table.named(&request), &[ActionId(1)]);
+        assert!(!table.still_binds(ActionId(1), fork.get(ActionId(1))));
+        assert!(table.named(&missing).is_empty());
+        assert!(matches!(
+            fork.unique_request(&request, &[ActionKind::InsertEffects]),
+            Err(RequestError::Ambiguous)
+        ));
+        let mut other = EventNames::default();
+        other.bind(&missing);
+        assert_eq!(other.lookup(&request), None);
+        Ok(())
+    }
+
+    #[test]
+    fn deferred_tasks_retain_the_registered_declaration() {
+        let list = [Effect::request_insert_effects("later")];
+        let mut names = EventNames::default();
+        names.bind_deferred(&list);
+        let fork = names.clone();
+        assert!(
+            matches!(fork.deferred(&list), Cow::Borrowed(body) if std::ptr::eq(body, list.as_slice()))
+        );
+        assert!(matches!(fork.deferred(&list.clone()), Cow::Owned(_)));
     }
 }

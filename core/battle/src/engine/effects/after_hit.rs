@@ -2,20 +2,20 @@
 use super::*;
 
 #[derive(Clone)]
-enum Origin {
-    Action(String),
+enum Origin<'a> {
+    Action(std::borrow::Cow<'a, str>),
     Variable(crate::variables::ValueKey),
 }
 
 /// 队列仅决定执行顺序。登记时保留的响应负责恢复身份并核对各方生命。
 #[derive(Clone)]
-pub(in crate::engine) struct HitTask {
-    origin: Origin,
-    effects: Vec<Effect>,
+pub(in crate::engine) struct HitTask<'a> {
+    origin: Origin<'a>,
+    effects: std::borrow::Cow<'a, [Effect]>,
     response: context::CapturedResponse,
 }
 
-impl HitTask {
+impl HitTask<'_> {
     fn execute<F: DamageFormula>(self, state: &mut State<'_, F>) -> Result<(), String> {
         let origin = match &self.origin {
             Origin::Action(id) => EffectOrigin::Action(id),
@@ -75,10 +75,10 @@ impl<F: DamageFormula> State<'_, F> {
         let task = HitTask {
             response: self.capture_response(actor),
             origin: match action {
-                EffectOrigin::Action(id) => Origin::Action(id.into()),
+                EffectOrigin::Action(id) => Origin::Action(self.listeners.names.origin(id)),
                 EffectOrigin::Variable(key) => Origin::Variable(key.clone()),
             },
-            effects: effects.to_vec(),
+            effects: self.listeners.names.deferred(effects),
         };
         self.hit_tasks[index].push_back(task);
         Ok(())

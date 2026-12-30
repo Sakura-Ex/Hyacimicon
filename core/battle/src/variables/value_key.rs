@@ -5,7 +5,18 @@ use std::fmt;
 ///
 /// 用完整名称的 UTF-8 字节生成稳定的数字标识。计时器、跨单位读取和
 /// 资源规则比较该标识，持有 [`super::VariableId`] 时可直接访问槽位。
-/// 开启 diagnostics 后，键额外携带原名以便导出回放。
+/// 相等、排序和哈希均使用完整的 32 字节标识。开启 diagnostics 后，键额外携带原名以便导出回放。
+///
+/// 在构造效果时用名称生成键，随后可在结果中用同一个键读取数值。
+///
+/// ```
+/// use battle_core::variables::ValueKey;
+/// use std::collections::BTreeMap;
+/// let overflow = ValueKey::from("overflow");
+/// let values = BTreeMap::from([(overflow.clone(), 7.0)]);
+/// assert_eq!(values[&ValueKey::from(String::from("overflow"))], 7.0);
+/// assert_ne!(overflow, ValueKey::from("Overflow"));
+/// ```
 #[derive(Clone)]
 pub struct ValueKey {
     id: [u8; 32],

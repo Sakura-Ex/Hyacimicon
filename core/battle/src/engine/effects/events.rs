@@ -722,7 +722,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let result = state.with_source_scope(scope, |state| {
                 state.apply_effects(
                     owner,
-                    action.unwrap_or(EffectOrigin::Action("event")),
+                    action.unwrap_or(EffectOrigin::Action(action::EVENT_ORIGIN)),
                     effects,
                 )
             });
@@ -749,11 +749,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let listener_axis = subject_axis.or(self.event.summon_skill_axis());
         // 订阅名仅用于筛选。子效果继续沿用原动作或变量名。
         let source_name = match self.event.change {
-            EventResult::Effect(kind) => self.listeners.names.lookup(kind.lifecycle_name()),
+            EventResult::Effect(kind) => self.listeners.names.effect(kind),
             EventResult::ModifierWrite { key, .. }
             | EventResult::RejectedModifier(key)
             | EventResult::RemovedModifier(key) => {
-                self.listeners.names.lookup(self.modifier_index[key].name)
+                Some(self.listeners.names.known(self.modifier_index[key].name))
             }
             _ => action.and_then(|source| match source {
                 // 同一动作的多段事件复用已绑定的监听名。嵌套效果可提供独立来源。
@@ -827,12 +827,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 || t.spec.subject.as_ref().is_some_and(|id| match id {
                     EventId::Unit(first) => !subject.is_some_and(|i| self.rule_id(i) == *first),
                     EventId::Axis(name) => {
-                        let key = self.axis_names.known(name);
+                        let key = self.listeners.names.known(name);
                         let from_axis =
                             listener_axis.is_some_and(|i| self.axes[i].name() == Some(key));
                         let from_opening =
                             self.public_ids.opening.as_ref().is_some_and(|(actor, _)| {
-                                subject == Some(*actor) && self.axis_names.opening == Some(key)
+                                subject == Some(*actor)
+                                    && self.axis_definitions.opening == Some(key)
                             });
                         !from_axis && !from_opening
                     }

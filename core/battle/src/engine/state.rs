@@ -810,14 +810,14 @@ pub(super) struct Opening<'a, F> {
     field: FieldIndex,
     public_order: Vec<UnitId>,
     public_ids: PublicIds,
-    axis_names: Arc<independent::AxisNames<'a>>,
+    axis_definitions: Arc<independent::AxisDefinitions<'a>>,
     axes: Vec<Axis>,
     timeline: Timeline,
     control: Option<(UnitId, operations::ControlActions<'a>)>,
     companions: Links,
     element_profiles: Cow<'a, ElementProfiles>,
     form_actions: super::runtime::FormActions,
-    action_profiles: Arc<operations::ActionProfiles>,
+    action_profiles: Arc<operations::ActionProfiles<'a>>,
     phase_actions: Option<PhaseActions<'a>>,
     listeners: listeners::Registry<'a, F>,
     modifier_index: ModifierIndex<'a>,
@@ -829,7 +829,7 @@ pub(super) struct Opening<'a, F> {
 pub(super) struct State<'a, F> {
     pub(super) resolutions: ResolutionBudget<'a>,
     pub(super) form: Option<super::runtime::Form<'a>>,
-    pub(super) action_profiles: Arc<operations::ActionProfiles>,
+    pub(super) action_profiles: Arc<operations::ActionProfiles<'a>>,
     phase_actions: Option<PhaseActions<'a>>,
     pub(super) form_actions: super::runtime::FormActions,
     pub(super) defeated_enemies: u32,
@@ -865,7 +865,7 @@ pub(super) struct State<'a, F> {
     pub(super) bonus_mask: u32,
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<UnitId>,
-    pub(super) axis_names: Arc<independent::AxisNames<'a>>,
+    pub(super) axis_definitions: Arc<independent::AxisDefinitions<'a>>,
     pub(super) independents: Independents<'a>,
     elation: credits::ElationBalances,
     pub(super) turns: timeline::TurnStack<'a>,
@@ -907,7 +907,7 @@ pub(super) struct State<'a, F> {
     pub(super) named_targets: BTreeMap<crate::variables::ValueKey, UnitId>,
     /// 按运行实例和场景声明名保存挂载时的参数。重召使用新实例号。
     pub(super) attached_abilities:
-        BTreeMap<(UnitId, &'a str), Vec<(crate::variables::VariableId, f64)>>,
+        BTreeMap<(UnitId, EventNameId), Vec<(crate::variables::VariableId, f64)>>,
     /// 正在同步执行的能力任务层数。按名引用形成的环独立计数。
     pub(super) ability_depth: u8,
     pub(super) attack: combat::Attacks,
@@ -916,7 +916,7 @@ pub(super) struct State<'a, F> {
     /// 由动作中的明确边界控制，普通攻击沿用逐段死亡判定。
     pub(super) deferred_deaths: Option<effects::DeferredDeaths>,
     /// 每层正在结算的命中一条队列。最外层命中位于下标零。
-    pub(super) hit_tasks: Vec<VecDeque<effects::HitTask>>,
+    pub(super) hit_tasks: Vec<VecDeque<effects::HitTask<'a>>>,
     /// 本次死亡的直接回调共用，嵌套死亡时由外层调用保存原记录。
     pub(super) death_record: Option<effects::DeathRecord>,
     /// 只在订阅动作目标结算时收集。攻击帧独立进出，整次施放的预告名单保留到收尾。
@@ -1254,12 +1254,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .iter()
             .map(|u| &u.spec.actions)
             .chain(phase_actions.values());
-        let mut axis_names = independent::AxisNames::new(rules, &mut listeners.names);
+        let axis_definitions = independent::AxisDefinitions::new(rules, &mut listeners.names);
         super::declarations::References::bind(
             s,
             declared,
             &mut modifier_index,
-            &mut axis_names,
             &mut listeners.names,
             tables,
         )?;
@@ -1298,7 +1297,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let (field, axes) = FieldIndex::initial(
             s,
             &mut units,
-            Axis::countdown(timeline.budget(), &axis_names),
+            Axis::countdown(timeline.budget(), &axis_definitions),
             initial_count,
         )?;
         let action_profiles = Arc::new(operations::ActionProfiles::bind(
@@ -1309,7 +1308,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )?);
         use BattleEvent::*;
         Ok(Opening {
-            axis_names: Arc::new(axis_names),
+            axis_definitions: Arc::new(axis_definitions),
             action_profiles,
             input: s,
             formula,
@@ -1371,7 +1370,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             public_ids: opening.public_ids,
             occupation: s.mechanics.hp_occupation.as_ref(),
             control: opening.control,
-            axis_names: opening.axis_names,
+            axis_definitions: opening.axis_definitions,
             axes: opening.axes,
             timers: Vec::new(),
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
@@ -1476,7 +1475,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 unit.health.max_hp * (f64::from(percent) / 100.0),
                 "opening shield",
             )?;
-            if self.convert_support(index, "opening_shield".into(), shield)? {
+            if self.convert_support(index, action::OPENING_SHIELD.into(), shield)? {
                 continue;
             }
             self.write_values(|write| {
@@ -1507,7 +1506,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 change: EventResult::DirectLoss(amount),
                 ..Default::default()
             };
-            self.settle_hp_loss(index, change, context, "opening_hp_loss".into())?;
+            self.settle_hp_loss(index, change, context, action::OPENING_HP.into())?;
         }
         Ok(())
     }
@@ -1552,7 +1551,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.listeners.bind_summon(id, index);
             let slot = Axis::named_axis(
                 id,
-                &self.axis_names,
+                &self.axis_definitions,
                 speed,
                 AxisKind::Summon {
                     owner,
@@ -1564,7 +1563,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 slot.initially_dormant(action.is_single_use_summon() || control == Some(&false));
             let axis = self.append_axis(slot);
             self.summons.push(SummonAxis {
-                action_name: self.axis_names.known(&action.id),
+                action_name: self.listeners.names.known(&action.id),
                 declaration,
                 designation: rules.finale.as_ref().and_then(|f| {
                     f.designation

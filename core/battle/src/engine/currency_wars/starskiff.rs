@@ -1,6 +1,6 @@
 //! The S2 fleet assist and its independently scheduled action.
 use crate::engine::*;
-const ACTION: &str = "starskiff_attack";
+pub(in crate::engine) static ACTION: &str = "starskiff_attack";
 
 #[derive(Clone)]
 pub(in crate::engine) struct StarskiffState {

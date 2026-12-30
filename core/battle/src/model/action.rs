@@ -444,8 +444,8 @@ macro_rules! define_effects {
                 match self { $(Self::$kind => stringify!($kind),)+ }
             }
 
-            pub(crate) fn recognizes(name: &str) -> bool {
-                matches!(name, $(stringify!($kind))|+)
+            pub(crate) fn from_name(name: &str) -> Option<Self> {
+                match name { $(stringify!($kind) => Some(Self::$kind),)+ _ => None }
             }
         }
     };

@@ -10,12 +10,10 @@ use crate::variables::VariableId;
 const MAX_ABILITY_DEPTH: u8 = 16;
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    /// 一律借用场景中的名称，允许调用处的效果由运行时临时构造。
-    fn ability_lifecycle(&self, id: &str) -> Result<(&'a str, &'a AbilityLifecycle), String> {
-        self.rules()
-            .ability_lifecycles
-            .get_key_value(id)
-            .map(|(name, rule)| (name.as_str(), rule))
+    fn ability_lifecycle(&self, id: &str) -> Result<(EventNameId, &'a AbilityLifecycle), String> {
+        self.listeners
+            .names
+            .ability(id)
             .ok_or_else(|| format!("unknown ability lifecycle {id}"))
     }
 
@@ -27,11 +25,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         id: &str,
         variables: &[(VariableId, Expression)],
     ) -> Result<(), String> {
-        let (id, rule) = self.ability_lifecycle(id)?;
+        let (key, rule) = self.ability_lifecycle(id)?;
         let owner = self
             .effect_values(actor, action)
             .expression_target(actor, target)?;
-        if self.attached_abilities.contains_key(&(owner, id)) {
+        if self.attached_abilities.contains_key(&(owner, key)) {
             return Ok(());
         }
         let mut parameters: Vec<(VariableId, f64)> = Vec::with_capacity(variables.len());
@@ -45,7 +43,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             parameters.push((*slot, self.effect_value(actor, action, value)?));
         }
         // 初始化中允许立即撤销自身。任务返回时不再写入，避免复活已解除的能力。
-        self.attached_abilities.insert((owner, id), parameters);
+        self.attached_abilities.insert((owner, key), parameters);
         trace!(self, "ability_added", actor, owner, id);
         self.with_ability_response(owner, |state| {
             state.apply_attached_ability(owner, action, id, &rule.on_add)
@@ -59,12 +57,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
         id: &str,
     ) -> Result<(), String> {
-        let (id, rule) = self.ability_lifecycle(id)?;
+        let (key, rule) = self.ability_lifecycle(id)?;
         let owner = self
             .effect_values(actor, action)
             .expression_target(actor, target)?;
         // 清理使用旧参数。回调可以用新参数重新挂载同名能力。
-        let Some(parameters) = self.attached_abilities.remove(&(owner, id)) else {
+        let Some(parameters) = self.attached_abilities.remove(&(owner, key)) else {
             return Ok(());
         };
         trace!(self, "ability_removed", actor, owner, id);
@@ -94,7 +92,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         id: &str,
         effects: &[Effect],
     ) -> Result<(), String> {
-        let Some(parameters) = self.attached_abilities.get(&(owner, id)).cloned() else {
+        let Some(key) = self.listeners.names.lookup(id) else {
+            return Ok(());
+        };
+        let Some(parameters) = self.attached_abilities.get(&(owner, key)).cloned() else {
             return Ok(());
         };
         self.ability_tasks(owner, action, id, &parameters, effects)

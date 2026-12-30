@@ -78,11 +78,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.gain_banger(owner, moment::OPENING_BANGER)?;
             }
             self.independents.moment_speed = speed;
-            let (id, axis) = self.register_independent(
-                independent::MOMENT_NAME,
-                speed,
-                IndependentAction::Moment,
-            );
+            let (id, axis) =
+                self.register_independent(MOMENT_AXIS, speed, IndependentAction::Moment);
             self.independents.moment_axis = Some(axis);
             self.listeners
                 .register(listeners::Subscription::Damage(id, |state, id, hit| {
@@ -558,9 +555,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if let Some(cast) = self.independents.active_elation.as_mut().filter(|c| {
                 c.finale.is_some()
                     && c.actor == hit.actor
-                    && self
-                        .current_action
-                        .is_some_and(|a| Some(a.definition.id.as_str()) == hit.action.action())
+                    && self.current_action.is_some_and(|a| {
+                        hit.action
+                            .action()
+                            .is_some_and(|name| self.listeners.names.same(&a.definition.id, name))
+                    })
             }) {
                 cast.damage = finite(cast.damage + hit.amount, "requested elation damage")?;
             }

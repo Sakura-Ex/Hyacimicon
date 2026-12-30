@@ -89,7 +89,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<f64, String> {
         let (slot, action) = match skill {
             SkillSelector::Named(name) => {
-                if name.trim().is_empty() {
+                if self.listeners.names.blank(name) {
                     return Err("skill name must not be blank".into());
                 }
                 let table = self.action_table(actor);

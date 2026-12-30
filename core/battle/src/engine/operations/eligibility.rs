@@ -218,7 +218,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.event_depth != 0
             || self.in_target_response()
             || (active.actor() != actor && !self.is_linked_actor(actor))
-            || action.action() != Some(active.definition.id.as_str())
+            || !action
+                .action()
+                .is_some_and(|name| self.listeners.names.same(name, &active.definition.id))
         {
             return None;
         }
@@ -511,7 +513,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor == owner
             && self.bound_target() == Some(i)
             && self.selection(actor, id).ability.is_some_and(|rule| {
-                rule.keep_unselectable_target && self.units[actor].spec.actions.get(id).id == name
+                rule.keep_unselectable_target
+                    && self.units[actor].spec.actions.named(name).contains(&id)
             })
     }
 }

@@ -167,7 +167,7 @@ impl<'a> ModifierIndex<'a> {
                 seen |= bit;
                 candidates.push((bit, key));
             }
-            groups.insert(Declaration(first), candidates.into_boxed_slice());
+            groups.insert(Declaration(first.as_str()), candidates.into_boxed_slice());
         }
         self.implants = Arc::new(groups);
         self.bound = Arc::new(bound);

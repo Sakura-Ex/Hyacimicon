@@ -2,7 +2,7 @@
 use super::formation::unique_action;
 use super::{ActionKind, BattleRow, Mechanics, Scenario, StatusKind, Unit, UnitId};
 use std::collections::BTreeMap;
-pub(crate) const MOMENT_AXIS: &str = "elation/aha_moment";
+pub(crate) static MOMENT_AXIS: &str = "elation/aha_moment";
 pub(crate) const OPENING_BANGER: f64 = 20.;
 
 /// 将持有者的好活换算为全队共享的伤害抵挡量，按受击顺序扣除实际消耗。

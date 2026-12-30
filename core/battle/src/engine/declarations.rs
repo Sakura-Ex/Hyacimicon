@@ -5,15 +5,20 @@ use std::hash::{Hash, Hasher};
 
 /// 同一场景声明按借用的切片定位（地址和长度）。场景在所有战斗分支结束前保持只读，
 /// 临时构造或克隆的名称走按内容查询。定位信息不参与排序、事件身份或存档。
-#[derive(Clone, Copy)]
-pub(super) struct Declaration<'a>(pub &'a str);
-impl PartialEq for Declaration<'_> {
+pub(super) struct Declaration<'a, T: ?Sized = str>(pub &'a T);
+impl<T: ?Sized> Copy for Declaration<'_, T> {}
+impl<T: ?Sized> Clone for Declaration<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T: ?Sized> PartialEq for Declaration<'_, T> {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::eq(self.0, other.0)
     }
 }
-impl Eq for Declaration<'_> {}
-impl Hash for Declaration<'_> {
+impl<T: ?Sized> Eq for Declaration<'_, T> {}
+impl<T: ?Sized> Hash for Declaration<'_, T> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         std::ptr::hash(self.0, state)
     }
@@ -27,7 +32,6 @@ enum OutcomeScope {
 }
 
 pub(super) struct References<'a, 'i> {
-    axis_names: &'i mut independent::AxisNames<'a>,
     names: &'i mut EventNames<'a>,
     index: &'i mut modifier_index::ModifierIndex<'a>,
     rules: &'a Mechanics,
@@ -47,7 +51,6 @@ impl<'a, 'i> References<'a, 'i> {
         s: &'a Scenario,
         declared: usize,
         index: &'i mut modifier_index::ModifierIndex<'a>,
-        axis_names: &'i mut independent::AxisNames<'a>,
         names: &'i mut EventNames<'a>,
         tables: impl Iterator<Item = &'t ActionTable<'a>>,
     ) -> Result<(), String>
@@ -55,7 +58,6 @@ impl<'a, 'i> References<'a, 'i> {
         'a: 't,
     {
         let mut refs = Self {
-            axis_names,
             names,
             declared,
             rules: &s.mechanics,
@@ -69,6 +71,58 @@ impl<'a, 'i> References<'a, 'i> {
             local: vec![],
         };
         let m = &s.mechanics;
+        for name in [
+            action::EVENT_ORIGIN,
+            action::OPENING_HP,
+            action::OPENING_SHIELD,
+            MOMENT_AXIS,
+            starskiff::ACTION,
+        ] {
+            refs.names.bind(name);
+        }
+        if let Some(rule) = m.finale.as_ref().and_then(|f| f.designation.as_ref()) {
+            refs.names.bind(&rule.action);
+        }
+        for name in m
+            .shared_phases
+            .keys()
+            .chain(m.phase_members.values().flatten())
+        {
+            refs.names.bind(name);
+        }
+        for name in m.reporter_photos.values() {
+            refs.names.bind(name);
+        }
+        for table in m.automatic_actions.values() {
+            for rule in table.values() {
+                if let Some(check) = &rule.compare_enemy_scores {
+                    refs.names.bind(&check.attack);
+                }
+            }
+        }
+        for table in m.auto_blast_attacks.values() {
+            for rule in table.values() {
+                refs.names.bind(&rule.attack);
+            }
+        }
+        for table in m.auto_marked_attacks.values() {
+            for rule in table.values() {
+                refs.names.bind(&rule.attack);
+            }
+        }
+        for table in m.auto_healing.values() {
+            for rule in table.values() {
+                if let crate::model::AutoHeal::CompareAttack { attack, .. } = rule {
+                    refs.names.bind(attack);
+                }
+            }
+        }
+        for name in m.modifier_definitions.keys() {
+            refs.names.bind(name);
+        }
+        for name in Element::ALL.map(effects::break_status_id) {
+            refs.names.bind(name);
+        }
         for definition in m.modifier_definitions.values() {
             for change in &definition.properties {
                 match change.property {
@@ -98,25 +152,31 @@ impl<'a, 'i> References<'a, 'i> {
             refs.actions(table)?;
         }
         for event in &m.scheduled_events {
+            refs.names.bind(&event.id);
             refs.effects(&event.effects);
         }
         for (id, ability) in &m.ability_lifecycles {
             if id.trim().is_empty() {
                 return Err("empty ability lifecycle name".into());
             }
+            refs.names.bind_ability(id, ability);
             refs.effects(&ability.on_add);
             refs.effects(&ability.on_remove);
         }
         for action in m.control_actions.values() {
+            refs.names.bind(&action.id);
             refs.effects(&action.effects);
         }
         if let Some(c) = &m.mind_control {
+            refs.names.bind(&c.action.id);
             refs.effects(&c.action.effects);
         }
         if let Some(o) = &m.opening_battle_event {
+            refs.names.bind(&o.action.id);
             refs.effects(&o.action.effects);
         }
         for a in &m.traditional_summons {
+            refs.names.bind(&a.action.id);
             refs.effects(&a.action.effects);
         }
         for t in m
@@ -137,12 +197,16 @@ impl<'a, 'i> References<'a, 'i> {
         for l in &m.persistent_listeners {
             refs.condition(&l.condition);
             match &l.response {
-                PersistentResponse::Effects { effects, .. } => refs.effects(effects),
+                PersistentResponse::Effects { id, effects, .. } => {
+                    refs.names.bind(id);
+                    refs.effects(effects);
+                }
                 PersistentResponse::Ordered { eligible, .. } => refs.condition(eligible),
                 _ => {}
             }
         }
         for f in m.transformations.values() {
+            refs.names.bind(&f.finisher);
             refs.effects(&f.enter_effects);
             refs.effects(&f.end_effects);
             for c in f
@@ -156,15 +220,18 @@ impl<'a, 'i> References<'a, 'i> {
             }
         }
         for r in m.combo_sequences.values() {
+            refs.names.bind(&r.ultimate);
             refs.effects(&r.finish);
         }
         for r in m.charge_sequences.values() {
+            refs.names.bind(&r.ultimate);
             refs.effects(&r.finish);
         }
         for r in m.front_lethal_guards.values() {
             refs.effects(&r.after_payment);
         }
         for r in m.assist_skills.values() {
+            refs.names.bind(&r.action);
             refs.effects(&r.self_effects);
             refs.effects(&r.other_effects);
             refs.effects(&r.partner_effects);
@@ -180,6 +247,7 @@ impl<'a, 'i> References<'a, 'i> {
 
     fn actions(&mut self, actions: &ActionTable<'a>) -> Result<(), String> {
         for a in actions.iter() {
+            self.names.bind(&a.id);
             self.effects(&a.effects);
         }
         for (name, kind) in self.local.drain(..) {
@@ -190,6 +258,12 @@ impl<'a, 'i> References<'a, 'i> {
     fn expression(&mut self, e: &'a Expression) {
         use Expression::*;
         match e {
+            TargetSkillProperty {
+                skill: crate::expression::SkillSelector::Named(name),
+                ..
+            } => {
+                self.names.bind(name);
+            }
             Outcome { field } => {
                 use OutcomeField::*;
                 let single = match field {
@@ -253,12 +327,21 @@ impl<'a, 'i> References<'a, 'i> {
                 self.invalid_declaration
                     .get_or_insert_with(|| "OutcomeSourceCurrent requires a result branch".into());
             }
+            ActionName { name } | HasAbility { id: name, .. } => {
+                self.names.bind(name);
+            }
+            AppliedModifier { id } | RemovedModifier { id } => self.modifiers.push((id, false)),
             OutcomeIs { .. } if self.outcome != OutcomeScope::Each => {
                 self.invalid_declaration
                     .get_or_insert_with(|| "OutcomeIs requires on_each".into());
             }
             BattleEventId { id, .. } => self.expression(id),
-            CanFundFollowUp { available, .. } => self.expression(available),
+            CanFundFollowUp {
+                action, available, ..
+            } => {
+                self.names.bind(action);
+                self.expression(available);
+            }
             Compare { left, right, .. } => {
                 self.expression(left);
                 self.expression(right);
@@ -305,6 +388,36 @@ impl<'a, 'i> References<'a, 'i> {
             return;
         }
         for e in list {
+            match e {
+                Request {
+                    action: Some(action),
+                    ..
+                }
+                | ScheduleEvent { id: action, .. }
+                | ControlSummon { id: action, .. }
+                | SetSharedPhase { key: action, .. }
+                | SetSharedPhaseThreshold { key: action, .. }
+                | DeploySingleUseSummon { action, .. }
+                | RequestOrdered { action, .. }
+                | CancelOrdered { action }
+                | RequestAreaSkill { action }
+                | RequestUniqueFollowUp { action, .. }
+                | RequestLinkedFollowUp { action, .. }
+                | RequestFollowUpOnAllyAttack { action }
+                | RequestFollowUpOnOwnAttack { action }
+                | RequestCounterOnAllyAttacked { action, .. }
+                | RequestFrontCounterOnAllyAttacked { action, .. }
+                | RequestReactiveFollowUp { action, .. }
+                | RequestCounter { action, .. }
+                | RequestDeathRattle { action, .. }
+                | RequestUntargetedDeathRattle { action, .. }
+                | AddAbility { id: action, .. }
+                | RemoveAbility { id: action, .. }
+                | WithAttachedAbility { id: action, .. } => {
+                    self.names.bind(action);
+                }
+                _ => {}
+            }
             match e {
                 WithResult { effect, .. } if effect.outcome_kind().is_none() => {
                     self.invalid_declaration.get_or_insert_with(|| {
@@ -435,17 +548,6 @@ impl<'a, 'i> References<'a, 'i> {
                 _ => {}
             }
             match e {
-                ScheduleEvent { id, .. }
-                | ControlSummon { id, .. }
-                | DeploySingleUseSummon { action: id, .. }
-                | SetSharedPhase { key: id, .. }
-                | SetSharedPhaseThreshold { key: id, .. }
-                | Request {
-                    action: Some(id), ..
-                } => self.axis_names.bind(self.names, id),
-                _ => {}
-            }
-            match e {
                 // 纯效果和额外战技在各自的请求入口检查动作、上下文与目标。
                 Request {
                     action: Some(action),
@@ -501,6 +603,7 @@ impl<'a, 'i> References<'a, 'i> {
                     BranchRole::OutcomeComplete => self.outcome = OutcomeScope::Complete,
                     BranchRole::Body if matches!(e, AtHitEnd { .. }) => {
                         // 命中结束时才执行的任务可能晚于发起回调的返回。
+                        self.names.bind_deferred(edge.effects);
                         self.outcome = OutcomeScope::Outside;
                     }
                     BranchRole::Linked => linked_start = Some(self.local.len()),

@@ -8,19 +8,17 @@ use std::sync::Arc;
 mod phase;
 
 /// 固定声明地址供绑定和登记共用。
-pub(super) static MOMENT_NAME: &str = MOMENT_AXIS;
 pub(super) static COUNTDOWN_NAME: &str = "$countdown";
 
 /// 建场时按名称统一编号，执行时按原声明定位。分支共享绑定，部署和排期各自推进。
 #[derive(Default)]
-pub(super) struct AxisNames<'a> {
-    declarations: HashMap<Declaration<'a>, EventNameId>,
+pub(super) struct AxisDefinitions<'a> {
     axes: HashMap<Declaration<'a>, Arc<axis::NamedAxis>>,
     pub(super) opening: Option<EventNameId>,
     pub(super) opening_event: Option<u32>,
 }
 
-impl<'a> AxisNames<'a> {
+impl<'a> AxisDefinitions<'a> {
     /// 具名轴的公开名称、可见性和战斗事件编号随场景固定。
     pub(super) fn new(rules: &'a Mechanics, names: &mut EventNames<'a>) -> Self {
         let mut result = Self::default();
@@ -29,41 +27,22 @@ impl<'a> AxisNames<'a> {
             .iter()
             .map(|e| e.id.as_str())
             .chain(rules.starskiff.iter().map(|e| e.id.as_str()))
-            .chain(rules.aha_moment.iter().map(|_| MOMENT_NAME))
+            .chain(rules.aha_moment.iter().map(|_| MOMENT_AXIS))
             .chain(rules.traditional_summons.iter().map(|s| s.id.as_str()))
             .chain(rules.shared_phases.keys().map(String::as_str))
             .chain(std::iter::once(COUNTDOWN_NAME))
         {
             let key = names.bind(name);
-            result.declarations.insert(Declaration(name), key);
             result.axes.insert(
                 Declaration(name),
                 Arc::new(axis::NamedAxis::new(name, key, rules)),
             );
-        }
-        for summon in &rules.traditional_summons {
-            result.bind(names, &summon.action.id);
-        }
-        for (_, trigger) in rules.ordered_triggers() {
-            if let Some(EventId::Axis(name)) = &trigger.subject {
-                result.bind(names, name);
-            }
         }
         if let Some(event) = &rules.opening_battle_event {
             result.opening = Some(names.bind(&event.id));
             result.opening_event = rules.battle_event_ids.get(&event.id).copied();
         }
         result
-    }
-
-    pub(super) fn bind(&mut self, names: &mut EventNames<'a>, name: &'a str) {
-        self.declarations
-            .insert(Declaration(name), names.bind(name));
-    }
-
-    /// 仅接收本场声明。名称相同的不同声明共用编号。
-    pub(super) fn known(&self, name: &str) -> EventNameId {
-        self.declarations[&Declaration(name)]
     }
 
     pub(super) fn axis(&self, name: &str) -> Arc<axis::NamedAxis> {
@@ -78,7 +57,7 @@ impl IndependentId {
         self.1
     }
 
-    fn axis(self, name: &str, names: &AxisNames<'_>, speed: f64) -> Axis {
+    fn axis(self, name: &str, names: &AxisDefinitions<'_>, speed: f64) -> Axis {
         Axis::named_axis(name, names, speed, AxisKind::Independent(self))
     }
 }
@@ -159,7 +138,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let action = IndependentAction::Scheduled(i, e.enemy, None);
             let id = self.independents.register(action);
             let axis = id
-                .axis(&e.id, &self.axis_names, e.speed)
+                .axis(&e.id, &self.axis_definitions, e.speed)
                 .initially_dormant(true);
             self.independents.opening_axes.push(axis);
         }
@@ -189,7 +168,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: IndependentAction,
     ) -> (IndependentId, usize) {
         let id = self.independents.register(action);
-        (id, self.append_axis(id.axis(name, &self.axis_names, speed)))
+        (
+            id,
+            self.append_axis(id.axis(name, &self.axis_definitions, speed)),
+        )
     }
 
     pub(super) fn begin_independent_action(&mut self, name: &'a str) -> Result<(), String> {
@@ -221,7 +203,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         name: &str,
         delay: Option<f64>,
     ) -> Result<(), String> {
-        let key = self.axis_names.known(name);
+        let key = self.listeners.names.known(name);
         let axis = self
             .axes
             .iter_mut()

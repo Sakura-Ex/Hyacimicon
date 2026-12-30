@@ -13,16 +13,6 @@ impl action::Selection<'_> {
     fn formation_ties(&self) -> bool {
         self.automatic.is_some_and(|r| r.formation_ties)
     }
-
-    /// 只认显式登记的单攻动作，普通治疗阈值不参与招式比较。
-    fn compared_attack(&self) -> Option<&str> {
-        Some(match (self.blast, self.marked, self.heal) {
-            (Some((rule, ..)), _, _) => &rule.attack,
-            (_, Some((rule, ..)), _) => &rule.attack,
-            (_, _, Some(AutoHeal::CompareAttack { attack, .. })) => attack,
-            _ => &self.automatic?.compare_enemy_scores.as_ref()?.attack,
-        })
-    }
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -58,7 +48,7 @@ impl<F: DamageFormula> State<'_, F> {
         let table = self.action_table(actor);
         let selections = &table.choices.selections;
         let candidates = self.turn_candidates(actor, point, true);
-        if selections.iter().all(|s| s.compared_attack().is_none()) {
+        if selections.iter().all(|s| s.comparison.is_none()) {
             return BoundOperation::first_matching(candidates, |op| {
                 self.automatic_choice(Some(actor), op)
             });
@@ -82,7 +72,7 @@ impl<F: DamageFormula> State<'_, F> {
             let definition = table.get(action);
             if basic.is_some_and(|(_, name)| {
                 definition.kind != ActionKind::Skill
-                    || selections[action.0].compared_attack() != Some(name)
+                    || selections[action.0].comparison != Some(name)
             }) {
                 continue;
             }
@@ -93,7 +83,7 @@ impl<F: DamageFormula> State<'_, F> {
             if definition.kind != ActionKind::Basic {
                 return Ok(Some(op));
             }
-            basic = Some((op, definition.id.as_str()));
+            basic = Some((op, self.listeners.names.known(&definition.id)));
         }
         Ok(basic.map(|(op, _)| op))
     }
@@ -213,6 +203,7 @@ impl<F: DamageFormula> State<'_, F> {
         let points = usize::from(self.skill_points()[self.side(actor)]);
         let sp_bonus = |scores: &[f64]| scores[points.min(scores.len() - 1)];
         let available_basic = |attack: &str| {
+            let comparison = self.listeners.names.known(attack);
             let table = self.action_table(actor);
             available
                 .iter()
@@ -220,7 +211,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .map(BoundOperation::action)
                 .find(|&id| {
                     let a = table.get(id);
-                    a.kind == ActionKind::Basic && a.id == attack
+                    a.kind == ActionKind::Basic && self.listeners.names.known(&a.id) == comparison
                 })
         };
         let prefers_skill =

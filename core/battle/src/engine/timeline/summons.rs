@@ -153,7 +153,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &str,
         immediate: bool,
     ) -> Result<(), String> {
-        let key = self.axis_names.known(action);
+        let key = self.listeners.names.known(action);
         let mut template = None;
         for (index, summon) in self.summons.iter().enumerate() {
             let axis = summon.axis;
@@ -232,7 +232,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         active: bool,
         immediate: bool,
     ) -> Result<(), String> {
-        let key = self.axis_names.known(id);
+        let key = self.listeners.names.known(id);
         let index = self
             .summons
             .iter()
