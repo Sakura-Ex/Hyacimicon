@@ -48,6 +48,8 @@
 //! | --- | --- |
 //! | 选招与选人 | 用 [model::AutoActionRule] 配置选招预检和目标评分，用 [model::Action::target_pattern] 查询整招范围，[model::SkillAudience] 表示施放对象 |
 //! | 确定效果接收者 | [model::Target] 引用单位，[model::TargetSelection] 限定选区、顺序和人数，[model::Condition] 判断条件 |
+//! | 预选与排队 | [model::Effect::Request] 按名称与 [model::RequestKind] 匹配动作，入队时保留槽位，施放前复查资格 |
+//! | 变身选招 | [model::Transformation::required] 声明动作的使用条件，[model::Transformation::actions] 另设自动选招顺序和条件 |
 //! | 计算属性和逐击加成 | [expression::Expression] 组合数值，[modifiers::PropertyChange] 决定取值时机，[expression::HitValue] 读取本击数据 |
 //! | 组织攻击 | [model::Effect::AttackSegment] 共用段号，[model::Effect::AttackInstance] 独立统计命中，[model::Effect::JointAttack] 跨出手者累计伤害 |
 //! | 造成伤害 | [model::Effect::FormulaDamage] 按公式计算伤害，[model::Effect::TrueDamage] 施加真实伤害 |

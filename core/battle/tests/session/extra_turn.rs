@@ -1,6 +1,8 @@
 //! 额外回合可以插在选招中，收尾引起的场面变化要在下一次行动前生效。
 mod conditions;
 mod field;
+#[cfg(feature = "diagnostics")]
+mod input_binding;
 mod returned_values;
 use crate::common::*;
 use battle_core::{

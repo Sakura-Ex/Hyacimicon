@@ -344,6 +344,18 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 **引擎内部**按单位当前的动作表绑定选人规则、操作权限和请求。变身实体与首领后续阶段分别绑定，转阶段时撤销旧表的待执行请求。传统召唤物在行动时核对当前主人。[效果和条件绑定](../../../core/battle/src/engine/declarations.rs)覆盖嵌套效果、监听器、状态层数表达式和属性修正。分支共享不可变声明与绑定表，各自维护运行状态。
 
+[`Effect::Request`](../../../core/battle/src/model/action.rs) 用执行者、动作名和 [`RequestKind`](../../../core/battle/src/model/events.rs) 确定动作。动作效果为本人预选的终结技、额外回合动作和追击在建场时校验。执行者由事件或选人决定时，先解析执行者，再查该单位的当前动作表。
+
+| 请求 | 可匹配的动作 | 同名时的选择 |
+| --- | --- | --- |
+| `Ultimate`、`FreeUltimate` | 终结技 | 按声明顺序取首个终结技 |
+| `ExtraTurn` | 普攻或战技 | 取首个匹配的动作。省略动作名时，取得额外回合后再选招 |
+| `FollowUp` | 追击 | 取首个同名追击 |
+| `ExtraSkill` | 战技 | 同名战技须唯一 |
+| `InsertEffects` | 纯效果 | 名称在整张动作表内须唯一 |
+
+例如普攻和终结技都叫 `enter`，`Ultimate` 请求会选中终结技。入队时保存动作槽位，出队时复查该动作的权限、费用和目标。持续监听要求同名且种类匹配的动作唯一，`PersistentResponse::ExtraTurnSkill` 限定战技。见[动作绑定用例](../../../core/battle/tests/session/identifiers.rs)和[变身选招](automatic.md#变身选招)。
+
 ### 预备输入、动作复制和额外战技
 
 在普通战技的效果列表首位填写 `PrepareSkill`，设置每回合上限 `max_uses_per_turn`。每次选择按当前战技阵列绑定目标、付费并执行剩余效果，回到同一回合选招前检查取消。取消时保留本次费用和效果，后续动作尚未执行。免耗和返还也计一次。自然回合、嵌套的额外回合和分支分别保存次数。动作自身回能和回点填零，收益由效果声明。`count_free_sp` 开启时，免耗仍按标价通知消耗监听，`TurnRosterSpentAtLeast` 始终使用本方实付额。准备输入不占行动次数，动作开始与复制窗口留给最终施放。见[预备输入测试](../../../core/battle/tests/session/preparation.rs)。

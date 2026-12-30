@@ -4,6 +4,15 @@
 
 动作槽在建场和切换动作表时确定起手要求。手动点名、默认选择和自动评分共用当前窗口的合法候选。压轴指定战技先按其他参战队员、前排和可选性过滤，再比较指定权重。`ally_target_actions` 与友方选区使用相同规则。敌方评分只比较合法中心，计算邻位时仍读取完整的可命中阵列。见[压轴指定回归](../../../core/battle/tests/effects/elation/damage.rs)。
 
+## 变身选招
+
+[`Transformation`](../../../core/battle/src/model/scenario.rs) 用 `entity_actions` 声明临时实体的动作。建场时检查 `required` 中的动作名，以及 `actions` 引用的普攻或战技。动作条件在选招和施放复查时读取当前战况。
+
+- `required` 决定动作是否可用。手动选招、内置自动战斗与排队请求共用这些条件。动作已被替换、状态禁止施放或起手目标不可用时，跳过该动作的条件。
+- `actions` 决定自动选招顺序。引擎从可用动作中选取首个附加条件全部成立的条目。若有合法动作却没有条目通过，自动战斗会报错。手动选招跳过这些附加条件。
+
+每组条件依次求值。遇到假值时停止检查这一组，继续考虑其他候选。求值失败时会话返回动作名、条件位置和原因。例如，主招式要求笑点大于零时，笑点为零可改选备用招式。笑点没有上限，读取 `Maximum` 会返回错误。见[条件短路与请求复查](../../../core/battle/tests/session/extra_turn/conditions.rs)和[同名请求、变身与回放](../../../core/battle/tests/session/extra_turn/input_binding.rs)。
+
 ## 治疗门槛
 
 `auto_healing` 中的 `AutoHeal::AtMost` 检查己方全体可选单位。`AtMostOnRow { row, limit }` 只检查当前在指定排的可选单位，包含该排的忆灵。任一单位的生命比例小于或等于 `limit` 即通过。整排无人可选时跳过，建场时检查阈值在 0 到 1 之间，含两端。
