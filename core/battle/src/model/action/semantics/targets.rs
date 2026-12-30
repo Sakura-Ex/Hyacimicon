@@ -527,8 +527,20 @@ impl ActionTargets {
                 }
                 Node::TurnSelection(None) => self.paths.reselect(preparing),
                 Node::Repeat(rule, _) if rule.skips_body() => {}
-                Node::Repeat(super::RepeatRule::Count(Expression::Constant { .. }), effects) => {
-                    visit(self, effects, context);
+                Node::Repeat(super::RepeatRule::Count(Expression::Constant { value }), effects) => {
+                    let mut body = Self {
+                        paths: self.paths,
+                        ..Self::default()
+                    };
+                    visit(&mut body, effects, context);
+                    let exit = body.paths;
+                    // 每轮返回后，入口只可能多出重选过的敌方中心。合并两种入口检查
+                    // 阵营与范围，再把实际出口交给后续效果，嵌套循环也只遍历一次。
+                    if *value >= 2. {
+                        self.paths.merge(exit, preparing);
+                    }
+                    self.merge_ranges(body);
+                    self.paths = exit;
                 }
                 Node::Repeat(_, effects) | Node::OptionalSequence(effects) => {
                     let skipped = self.paths;

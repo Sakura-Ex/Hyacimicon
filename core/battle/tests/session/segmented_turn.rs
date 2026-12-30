@@ -819,3 +819,42 @@ fn an_attack_inside_a_loop_keeps_the_completion_window_open() {
     close(state(&r, UnitId(0)).energy, 10.);
     close(state(&r, UnitId(2)).hp, 900.);
 }
+
+#[test]
+fn fixed_repeat_checks_the_center_across_iterations() {
+    let body = vec![
+        area_energy(TargetPattern::Single, TargetSide::Friendly, 1.),
+        select(),
+    ];
+    let repeated = |value, effects| {
+        scene(vec![Effect::Repeat {
+            count: battle_core::expression::Expression::Constant { value },
+            effects,
+        }])
+    };
+    assert_conflicting_centers(
+        &repeated(1., [body.clone(), body.clone()].concat()),
+        "split",
+    );
+    assert_conflicting_centers(&repeated(2., body), "split");
+}
+
+#[test]
+fn fixed_repeat_restores_the_friendly_center_after_local_reselection() {
+    let local = TargetPattern::All.with_effects(TargetSide::Opposing, vec![select()]);
+    let s = scene(vec![
+        Effect::Repeat {
+            count: battle_core::expression::Expression::Constant { value: 2. },
+            effects: vec![
+                area_energy(TargetPattern::Single, TargetSide::Friendly, 1.),
+                local,
+            ],
+        },
+        gain(Target::AbilityTarget, 3.),
+    ]);
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(0)).energy, 5.);
+    for enemy in [UnitId(1), UnitId(2)] {
+        close(state(&r, enemy).energy, 0.);
+    }
+}

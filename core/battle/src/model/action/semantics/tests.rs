@@ -366,6 +366,71 @@ fn only_a_new_selection_window_can_change_the_primary_side() {
         Err("conflicting primary target sides")
     );
 }
+
+#[test]
+fn fixed_repeats_reuse_the_previous_center_without_expanding_the_body() {
+    let friends = TargetPattern::Blast
+        .with_effects(TargetSide::Friendly, vec![energy(Target::ContextTarget)]);
+    let pick = Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    };
+    let repeat = |value, effects| Effect::Repeat {
+        count: Expression::Constant { value },
+        effects,
+    };
+    let body = vec![friends.clone(), pick.clone()];
+    let friendly = Ok(Some(TargetSide::Friendly));
+    assert_eq!(analyze(&repeat(0., body.clone())).primary_side(), Ok(None));
+    assert_eq!(analyze(&repeat(1., body.clone())).primary_side(), friendly);
+    let nested = repeat(10_000., vec![repeat(10_000., body)]);
+    assert_eq!(
+        analyze(&nested).primary_side(),
+        Err("conflicting primary target sides")
+    );
+    assert_eq!(pattern(vec![nested]), None);
+
+    // 首轮回能指向友方中心。再执行时，它作用于上轮留下的敌方单体。
+    let support = vec![energy(Target::AbilityTarget), pick];
+    assert_eq!(
+        pattern(vec![friends.clone(), repeat(1., support.clone())]),
+        None
+    );
+    let action = vec![friends, repeat(2., support)];
+    assert_eq!(ActionTargets::analyze(&action).primary_side(), friendly);
+    assert_eq!(pattern(action), Some(TargetPattern::Single));
+}
+
+#[test]
+fn optional_repeats_keep_the_path_that_skips_reselection() {
+    let pick = Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    };
+    let friends = TargetPattern::Single
+        .with_effects(TargetSide::Friendly, vec![energy(Target::ContextTarget)]);
+    let enemies =
+        TargetPattern::Single.with_effects(TargetSide::Opposing, vec![hit(Target::ContextTarget)]);
+    for optional in [
+        Effect::Repeat {
+            count: Expression::Instance {
+                target: Target::SelfUnit,
+            },
+            effects: vec![pick.clone()],
+        },
+        Effect::RepeatWhile {
+            condition: Condition::HasLivingEnemy,
+            max_count: Some(Expression::Constant { value: 1. }),
+            effects: vec![pick],
+        },
+    ] {
+        let targets = ActionTargets::analyze(&[friends.clone(), optional, enemies.clone()]);
+        assert!(targets.may_reselect());
+        assert_eq!(
+            targets.primary_side(),
+            Err("conflicting primary target sides")
+        );
+    }
+}
+
 #[test]
 fn fixed_ally_and_team_support_do_not_override_an_enemy_center() {
     let mut fixed = TargetPattern::Single.selection(TargetSide::Friendly);
