@@ -1,4 +1,5 @@
 //! 动态上限、可回复上限和损血记录共用同一个单位实例。
+mod variables;
 use super::*;
 
 fn save(key: &str, value: E) -> Effect {

@@ -459,20 +459,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 | Effect::SetHpFraction { .. }
                 | Effect::ResetHpLoss { .. }
                 | Effect::Speed { .. }
-                | Effect::SetLocalVariable { .. }
-                | Effect::SetDynamicValue { .. }
-                | Effect::DispelMatching {
-                    count_key: Some(_),
-                    ..
-                }
-                | Effect::DispelWith {
-                    count_key: Some(_),
-                    ..
-                }
                 | Effect::SetModifierDynamicValue { .. }
                 | Effect::SetModifierDynamicValueIfDefined { .. }
-                | Effect::SpendPunchlines { .. }
-                | Effect::RandomInteger { .. }
                 | Effect::SetScopedDynamicValue { .. }
                 | Effect::AddAbility { .. }
                 | Effect::RemoveAbility { .. }
@@ -607,13 +595,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 子效果开始前，监听资格和行动轴都应反映已写入的状态。
     fn finish_effect(&mut self, affects_speed: bool) -> Result<(), String> {
-        self.refresh_ordered()?;
         if affects_speed
             && (!self.speed_targets.is_empty()
                 || self.summons.iter().any(|s| !s.speed_links.is_empty()))
         {
             self.sync_speeds()?;
         }
+        self.refresh_ordered()?;
         self.sync_attribute_peaks()
     }
 

@@ -53,10 +53,7 @@ impl PaymentFields<'_> {
             state.store_field(self.actor, self.recipient, field, change.after);
             changes.push((field, change));
         }
-        for &(field, change) in &changes {
-            state.notify_field(self.actor, self.recipient, field, change)?;
-        }
-        Ok(())
+        state.publish_fields(self.actor, self.recipient, changes.as_slice())
     }
 }
 
@@ -103,7 +100,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.assign_field(actor, recipient, field, amount, ChangeReason::Assign)
     }
 
-    /// 归还变身期间已结算的值，保留限幅、追踪与面板刷新，跳过通知、续时和奖励。
+    /// 归还变身期间已结算的值。整批归还后统一刷新面板，跳过通知、续时和奖励。
     pub(in crate::engine) fn restore_dynamic_value(
         &mut self,
         actor: UnitId,
@@ -222,7 +219,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 普通赋值已检查计时条占用，专属余额槽在创建计时条时即被排除。
-    /// 同值写入仍留追踪，归还只刷新有依赖的面板。
+    /// 同值写入仍留追踪，归队时由调用方在所有字段写入后更新面板。
     pub(in crate::engine) fn commit_field(
         &mut self,
         actor: UnitId,
@@ -231,7 +228,24 @@ impl<F: DamageFormula> State<'_, F> {
         change: ValueChange,
     ) -> Result<(), String> {
         self.store_field(actor, recipient, field, change.after);
-        self.notify_field(actor, recipient, field, change)
+        if change.reason == ChangeReason::Restore {
+            return Ok(());
+        }
+        self.publish_fields(actor, recipient, &[(field, change)])
+    }
+
+    // 单笔写入和多字段付款共用结算顺序。空槽首次赋值也可能改变实时速度。
+    fn publish_fields(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        changes: &[(ValueField, ValueChange)],
+    ) -> Result<(), String> {
+        self.settle_live_panel()?;
+        for &(field, change) in changes {
+            self.notify_field(actor, recipient, field, change)?;
+        }
+        Ok(())
     }
 
     fn notify_field(
@@ -248,11 +262,7 @@ impl<F: DamageFormula> State<'_, F> {
             return self.apply_counter_rule(recipient, id, change);
         }
         let event = BattleEvent::DynamicValueChanged;
-        if change.reason != ChangeReason::Restore && self.listeners.observes(event) {
-            // 回调可能立即按行动轴选人，其他单位的速度也可能由本次写入转化而来。
-            if !self.speed_targets.is_empty() {
-                self.sync_speeds()?;
-            }
+        if self.listeners.observes(event) {
             let key = self.units[recipient]
                 .dynamic_values
                 .field_key(field)
@@ -279,9 +289,6 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(rule) = unit.value_rules.iter().find(|rule| rule.id == id).copied() else {
             return Ok(());
         };
-        if change.reason == ChangeReason::Restore {
-            return Ok(());
-        }
         if rule
             .extend_buffs
             .is_some_and(|trigger| trigger(change.before, change.after))
@@ -320,7 +327,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Err(format!("use SetTimer to clear active timer {key:?}"));
         }
         self.units[owner].dynamic_values.clear_slot(slot);
-        Ok(())
+        self.settle_live_panel()
     }
 }
 

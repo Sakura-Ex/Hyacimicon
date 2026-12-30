@@ -16,6 +16,12 @@
 
 动作名、效果类别和状态名均按建场时绑定的名称匹配。参见[动作、任务和独立轴回归](../../../core/battle/tests/effects/task_hooks.rs)与[额度测试](../../../core/battle/tests/effects/event_context.rs)。
 
+## 变量写入后的面板与通知
+
+[持久变量和计数器](../../../core/battle/src/engine/state/dynamic/mutation.rs)写入后，先按新值更新受影响单位的实时速度和生命上限，再检查有序追击资格、执行变量通知或计数器奖励。空槽首次赋值也更新面板。速度跨过生命上限门槛时，变化前后都合格的目标保留原来的排队位置。见[有序追击与保命回归](../../../core/battle/tests/effects/attributes/health/variables.rs)。
+
+前排保命和[助战](../../../core/battle/tests/session/assist/payment.rs)先写完整笔费用和标记，再结算面板，按字段声明顺序通知。回调内再次写入时先结清嵌套变化。余下通知沿用原付款的前后值，直接读取的面板和余额包含嵌套变化。`after_payment` 和 `ActionStart` 使用当时的面板。[变身归队](../../../core/battle/tests/session/extra_turn/returned_values.rs)时，全部变量交还后统一更新面板。
+
 ## 到期前后能读到什么
 
 一次事件按[同一套时钟规则](../../../core/battle/src/engine/effects/expiry.rs)结算。仅登记了到期、阶段或状态响应的事件也要进入这条路径。

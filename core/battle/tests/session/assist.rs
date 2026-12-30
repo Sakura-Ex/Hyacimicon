@@ -1,4 +1,5 @@
 //! 助战的实付资源在登记者和选招者之间只结算一次。
+mod payment;
 use crate::common::*;
 use battle_core::{
     decision::{DecisionPoint, Operation},

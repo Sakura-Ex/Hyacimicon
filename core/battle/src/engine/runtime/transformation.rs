@@ -105,7 +105,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .ok_or_else(|| format!("missing returned variable {key:?}"))?;
             self.restore_dynamic_value(form.entity, form.owner, key, value)?;
         }
-        Ok(())
+        // 多个归还值可能共同决定速度。中间值不参与生命截断和有序选人。
+        self.settle_live_panel()
     }
 
     pub(super) fn enter_form(&mut self, actor: UnitId, action: &str) -> Result<(), String> {
