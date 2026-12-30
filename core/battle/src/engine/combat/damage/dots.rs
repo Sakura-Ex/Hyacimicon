@@ -1,5 +1,5 @@
 //! 技能持续伤害和提前结算共用来源快照及目标实时面板。
-use super::{hit::HitRuleInput, DamageBatch, DamageOrigin, DamagePreview};
+use super::{hit::HitRuleInput, DamageBatch, DamageOrigin, DamagePreview, DamageSource, HitSource};
 use crate::engine::*;
 use crate::mechanics::binding::CapturePoint;
 use crate::modifiers::{ActiveDot, DotBase, DotBinding, DotFormula, DotSnapshot};
@@ -8,10 +8,11 @@ use crate::modifiers::{ActiveDot, DotBase, DotBinding, DotFormula, DotSnapshot};
 pub(in crate::engine) enum DotTick {
     Attack(Target, super::PendingHit),
     Instant {
-        source: UnitId,
+        source: DamageSource,
         nonlethal: bool,
     },
     Periodic {
+        source: DamageSource,
         reference: state::DotRef,
         applied: Option<state::ModifierRef>,
         natural: bool,
@@ -232,7 +233,7 @@ impl<F: DamageFormula> State<'_, F> {
         attacker: &Stats,
         base: f64,
     ) -> Result<(math::DamageInput, f64), String> {
-        let source = dot.source.into();
+        let source = self.unit_participants(dot.source);
         let element = Some(dot.element);
         let (mut input, retention) =
             self.hit_input(Some(source), victim, base, attacker, element)?;
@@ -266,10 +267,17 @@ impl<F: DamageFormula> State<'_, F> {
         dot: &DotSnapshot,
         tick: DotTick,
     ) -> Result<(), String> {
-        let source = match tick {
-            DotTick::Instant { source, .. } => source,
-            _ => dot.source,
+        let binding = match tick {
+            DotTick::Attack(_, ref pending) => pending.binding(),
+            DotTick::Instant { source, .. } | DotTick::Periodic { source, .. } => {
+                HitSource::unit(source)
+            }
         };
+        let source = binding
+            .actor()
+            .unit()
+            .ok_or("DOT hit requires a unit source")?;
+        let panel = self.unit_participants(dot.source);
         let interrupted = |state: &Self| {
             matches!(tick, DotTick::Attack(..))
                 && state.is_linked_actor(source)
@@ -286,9 +294,9 @@ impl<F: DamageFormula> State<'_, F> {
                 let preview = if let DotTick::Attack(_, ref pending) = tick {
                     DamagePreview::Attack(AttackType::Dot, pending, batch)
                 } else {
-                    DamagePreview::Periodic
+                    DamagePreview::Periodic(binding)
                 };
-                if !self.before_damage_roll(source, victim, id, preview)? || interrupted(self) {
+                if !self.before_damage_roll(victim, id, preview)? || interrupted(self) {
                     return Ok(());
                 }
                 (1., 1., dot.element == Element::Fire)
@@ -316,7 +324,7 @@ impl<F: DamageFormula> State<'_, F> {
                 s.dot_input(target, dot, alias, attacker, base)
             })?;
             state.calculate_damage(HitContext {
-                source: dot.source.into(),
+                source: panel,
                 victim: target,
                 action: id,
                 kind: HitKind::Attack(AttackType::Dot),
@@ -337,11 +345,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         );
         // 登记命中和分摊前再次确认目标生命与联动出手者。
-        let event_source = match tick {
-            DotTick::Attack(_, ref pending) => pending.source(),
-            _ => source.into(),
-        };
-        if !self.before_dot_hit(event_source, victim, id, Some(AttackType::Dot))?
+        if !self.before_dot_hit(binding.event(), victim, id, Some(AttackType::Dot))?
             || interrupted(self)
         {
             return Ok(());
@@ -367,11 +371,12 @@ impl<F: DamageFormula> State<'_, F> {
                 // 分组标记按本次持续伤害的类别和别名登记，随后随原命中一起确认。
                 let origin = match tick {
                     DotTick::Attack(target, pending) => {
-                        DamageOrigin::Attack(state.prepare_hit_credit(pending, target))
+                        let ty = state.classify_hit(source.into(), AttackType::Dot);
+                        state.direct_origin(pending, target, ty)
                     }
-                    _ => DamageOrigin::Independent(super::IndependentDamage::Plain),
+                    _ => DamageOrigin::independent(state, binding, super::IndependentDamage::Plain),
                 };
-                let plan = state.plan_hit(source, victim, hit, origin);
+                let plan = state.plan_hit(victim, hit, origin);
                 state.split_hit(batch, id, plan, |state, target, _| {
                     Ok(calculate(state, target)?.amount)
                 })
@@ -479,8 +484,13 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             };
             let source = dot.snapshot.source;
+            let source = self.unit_participants(source);
             let mut batch = self.damage_batch(&[victim]);
-            if !self.before_damage_roll(source, victim, id.into(), DamagePreview::Periodic)? {
+            if !self.before_damage_roll(
+                victim,
+                id.into(),
+                DamagePreview::Periodic(HitSource::unit(source)),
+            )? {
                 return Ok(());
             }
             // 回调可给同一实例叠层或换成新实例，按原快照的最新层数结算。
@@ -489,6 +499,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let dot = dot.snapshot.clone();
             let tick = DotTick::Periodic {
+                source,
                 reference,
                 applied,
                 natural,

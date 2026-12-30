@@ -703,7 +703,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let actor = actor.into();
         let (amount, hit, cast) = match data {
             TraceData::Value(amount) => (amount, None, None),
-            TraceData::Damage(amount, hit) => (Some(amount), Some(hit), None),
+            TraceData::Damage(hit) => (Some(hit.amount), Some(hit), None),
             TraceData::Action(id, kind) => (None, None, Some((id, kind))),
         };
         let unit = if self.interval_trace {

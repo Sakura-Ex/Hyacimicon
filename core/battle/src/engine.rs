@@ -69,7 +69,7 @@ macro_rules! trace {
 #[cfg(feature = "diagnostics")]
 enum TraceData<'a> {
     Action(UnitId, ActionKind),
-    Damage(f64, &'a DamageResult),
+    Damage(&'a combat::DamageReceipt),
     Value(Option<f64>),
 }
 
@@ -102,11 +102,9 @@ mod shield;
 mod state;
 mod timeline;
 
-use combat::{DamageFormula, DamageResult, HitContext, HitKind, StandardDamage};
+use combat::{DamageFormula, DamageReport, DamageResult, HitContext, HitKind, StandardDamage};
 use currency_wars::{starskiff, CurrencyWarsDamage};
-use effects::{
-    check_nonnegative, finite, DamageReport, EventContext, EventLimits, EventResult, Source,
-};
+use effects::{check_nonnegative, finite, EventContext, EventLimits, EventResult, Source};
 use operations::{BoundOperation, CastMode};
 #[cfg(feature = "diagnostics")]
 pub(crate) use recorded_rng::RecordedDraw;

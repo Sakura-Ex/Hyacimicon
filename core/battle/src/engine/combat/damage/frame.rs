@@ -22,7 +22,7 @@ enum AttackKey {
 pub(in crate::engine) struct PendingHit {
     attack: AttackKey,
     group: u32,
-    source: Source,
+    source: HitSource,
     life: DamageLife,
 }
 
@@ -32,13 +32,14 @@ impl PendingHit {
     }
 
     pub(super) fn actor(&self) -> Option<UnitId> {
-        match self.attack {
-            AttackKey::Unit(actor, _) => Some(actor),
-            AttackKey::Axis(_) => None,
-        }
+        self.source.actor().unit()
     }
 
     pub(super) fn source(&self) -> Source {
+        self.source.event()
+    }
+
+    pub(super) fn binding(&self) -> HitSource {
         self.source
     }
 
@@ -392,7 +393,7 @@ impl DamageSettlement {
             if count_hit(snapshot, &mut frame.targets, victim) {
                 #[cfg(feature = "diagnostics")]
                 if state.interval_trace && state.trace {
-                    self.trace_target(state, pending.source, victim, credit.trace_position);
+                    self.trace_target(state, pending.source(), victim, credit.trace_position);
                 }
                 if let Some(status) = credit.entanglement.and_then(|r| r.get_mut(state)) {
                     status.add_stacks(1);

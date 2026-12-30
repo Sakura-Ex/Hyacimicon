@@ -4,13 +4,18 @@ use crate::engine::resolution_batch::ResolutionBatch;
 use crate::model::UnitId;
 
 pub(super) struct PlannedHit {
-    actor: UnitId,
     hit: DamageResult,
     origin: DamageOrigin,
     life: DamageLife,
     scope: state::TargetContext,
     damage: state::DamageContext,
     shares: Vec<Share>,
+}
+
+impl PlannedHit {
+    pub(super) fn into_charge(self) -> Charge<'static> {
+        Charge::original(self.origin, self.life, self.hit)
+    }
 }
 
 /// 每份只绑定自己的承接者。原命中失效时，其尚未结算的份额随原命中一起撤销。
@@ -74,13 +79,11 @@ impl<F: DamageFormula> State<'_, F> {
     /// 同一命中的分摊份额和原伤害沿用相同的攻击与目标上下文。
     pub(super) fn plan_hit(
         &self,
-        actor: UnitId,
         victim: UnitId,
         hit: DamageResult,
         origin: DamageOrigin,
     ) -> PlannedHit {
         PlannedHit {
-            actor,
             hit,
             life: origin.life(self, victim),
             origin,
@@ -97,23 +100,14 @@ impl<F: DamageFormula> State<'_, F> {
         mut plan: PlannedHit,
         mut recalculate: impl FnMut(&mut Self, UnitId, &DamageResult) -> Result<f64, String>,
     ) -> Result<(), String> {
-        let source = plan.actor;
+        let actor = plan.origin.source().actor();
+        let source = actor.unit().ok_or("only unit hits can split damage")?;
         let victim = plan.life.victim;
-        let additional = matches!(plan.origin, DamageOrigin::Additional { .. });
+        let additional = plan.origin.is_additional();
         let hit = &mut plan.hit;
-        // 后续目标的回调可能改变攻击者的别名。分配第一份伤害前固定整次命中的分类。
-        let kind = self.hit_attack_type(source);
-        hit.attack_type = Some(self.classify_hit(source.into(), kind));
-        if matches!(
-            plan.origin,
-            DamageOrigin::Attack(_) | DamageOrigin::Additional { .. }
-        ) {
-            hit.event_source = Some(self.attack_source(source));
-        }
-        if !self.attack_guards(source.into(), victim, additional)
-            && !self.barrier_blocks(victim, HitKind::Attack(kind))?
-        {
-            let mut shares = self.damage_distribution(source, victim, additional);
+        let kind = plan.origin.class().kind();
+        if !self.attack_guards(actor, victim, additional) && !self.barrier_blocks(victim, kind)? {
+            let mut shares = self.damage_distribution(source, victim, additional, kind);
             let mut remaining = 1.0_f64;
             for (target, ratio, _) in &mut shares {
                 remaining -= *ratio;
@@ -135,7 +129,7 @@ impl<F: DamageFormula> State<'_, F> {
         if batch.shared {
             batch.hits.record(plan);
         } else {
-            self.resolve_hit(plan.actor, victim, action, plan.origin, plan.hit)?;
+            self.resolve_hit(action, plan)?;
         }
         Ok(())
     }
@@ -148,7 +142,8 @@ impl<F: DamageFormula> State<'_, F> {
                     share.life.same_life(self)
                         && self.units[share.life.victim].can_receive_share(share.recipient)
                 });
-                plan.life.is_current(self)
+                plan.origin.source().retains_roles(self)
+                    && plan.life.is_current(self)
                     && plan
                         .origin
                         .pending()
@@ -179,43 +174,22 @@ impl<F: DamageFormula> State<'_, F> {
         shares: &mut Vec<AppliedHit>,
     ) -> Result<Option<AppliedHit>, String> {
         self.damage_context = plan.damage;
-        for share in plan.shares {
-            if !plan.origin.recheck(self, plan.life, action)? {
-                return Ok(None);
-            }
-            let guard = &self.units[share.life.victim];
-            // 普通分摊沿用己方整段名单。显式攻击分摊在双方都按登记资格复查。
-            let recheck = share.recipient.is_some() || (!guard.ally && self.units[plan.actor].ally);
-            if recheck && !guard.can_receive_share(share.recipient) {
-                continue;
-            }
-            let origin = DamageOrigin::Shared {
-                original: plan.life,
-                from_additional: matches!(plan.origin, DamageOrigin::Additional { .. }),
-            };
-            let mut hit = DamageResult {
-                amount: share.amount,
-                ..plan.hit
-            };
-            if let Some(share) = self.apply_hit(
-                plan.actor.into(),
+        for share in std::mem::take(&mut plan.shares) {
+            let charge = Charge::share(
+                &mut plan.origin,
+                plan.life,
                 share.life,
-                action,
-                &mut hit,
-                origin,
-                settlement,
-            )? {
-                shares.push(share);
+                DamageResult {
+                    amount: share.amount,
+                    ..plan.hit
+                },
+                share.recipient,
+            );
+            if let Some(applied) = self.apply_hit(action, charge, settlement)? {
+                shares.push(applied);
             }
         }
-        self.apply_hit(
-            plan.actor.into(),
-            plan.life,
-            action,
-            &mut plan.hit,
-            plan.origin,
-            settlement,
-        )
+        self.apply_hit(action, plan.into_charge(), settlement)
     }
 
     /// 同段份额在扣血前确定。攻击分摊按规则复查承接者，普通对敌分摊跳过归零者。
@@ -341,16 +315,23 @@ mod tests {
         amount: f64,
     ) {
         let pending = state
-            .reserve_attack_hit(ACTOR, victim, "basic".into(), None, batch)
+            .reserve_attack_hit(
+                state.unit_participants(ACTOR),
+                victim,
+                "basic".into(),
+                None,
+                batch,
+            )
             .unwrap()
             .unwrap();
-        let credit = state.prepare_hit_credit(pending, Target::AbilityTarget);
+        let ty = state.classify_hit(ACTOR.into(), state.hit_attack_type(ACTOR));
+        let origin = state.direct_origin(pending, Target::AbilityTarget, ty);
         let hit = DamageResult {
             amount,
             nonlethal: true,
             ..Default::default()
         };
-        let plan = state.plan_hit(ACTOR, victim, hit, DamageOrigin::Attack(credit));
+        let plan = state.plan_hit(victim, hit, origin);
         state
             .split_hit(batch, "basic".into(), plan, |_, _, hit| Ok(hit.amount))
             .unwrap();
@@ -568,11 +549,18 @@ mod tests {
             }
             // 最后一击变更主目标，付款时复活。此前同一批的命中已经结算。
             let pending = state
-                .reserve_attack_hit(ACTOR, ACTOR, "basic".into(), None, &mut batch)
+                .reserve_attack_hit(
+                    state.unit_participants(ACTOR),
+                    ACTOR,
+                    "basic".into(),
+                    None,
+                    &mut batch,
+                )
                 .unwrap()
                 .unwrap();
-            let credit = state.prepare_hit_credit(pending, Target::AbilityTarget);
-            let plan = state.plan_hit(ACTOR, ACTOR, 100.0.into(), DamageOrigin::Attack(credit));
+            let ty = state.classify_hit(ACTOR.into(), state.hit_attack_type(ACTOR));
+            let origin = state.direct_origin(pending, Target::AbilityTarget, ty);
+            let plan = state.plan_hit(ACTOR, 100.0.into(), origin);
             state
                 .split_hit(&mut batch, "basic".into(), plan, |_, _, hit| Ok(hit.amount))
                 .unwrap();

@@ -45,6 +45,7 @@ impl<F: DamageFormula> State<'_, F> {
         nonlethal: bool,
         target: Target,
     ) -> Result<(), String> {
+        let source = self.unit_participants(actor);
         let mut victims = self.impact_targets(actor, action, target)?;
         let mut batch = self.damage_batch(victims.as_mut_slice());
         self.for_each_active(actor, victims, |state, victim| {
@@ -54,10 +55,7 @@ impl<F: DamageFormula> State<'_, F> {
                     victim,
                     action,
                     &snapshot,
-                    combat::DotTick::Instant {
-                        source: actor,
-                        nonlethal,
-                    },
+                    combat::DotTick::Instant { source, nonlethal },
                 )?;
             }
             Ok(())
@@ -76,7 +74,8 @@ impl<F: DamageFormula> State<'_, F> {
         if max_hp_ratio.is_some_and(|ratio| !ratio.is_finite() || ratio < 0.) {
             return Err("invalid max HP damage ratio".into());
         }
-        if !self.ensure_attack(actor, action)? {
+        let source = self.unit_participants(actor);
+        if !self.ensure_attack(actor, action)? || !source.available(self) {
             return Ok(());
         }
         let opened = self.begin_segment();
@@ -90,7 +89,7 @@ impl<F: DamageFormula> State<'_, F> {
                     continue;
                 }
                 let Some(pending) = state.reserve_attack_hit(
-                    actor,
+                    source,
                     victim,
                     action,
                     guard,
@@ -128,7 +127,7 @@ impl<F: DamageFormula> State<'_, F> {
             .selection_count()
         {
             let hit = ElationHit::Attack(total(self)? / count.get() as f64);
-            self.elation_hit(actor, action, element, hit, target)?;
+            self.elation_hit(self.unit_participants(actor), action, element, hit, target)?;
         }
         Ok(())
     }
@@ -137,13 +136,12 @@ impl<F: DamageFormula> State<'_, F> {
     /// 本段固定笑点或好活当赏。直接攻击共用一次基础值，收尾附伤逐人读取面板。
     pub(super) fn elation_hit(
         &mut self,
-        source: impl Into<Participants>,
+        source: Participants,
         action: EffectOrigin<'_>,
         element: Element,
         hit: ElationHit,
         target: Target,
     ) -> Result<(), String> {
-        let source = source.into();
         self.with_damage_source(source, |state| {
             state.resolve_elation_hit(source, action, element, hit, target)
         })
@@ -160,14 +158,14 @@ impl<F: DamageFormula> State<'_, F> {
         let direct = matches!(hit, ElationHit::Attack(_));
         let (ratio, points) = match hit {
             ElationHit::Attack(ratio) | ElationHit::LinkedAdditional(ratio) => {
-                (ratio, self.elation_points(source.panel))
+                (ratio, self.elation_points(source.panel()))
             }
             ElationHit::Additional { ratio, points } => (ratio, points),
         };
         let roll = DamageRoll::Normal { can_crit: true };
         let recipients = match (hit, target) {
             (ElationHit::LinkedAdditional(_), Target::AllEnemies) => {
-                self.finished_attack_recipients(source.actor)
+                self.finished_attack_recipients(source.actor())
             }
             _ => None,
         };
@@ -182,14 +180,14 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             };
             return self.with_damage_element(
-                source.actor,
+                source.actor(),
                 action,
                 element,
                 AttackType::Elation,
                 |state| state.damage_hits(source, action, base, roll, sequence),
             );
         };
-        let side = self.units[source.actor].ally;
+        let side = self.units[source.actor()].ally;
         let mut victims: Targets = hits
             .iter()
             .copied()
@@ -198,7 +196,7 @@ impl<F: DamageFormula> State<'_, F> {
         // 首个落点可能就是分摊者。全部落点共用一个批次，统一处理退场。
         let mut batch = self.damage_batch(victims.as_mut_slice());
         self.with_damage_element(
-            source.actor,
+            source.actor(),
             action,
             element,
             AttackType::Elation,
@@ -241,9 +239,9 @@ impl<F: DamageFormula> State<'_, F> {
         finite(
             moment.hit_base(
                 ratio,
-                self.elation_multiplier(source.panel, points),
-                self.extra_moment_multiplier(source.actor, direct),
-                self.total(source.panel, Attribute::Elation)?,
+                self.elation_multiplier(source.panel(), points),
+                self.extra_moment_multiplier(source.actor(), direct),
+                self.total(source.panel(), Attribute::Elation)?,
             ),
             "elation damage",
         )
@@ -293,20 +291,19 @@ impl<F: DamageFormula> State<'_, F> {
     /// 元素取值按出手单位解析自身，按施放者的动作槽绑定主目标。
     pub(super) fn resolve_hit_element(
         &mut self,
-        source: impl Into<Participants>,
+        source: Participants,
         action: EffectOrigin<'_>,
         element: DamageElement,
     ) -> Result<Element, String> {
-        let source = source.into();
         match element {
             DamageElement::Fixed { element } => Ok(element),
             DamageElement::Unit { target } => {
                 let unit = self
                     .effect_values(source.caster, action)
-                    .expression_target(source.actor, target)?;
+                    .expression_target(source.actor(), target)?;
                 self.profile_element(unit)
             }
-            DamageElement::RandomAll => self.draw_damage_element(source.actor, action),
+            DamageElement::RandomAll => self.draw_damage_element(source.actor(), action),
         }
     }
 

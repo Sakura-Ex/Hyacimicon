@@ -220,7 +220,7 @@ impl CapturedResponse {
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct HitType {
     pub(in crate::engine) original: AttackType,
-    pub(super) regarded_as: Option<AttackType>,
+    pub(in crate::engine) regarded_as: Option<AttackType>,
     implicit_follow_up: bool,
 }
 
@@ -245,28 +245,6 @@ impl<F: DamageFormula> State<'_, F> {
                 && actor.is_some_and(|i| self.implicit_follow_up(i)),
         }
     }
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::engine) struct DamageReport {
-    pub tag: Option<u32>,
-    pub attack: Option<state::AttackSnapshot>,
-    pub amount: f64,
-    pub target_total: f64,
-    pub joint: bool,
-    pub absorbed: f64,
-    pub hp_loss: f64,
-    pub critical: bool,
-    pub lucky: bool,
-    pub lethal: bool,
-    pub additional: bool,
-    pub shared: bool,
-    /// 供伤后监听者识别灼烧，包括多种状态共用的持续伤害。
-    pub burn: bool,
-    pub break_damage: bool,
-    pub counts_as_hit: bool,
-    pub dot_element: Option<Element>,
-    pub attack_type: Option<HitType>,
 }
 
 /// 同一事件只携带本次结算对应的结果。

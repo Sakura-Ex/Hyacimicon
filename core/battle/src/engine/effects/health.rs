@@ -487,7 +487,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let snapshot = self.capture_healing(healer, base)?;
         self.apply_healing(
-            healer.into(),
+            self.unit_participants(healer),
             action,
             recipient,
             &ValueBinding::Fixed(snapshot),
@@ -587,7 +587,7 @@ impl<F: DamageFormula> State<'_, F> {
             let key = m.state.id;
             let action = self.modifier_index[key].name.into();
             self.apply_healing(
-                actor.into(),
+                self.unit_participants(actor),
                 action,
                 recipient,
                 &ValueBinding::Fixed(snapshot),
@@ -638,8 +638,8 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: UnitId,
         healing: &ValueBinding<f64, HealingSnapshot>,
     ) -> Result<(), String> {
-        let actor = source.actor;
-        let snapshot = healing.read(|base| self.healing_snapshot(source.panel, base))?;
+        let actor = source.actor();
+        let snapshot = healing.read(|base| self.healing_snapshot(source.panel(), base))?;
         if self.supply_only(recipient) {
             return Ok(());
         }

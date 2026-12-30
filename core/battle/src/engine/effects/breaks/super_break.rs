@@ -180,18 +180,21 @@ impl<F: DamageFormula> State<'_, F> {
         parts: &[BreakPart],
         factor: f64,
     ) -> Result<(), String> {
-        if !self.before_damage_roll(actor, victim, action, DamagePreview::Break)? {
+        let roles = self.unit_participants(actor);
+        if !self.before_damage_roll(victim, action, DamagePreview::Break(roles))?
+            || !roles.available(self)
+        {
             return Ok(());
         }
         // 各面板共用同一目标状态。只在合计后触发扣血、击败与结算回调。
         let mut amount = 0.;
         for part in parts {
             let damage =
-                self.break_amount(actor, victim, action, *part, BreakPhase::Super(factor))?;
+                self.break_amount(roles, victim, action, *part, BreakPhase::Super(factor))?;
             amount = finite(amount + damage, "total super break damage")?;
         }
         self.resolve_independent_damage(
-            actor,
+            roles,
             victim,
             action,
             IndependentDamage::SuperBreak,

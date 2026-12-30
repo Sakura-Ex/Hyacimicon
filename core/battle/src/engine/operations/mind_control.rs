@@ -40,6 +40,7 @@ impl ControlledHits {
             return Ok(());
         }
         // 开始响应完成后才固定面板。一次声明包住所有分段命中。
+        let source = state.unit_participants(self.source);
         let dot = state.capture_dot(owner, element, ratio / f64::from(self.hits))?;
         for _ in 0..self.hits {
             let victim = self.life.id();
@@ -50,7 +51,7 @@ impl ControlledHits {
                 origin,
                 &dot,
                 combat::DotTick::Instant {
-                    source: self.source,
+                    source,
                     nonlethal: false,
                 },
             )?;

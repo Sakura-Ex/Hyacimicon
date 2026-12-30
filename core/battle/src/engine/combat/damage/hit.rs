@@ -37,7 +37,7 @@ impl<F: DamageFormula> State<'_, F> {
         attacker: &mut Stats,
     ) -> Result<(), String> {
         use Property::*;
-        let panel = source.panel;
+        let panel = source.panel();
         if can_crit {
             attacker.crit_rate = self.total(panel, Attribute::CritRate)?;
         }
@@ -110,7 +110,7 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         input: HitRuleInput,
     ) -> Result<HitBonuses, String> {
-        let modifiers = &self.units[source.panel].modifiers;
+        let modifiers = &self.units[source.panel()].modifiers;
         let mut result = HitBonuses::default();
         if !modifiers.tracks_hit_bonus {
             return Ok(result);
@@ -163,7 +163,7 @@ impl<F: DamageFormula> State<'_, F> {
                     base_break_effect: input.base_break_effect,
                 };
                 let value = value.read(|expr| {
-                    operations::ValueContext::Hit(self, hit).evaluate(source.actor, expr)
+                    operations::ValueContext::Hit(self, hit).evaluate(source.actor(), expr)
                 })? * f64::from(stacks);
                 match stat {
                     HitStat::DefenseIgnore => result.defense_ignore += value,

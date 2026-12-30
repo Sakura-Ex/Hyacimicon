@@ -24,7 +24,8 @@ pub(in crate::engine) struct HitContext<'a> {
     pub crit_rate: Option<f64>,
 }
 
-#[derive(Default)]
+/// 公式只返回数值与抽取结果。命中来源和类别由结算入口绑定。
+#[derive(Clone, Copy, Default)]
 pub(in crate::engine) struct DamageResult {
     pub amount: f64,
     pub nonlethal: bool,
@@ -32,10 +33,6 @@ pub(in crate::engine) struct DamageResult {
     pub lucky_multiplier: Option<f64>,
     /// 本次命中是否携带灼烧标记，分摊时传给每个接收者。
     pub burn: bool,
-    /// 命中前回调结束后固定分类，所有分摊份额沿用。击破伤害没有攻击类别。
-    pub attack_type: Option<effects::HitType>,
-    /// 分摊前固定攻击事件来源。独立结算沿用调用方传入的来源。
-    pub event_source: Option<Source>,
 }
 
 impl From<f64> for DamageResult {
@@ -114,7 +111,7 @@ impl DamageFormula for StandardDamage {
         _units: &[CombatUnit<'_>],
     ) -> Result<DamageResult, String> {
         let critical = match hit.crit_rate {
-            Some(rate) => rng.roll_critical(hit.source.actor, hit.action, hit.victim, rate)?,
+            Some(rate) => rng.roll_critical(hit.source.actor(), hit.action, hit.victim, rate)?,
             None => false,
         };
         let amount = finite(
@@ -142,7 +139,7 @@ impl<F: DamageFormula> State<'_, F> {
             hit.crit_rate = Some(0.);
         }
         // 装备增幅取自面板提供者。忆灵沿用主人件数。
-        let panel = hit.source.panel;
+        let panel = hit.source.panel();
         let modifiers = &self.units[panel].modifiers;
         if modifiers.tracks_equipment_damage {
             let owner = if self.is_participating_character(panel) {
@@ -173,7 +170,7 @@ impl<F: DamageFormula> State<'_, F> {
             trace!(
                 self,
                 "lucky_hit",
-                hit.source.actor,
+                hit.source.actor(),
                 hit.victim,
                 hit.action.label(),
                 multiplier

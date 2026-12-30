@@ -110,7 +110,12 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         action: &str,
         amount: f64,
     ) -> Result<(), String> {
-        self.resolve_true_damage(actor.into(), target, action.into(), amount)
+        self.resolve_true_damage(
+            combat::HitSource::unit(self.unit_participants(actor)),
+            target,
+            action.into(),
+            amount,
+        )
     }
     fn attacked(&self) -> &[UnitId] {
         self.attack.targets()

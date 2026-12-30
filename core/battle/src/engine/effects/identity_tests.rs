@@ -87,7 +87,7 @@ fn linked_actor_and_borrowed_panel_stay_bound_to_the_original_instances() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        (source.caster, source.actor, source.panel),
+        (source.caster, source.actor(), source.panel()),
         (OWNER, actor, FOE)
     );
     assert_eq!(source.variables(), OWNER);
@@ -147,7 +147,7 @@ fn context_and_explicit_sources_keep_different_variable_owners() {
         .with_target_scope(FOE, frame, |state| {
             for (effect, variables) in [(&context, FOE), (&explicit, OWNER)] {
                 let source = state.damage_source(OWNER, ACTION, effect)?.unwrap();
-                assert_eq!((source.actor, source.panel), (FOE, FOE));
+                assert_eq!((source.actor(), source.panel()), (FOE, FOE));
                 assert_eq!(source.variables(), variables);
             }
             Ok(())
@@ -293,7 +293,20 @@ fn enemy_reserve_keeps_summoner_pool_and_healing_relations_separate() {
     assert_eq!(state.rule_id(child), template);
     assert_eq!(state.enemy_summoner(child), Some(FOE));
     assert_eq!(state.hp_recipient(child), child);
+    state.fixture_primary(Some(child));
+    let borrowed = [
+        additional(Target::AbilityTarget, Target::SelfUnit),
+        additional(Target::SelfUnit, Target::AbilityTarget),
+    ]
+    .map(|effect| {
+        state
+            .damage_source(OWNER, ACTION, &effect)
+            .unwrap()
+            .unwrap()
+    });
+    assert!(borrowed.iter().all(|roles| roles.available(&state)));
     state.share_hp(FOE, &[child]).unwrap();
+    assert!(borrowed.iter().all(|roles| !roles.retains_roles(&state)));
     assert_eq!(state.hp_recipient(child), FOE);
     assert_eq!(state.enemy_summoner(child), Some(FOE));
     assert!(state.health_target(FOE).healed_by_other(&state, child));

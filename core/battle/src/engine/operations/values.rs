@@ -15,7 +15,7 @@ pub(in crate::engine) struct HitValues {
 impl HitValues {
     pub(in crate::engine) fn unit(self, target: Target) -> Result<UnitId, String> {
         match target {
-            Target::SelfUnit => Ok(self.source.actor),
+            Target::SelfUnit => Ok(self.source.actor()),
             Target::ContextTarget => Ok(self.victim),
             _ => Err(format!("unsupported hit target {target:?}")),
         }
@@ -26,7 +26,7 @@ impl HitValues {
         state: &State<'_, F>,
         node: &Expression,
     ) -> Result<f64, String> {
-        let combat::DamageSource { actor, panel, .. } = self.source;
+        let (actor, panel) = (self.source.actor(), self.source.panel());
         match node {
             // 属性转化走普通表达式入口，不能回读命中加成。沿用属性自身的循环检查。
             Expression::Attribute { stat, .. } => match stat {

@@ -2,20 +2,22 @@
 mod damage;
 mod formula;
 mod toughness;
+#[cfg(feature = "diagnostics")]
+pub(super) use damage::DamageReceipt;
 
 use super::{AttackType, FinalFormulaType, Target};
 pub(super) use damage::{
-    AttackRef, Attacks, DamageBatch, DamageLife, DotTick, DotTrigger, IndependentDamage,
-    PendingHit, Receipt,
+    AttackRef, Attacks, Charge, DamageBatch, DamageLife, DamageReport, DotTick, DotTrigger,
+    HitSource, IndependentDamage, PendingHit, Receipt,
 };
 
 /// 主动持续伤害和普通攻击预览下一击，附伤、周期结算和击破保留当前序号。
 #[derive(Clone, Copy)]
 pub(super) enum DamagePreview<'a> {
     Attack(AttackType, &'a PendingHit, &'a DamageBatch),
-    Additional(AttackType),
-    Periodic,
-    Break,
+    Additional(AttackType, HitSource),
+    Periodic(HitSource),
+    Break(DamageSource),
 }
 
 // 战斗公式和逐击条件共用效果在选人前绑定的参与者。

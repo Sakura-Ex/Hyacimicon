@@ -267,7 +267,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             {
                 let action = self.modifier_index[m.state.id].name.into();
                 self.apply_healing(
-                    m.state.source.into(),
+                    self.unit_participants(m.state.source),
                     action,
                     recipient,
                     &ValueBinding::Fixed(heal.snapshot.stacked(m.state.stacks)),

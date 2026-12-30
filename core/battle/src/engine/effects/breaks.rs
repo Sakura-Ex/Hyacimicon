@@ -298,6 +298,7 @@ impl<F: DamageFormula> State<'_, F> {
                 && self.units[recipient].toughness_locked()?;
             // 本段削韧及其提前转化都属于回调前的目标和生命池。
             let life = self.damage_life(recipient);
+            let roles = self.unit_participants(actor);
             let mut left = if locked { 0. } else { reduction };
             // 强制击破也能处理退出击破后尚未回填的空条。
             let mut force_empty = forced && before == 0. && !locked;
@@ -405,17 +406,17 @@ impl<F: DamageFormula> State<'_, F> {
                     })?;
                     let expected_exo = self.units[recipient].exo;
                     let valid =
-                        self.before_damage_roll(actor, recipient, action, DamagePreview::Break)?;
+                        self.before_damage_roll(recipient, action, DamagePreview::Break(roles))?;
                     // 额外韧性已在 ExoBreak 前扣除，主韧性仍待提交。
                     if !extra && linked && !self.can_act(actor) {
                         return Ok(());
                     }
-                    if !valid || !same_break(self, expected_exo) {
+                    if !valid || !roles.available(self) || !same_break(self, expected_exo) {
                         break;
                     }
                     let snapshot = self.break_snapshot(recipient, max, values)?;
                     let amount = self.break_amount(
-                        actor,
+                        roles,
                         recipient,
                         action,
                         BreakPart {
@@ -443,7 +444,7 @@ impl<F: DamageFormula> State<'_, F> {
                 // 击破监听可能击杀或复活目标，后续伤害不能跨越本次生命。
                 if let Some((amount, snapshot)) = damage.filter(|_| life.is_current(self)) {
                     self.resolve_independent_damage(
-                        actor,
+                        roles,
                         recipient,
                         action,
                         IndependentDamage::Break,
@@ -487,7 +488,7 @@ impl<F: DamageFormula> State<'_, F> {
             .target_context()
             .target
             .ok_or("missing break damage target")?;
-        let actor = source.actor;
+        let actor = source.actor();
         check_nonnegative(
             ratio,
             "additional break damage ratio must be finite and non-negative",
@@ -505,13 +506,13 @@ impl<F: DamageFormula> State<'_, F> {
                     unit.spec.rule_id
                 )
             })?;
-        if !self.before_damage_roll(actor, victim, action, DamagePreview::Break)?
+        if !self.before_damage_roll(victim, action, DamagePreview::Break(source))?
             || !source.available(self)
             || (self.is_linked_actor(actor) && !self.can_act(actor))
         {
             return Ok(());
         }
-        let values = BreakValues::new(element, profile, source.panel);
+        let values = BreakValues::new(element, profile, source.panel());
         let snapshot = self.break_snapshot(victim, max, &values)?;
         let amount = self.break_amount(
             source,
@@ -524,7 +525,7 @@ impl<F: DamageFormula> State<'_, F> {
             },
             BreakPhase::Additional,
         )?;
-        self.resolve_independent_damage(actor, victim, action, IndependentDamage::Break, amount)
+        self.resolve_independent_damage(source, victim, action, IndependentDamage::Break, amount)
             .map(drop)
     }
 
@@ -814,7 +815,10 @@ impl<F: DamageFormula> State<'_, F> {
             let id = self.modifier_index[key].name;
             let recheck =
                 element.supports_dot() && self.listeners.observes(BattleEvent::BeforeDamage);
-            if !self.before_damage_roll(actor, victim, id.into(), DamagePreview::Break)? {
+            let roles = self.unit_participants(actor);
+            if !self.before_damage_roll(victim, id.into(), DamagePreview::Break(roles))?
+                || !roles.available(self)
+            {
                 break;
             }
             // 击破持续伤害与技能持续伤害一样，在命中前回调后读取原实例的层数。
@@ -826,7 +830,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             let base = per_stack * f64::from(stacks) * detonation.unwrap_or(1.);
             let amount = self.break_amount(
-                actor,
+                roles,
                 victim,
                 id.into(),
                 BreakPart {
@@ -854,7 +858,7 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 IndependentDamage::Break
             };
-            self.resolve_independent_damage(actor, victim, id.into(), origin, amount)?;
+            self.resolve_independent_damage(roles, victim, id.into(), origin, amount)?;
             if element == Element::Ice && life.is_current(self) {
                 frozen = true;
                 self.shift_axis(

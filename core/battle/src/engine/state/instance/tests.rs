@@ -52,7 +52,7 @@ fn shared_damage_checks_binding_and_each_revival_separately() -> Result<(), Stri
     let second = state.damage_life(PART);
     assert!(second.is_current(&state));
     state.resolve_independent_damage(
-        HERO,
+        state.unit_participants(HERO),
         PART,
         "hit".into(),
         combat::IndependentDamage::Plain,
@@ -83,7 +83,7 @@ fn pending_phase_blocks_hits_before_it_changes_the_pool_version() -> Result<(), 
     let hit = state.damage_life(PART);
     let member = state.life_ref(PART);
     state.resolve_independent_damage(
-        HERO,
+        state.unit_participants(HERO),
         PART,
         "hit".into(),
         combat::IndependentDamage::Plain,
@@ -179,7 +179,7 @@ fn modifier_refs_follow_slots_across_compaction_but_reject_replacements() -> Res
     assert_eq!(middle.serial(), other.serial());
     assert!(middle != other);
     state.resolve_independent_damage(
-        HERO,
+        state.unit_participants(HERO),
         OWNER,
         "hit".into(),
         combat::IndependentDamage::Plain,

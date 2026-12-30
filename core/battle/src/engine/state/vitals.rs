@@ -32,7 +32,7 @@ impl Impact {
     }
 
     /// 费用和命中资格已确认。快照随实际扣除返回，后续代偿不会重算原损失。
-    pub(in crate::engine) fn commit<F: DamageFormula>(
+    fn commit<F: DamageFormula>(
         mut self,
         state: &mut State<'_, F>,
         source: Source,
@@ -88,14 +88,13 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 以扣盾后的余量判定致死与代偿，保命回调换命后取消余下的生命扣除。
-    pub(in crate::engine) fn plan_impact(
+    pub(in crate::engine) fn debit_impact(
         &mut self,
-        victim: UnitId,
+        charge: &mut combat::Charge<'_>,
         amount: f64,
-        nonlethal: bool,
         action: EffectOrigin<'_>,
-        bound: impl FnOnce(&mut Self) -> Result<bool, String>,
-    ) -> Result<Option<Impact>, String> {
+    ) -> Result<Option<Debit>, String> {
+        let victim = charge.victim();
         let unit = &self.units[victim];
         let copy = |book: &ShieldBook| (amount > 0. && book.total() > 0.).then(|| book.clone());
         let mut team = copy(self.team_shields(unit.ally));
@@ -106,7 +105,7 @@ impl<F: DamageFormula> State<'_, F> {
         let floor = unit
             .modifiers
             .damage_hp_floor(unit.health.max_hp)
-            .max(f64::from(nonlethal))
+            .max(f64::from(charge.nonlethal()))
             .min(unit.hp);
         let lethal = floor == 0. && hit.remaining >= unit.hp && unit.alive();
         let guard = if lethal {
@@ -126,13 +125,13 @@ impl<F: DamageFormula> State<'_, F> {
             floor: Some(floor),
         };
         let paid = lethal && !protected && self.pay_front_guard(pool, action, &mut impact)?;
-        if paid && !bound(self)? {
+        if paid && !charge.recheck(self, action)? {
             return Ok(None);
         }
         if protected || paid {
             impact.floor = None;
         }
-        Ok(Some(impact))
+        impact.commit(self, charge.actor()).map(Some)
     }
 
     /// 仅冷却计时。可用次数不参与盾量和面板计算。

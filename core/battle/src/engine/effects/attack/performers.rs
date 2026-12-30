@@ -75,6 +75,7 @@ impl<F: DamageFormula> State<'_, F> {
                 ),
                 "additional elation damage",
             )?;
+            let participants = self.unit_participants(actor);
             let apply_hit = |state: &mut Self| {
                 let roll = DamageRoll::Normal { can_crit: true };
                 let sequence = DamageSequence::Additional {
@@ -86,7 +87,7 @@ impl<F: DamageFormula> State<'_, F> {
                     origin,
                     hit.element,
                     AttackType::Elation,
-                    |state| state.damage_hits(actor, origin, base, roll, sequence),
+                    |state| state.damage_hits(participants, origin, base, roll, sequence),
                 )
             };
             for (index, &victim) in victims.iter().enumerate() {

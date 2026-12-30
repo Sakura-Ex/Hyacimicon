@@ -185,7 +185,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let amount = split / targets.len() as f64;
             for &victim in &targets {
                 if self.units[victim].alive() {
-                    self.resolve_true_damage(source, victim, action, amount)?;
+                    self.resolve_true_damage(
+                        self.event_hit_source(source),
+                        victim,
+                        action,
+                        amount,
+                    )?;
                 }
             }
         }

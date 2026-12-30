@@ -38,11 +38,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: Source,
         reporter: UnitId,
         action: EffectOrigin<'_>,
+        ty: Option<effects::HitType>,
     ) -> Result<(), String> {
         if self.reporter_photo(reporter).is_none()
             || matches!(
-                self.source_attack_type(actor),
-                AttackType::Pursued | AttackType::TrueDamage
+                ty.map(|hit| hit.original),
+                Some(AttackType::Pursued | AttackType::TrueDamage)
             )
         {
             return Ok(());

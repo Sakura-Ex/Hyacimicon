@@ -22,13 +22,17 @@ impl Attacks {
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn reserve_attack_hit(
         &mut self,
-        actor: UnitId,
+        roles: DamageSource,
         victim: UnitId,
         action: EffectOrigin<'_>,
         guard: Option<UnitId>,
         batch: &mut DamageBatch,
     ) -> Result<Option<PendingHit>, String> {
-        let source = self.attack_source(actor);
+        if !roles.available(self) {
+            return Ok(None);
+        }
+        let actor = roles.actor();
+        let source = HitSource::attack(self, roles);
         let Some(attack) = self.attack.snapshot() else {
             return Err("direct hit requires an active attack".into());
         };
@@ -45,16 +49,17 @@ impl<F: DamageFormula> State<'_, F> {
     fn reserve_direct(
         &mut self,
         attack: AttackKey,
-        source: Source,
+        binding: HitSource,
         victim: UnitId,
         action: EffectOrigin<'_>,
         guard: Option<UnitId>,
         batch: &mut DamageBatch,
     ) -> Result<Option<PendingHit>, String> {
+        let source = binding.event();
         let mut pending = PendingHit {
             attack,
             group: self.attack.group.number,
-            source,
+            source: binding,
             life: self.damage_life(victim),
         };
         if !pending.belongs_to(&self.attack) {
@@ -134,7 +139,7 @@ impl<F: DamageFormula> State<'_, F> {
             return self.dispatch_before_hit(
                 pending,
                 BattleEvent::BeforeGroupHit,
-                pending.source,
+                pending.source(),
                 action,
                 batch,
             );
@@ -152,9 +157,9 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<bool, String> {
         let guard = event == BattleEvent::BeforeFrontCharacterDamage;
         let source = if guard {
-            pending.actor().map_or(pending.source, Source::Unit)
+            pending.actor().map_or(pending.source(), Source::Unit)
         } else {
-            pending.source
+            pending.source()
         };
         let change = self
             .attack
@@ -173,6 +178,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.recheck_damage_batch(batch);
         Ok(pending.life.is_current(self)
             && pending.belongs_to(&self.attack)
+            && pending.binding().retains_roles(self)
             && !pending
                 .actor()
                 .is_some_and(|actor| self.is_linked_actor(actor) && !self.can_act(actor)))
@@ -187,8 +193,10 @@ impl<F: DamageFormula> State<'_, F> {
         if !pending.belongs_to(&self.attack) || !pending.life.in_segment(self) {
             return Ok(false);
         }
-        if pending.group != self.attack.group.number {
-            return self.enter_hit_group(pending, action, &mut DamageBatch::default());
+        while pending.group != self.attack.group.number {
+            if !self.enter_hit_group(pending, action, &mut DamageBatch::default())? {
+                return Ok(false);
+            }
         }
         Ok(true)
     }
@@ -246,10 +254,9 @@ impl<F: DamageFormula> State<'_, F> {
         damage: impl FnOnce(&mut Self) -> Result<f64, String>,
     ) -> Result<(), String> {
         let axis = self.attack.axis.ok_or("missing independent attack axis")?;
-        let source = Source::Axis(axis);
         if let Some(pending) = self.reserve_direct(
             AttackKey::Axis(axis),
-            source,
+            HitSource::axis(axis),
             victim,
             action,
             None,

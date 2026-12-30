@@ -108,7 +108,7 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
         self.state
             .with_damage_element(i, action, element, AttackType::Direct, |state| {
                 state.damage_hits(
-                    i,
+                    state.unit_participants(i),
                     action,
                     base,
                     DamageRoll::Normal { can_crit: true },
@@ -118,7 +118,7 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
     }
     fn elation_hit(&mut self, element: Element, ratio: f64, target: Target) -> Result<(), String> {
         self.state.elation_hit(
-            self.owner,
+            self.state.unit_participants(self.owner),
             self.action,
             element,
             ElationHit::Attack(ratio),
@@ -150,8 +150,12 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
         }) else {
             return Ok(());
         };
-        self.state
-            .resolve_true_damage(i.into(), victim, self.action, amount)
+        self.state.resolve_true_damage(
+            combat::HitSource::unit(self.state.unit_participants(i)),
+            victim,
+            self.action,
+            amount,
+        )
     }
 }
 

@@ -571,13 +571,20 @@ impl<F> State<'_, F> {
     /// 按登记顺序通知独立单位。首个错误中止后续回调，先前回调写入的状态保留。
     pub(super) fn notify_calculated_damage(
         &mut self,
+        charge: &mut combat::Charge<'_>,
         damage: CalculatedDamage<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String>
+    where
+        F: DamageFormula,
+    {
         for i in 0..self.listeners.damage.len() {
             let (owner, callback) = self.listeners.damage[i];
             callback(self, owner, damage)?;
+            if !charge.recheck(self, damage.action)? {
+                return Ok(false);
+            }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// 死亡与护盾清理后按登记顺序询问。成功复活后结束本次处理，避免重复扣款。
