@@ -79,7 +79,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         owner: UnitId,
         run: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
-        let executor = ExecutionActor::unit(self.damage_life(owner));
+        let executor = ExecutionActor::unit(self.unit_life(owner));
         self.with_response(
             Response::immediate(executor),
             self.capture_response_targets(),

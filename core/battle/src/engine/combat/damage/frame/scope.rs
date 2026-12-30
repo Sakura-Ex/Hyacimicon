@@ -71,7 +71,7 @@ impl Attacks {
     /// 同组、同一生命的同元素转化共享逐来源的数值，按首次削韧顺序结算。
     pub(in crate::engine) fn group_super_break(
         &mut self,
-        life: DamageLife,
+        life: UnitLife,
         element: Element,
     ) -> &mut GroupSuperBreak {
         let frame = self.active_mut();

@@ -391,7 +391,7 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         trigger: DotTrigger<'_>,
     ) -> Result<(), String> {
-        let life = self.damage_life(victim);
+        let life = self.unit_life(victim);
         let natural = matches!(trigger, DotTrigger::TurnStart);
         let (ratio, filter, applied) = match trigger {
             DotTrigger::Detonate(ratio, element) => (ratio, element, None),
@@ -441,7 +441,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         for (key, reference) in scheduled {
             let id = self.modifier_index[key].name;
-            if !life.is_current(self) {
+            if !life.can_receive_hit(self) {
                 return Ok(());
             }
             for event in [BattleEvent::BeforeDotDamage, BattleEvent::BeforeBurnDamage] {
@@ -456,7 +456,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let source = dot.snapshot.source;
                 self.before_periodic_damage(event, source, victim, key)?;
-                if !life.is_current(self) {
+                if !life.can_receive_hit(self) {
                     return Ok(());
                 }
             }
@@ -490,7 +490,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.stage_dot(&mut batch, victim, id.into(), &dot, tick)?;
             self.finish_damage_batch(id.into(), batch)?;
         }
-        if !breaks.is_empty() && life.is_current(self) {
+        if !breaks.is_empty() && life.can_receive_hit(self) {
             self.resolve_break_ticks(victim, breaks, Some(ratio))?;
         }
         Ok(())

@@ -8,7 +8,7 @@ use super::{EventBindings, ExecutionActor, Participants};
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct Notification {
     context: EventContext,
-    life: Option<combat::DamageLife>,
+    life: Option<state::UnitLife>,
     bindings: Option<EventBindings>,
 }
 
@@ -40,7 +40,7 @@ impl From<EventContext> for Notification {
 }
 
 impl EventContext {
-    pub(in crate::engine) fn for_life(self, life: combat::DamageLife) -> Notification {
+    pub(in crate::engine) fn for_life(self, life: state::UnitLife) -> Notification {
         Notification {
             life: Some(life),
             ..self.into()
@@ -58,7 +58,7 @@ impl EventContext {
     pub(in crate::engine) fn for_hit(
         self,
         source: combat::HitSource,
-        life: combat::DamageLife,
+        life: state::UnitLife,
     ) -> LifeEvent {
         LifeEvent {
             context: self,
@@ -71,7 +71,7 @@ impl EventContext {
     pub(super) fn in_life<F: DamageFormula>(
         self,
         state: &State<'_, F>,
-        life: combat::DamageLife,
+        life: state::UnitLife,
     ) -> LifeEvent {
         LifeEvent {
             context: self,
@@ -85,13 +85,13 @@ impl EventContext {
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct LifeEvent {
     pub(super) context: EventContext,
-    pub(super) life: combat::DamageLife,
+    pub(super) life: state::UnitLife,
     source: Option<combat::HitSource>,
 }
 
 impl LifeEvent {
     /// 复活和退场完成后绑定当时的单位，保留致死读数及来源。
-    fn outcome(self, life: combat::DamageLife) -> Self {
+    fn outcome(self, life: state::UnitLife) -> Self {
         Self { life, ..self }
     }
 
@@ -140,7 +140,7 @@ impl Notification {
                 .map(|source| state.event_source_binding(source)),
             target: self
                 .life
-                .or_else(|| context.target.map(|id| state.damage_life(id))),
+                .or_else(|| context.target.map(|id| state.unit_life(id))),
         });
         context.with_bindings(bindings)
     }
@@ -158,7 +158,7 @@ impl<F: DamageFormula> State<'_, F> {
             Source::Axis(axis) => self.axes[axis].summon().map(|id| self.summon_listener(id)),
         };
         let actor = ExecutionActor {
-            life: self.damage_life(actor),
+            life: self.unit_life(actor),
             summon,
         };
         combat::HitSource::effect(Participants::event(actor, source))
@@ -169,7 +169,7 @@ impl<F: DamageFormula> State<'_, F> {
 /// 派发和任务的资格分开判断，第三方仍能观察已经实扣、但来源已经换命的伤害。
 #[derive(Clone, Copy)]
 struct DispatchGuard {
-    life: Option<combat::DamageLife>,
+    life: Option<state::UnitLife>,
     pending: Option<UnitId>,
 }
 
@@ -319,7 +319,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             active.executor,
                             source,
                         ))),
-                        target: target.map(|id| self.damage_life(id)),
+                        target: target.map(|id| self.unit_life(id)),
                     })
                     .into()
             },
@@ -430,7 +430,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action.label()
         );
         let context = self.attack_event_context(attacker, Some(recipient));
-        let life = self.damage_life(recipient);
+        let life = self.unit_life(recipient);
         let received = context.in_life(self, life);
         self.dispatch_reaction(
             BattleEvent::AfterBeingAttacked,
@@ -646,7 +646,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         priority,
                         by_target,
                         instance,
-                        source: ExecutionActor::unit(self.damage_life(mark.state.source)),
+                        source: ExecutionActor::unit(self.unit_life(mark.state.source)),
                         effects: &rule.effects,
                         snapshot: mark.damage_snapshot.clone(),
                     });
@@ -901,7 +901,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 Callback::Scene {
                     index,
                     executor: ExecutionActor {
-                        life: self.damage_life(owner),
+                        life: self.unit_life(owner),
                         summon,
                     },
                     subject: source,
@@ -972,7 +972,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         context: EventContext,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        let life = self.damage_life(target);
+        let life = self.unit_life(target);
         let event = context.in_life(self, life);
         let zero = self.write_values(|write| write.consume_hp(life.pool(), change))?;
         if context.value(EventValue::HpLoss, None)? > 0. {
@@ -1020,7 +1020,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !life.same_life(state) {
                     return Ok(None);
                 }
-                state.shield_event(BattleEvent::ShieldBroken, life.victim, layer, Some(action))?;
+                state.shield_event(BattleEvent::ShieldBroken, life.id(), layer, Some(action))?;
             }
             Ok(if report.lethal {
                 state.prepare_death(event)
@@ -1194,7 +1194,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         self.resolve_death(
             actor,
-            context.in_life(self, self.damage_life(actor)),
+            context.in_life(self, self.unit_life(actor)),
             action,
             false,
         )
@@ -1232,13 +1232,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !self.notify_independent_death(target, action)? {
                 self.restore_reviving_unit(target, action)?;
             }
-            let revived = resolved.outcome(self.damage_life(target));
+            let revived = resolved.outcome(self.unit_life(target));
             self.dispatch_event(BattleEvent::Revive, subject, Some(action), None, revived)?;
         } else if !self.units[target].alive() {
             if self.units[target].ally {
                 self.dismiss_summons(target);
             }
-            let defeated = resolved.outcome(self.damage_life(target));
+            let defeated = resolved.outcome(self.unit_life(target));
             self.queue_reporter_photo(target)?;
             self.with_death_record(&mut record, |state| {
                 if !state.units[target].ally {

@@ -1,7 +1,7 @@
 //! 跨回调保存实例身份和当时的版本。执行时按身份定位，再核对版本。
 //!
-//! 用 [`State::life_ref`] 登记一次生命，用 [`ModifierRef::capture`] 登记一次状态安装。
-//! 引用随战斗分支复制，各分支在自己的状态中解析。存活、可命中和响应资格由调用处判断。
+//! [`State::unit_life`] 绑定单位与生命池，[`ModifierRef::capture`] 绑定一次状态安装。
+//! 引用随战斗分支复制，各分支在自己的状态中解析，按任务区分存活、可命中和响应资格。
 //! 新对象实现 [`InstanceVersion`]。状态簿内的周期效果实现 [`ModifierVersion`] 即可复用槽位查找。
 use super::*;
 use crate::modifiers::{ModifierInstance, ModifierSlot};
@@ -32,10 +32,6 @@ impl<V: InstanceVersion> InstanceRef<V> {
         self.id
     }
 
-    pub(in crate::engine) fn version(self) -> V {
-        self.version
-    }
-
     fn position<F>(self, state: &State<'_, F>) -> Option<V::Position> {
         let (position, version) = V::locate(self.id, state)?;
         (version == self.version).then_some(position)
@@ -49,28 +45,58 @@ impl<V: InstanceVersion> InstanceRef<V> {
 
 /// 单位编号在战斗内不复用。阶段递增、实际复活扣次，保命和普通治疗沿用本次生命。
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::engine) struct LifeVersion {
+struct LifeVersion {
     phase: u32,
     revivals_left: u8,
 }
 
-pub(in crate::engine) type LifeRef = InstanceRef<LifeVersion>;
+type LifeRef = InstanceRef<LifeVersion>;
 
-impl CombatUnit<'_> {
-    /// 换阶段期间已独占借用单位，直接在写入新阶段后登记。
-    pub(super) fn life_ref(&self, id: UnitId) -> LifeRef {
-        LifeVersion {
-            phase: self.phase,
-            revivals_left: self.revivals_left,
+/// 一次执行绑定的单位及其生命池。部位换命或改绑主体，先前取得的身份随即失效。
+/// 监听器、行动和命中共用相同的版本判定，各自决定是否允许原生命已经倒下。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) struct UnitLife {
+    unit: LifeRef,
+    pool: LifeRef,
+}
+
+impl UnitLife {
+    pub(in crate::engine) fn id(self) -> UnitId {
+        self.unit.id()
+    }
+
+    pub(in crate::engine) fn pool(self) -> UnitId {
+        self.pool.id()
+    }
+
+    pub(in crate::engine) fn same_life<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        self == state.unit_life(self.id())
+    }
+
+    pub(in crate::engine) fn living<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        self.same_life(state) && state.units[self.id()].alive()
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 主体和部位的阶段、复活次数可能相同，两方都保留原单位编号。
+    pub(in crate::engine) fn unit_life(&self, id: UnitId) -> UnitLife {
+        UnitLife {
+            unit: self.life_ref(id),
+            pool: self.life_ref(self.hp_recipient(id)),
         }
-        .bind(id)
     }
 }
 
 impl<F> State<'_, F> {
-    /// 记录指定单位本身的生命。伤害另由 damage_life 绑定共享生命池主体。
-    pub(in crate::engine) fn life_ref(&self, id: UnitId) -> LifeRef {
-        self.units[id].life_ref(id)
+    /// 单方版本只用于组成完整绑定。跨回调传递 [`UnitLife`]，避免遗漏共享生命池。
+    fn life_ref(&self, id: UnitId) -> LifeRef {
+        let unit = &self.units[id];
+        LifeVersion {
+            phase: unit.phase,
+            revivals_left: unit.revivals_left,
+        }
+        .bind(id)
     }
 }
 

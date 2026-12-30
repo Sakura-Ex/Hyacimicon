@@ -160,10 +160,10 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return Ok(false);
         }
-        let life = self.damage_life(actor);
+        let life = self.unit_life(actor);
         self.exit_break_state(actor)?;
         // 退出通知中的转阶段、复活或重新击破会中止旧回合的回填。
-        if !life.is_current(self) || self.units[actor].toughness_broken {
+        if !life.can_receive_hit(self) || self.units[actor].toughness_broken {
             return Ok(true);
         }
         self.reset_toughness_bars(actor)?;

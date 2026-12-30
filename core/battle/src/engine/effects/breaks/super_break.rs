@@ -104,12 +104,12 @@ impl<F: DamageFormula> State<'_, F> {
         pending: Vec<state::GroupSuperBreak>,
     ) -> Result<(), String> {
         for item in pending {
-            let victim = item.life.victim;
+            let victim = item.life.id();
             for parts in [item.skill, item.trace]
                 .into_iter()
                 .chain(item.team.into_iter().map(|(_, amount)| amount))
             {
-                if !item.life.is_current(self) {
+                if !item.life.can_receive_hit(self) {
                     break;
                 }
                 if !parts.is_empty() {
@@ -128,7 +128,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         snapshot: SuperBreakSnapshot,
     ) -> Result<(), String> {
-        let life = self.damage_life(victim);
+        let life = self.unit_life(victim);
         if snapshot.grouped {
             let entry = self.attack.group_super_break(life, snapshot.part.element);
             let collect = |parts: &mut Vec<BreakPart>, ratio| {
@@ -155,7 +155,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         for ratio in snapshot.skill.into_iter().chain(snapshot.grants.segment) {
-            if !life.is_current(self) {
+            if !life.can_receive_hit(self) {
                 break;
             }
             self.deal_super_break(

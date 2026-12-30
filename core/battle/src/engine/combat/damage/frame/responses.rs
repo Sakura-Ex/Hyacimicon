@@ -5,7 +5,7 @@ impl Attacks {
     /// 组内首次响应前冻结盾层。重入同一条生命时保留原来的快照。
     pub(in crate::engine) fn begin_group_response(
         &mut self,
-        life: DamageLife,
+        life: UnitLife,
         shields: impl Iterator<Item = (UnitId, u32)>,
     ) -> bool {
         let target = self.active_mut().group.target(life);
@@ -60,7 +60,7 @@ impl<F: DamageFormula> State<'_, F> {
             attack,
             group: self.attack.group.number,
             source: binding,
-            life: self.damage_life(victim),
+            life: self.unit_life(victim),
         };
         if !pending.belongs_to(&self.attack) {
             return Err("direct hit does not belong to the current attack".into());
@@ -123,7 +123,7 @@ impl<F: DamageFormula> State<'_, F> {
         batch: &mut DamageBatch,
     ) -> Result<bool, String> {
         pending.group = self.attack.group.number;
-        let victim = pending.life.victim;
+        let victim = pending.life.id();
         if !self.attack.track_groups || pending.actor() == Some(victim) {
             return Ok(true);
         }
@@ -167,7 +167,7 @@ impl<F: DamageFormula> State<'_, F> {
             .map_or(EventResult::None, |(snapshot, _)| {
                 EventResult::Attack(snapshot)
             });
-        let context = EventContext::for_unit(source, pending.life.victim, change)
+        let context = EventContext::for_unit(source, pending.life.id(), change)
             .for_hit(pending.binding(), pending.life);
         self.dispatch_event(
             event,
@@ -177,7 +177,7 @@ impl<F: DamageFormula> State<'_, F> {
             context,
         )?;
         self.recheck_damage_batch(batch);
-        Ok(pending.life.is_current(self)
+        Ok(pending.life.can_receive_hit(self)
             && pending.belongs_to(&self.attack)
             && pending.binding().retains_roles(self)
             && pending

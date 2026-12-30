@@ -27,7 +27,7 @@ impl CombatUnit<'_> {
 pub(in crate::engine) struct Impact {
     victim: UnitId,
     pool: UnitId,
-    guard: Option<(combat::DamageLife, f64)>,
+    guard: Option<(state::UnitLife, f64)>,
     floor: Option<f64>,
     team: Option<ShieldBook>,
     personal: Option<ShieldBook>,
@@ -84,7 +84,7 @@ impl Impact {
 /// 同段其余分摊和回调使用本次实扣，后续生命变化不改写结果。
 pub(in crate::engine) struct Debit {
     pub(in crate::engine) pool: UnitId,
-    pub(in crate::engine) guard: Option<(combat::DamageLife, f64)>,
+    pub(in crate::engine) guard: Option<(state::UnitLife, f64)>,
     pub(in crate::engine) shields: Absorption,
     pub(in crate::engine) loss: f64,
     pub(in crate::engine) zero: bool,
@@ -93,8 +93,8 @@ pub(in crate::engine) struct Debit {
 
 impl<F: DamageFormula> State<'_, F> {
     /// 交给当前攻击帧决定是否采集该条生命本组的首次盾层快照。
-    pub(in crate::engine) fn begin_group_response(&mut self, life: combat::DamageLife) -> bool {
-        let unit = &self.units[life.victim];
+    pub(in crate::engine) fn begin_group_response(&mut self, life: state::UnitLife) -> bool {
+        let unit = &self.units[life.id()];
         let team = &self.team_shields[usize::from(unit.ally)];
         self.attack
             .begin_group_response(life, unit.shields.keyed_layers().chain(team.keyed_layers()))

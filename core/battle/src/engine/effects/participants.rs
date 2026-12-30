@@ -21,7 +21,7 @@ enum Binding {
 /// 面板只依赖提供者的生命和部署。消费自然回合的权限留给执行者。
 #[derive(Clone, Copy)]
 struct Panel {
-    life: combat::DamageLife,
+    life: state::UnitLife,
     deployment: Option<timeline::SummonRequest>,
 }
 
@@ -36,8 +36,7 @@ impl From<ExecutionActor> for Panel {
 
 impl Panel {
     fn living<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
-        self.life.same_life(state)
-            && state.units[self.life.victim].alive()
+        self.life.living(state)
             && self
                 .deployment
                 .is_none_or(|request| request.owner(state).is_some())
@@ -77,7 +76,7 @@ impl Participants {
     }
 
     pub(in crate::engine) fn panel(self) -> UnitId {
-        self.panel.life.victim
+        self.panel.life.id()
     }
 
     /// 本次效果选人时就固定来源，显式指定出手者时沿用单位身份。
@@ -163,7 +162,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn delegated_participants(&self, caster: UnitId, actor: UnitId) -> Participants {
         Participants::single(
             caster,
-            ExecutionActor::unit(self.damage_life(actor)),
+            ExecutionActor::unit(self.unit_life(actor)),
             Binding::Delegated,
         )
     }

@@ -144,7 +144,7 @@ impl Node<'_> {
 struct ScriptEvent {
     identity: AttackIdentity,
     executor: ExecutionActor,
-    target: Option<combat::DamageLife>,
+    target: Option<state::UnitLife>,
     kind: EffectKind,
 }
 
@@ -157,7 +157,7 @@ impl ScriptEvent {
     ) -> Result<(), String> {
         let context = EventContext {
             source: Some(self.identity.source),
-            target: self.target.map(|life| life.victim),
+            target: self.target.map(|life| life.id()),
             change: EventResult::Effect(self.kind),
         };
         state.dispatch_event(
@@ -294,7 +294,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let event = ScriptEvent {
                     identity: state.attack_identity(actor),
                     executor: state.execution_actor(actor),
-                    target: target.map(|id| state.damage_life(id)),
+                    target: target.map(|id| state.unit_life(id)),
                     kind: effect.kind(),
                 };
                 if state.listeners.observes_effect(Effect::START, event.kind) {

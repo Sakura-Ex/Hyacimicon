@@ -35,7 +35,7 @@ impl<F: DamageFormula> State<'_, F> {
             target: Some(recipient),
             change: EventResult::None,
         };
-        let notification = context.in_life(self, self.damage_life(recipient));
+        let notification = context.in_life(self, self.unit_life(recipient));
         self.notify_hp_change_in_life(recipient, action, recovered_from_zero, notification)
     }
 
@@ -207,7 +207,7 @@ impl<F: DamageFormula> State<'_, F> {
         &self,
         recipient: UnitId,
         requested: f64,
-    ) -> Option<(combat::DamageLife, f64)> {
+    ) -> Option<(state::UnitLife, f64)> {
         let unit = &self.units[recipient];
         let guards = &self.rules().memosprite_lethal_guards;
         if guards.is_empty()
@@ -228,23 +228,23 @@ impl<F: DamageFormula> State<'_, F> {
                 } else {
                     requested - unit.hp + 1.
                 };
-                Some((self.damage_life(i), covered * ratio))
+                Some((self.unit_life(i), covered * ratio))
             })
     }
 
     /// 代偿直接消耗守护者的生命，避免多个守护者互相转移同一笔损失。
     pub(in crate::engine) fn pay_guard_cost(
         &mut self,
-        guard: combat::DamageLife,
+        guard: state::UnitLife,
         action: EffectOrigin<'_>,
         amount: f64,
     ) -> Result<(), String> {
         // 主动耗血先派发自身损血通知。期间离场或复活的代偿者不再支付旧费用。
-        if !guard.same_life(self) || !self.units[guard.victim].alive() {
+        if !guard.living(self) {
             return Ok(());
         }
         finite(amount, "lethal guard HP cost")?;
-        self.apply_hp_cost(guard.victim, action, guard.victim, amount, 0.)
+        self.apply_hp_cost(guard.id(), action, guard.id(), amount, 0.)
     }
 
     fn pay_hp(
@@ -573,7 +573,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn resolve_active_healing(&mut self, recipient: UnitId, on_hit: bool) -> Result<(), String> {
-        let life = self.damage_life(recipient);
+        let life = self.unit_life(recipient);
         let marks = self.schedule_healing(recipient, on_hit);
         for &reference in &marks {
             if !self.units[recipient].alive() || !life.same_life(self) {
@@ -688,7 +688,7 @@ impl<F: DamageFormula> State<'_, F> {
             change.actual
         );
         let context = EventContext::for_unit(actor, recipient, EventResult::Healing(change));
-        let life = self.damage_life(recipient);
+        let life = self.unit_life(recipient);
         let notification = context.for_hit(combat::HitSource::unit(source), life);
         self.dispatch_event(
             BattleEvent::Heal,

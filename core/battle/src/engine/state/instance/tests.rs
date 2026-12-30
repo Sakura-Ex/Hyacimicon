@@ -20,7 +20,7 @@ fn scene() -> Scenario {
 }
 
 #[test]
-fn shared_damage_checks_binding_and_each_revival_separately() -> Result<(), String> {
+fn unit_life_tracks_the_binding_and_each_revival_separately() -> Result<(), String> {
     let mut scene = scene();
     for enemy in &mut scene.waves[0] {
         enemy.revival = Some(Revival {
@@ -32,15 +32,16 @@ fn shared_damage_checks_binding_and_each_revival_separately() -> Result<(), Stri
     let mut state = State::new(State::prepare(&scene, StandardDamage)?, 1, false);
     let member = state.life_ref(PART);
     let owner = state.life_ref(OWNER);
-    let unbound = state.damage_life(PART);
+    let unbound = state.unit_life(PART);
     // 两个单位的阶段和剩余次数完全相同，首次绑定已改变扣血对象。
     state.share_hp(OWNER, &[PART])?;
     assert!(member.is_current(&state));
     assert!(owner.is_current(&state));
     assert!(!unbound.same_life(&state));
-    let first = state.damage_life(PART);
+    assert!(!unbound.living(&state));
+    let first = state.unit_life(PART);
     state.share_hp(OWNER, &[PART])?;
-    assert!(first.is_current(&state));
+    assert!(first.can_receive_hit(&state));
 
     state.apply_effect(PART, "defeat".into(), &Effect::ForceDefeatSelf)?;
     assert_eq!(state.units[PART].revivals_left, 0);
@@ -49,8 +50,8 @@ fn shared_damage_checks_binding_and_each_revival_separately() -> Result<(), Stri
     assert!(!first.same_life(&state));
 
     let member = state.life_ref(PART);
-    let second = state.damage_life(PART);
-    assert!(second.is_current(&state));
+    let second = state.unit_life(PART);
+    assert!(second.can_receive_hit(&state));
     state.resolve_independent_damage(
         state.unit_participants(HERO),
         PART,
@@ -62,7 +63,9 @@ fn shared_damage_checks_binding_and_each_revival_separately() -> Result<(), Stri
     assert!(member.is_current(&state));
     assert!(!owner.is_current(&state));
     assert!(!second.same_life(&state));
-    assert!(state.damage_life(PART).is_current(&state));
+    assert!(!second.living(&state));
+    assert!(state.unit_life(PART).living(&state));
+    assert!(state.unit_life(PART).can_receive_hit(&state));
     Ok(())
 }
 
@@ -80,7 +83,7 @@ fn pending_phase_blocks_hits_before_it_changes_the_pool_version() -> Result<(), 
     );
     let mut state = State::new(State::prepare(&scene, StandardDamage)?, 1, false);
     state.share_hp(OWNER, &[PART])?;
-    let hit = state.damage_life(PART);
+    let hit = state.unit_life(PART);
     let member = state.life_ref(PART);
     state.resolve_independent_damage(
         state.unit_participants(HERO),
@@ -91,12 +94,13 @@ fn pending_phase_blocks_hits_before_it_changes_the_pool_version() -> Result<(), 
     )?;
     assert_eq!(state.units[PART].hp, 0.);
     assert!(hit.same_life(&state));
-    assert!(!hit.is_current(&state));
+    assert!(!hit.living(&state));
+    assert!(!hit.can_receive_hit(&state));
     state.settle_enemy_phases()?;
     assert_eq!(state.units[PART].hp, 300.);
     assert!(member.is_current(&state));
     assert!(!hit.same_life(&state));
-    assert!(state.damage_life(PART).is_current(&state));
+    assert!(state.unit_life(PART).can_receive_hit(&state));
     Ok(())
 }
 

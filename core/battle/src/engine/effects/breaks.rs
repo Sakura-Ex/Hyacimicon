@@ -296,13 +296,13 @@ impl<F: DamageFormula> State<'_, F> {
             let locked = !matches!(mode, Reduction::Forced { ignore_lock: true })
                 && self.units[recipient].toughness_locked()?;
             // 本段削韧及其提前转化都属于回调前的目标和生命池。
-            let life = self.damage_life(recipient);
+            let life = self.unit_life(recipient);
             let roles = self.unit_participants(actor);
             let mut left = if locked { 0. } else { reduction };
             // 强制击破也能处理退出击破后尚未回填的空条。
             let mut force_empty = forced && before == 0. && !locked;
             let mut committed = false;
-            while (left > 0. || force_empty) && life.is_current(self) {
+            while (left > 0. || force_empty) && life.can_receive_hit(self) {
                 force_empty = false;
                 let unit = &self.units[recipient];
                 let extra = unit.toughness_broken && unit.toughness == 0.;
@@ -365,7 +365,7 @@ impl<F: DamageFormula> State<'_, F> {
                 }
                 let same_break = |state: &Self, expected_exo: ExoToughness| {
                     let unit = &state.units[recipient];
-                    life.is_current(state)
+                    life.can_receive_hit(state)
                         && unit.toughness_broken == prior_broken
                         && unit.exo == expected_exo
                         && unit.toughness == prior_gauge
@@ -389,7 +389,7 @@ impl<F: DamageFormula> State<'_, F> {
                     record_loss(self)?;
                     if self.listeners.observes(BattleEvent::ExoBreak) {
                         notify_break(self, BattleEvent::ExoBreak)?;
-                        if !life.is_current(self) || !self.units[recipient].toughness_broken {
+                        if !life.can_receive_hit(self) || !self.units[recipient].toughness_broken {
                             break;
                         }
                     }
@@ -441,7 +441,7 @@ impl<F: DamageFormula> State<'_, F> {
                 trace!(self, "break", actor, recipient, action.label());
                 notify_break(self, BattleEvent::Break)?;
                 // 击破监听可能击杀或复活目标，后续伤害不能跨越本次生命。
-                if let Some((amount, snapshot)) = damage.filter(|_| life.is_current(self)) {
+                if let Some((amount, snapshot)) = damage.filter(|_| life.can_receive_hit(self)) {
                     self.resolve_independent_damage(
                         roles,
                         recipient,
@@ -451,7 +451,7 @@ impl<F: DamageFormula> State<'_, F> {
                     )?;
                     if !multi
                         && matches!(mode, Reduction::Elemental { .. })
-                        && life.is_current(self)
+                        && life.can_receive_hit(self)
                         && self.units[recipient].toughness_broken
                     {
                         self.apply_break_status(actor, recipient, action, snapshot)?;
@@ -467,7 +467,7 @@ impl<F: DamageFormula> State<'_, F> {
                     break;
                 }
             }
-            if let Some(snapshot) = conversion.filter(|_| life.is_current(self)) {
+            if let Some(snapshot) = conversion.filter(|_| life.can_receive_hit(self)) {
                 self.apply_super_break(actor, recipient, action, snapshot)?;
             }
         }
@@ -764,9 +764,9 @@ impl<F: DamageFormula> State<'_, F> {
         }
 
         let mut frozen = false;
-        let life = self.damage_life(victim);
+        let life = self.unit_life(victim);
         for reference in scheduled {
-            if !life.is_current(self) {
+            if !life.can_receive_hit(self) {
                 break;
             }
             let Some((status, mut tick)) = active_tick(self, reference) else {
@@ -780,7 +780,7 @@ impl<F: DamageFormula> State<'_, F> {
             } = status;
             if tick.element == Element::Fire {
                 self.before_periodic_damage(BattleEvent::BeforeBurnDamage, actor, victim, key)?;
-                if !life.is_current(self) {
+                if !life.can_receive_hit(self) {
                     break;
                 }
                 let Some((updated, current)) = active_tick(self, reference) else {
@@ -841,7 +841,7 @@ impl<F: DamageFormula> State<'_, F> {
                 IndependentDamage::Break
             };
             self.resolve_independent_damage(roles, victim, id.into(), origin, amount)?;
-            if element == Element::Ice && life.is_current(self) {
+            if element == Element::Ice && life.can_receive_hit(self) {
                 frozen = true;
                 self.shift_axis(
                     actor,

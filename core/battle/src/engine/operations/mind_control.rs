@@ -15,7 +15,7 @@ enum ControlChoice<'a> {
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct ControlledHits {
     source: UnitId,
-    life: state::LifeRef,
+    life: state::UnitLife,
     hits: u8,
 }
 
@@ -25,7 +25,7 @@ impl ControlledHits {
         state: &State<'_, F>,
         owner: UnitId,
     ) -> bool {
-        self.life.is_current(state) && state.is_primary_enemy(owner, self.life.id())
+        self.life.same_life(state) && state.is_primary_enemy(owner, self.life.id())
     }
 
     pub(in crate::engine) fn detonate<F: DamageFormula>(
@@ -328,7 +328,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .unwrap_or(1);
         let control = ControlledHits {
             source: actor,
-            life: self.life_ref(victim),
+            life: self.unit_life(victim),
             hits,
         };
         self.run_script(

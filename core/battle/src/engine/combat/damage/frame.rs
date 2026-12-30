@@ -35,11 +35,11 @@ pub(in crate::engine) struct PendingHit {
     attack: AttackKey,
     group: u32,
     source: HitSource,
-    life: DamageLife,
+    life: UnitLife,
 }
 
 impl PendingHit {
-    pub(super) fn life(&self) -> DamageLife {
+    pub(super) fn life(&self) -> UnitLife {
         self.life
     }
 
@@ -63,7 +63,7 @@ impl PendingHit {
 /// 组内在首次确认前按生命区分。已经确认的单位保留本组受击资格、顺序和累计。
 #[derive(Clone)]
 struct GroupTarget {
-    life: DamageLife,
+    life: UnitLife,
     damage: f64,
     responded: bool,
     blocked: bool,
@@ -83,9 +83,9 @@ struct HitGroup {
 }
 
 impl HitGroup {
-    fn index(&mut self, life: DamageLife) -> usize {
+    fn index(&mut self, life: UnitLife) -> usize {
         if let Some(i) = self.entries.iter().enumerate().position(|(i, entry)| {
-            entry.life == life || (entry.life.victim == life.victim && self.recipients.contains(&i))
+            entry.life == life || (entry.life.id() == life.id() && self.recipients.contains(&i))
         }) {
             return i;
         }
@@ -99,12 +99,12 @@ impl HitGroup {
         self.entries.len() - 1
     }
 
-    fn target(&mut self, life: DamageLife) -> &mut GroupTarget {
+    fn target(&mut self, life: UnitLife) -> &mut GroupTarget {
         let index = self.index(life);
         &mut self.entries[index]
     }
 
-    fn confirm(&mut self, life: DamageLife) {
+    fn confirm(&mut self, life: UnitLife) {
         let index = self.index(life);
         self.recipients.record_once(index);
     }
@@ -181,7 +181,7 @@ pub(in crate::engine) struct AttackFrame {
     group: HitGroup,
     /// 整次攻击只按单位计数。首次前置响应在直接命中确认前按生命去重。
     targets: Vec<UnitId>,
-    responses: Vec<(DamageLife, BattleEvent)>,
+    responses: Vec<(UnitLife, BattleEvent)>,
     hp_loss_targets: Vec<UnitId>,
     prior_modifiers: Vec<ModifierId>,
     any_follow_up: bool,
@@ -312,7 +312,7 @@ impl AttackFrame {
         let mut targets = self.targets.clone();
         for pending in batch.pending_hits().chain(current) {
             if pending.belongs_to(self) {
-                count_hit(&mut snapshot, &mut targets, pending.life.victim);
+                count_hit(&mut snapshot, &mut targets, pending.life.id());
             }
         }
         Some((snapshot, targets))
@@ -320,7 +320,7 @@ impl AttackFrame {
 
     /// 同次攻击中，同一生命首次派发的事件由重入命中和后续组共用。
     fn claim_response(&mut self, pending: &PendingHit, event: BattleEvent) -> bool {
-        !self.targets.contains(&pending.life.victim)
+        !self.targets.contains(&pending.life.id())
             && self.responses.record_once((pending.life, event))
     }
 
@@ -332,7 +332,7 @@ impl AttackFrame {
     ) -> bool {
         self.group.recipients.iter().any(|&i| {
             let entry = &self.group.entries[i];
-            entry.life.victim == victim && entry.shields.contains(&(actor, key))
+            entry.life.id() == victim && entry.shields.contains(&(actor, key))
         })
     }
 
@@ -361,7 +361,7 @@ impl AttackFrame {
             .map(|&i| {
                 let entry = &self.group.entries[i];
                 Receipt {
-                    victim: entry.life.victim,
+                    victim: entry.life.id(),
                     damage: entry.damage,
                     blocked: entry.blocked,
                 }
@@ -427,7 +427,7 @@ impl DamageSettlement {
         let frame = state.attack.active_mut();
         debug_assert!(pending.belongs_to(frame) && pending.group == frame.group.number);
         let life = pending.life;
-        let victim = life.victim;
+        let victim = life.id();
         if frame.track_groups && pending.actor() != Some(victim) {
             frame.group.confirm(life);
         }
@@ -461,7 +461,7 @@ impl DamageSettlement {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    pub(super) fn record_block(&mut self, actor: Source, life: DamageLife) {
+    pub(super) fn record_block(&mut self, actor: Source, life: UnitLife) {
         if self.attack.track_groups
             && (matches!(actor, Source::Axis(_))
                 || self.damage_attack_snapshot(true).is_some() && actor.unit() == self.attack.owner)
@@ -483,11 +483,11 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn record_damage_totals(
         &mut self,
         actor: Option<Source>,
-        life: DamageLife,
+        life: UnitLife,
         kind: HitKind,
         amount: f64,
     ) -> Result<(f64, bool), String> {
-        let victim = life.victim;
+        let victim = life.id();
         let mut target_total = amount;
         let in_attack = self.attack.unit.is_some()
             && self
@@ -546,7 +546,7 @@ impl AttackFrame {
     }
 
     /// 逐条检查尚未确认的生命和已承接的金额，排除只有前置响应的已撤销生命。
-    pub(super) fn pending_totals(&self, batch: &DamageBatch) -> Vec<(DamageLife, f64)> {
+    pub(super) fn pending_totals(&self, batch: &DamageBatch) -> Vec<(UnitLife, f64)> {
         self.group
             .entries
             .iter()

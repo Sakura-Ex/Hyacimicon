@@ -5,17 +5,17 @@ use super::*;
 /// 在交出控制权前取得，返回后按这项工作是否要求存活选择复查方法。
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct ExecutionActor {
-    pub(super) life: combat::DamageLife,
+    pub(super) life: state::UnitLife,
     pub(super) summon: Option<timeline::SummonCast>,
 }
 
 impl ExecutionActor {
-    pub(super) fn unit(life: combat::DamageLife) -> Self {
+    pub(super) fn unit(life: state::UnitLife) -> Self {
         Self { life, summon: None }
     }
 
     pub(in crate::engine) fn id(self) -> UnitId {
-        self.life.victim
+        self.life.id()
     }
 
     /// 亡语、状态来源和已经提交的命中可以沿用倒下的原生命。
@@ -34,9 +34,7 @@ impl ExecutionActor {
 
     /// 新的主动操作和命中末尾任务还要求执行者存活在场。
     pub(in crate::engine) fn living<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
-        self.life.same_life(state)
-            && state.units[self.id()].alive()
-            && self.summon.is_none_or(|cast| cast.owner(state).is_some())
+        self.life.living(state) && self.summon.is_none_or(|cast| cast.owner(state).is_some())
     }
 }
 
@@ -44,7 +42,7 @@ impl ExecutionActor {
 #[derive(Clone, Copy, Default)]
 pub(in crate::engine) struct EventBindings {
     pub(super) source: Option<combat::HitSource>,
-    pub(super) target: Option<combat::DamageLife>,
+    pub(super) target: Option<state::UnitLife>,
 }
 
 impl EventBindings {
@@ -117,7 +115,7 @@ impl<F: DamageFormula> State<'_, F> {
         summon: Option<timeline::SummonCast>,
     ) -> ExecutionActor {
         ExecutionActor {
-            life: self.damage_life(actor),
+            life: self.unit_life(actor),
             summon,
         }
     }
@@ -139,12 +137,12 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             Target::EventTarget => {
-                if let Some(life) = bindings.target.filter(|life| life.victim == id) {
+                if let Some(life) = bindings.target.filter(|life| life.id() == id) {
                     return ExecutionActor::unit(life);
                 }
             }
             _ => {}
         }
-        ExecutionActor::unit(self.damage_life(id))
+        ExecutionActor::unit(self.unit_life(id))
     }
 }

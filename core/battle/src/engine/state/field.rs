@@ -589,7 +589,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .or_else(|| rules.toughness.get(&id).copied())
                 {
                     unit.toughness_bars = if maximum > 0. {
-                        resets.push((unit.life_ref(index), unit.toughness_broken));
+                        resets.push((index, unit.toughness_broken));
                         toughness_bars(rules, id)
                     } else {
                         0
@@ -613,16 +613,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 Ok(())
             })?;
-            // 同批面板全部就绪后再通知，避免监听器观察到部分换阶段的队伍。
+            // 同批单位及其生命池全部换阶段后，再绑定本批韧性通知。
+            let resets: Vec<_> = resets
+                .into_iter()
+                .map(|(id, ended)| (self.unit_life(id), ended))
+                .collect();
             for (owner, key, source) in removals {
                 self.notify_modifier_removed(owner, key, source)?;
             }
             for (life, ended) in resets {
                 let id = life.id();
-                let current = |s: &Self| {
-                    let unit = &s.units[id];
-                    life.is_current(s) && unit.alive() && !unit.toughness_broken
-                };
+                let current = |s: &Self| life.living(s) && !s.units[id].toughness_broken;
                 if ended && current(self) {
                     self.dispatch(BattleEvent::BreakEnded, Some(id), None)?;
                 }

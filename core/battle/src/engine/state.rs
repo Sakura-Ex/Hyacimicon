@@ -10,7 +10,7 @@ mod identity;
 pub(super) mod instance;
 mod limits;
 use crate::model::performers::ResourceId;
-pub(super) use instance::{BreakRef, DotRef, LifeRef, LifeVersion, ModifierRef};
+pub(super) use instance::{BreakRef, DotRef, ModifierRef, UnitLife};
 
 mod insert_priorities;
 mod memosprites;
@@ -129,7 +129,7 @@ pub(super) struct BreakPart {
 /// 按受击者和生命池的本次生命累计攻击组超击破。每个来源独立扣血一次。
 #[derive(Clone)]
 pub(super) struct GroupSuperBreak {
-    pub(super) life: combat::DamageLife,
+    pub(super) life: state::UnitLife,
     pub(super) element: Element,
     pub(super) skill: Vec<BreakPart>,
     pub(super) trace: Vec<BreakPart>,

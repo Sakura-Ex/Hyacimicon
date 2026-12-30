@@ -303,7 +303,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(target.into()),
             action,
             None,
-            context.for_life(self.damage_life(target)),
+            context.for_life(self.unit_life(target)),
         )
     }
 

@@ -189,20 +189,16 @@ impl DamageOrigin {
         }
     }
 
-    pub(super) fn life<F: DamageFormula>(
-        &self,
-        state: &State<'_, F>,
-        victim: UnitId,
-    ) -> DamageLife {
+    pub(super) fn life<F: DamageFormula>(&self, state: &State<'_, F>, victim: UnitId) -> UnitLife {
         self.pending()
-            .map_or_else(|| state.damage_life(victim), PendingHit::life)
+            .map_or_else(|| state.unit_life(victim), PendingHit::life)
     }
 
     /// 付款可能切组。恢复首次响应又可触发回调，所以在恢复前后均核对绑定。
     fn recheck<F: DamageFormula>(
         &mut self,
         state: &mut State<'_, F>,
-        original: DamageLife,
+        original: UnitLife,
         action: EffectOrigin<'_>,
     ) -> Result<bool, String> {
         if !self.source().retains_roles(state) {
@@ -220,13 +216,13 @@ enum Portion<'a> {
     Original(DamageOrigin),
     Share {
         origin: &'a mut DamageOrigin,
-        original: DamageLife,
+        original: UnitLife,
         eligibility: Option<AttackShareRecipient>,
     },
 }
 
 pub(in crate::engine) struct Charge<'a> {
-    pub(super) life: DamageLife,
+    pub(super) life: UnitLife,
     pub(super) hit: DamageResult,
     portion: Portion<'a>,
 }
@@ -235,7 +231,7 @@ pub(in crate::engine) struct Charge<'a> {
 #[must_use]
 pub(super) struct ConfirmedCharge {
     actor: Option<Source>,
-    life: DamageLife,
+    life: UnitLife,
     kind: HitKind,
 }
 
@@ -250,7 +246,7 @@ impl ConfirmedCharge {
 }
 
 impl<'a> Charge<'a> {
-    pub(super) fn original(origin: DamageOrigin, life: DamageLife, hit: DamageResult) -> Self {
+    pub(super) fn original(origin: DamageOrigin, life: UnitLife, hit: DamageResult) -> Self {
         Self {
             life,
             hit,
@@ -260,8 +256,8 @@ impl<'a> Charge<'a> {
 
     pub(super) fn share(
         origin: &'a mut DamageOrigin,
-        original: DamageLife,
-        life: DamageLife,
+        original: UnitLife,
+        life: UnitLife,
         hit: DamageResult,
         eligibility: Option<AttackShareRecipient>,
     ) -> Self {
@@ -292,7 +288,7 @@ impl<'a> Charge<'a> {
     }
 
     pub(in crate::engine) fn victim(&self) -> UnitId {
-        self.life.victim
+        self.life.id()
     }
 
     pub(in crate::engine) fn nonlethal(&self) -> bool {
@@ -318,7 +314,7 @@ impl<'a> Charge<'a> {
                 if !origin.recheck(state, *original, action)? || !self.life.in_segment(state) {
                     return Ok(false);
                 }
-                let guard = &state.units[self.life.victim];
+                let guard = &state.units[self.life.id()];
                 // 普通己方分摊同段可继续承伤。限定分摊和普通对敌分摊按各自资格复查。
                 let hostile = !guard.ally
                     && origin
@@ -354,7 +350,7 @@ impl<'a> Charge<'a> {
                     state.record_follow_up(source, ty);
                 }
                 if let Some(element) = state.damage_context.element {
-                    state.reveal_weakness(self.life.victim, element);
+                    state.reveal_weakness(self.life.id(), element);
                 }
             }
             if let Channel::Attack(credit) = origin.channel {

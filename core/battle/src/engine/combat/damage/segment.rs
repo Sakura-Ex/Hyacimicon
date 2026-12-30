@@ -6,7 +6,7 @@ use crate::model::UnitId;
 pub(super) struct PlannedHit {
     hit: DamageResult,
     origin: DamageOrigin,
-    life: DamageLife,
+    life: UnitLife,
     scope: state::TargetContext,
     damage: state::DamageContext,
     shares: Vec<Share>,
@@ -20,7 +20,7 @@ impl PlannedHit {
 
 /// 每份只绑定自己的承接者。原命中失效时，其尚未结算的份额随原命中一起撤销。
 struct Share {
-    life: DamageLife,
+    life: UnitLife,
     amount: f64,
     recipient: Option<AttackShareRecipient>,
 }
@@ -95,7 +95,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let actor = plan.origin.source().actor();
         let source = actor.unit().ok_or("only unit hits can split damage")?;
-        let victim = plan.life.victim;
+        let victim = plan.life.id();
         let additional = plan.origin.is_additional();
         let hit = &mut plan.hit;
         let kind = plan.origin.class().kind();
@@ -110,7 +110,7 @@ impl<F: DamageFormula> State<'_, F> {
             for (target, amount, recipient) in shares {
                 if amount > 0. && self.units[target].can_receive_share(recipient) {
                     plan.shares.push(Share {
-                        life: self.damage_life(target),
+                        life: self.unit_life(target),
                         amount,
                         recipient,
                     });
@@ -133,10 +133,10 @@ impl<F: DamageFormula> State<'_, F> {
             |plan| {
                 plan.shares.retain(|share| {
                     share.life.same_life(self)
-                        && self.units[share.life.victim].can_receive_share(share.recipient)
+                        && self.units[share.life.id()].can_receive_share(share.recipient)
                 });
                 plan.origin.source().retains_roles(self)
-                    && plan.life.is_current(self)
+                    && plan.life.can_receive_hit(self)
                     && plan
                         .origin
                         .pending()
@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(state.attack.group_totals(), [(first, 2.)]);
         let pending = state.attack.pending_totals(&batch);
         assert_eq!(pending.len(), 1);
-        assert!(pending[0].0 == state.damage_life(third));
+        assert!(pending[0].0 == state.unit_life(third));
         assert_eq!(pending[0].1, 0.);
         // 换阶段后可再次命中。最后一次复查还要撤销第三人的命中和事件。
         stage(&mut state, &mut batch, second, 17.);

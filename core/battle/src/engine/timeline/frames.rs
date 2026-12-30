@@ -30,13 +30,13 @@ impl Selection {
 /// 从当前层取得的一次选招资格。施放和分段期间保留最初交出选招权的生命。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine) struct TurnSelection {
-    life: combat::DamageLife,
+    life: state::UnitLife,
     point: DecisionPoint,
 }
 
 impl TurnSelection {
     pub(in crate::engine) fn actor(self) -> UnitId {
-        self.life.victim
+        self.life.id()
     }
 
     pub(in crate::engine) fn point(self) -> DecisionPoint {
@@ -239,7 +239,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Selection::Unbound => {
                 let turn = TurnSelection {
-                    life: self.damage_life(actor),
+                    life: self.unit_life(actor),
                     point,
                 };
                 self.turns.current_mut().selection = Selection::Bound(turn);

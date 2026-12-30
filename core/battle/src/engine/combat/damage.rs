@@ -1,6 +1,7 @@
 //! 逐命中计算属性、暴击和伤害，再分派命中与死亡事件。
 use super::{DamagePreview, DamageRoll, DamageSequence, DamageSource};
 use crate::engine::resolution_batch::BatchEntries;
+use crate::engine::state::UnitLife;
 use crate::engine::*;
 use crate::model::AttackShareRecipient;
 mod dots;
@@ -186,7 +187,7 @@ pub(in crate::engine) struct DamageReceipt {
 /// 扣血后补齐本击的累计，事件与死亡处理共用这份结果。
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct DamageReport {
-    life: DamageLife,
+    life: UnitLife,
     receipt: DamageReceipt,
     pub(in crate::engine) attack: Option<state::AttackSnapshot>,
     pub(in crate::engine) target_total: f64,
@@ -194,7 +195,7 @@ pub(in crate::engine) struct DamageReport {
 }
 
 impl DamageReport {
-    pub(in crate::engine) fn life(&self) -> DamageLife {
+    pub(in crate::engine) fn life(&self) -> UnitLife {
         self.life
     }
 }
@@ -228,7 +229,7 @@ impl AppliedHit {
     pub(in crate::engine) fn event(&self) -> effects::LifeEvent {
         EventContext::for_unit(
             self.report.source,
-            self.report.life.victim,
+            self.report.life.id(),
             EventResult::Damage(self.report),
         )
         .for_hit(self.binding, self.report.life)
@@ -246,46 +247,20 @@ impl state::CombatUnit<'_> {
     }
 }
 
-/// 共生部位独立受击，死亡、复活和转阶段还要核对实际扣血的主体。
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::engine) struct DamageLife {
-    pub(in crate::engine) victim: UnitId,
-    target: state::LifeVersion,
-    pool: state::LifeRef,
-}
-
-impl DamageLife {
-    pub(in crate::engine) fn pool(self) -> UnitId {
-        self.pool.id()
-    }
-
-    /// 复查受击者和当前生命池主体的身份与版本。延后任务和分摊可各自判断执行资格。
-    pub(in crate::engine) fn same_life<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
-        self == state.damage_life(self.victim)
-    }
-
+impl UnitLife {
     /// 同段中已经扣至零的份额仍在等待统一的救援和退场判定。
     pub(in crate::engine) fn in_segment<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
         self.same_life(state)
-            && (state.units[self.victim].alive() || state.pending_target_on_field(self.victim))
+            && (state.units[self.id()].alive() || state.pending_target_on_field(self.id()))
     }
 
     /// 普通命中还要求受击者此刻可命中，包括原伤害范围内允许继续命中的归零者。
-    pub(in crate::engine) fn is_current<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
-        state.can_hit(self.victim) && self.same_life(state)
+    pub(in crate::engine) fn can_receive_hit<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+        state.can_hit(self.id()) && self.same_life(state)
     }
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 同时记录生命池主体。新旧主体的阶段和剩余复活次数可能恰好相同。
-    pub(in crate::engine) fn damage_life(&self, victim: UnitId) -> DamageLife {
-        DamageLife {
-            victim,
-            target: self.life_ref(victim).version(),
-            pool: self.life_ref(self.hp_recipient(victim)),
-        }
-    }
-
     /// 本击的加成与削韧判定计入匹配的隐藏弱点。只读计算结束后恢复可见性，
     /// 让后续回调和同段其他目标看到已经结算的命中。
     pub(in crate::engine) fn with_hit_weakness<T>(
@@ -354,7 +329,7 @@ impl<F: DamageFormula> State<'_, F> {
                     .map(|(snapshot, _)| snapshot),
             ),
             _ => (
-                self.damage_life(victim),
+                self.unit_life(victim),
                 self.damage_attack_snapshot(additional),
             ),
         };
@@ -364,7 +339,7 @@ impl<F: DamageFormula> State<'_, F> {
             kind: kind.map(|k| self.classify_hit(binding.actor(), k)),
             additional,
         };
-        let context = EventContext::for_unit(binding.event(), life.victim, change);
+        let context = EventContext::for_unit(binding.event(), life.id(), change);
         self.dispatch_event(
             event,
             context.source,
@@ -372,7 +347,7 @@ impl<F: DamageFormula> State<'_, F> {
             None,
             context.for_hit(binding, life),
         )?;
-        Ok(life.is_current(self) && binding.retains_roles(self))
+        Ok(life.can_receive_hit(self) && binding.retains_roles(self))
     }
 
     /// 按攻击者与受击者之间的状态来源，计算额外易伤和减伤后保留的比例。
@@ -811,7 +786,7 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(actor) = credit.pending.actor() else {
             return DamageOrigin::direct(credit, kind);
         };
-        let victim = credit.pending.life().victim;
+        let victim = credit.pending.life().id();
         // 直接选中的对象就是本击的主目标。弹射、扩散等上下文保留选人时的中心，
         // 子效果重新选敌只改变后续 AbilityTarget 的绑定。
         let primary = match selector {
@@ -874,7 +849,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let actor = pending.binding().actor();
         let ty = self.classify_hit(actor, self.source_attack_type(actor));
-        let victim = pending.life().victim;
+        let victim = pending.life().id();
         let origin = self.direct_origin(pending, selector, ty);
         let plan = self.plan_hit(victim, amount.into(), origin);
         self.resolve_hit(action, plan).map(drop)
@@ -1095,7 +1070,7 @@ impl<F: DamageFormula> State<'_, F> {
         if !self.listeners.observes(event) {
             return Ok(true);
         }
-        let life = self.damage_life(victim);
+        let life = self.unit_life(victim);
         // 技能持续伤害保留原类别及别名，击破持续伤害沿用击破分类。
         let change = EventResult::PendingDamage {
             tag: self.damage_context.tag,
@@ -1104,7 +1079,7 @@ impl<F: DamageFormula> State<'_, F> {
             additional: false,
         };
         self.dispatch_unit_change(event, source, victim, Some(action), change)?;
-        Ok(life.is_current(self))
+        Ok(life.can_receive_hit(self))
     }
 
     /// 击破和后续状态共用防御、抗性、易伤与货币战争击破增幅。
@@ -1226,7 +1201,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(None);
         }
         let life = charge.life;
-        let victim = life.victim;
+        let victim = life.id();
         let hit = charge.hit;
         let origin = charge.origin();
         let binding = origin.source();
