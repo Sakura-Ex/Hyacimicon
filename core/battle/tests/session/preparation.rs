@@ -257,6 +257,38 @@ fn input_binds_the_selected_enemy_through_a_repeated_or_conditional_effect() {
 }
 
 #[test]
+fn a_preparation_needs_a_selectable_friendly_center_even_in_a_branch() {
+    for pattern in [TargetPattern::Single, TargetPattern::Blast] {
+        let mut s = setup();
+        s.allies[0].actions[0].effects.push(Effect::Conditional {
+            condition: Condition::HasLivingEnemy,
+            then_effects: vec![area_energy(pattern, TargetSide::Friendly, 7.)],
+            else_effects: vec![],
+        });
+        let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+        s.mechanics
+            .register_trigger(Trigger::new(USER, BattleEvent::BattleStart, vec![hide]));
+        let mut b = BattleSession::new(&s, 42).unwrap();
+        while let BattleStep::Decision(d) = b.advance().unwrap() {
+            let id = d.id;
+            let choice = if d.point == DecisionPoint::NormalTurn {
+                assert_eq!(d.legal.len(), 1);
+                assert_eq!(d.legal[0].action, 1);
+                Some(d.legal[0].clone())
+            } else {
+                assert_eq!(d.point, DecisionPoint::Insert);
+                None
+            };
+            b.submit(id, choice).unwrap();
+        }
+        for result in [b.into_result().unwrap(), simulate(&s, 42).unwrap()] {
+            assert_eq!(result.ally_skill_points, 2);
+            assert_eq!(result.actions, 1);
+        }
+    }
+}
+
+#[test]
 fn preparation_keeps_the_submitted_target_and_filters_its_nested_reselection() {
     let second = UnitId(2);
     let mut s = setup();

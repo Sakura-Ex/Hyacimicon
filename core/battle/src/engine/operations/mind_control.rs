@@ -344,8 +344,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn force_basic(&mut self, actor: UnitId, id: ActionId, mode: CastMode) -> Result<(), String> {
-        // 施放时检查对手是否存在。回调和首段效果仍可能改变嘲讽与可选资格。
-        if self.marked_enemy(actor, id).is_none() {
+        // 登记期间阵列可能变化。群攻和后段才选敌的普攻只要求阵列内还有可攻击对象。
+        if !self.opening_targets_available(actor, id)
+            || self.action_targets(actor, id).opponents().next().is_none()
+        {
             return Ok(());
         }
         // 选队员会暂停动作，首读资格随动作保留到重选敌人或动作收尾。

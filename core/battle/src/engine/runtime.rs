@@ -99,21 +99,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .allows
                 .is_none_or(|check| check(&action.id, unit))
             && self.companions.allows(actor, &action.id);
-        if selection.required_enemy_mark.is_some()
-            || (selection.targets.requires_primary()
-                && !self.targets_allies(actor, id)
-                && action.next_target_segment(0).is_none())
-        {
-            return allowed && self.marked_enemy(actor, id).is_some();
-        }
-        let needs_target = selection.designation.is_some()
-            || selection.ally.is_some_and(|rule| rule.other_character)
-            || self.front_only(actor, id);
-        allowed
-            && (!needs_target
-                || self
-                    .living_allies()
-                    .any(|i| self.accepts_primary(actor, id, i)))
+        allowed && self.opening_targets_available(actor, id)
     }
 
     /// 时刻内外都按实际欢愉技检查状态，普通选招的目标和资源条件由各自窗口处理。

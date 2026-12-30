@@ -300,6 +300,50 @@ fn control_without_legal_basic_spends_turn_and_conflicts_fail_at_binding() {
 }
 
 #[test]
+fn controlled_and_ordinary_basics_share_opening_target_requirements() {
+    let next = Effect::SelectNextEnemy {
+        target: Target::EnemyLowestHp,
+    };
+    let hit = damage(10., Target::AbilityTarget);
+    let clear = Effect::RemoveModifier {
+        id: "cw/status/hidden".into(),
+        from_any_source: true,
+        target: Target::EnemyAuraRecipients,
+    };
+    for (effects, expected_hp, energy) in [
+        (vec![damage(10., Target::AllEnemies)], [990., 990.], 22.),
+        (
+            vec![clear.clone(), next.clone(), hit.clone()],
+            [990., 1000.],
+            22.,
+        ),
+        (vec![hit.clone(), clear, next, hit], [1000., 1000.], 0.),
+    ] {
+        let mut s = own_basic_scene();
+        s.max_av = 51.;
+        let hide = restrict_turn(
+            &mut s,
+            "hidden",
+            Permission::PrimaryTarget,
+            Target::AllEnemies,
+            None,
+        );
+        s.mechanics
+            .register_trigger(Trigger::new(ACTOR, BattleEvent::BattleStart, vec![hide]));
+        s.allies[0].actions[2].effects = effects;
+        s.allies[0].actions.remove(0);
+        for controlled in [true, false] {
+            if !controlled {
+                s.mechanics.control_basics.clear();
+            }
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!([CASTER, UnitId(3)].map(|id| state(&r, id).hp), expected_hp);
+            assert_eq!(state(&r, ACTOR).energy, energy);
+        }
+    }
+}
+
+#[test]
 fn controlled_basic_draws_for_the_opening_hit_before_reselecting() {
     let mut s = own_basic_scene();
     s.waves[0][0].initial_hp = 500.;

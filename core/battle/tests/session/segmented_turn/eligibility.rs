@@ -49,6 +49,54 @@ fn energy(r: &BattleResult) -> [f64; 3] {
 }
 
 #[test]
+fn a_missing_friendly_center_leaves_only_the_fallback_on_either_side() {
+    for actor in [CASTER, FIRST] {
+        for pattern in [TargetPattern::Single, TargetPattern::Blast] {
+            let mut ally = unit(CASTER, 1.);
+            let mut enemy = unit(FIRST, 1.);
+            let caster = if actor == CASTER {
+                &mut ally
+            } else {
+                &mut enemy
+            };
+            caster.stats.speed = 100.;
+            caster.actions = vec![
+                Action {
+                    kind: ActionKind::Skill,
+                    sp_cost: 1,
+                    ..action(
+                        "restore",
+                        vec![area_energy(pattern, TargetSide::Friendly, 7.)],
+                    )
+                },
+                action("fallback", vec![damage(10., Target::AllEnemies)]),
+            ];
+            let mut s = scenario(vec![ally], vec![vec![enemy]]);
+            s.max_actions = 1;
+            s.ally_skill_points.initial = 1;
+            s.enemy_skill_points.initial = 1;
+            let hide = restrict_turn(&mut s, "hide", Permission::Target, Target::SelfUnit, None);
+            s.mechanics
+                .register_trigger(Trigger::new(actor, BattleEvent::BattleStart, vec![hide]));
+            let mut b = BattleSession::new(&s, 42).unwrap();
+            let (id, op) = choice_at(&mut b, DecisionPoint::NormalTurn);
+            assert_eq!(op.action, 1);
+            let BattleStep::Decision(d) = b.advance().unwrap() else {
+                panic!("expected menu")
+            };
+            assert_eq!(d.legal.len(), 1);
+            b.submit(id, Some(op)).unwrap();
+            let victim = if actor == CASTER { FIRST } else { CASTER };
+            for result in [done(b), simulate(&s, 42).unwrap()] {
+                assert_eq!(state(&result, victim).hp, 990.);
+                assert_eq!(result.ally_skill_points, 1);
+                assert_eq!(result.enemy_skill_points, 1);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_lost_primary_is_cleared_even_if_the_target_returns_before_the_next_effect() {
     for (s, pick, point) in choices() {
         for permission in [Permission::Target, Permission::PrimaryTarget] {

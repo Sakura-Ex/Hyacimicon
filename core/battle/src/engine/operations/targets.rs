@@ -158,6 +158,19 @@ impl<F: DamageFormula> State<'_, F> {
         self.selection(actor, id).profile.friendly_primary
     }
 
+    /// 选招和受控施放按起手窗口检查中心。后续重选独立取候选，分段终结技在启动后才选人。
+    pub(in crate::engine) fn opening_targets_available(&self, actor: UnitId, id: ActionId) -> bool {
+        let selection = self.selection(actor, id);
+        let required = selection.required_enemy_mark.is_some()
+            || ((selection.profile.friendly_primary || selection.targets.requires_primary())
+                && self
+                    .action_table(actor)
+                    .get(id)
+                    .next_target_segment(0)
+                    .is_none());
+        !required || self.window_candidates(actor, id, None).next().is_some()
+    }
+
     /// 已通过操作校验的动作可手动指定的实例，含分段与嘲讽限制。
     pub(in crate::engine) fn primary_candidates(
         &self,
