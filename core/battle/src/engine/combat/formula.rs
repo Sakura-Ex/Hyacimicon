@@ -34,6 +34,8 @@ pub(in crate::engine) struct DamageResult {
     pub burn: bool,
     /// 命中前回调结束后固定分类，所有分摊份额沿用。击破伤害没有攻击类别。
     pub attack_type: Option<effects::HitType>,
+    /// 分摊前固定攻击事件来源。独立结算沿用调用方传入的来源。
+    pub event_source: Option<Source>,
 }
 
 impl From<f64> for DamageResult {

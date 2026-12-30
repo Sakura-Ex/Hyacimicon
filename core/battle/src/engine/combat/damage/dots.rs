@@ -338,7 +338,11 @@ impl<F: DamageFormula> State<'_, F> {
             }
         );
         // 登记命中和分摊前再次确认目标生命与联动出手者。
-        if !self.before_dot_hit(source.into(), victim, id, Some(AttackType::Dot))?
+        let event_source = match tick {
+            DotTick::Attack(_) => self.attack_source(source),
+            _ => source.into(),
+        };
+        if !self.before_dot_hit(event_source, victim, id, Some(AttackType::Dot))?
             || interrupted(self)
         {
             return Ok(());

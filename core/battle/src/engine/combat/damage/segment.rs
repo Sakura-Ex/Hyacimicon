@@ -138,6 +138,12 @@ impl<F: DamageFormula> State<'_, F> {
         // 后续目标的回调可能改变攻击者的别名。分配第一份伤害前固定整次命中的分类。
         let kind = self.hit_attack_type(source);
         hit.attack_type = Some(self.classify_hit(source.into(), kind));
+        if matches!(
+            plan.origin,
+            DamageOrigin::Attack(_) | DamageOrigin::Additional { .. }
+        ) {
+            hit.event_source = Some(self.attack_source(source));
+        }
         if !self.attack_guards(source.into(), victim, additional)
             && !self.barrier_blocks(victim, HitKind::Attack(kind))?
         {

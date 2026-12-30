@@ -120,15 +120,11 @@ fn controlled_damage_and_attack_completion_name_the_same_unit() {
     }
 }
 
-#[test]
-fn single_use_summon_keeps_an_independent_attack_source() {
+fn single_use(mut effects: Vec<Effect>) -> Scenario {
     let mut s = opening_summon();
-    let owner = UnitId(0);
     s.max_actions = 2;
-    s.mechanics.traditional_summons[0]
-        .action
-        .effects
-        .push(Effect::DismissSummon);
+    effects.push(Effect::DismissSummon);
+    s.mechanics.traditional_summons[0].action.effects = effects;
     s.allies[0].actions = vec![action(
         "deploy",
         vec![Effect::DeploySingleUseSummon {
@@ -136,6 +132,13 @@ fn single_use_summon_keeps_an_independent_attack_source() {
             immediate: true,
         }],
     )];
+    s
+}
+
+#[test]
+fn single_use_summon_keeps_an_independent_attack_source() {
+    let mut s = single_use(vec![damage(40., Target::EnemyLowestHp)]);
+    let owner = UnitId(0);
     let mut trigger = Trigger::new(
         owner,
         BattleEvent::AttackCompleted,
@@ -155,6 +158,174 @@ fn single_use_summon_keeps_an_independent_attack_source() {
     let result = simulate(&s, 42).unwrap();
     close(state(&result, owner).energy, 1.);
     close(state(&result, UnitId(1)).hp, 960.);
+}
+
+#[test]
+fn single_use_hits_keep_the_axis_from_preview_through_recipient_callbacks() {
+    use BattleEvent::*;
+    let (owner, enemy) = (UnitId(0), UnitId(1));
+    let target = Target::EnemyLowestHp;
+    let axis = EventId::Axis("summon".into());
+    for (effect, normal) in [
+        (damage(20., target), true),
+        (
+            Effect::MaxHpTrueDamage {
+                ratio: 0.02,
+                target,
+            },
+            false,
+        ),
+    ] {
+        for (event, subject, count) in [
+            (BeforeGroupHit, axis.clone(), 1.),
+            (BeforeFirstHit, axis.clone(), 1.),
+            (BeforeBeingAttacked, enemy.into(), 1.),
+            (BeforeDamage, axis.clone(), if normal { 2. } else { 0. }),
+            (Hit, axis.clone(), 2.),
+            (DamageResolved, axis.clone(), 2.),
+            (HpLost, enemy.into(), 2.),
+            (AfterBeingAttacked, enemy.into(), 1.),
+            (UnitAttacked, enemy.into(), 1.),
+            (AttackCompleted, axis.clone(), 1.),
+        ] {
+            let mut s = single_use(vec![effect.clone(), effect.clone()]);
+            let energy = |amount, target| Effect::Energy { amount, target };
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(subject),
+                ..Trigger::new(enemy, event, vec![energy(1., Target::SelfUnit)])
+            });
+            s.mechanics.register_trigger(Trigger::new(
+                enemy,
+                event,
+                vec![energy(10., Target::EventSource)],
+            ));
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(state(&r, enemy).hp, 960.);
+            assert_eq!(state(&r, enemy).energy, count, "{event:?}, normal={normal}");
+            assert_eq!(state(&r, owner).energy, 0., "{event:?}, normal={normal}");
+        }
+    }
+}
+
+#[test]
+fn single_use_shares_keep_axis_events_and_the_owners_damage_total() {
+    use battle_core::expression::Expression;
+    let (owner, enemy, guard) = (UnitId(0), UnitId(1), UnitId(2));
+    let mut s = single_use(vec![damage(40., Target::EnemyLowestHp)]);
+    s.waves[0][0].initial_hp = 800.;
+    s.waves[0].push(unit(guard, 1.));
+    let share = timed_status(
+        &mut s,
+        "share",
+        StatusKind::Buff,
+        2,
+        &[],
+        None,
+        Target::AllAllies,
+    )
+    .unwrap();
+    s.mechanics
+        .damage_shares
+        .insert("cw/status/share".into(), 0.5);
+    s.mechanics
+        .register_trigger(Trigger::new(guard, BattleEvent::BattleStart, vec![share]));
+    let record = |key: &str, field| Effect::SetDynamicValue {
+        key: key.into(),
+        value: Expression::Event { field },
+        target: Target::SelfUnit,
+    };
+    for (event, effects) in [
+        (
+            BattleEvent::Hit,
+            vec![Effect::Energy {
+                amount: 1.,
+                target: Target::SelfUnit,
+            }],
+        ),
+        (
+            BattleEvent::DamageResolved,
+            vec![Effect::Energy {
+                amount: 10.,
+                target: Target::SelfUnit,
+            }],
+        ),
+        (
+            BattleEvent::AttackCompleted,
+            vec![
+                record("total", EventValue::AttackDamage),
+                record("hits", EventValue::HitIndex),
+            ],
+        ),
+    ] {
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(EventId::Axis("summon".into())),
+            ..Trigger::new(owner, event, effects)
+        });
+    }
+    s.mechanics.register_trigger(Trigger::new(
+        enemy,
+        BattleEvent::UnitAttacked,
+        vec![record("received", EventValue::TargetAttackDamage)],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    let caster = state(&r, owner);
+    assert_eq!((state(&r, enemy).hp, state(&r, guard).hp), (780., 980.));
+    assert_eq!(caster.energy, 21.);
+    assert_eq!(caster.dynamic_values[&"hits".into()], 1.);
+    assert_eq!(caster.dynamic_values[&"total".into()], 40.);
+    assert_eq!(state(&r, enemy).dynamic_values[&"received".into()], 20.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn single_use_trace_names_the_axis_and_identifies_the_owner_separately() {
+    let s = single_use(vec![damage(40., Target::EnemyLowestHp)]);
+    let mut session = BattleSession::new_player(&s, 42).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("expected a deployment action")
+    };
+    let (id, op) = (d.id, d.legal[0].clone());
+    session.submit(id, Some(op)).unwrap();
+    assert!(matches!(
+        session.advance().unwrap(),
+        BattleStep::Finished(_)
+    ));
+    let events = session.interval_events().unwrap();
+    for kind in ["hit_target", "damage", "hp_loss"] {
+        let event = events.iter().find(|event| event.kind == kind).unwrap();
+        assert_eq!(event.actor, EventId::Axis("summon".into()), "{kind}");
+        assert_eq!(event.source_unit, Some(UnitId(0)));
+        assert_eq!(event.target, Some(UnitId(1).into()));
+    }
+}
+
+#[test]
+fn single_use_cast_keeps_owner_and_named_axis_listeners() {
+    let owner = UnitId(0);
+    let mut s = single_use(vec![damage(40., Target::EnemyLowestHp)]);
+    s.mechanics.battle_event_ids.insert("summon".into(), 7);
+    for event in [
+        BattleEvent::ActionStart,
+        BattleEvent::BeforeSkillUse,
+        BattleEvent::ActionEnd,
+    ] {
+        for (subject, amount) in [(owner.into(), 1.), (EventId::Axis("summon".into()), 10.)] {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(subject),
+                action: Some("summon_strike".into()),
+                ..Trigger::new(
+                    owner,
+                    event,
+                    vec![Effect::Energy {
+                        amount,
+                        target: Target::EventSource,
+                    }],
+                )
+            });
+        }
+    }
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(state(&r, owner).energy, 33.);
 }
 
 #[test]

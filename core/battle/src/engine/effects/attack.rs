@@ -350,9 +350,10 @@ impl<F: DamageFormula> State<'_, F> {
         self.attack.group_primary_hit = None;
         if let Some(mut segment) = self.attack.segment_targets.as_mut().map(std::mem::take) {
             if self.observes_received_attack() {
+                let source = self.attack_source(actor);
                 for &(recipient, damage) in &segment {
                     if self.units[recipient].alive() {
-                        self.dispatch_received_attack(actor.into(), recipient, action, damage)?;
+                        self.dispatch_received_attack(source, recipient, action, damage)?;
                     }
                 }
             }

@@ -60,6 +60,11 @@ impl<F: DamageFormula> State<'_, F> {
         self.current_summon.map(|id| self.summon_action(id).0)
     }
 
+    /// 伤害和受击事件沿用攻击的来源。可控轴的攻击起止另按轴名匹配监听。
+    pub(in crate::engine) fn attack_source(&self, actor: UnitId) -> Source {
+        self.attack_identity(actor).source
+    }
+
     pub(super) fn attack_identity(&self, actor: UnitId) -> AttackIdentity {
         let unit = Source::Unit(actor);
         if let Some(id) = self.current_summon {

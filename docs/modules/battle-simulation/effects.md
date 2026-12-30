@@ -84,7 +84,9 @@
 
 `Target::SelfUnit` 指当前效果执行者，`Target::ActionCaster` 指发起完整动作的单位。监听器可通过 `EventSource` 和 `EventTarget` 读取事件来源与目标。
 
-可控召唤物攻击时，`EventSource` 选取出手时的主人。忆灵攻击时选取忆灵自身。[一次性召唤物](../../../core/battle/tests/timeline/traditional_summons/attack_source.rs)的攻击保留独立轴来源，可用轴名匹配事件。此类攻击、计时条和倒计时的来源没有对应的战斗单位。
+可控召唤物攻击时，`EventSource` 选取出手时的主人。忆灵攻击时选取忆灵自身。[一次性召唤物](../../../core/battle/tests/timeline/traditional_summons/attack_source.rs)的普通攻击、分摊和主动真伤沿用独立轴来源。用轴名监听 `Hit` 和 `DamageResolved`，用受击者监听 `AfterBeingAttacked`。这些事件中的 `EventSource` 没有可选的单位。攻击属性和命中别名仍按出手时的主人与招式声明读取。
+
+传统召唤物的 `ActionStart`、`BeforeSkillUse` 和 `ActionEnd` 以主人为单位主体。登记 `Mechanics::battle_event_ids` 后也能按轴名监听这次施放。计时条和倒计时的来源没有对应的战斗单位。
 
 | 效果 | 基础量或倍率由谁求值 | 面板与事件归属 |
 | --- | --- | --- |

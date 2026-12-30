@@ -256,7 +256,11 @@ impl<F: DamageFormula> State<'_, F> {
             kind: kind.map(|k| self.classify_hit(actor.into(), k)),
             additional,
         };
-        let context = EventContext::for_unit(actor, victim, change);
+        let source = match preview {
+            Attack(_) | Additional(_) => self.attack_source(actor),
+            Periodic | Break => actor.into(),
+        };
+        let context = EventContext::for_unit(source, victim, change);
         self.dispatch_event(event, context.source, Some(action), None, context)?;
         Ok(life.is_current(self))
     }
@@ -760,7 +764,7 @@ impl<F: DamageFormula> State<'_, F> {
             #[cfg(feature = "diagnostics")]
             if self.interval_trace {
                 let next = self.events.len();
-                trace!(self, "hit_target", actor, victim);
+                trace!(self, "hit_target", self.attack_source(actor), victim);
                 credit.target_event = self.events.get(next).map(|event| event.index);
             }
             credit.entanglement = self.units[victim]
@@ -1259,6 +1263,8 @@ impl<F: DamageFormula> State<'_, F> {
         };
         // 同段余下的分摊份额不会再次触发致命伤害。
         let died = hp_loss > 0. && target.hp == 0.0;
+        // 数值、联动和攻击累计按出手单位结算。事件保留独立召唤轴，供监听与回放使用。
+        let source = hit.event_source.unwrap_or(actor);
         #[cfg(feature = "diagnostics")]
         self.emit(
             match kind {
@@ -1266,7 +1272,7 @@ impl<F: DamageFormula> State<'_, F> {
                 HitKind::Break | HitKind::BreakDot => "break_damage",
                 HitKind::SuperBreak => "super_break_damage",
             },
-            actor,
+            source,
             Some(victim.into()),
             Some(action.label()),
             TraceData::Damage(amount, hit),
@@ -1276,7 +1282,7 @@ impl<F: DamageFormula> State<'_, F> {
             ("shield_absorbed", victim, absorbed),
             ("hp_loss", pool, hp_loss),
         ] {
-            trace!(self, event, actor, target, action.label(), value);
+            trace!(self, event, source, target, action.label(), value);
         }
         if let Some(rule) = self.occupation {
             if hp_loss > 0. && !self.units[victim].ally && !rule.excluded.contains(&victim) {
@@ -1315,7 +1321,7 @@ impl<F: DamageFormula> State<'_, F> {
             current.hit_index = snapshot.hit_index;
             current.target_count = snapshot.target_count;
         }
-        let context = EventContext::for_unit(actor, victim, EventResult::Damage(report));
+        let context = EventContext::for_unit(source, victim, EventResult::Damage(report));
         let zero = self.prepare_loss(pool, context)?;
         if let Some((guard, cost)) = guard {
             self.pay_guard_cost(guard, action, cost)?;

@@ -26,9 +26,9 @@ enum Callback<'a> {
 
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn source_attack_type(&self, source: Source) -> AttackType {
-        match source {
-            Source::Unit(i) => self.hit_attack_type(i),
-            Source::Axis(_) => self
+        match source.combatant(self) {
+            Some(i) => self.hit_attack_type(i),
+            None => self
                 .damage_context
                 .attack_type
                 .unwrap_or(AttackType::Insert),
@@ -212,7 +212,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         guard: Option<UnitId>,
         batch: &mut combat::DamageBatch,
     ) -> Result<bool, String> {
-        if !self.before_being_attacked(actor.into(), victim, action, Some(batch))? {
+        let source = self.attack_source(actor);
+        if !self.before_being_attacked(source, victim, action, Some(batch))? {
             return Ok(false);
         }
         self.offer_guard_and_recheck(actor, victim, action, guard, Some(batch))
@@ -294,7 +295,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.listeners.observes(event) && !self.listeners.observes(first) {
             return Ok(true);
         }
-        if let Source::Unit(actor) = attacker {
+        if let Some(actor) = attacker.combatant(self) {
             if self.attack.owner != Some(actor)
                 || actor == recipient
                 || self.attack.targets.contains(&recipient)
@@ -303,7 +304,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         let friendly = attacker
-            .unit()
+            .combatant(self)
             .is_some_and(|i| self.units[i].ally == self.units[recipient].ally);
         if friendly && !self.listeners.observes(event) {
             return Ok(true);
@@ -365,7 +366,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 同阵营的直接命中触发持有者响应，旁观者的敌对攻击通知保持原范围。
         if self.units[recipient].alive()
             && attacker
-                .unit()
+                .combatant(self)
                 .is_none_or(|i| self.units[i].ally != self.units[recipient].ally)
         {
             self.dispatch_event(
