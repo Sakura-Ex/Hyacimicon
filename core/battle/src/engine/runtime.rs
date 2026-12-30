@@ -74,22 +74,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let unit = &self.units[actor];
         let table = &unit.spec.actions;
         let action = table.get(id);
-        let rules = &self.rules().action_replacements;
-        if !rules.is_empty() && action.kind.is_turn_action() {
-            let active = unit.modifiers.instances.iter().find_map(|mark| {
-                rules
-                    .get(self.modifier_index[mark.state.id].name)
-                    .filter(|names| {
-                        table
-                            .iter()
-                            .any(|a| a.kind == action.kind && names.contains(&a.id))
-                    })
-            });
-            let replaced = active.map_or_else(
-                || rules.values().any(|names| names.contains(&action.id)),
-                |names| !names.contains(&action.id),
-            );
-            if replaced {
+        if let Some(rules) = &self.selection(actor, id).replacements {
+            // 多组同时生效时，沿用单位身上第一个适用于该类动作的状态。
+            let allowed = unit
+                .modifiers
+                .instances
+                .iter()
+                .find_map(|mark| rules.by_modifier.get(&mark.state.id))
+                .copied()
+                .unwrap_or(rules.default_allowed);
+            if !allowed {
                 return Ok(false);
             }
         }

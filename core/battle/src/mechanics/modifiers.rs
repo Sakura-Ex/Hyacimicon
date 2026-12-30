@@ -773,7 +773,7 @@ pub struct ModifierState {
 }
 
 /// 单场战斗内的状态种类编号。来源、传递链接与周期伤害序号独立区分实例。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
 pub(crate) struct ModifierId(pub(crate) usize);
 
 /// 一次施加的实际层数、上限、增量和寿命。选定实例后使用对应的叠层规则。

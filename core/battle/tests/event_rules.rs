@@ -206,6 +206,25 @@ fn status_swaps_basic_and_restores_it() {
     close(state(&r, UnitId(1)).hp, 990.);
 }
 #[test]
+fn first_applicable_replacement_follows_status_order() -> Result<(), String> {
+    let mut s = scene();
+    s.max_actions = 1;
+    s.allies[0].actions = vec![
+        action("original", vec![damage(10., Target::AbilityTarget)]),
+        action("a", vec![damage(20., Target::AbilityTarget)]),
+        action("z", vec![damage(40., Target::AbilityTarget)]),
+    ];
+    for name in ["z", "a"] {
+        mark(&mut s, name);
+        s.mechanics
+            .action_replacements
+            .insert(name.into(), vec![name.into()]);
+    }
+    let r = simulate(&s, 1)?;
+    close(state(&r, UnitId(1)).hp, 960.);
+    Ok(())
+}
+#[test]
 fn controlled_holder_can_attack_opposing_side() {
     let mut s = scene();
     s.max_actions = 1;

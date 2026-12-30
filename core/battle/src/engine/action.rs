@@ -123,6 +123,8 @@ pub(super) struct Selection<'a> {
     pub heal_attack: Option<BlastScoring>,
     pub request_only: bool,
     pub event_name: Option<EventNameId>,
+    /// 按当前动作表预先确定各状态启用的同类动作。
+    pub replacements: Option<Box<Replacements>>,
     pub requirement: Option<(ModifierId, bool)>,
     pub skip: Option<(ModifierId, Option<u8>)>,
     pub form_checks: Option<&'a [Condition]>,
@@ -135,6 +137,12 @@ pub(super) struct Selection<'a> {
     pub marked: Option<(&'a AutoMarkedAttack, BlastScoring, ModifierId)>,
     pub heal: Option<&'a AutoHeal>,
 }
+
+pub(super) struct Replacements {
+    pub default_allowed: bool,
+    pub by_modifier: BTreeMap<ModifierId, bool>,
+}
+
 /// 规则跟随动作表一起替换。同名动作仅在当前表内解析。
 #[derive(Default)]
 pub(super) struct Choices<'a> {
@@ -402,6 +410,29 @@ impl<'a> ActionTable<'a> {
                     _ => None,
                 },
                 event_name: events.lookup(a.lifecycle_name()),
+                replacements: (a.kind.is_turn_action() && !m.action_replacements.is_empty()).then(
+                    || {
+                        let mut default_allowed = true;
+                        let mut by_modifier = BTreeMap::new();
+                        for (mark, names) in &m.action_replacements {
+                            let included = names.contains(&a.id);
+                            default_allowed &= !included;
+                            if included
+                                || self
+                                    .iter()
+                                    .any(|other| other.kind == a.kind && names.contains(&other.id))
+                            {
+                                if let Some(key) = modifiers.resolve(mark) {
+                                    by_modifier.insert(key, included);
+                                }
+                            }
+                        }
+                        Box::new(Replacements {
+                            default_allowed,
+                            by_modifier,
+                        })
+                    },
+                ),
                 requirement,
                 skip,
                 ally_status,
