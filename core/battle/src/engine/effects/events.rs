@@ -194,7 +194,7 @@ impl DispatchGuard {
 struct ModifierResponse<'a> {
     priority: i32,
     by_target: bool,
-    instance: state::ModifierRef,
+    binding: state::ModifierBinding,
     source: ExecutionActor,
     effects: &'a [Effect],
     snapshot: Option<std::sync::Arc<(Element, Stats)>>,
@@ -645,7 +645,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     pending.push(ModifierResponse {
                         priority,
                         by_target,
-                        instance,
+                        binding: instance.bind_holder(self),
                         source: ExecutionActor::unit(self.unit_life(mark.state.source)),
                         effects: &rule.effects,
                         snapshot: mark.damage_snapshot.clone(),
@@ -663,28 +663,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: Option<EffectOrigin<'_>>,
         callback: Callback<'a>,
     ) -> Result<(), String> {
-        let (executor, effects) = match &callback {
+        let (executor, effects, modifier) = match &callback {
             Callback::Scene {
                 index, executor, ..
             } => (
                 *executor,
                 self.listeners.hooks[*index].spec.effects.as_slice(),
+                None,
             ),
             Callback::Modifier(response) => {
-                let holder = &self.units[response.instance.id().holder];
-                if !(holder.alive()
-                    || event == BattleEvent::BeforeIncapacitation && holder.pending_zero_on_field())
-                    || !response.instance.is_current(self)
+                if !response
+                    .binding
+                    .current(self, event == BattleEvent::BeforeIncapacitation)
                 {
                     return Ok(());
                 }
-                (response.source, response.effects)
+                (response.source, response.effects, Some(response.binding))
             }
         };
-        let response = match &callback {
-            Callback::Modifier(_) => super::Response::modifier_listener(executor),
-            Callback::Scene { .. } => super::Response::immediate(executor),
-        };
+        let response = super::Response::immediate(executor).with_modifier(modifier);
         let owner = executor.id();
         let guarded = event.guards_callback();
         if guarded

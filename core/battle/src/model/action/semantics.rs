@@ -431,6 +431,7 @@ impl Effect {
             | AddModifierStacks { .. }
             | RevokeModifier { .. }
             | RemoveModifier { .. }
+            | RemoveSelfModifier
             | SetSharedPhaseThreshold { .. }
             | SetSharedPhase { .. }
             | ScheduleEvent { .. }

@@ -181,7 +181,38 @@ impl ModifierVersion for Installation {
 
 pub(in crate::engine) type ModifierRef = InstanceRef<Installation>;
 
+/// 状态响应绑定收集时的持有者生命和安装实例。施加者与联动出手者独立判定。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct ModifierBinding {
+    holder: UnitLife,
+    pub(in crate::engine) instance: ModifierRef,
+}
+
+impl ModifierBinding {
+    /// 濒死响应可在死亡判定前消耗状态。离场或换命后，即使状态簿仍保留原件也跳过。
+    pub(in crate::engine) fn current<F: DamageFormula>(
+        self,
+        state: &State<'_, F>,
+        allow_pending: bool,
+    ) -> bool {
+        let holder = &state.units[self.holder.id()];
+        (holder.alive() || allow_pending && holder.pending_zero_on_field())
+            && self.holder.same_life(state)
+            && self.instance.is_current(state)
+    }
+}
+
 impl ModifierRef {
+    pub(in crate::engine) fn bind_holder<F: DamageFormula>(
+        self,
+        state: &State<'_, F>,
+    ) -> ModifierBinding {
+        ModifierBinding {
+            holder: state.unit_life(self.id.holder),
+            instance: self,
+        }
+    }
+
     /// 在持有者的单位或召唤轴状态簿中登记当前安装，忽略后续层数和时钟变化。
     pub(in crate::engine) fn capture(
         holder: UnitId,

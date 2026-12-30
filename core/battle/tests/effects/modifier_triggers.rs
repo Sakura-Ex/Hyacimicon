@@ -251,3 +251,54 @@ fn target_hit_listener_keeps_caster_panel_and_reads_current_vulnerability() {
     // 每段为 (1 点直接伤害 + 10 点施加时攻击力) × 2 倍实时易伤。
     crate::common::close(state(&r, VICTIM).hp, 956.);
 }
+
+#[test]
+fn committed_hit_keeps_the_triggering_instance_after_source_revival() {
+    let mut s = encounter(false, false);
+    s.max_actions = 1;
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            VICTIM,
+            BattleEvent::Hit,
+            vec![damage(1500., Target::EventSource)],
+        )
+    });
+    let gain = |amount| Effect::Energy {
+        target: Target::AllEnemies,
+        amount,
+    };
+    let consume = Effect::WithCommittedHit {
+        effect: Box::new(damage(10., Target::AllEnemies)),
+        on_each: vec![Effect::Conditional {
+            condition: Condition::OutcomeSourceCurrent,
+            then_effects: vec![],
+            else_effects: vec![
+                Effect::RemoveSelfModifier,
+                Effect::Energy {
+                    target: Target::ContextTarget,
+                    amount: 1.,
+                },
+            ],
+        }],
+        on_complete: vec![],
+    };
+    s.mechanics.modifier_triggers.insert(
+        "unstable".into(),
+        vec![ModifierTrigger {
+            event: BattleEvent::TurnStart,
+            effects: vec![consume, gain(10.)],
+        }],
+    );
+    let r = simulate(&s, 11).unwrap();
+    let holder = state(&r, VICTIM);
+    assert_eq!((holder.hp, holder.energy), (990., 1.));
+    assert!(holder.modifiers.is_empty());
+    assert_eq!(state(&r, CASTER).hp, 498.);
+}

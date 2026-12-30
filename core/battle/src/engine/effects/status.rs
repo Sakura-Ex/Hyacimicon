@@ -76,7 +76,7 @@ impl ModifierOptions {
 #[derive(Clone, Copy)]
 pub(in crate::engine) enum Removal<'r> {
     BySource(ModifierId, Option<UnitId>),
-    /// 本次治疗耗尽一份独立状态，按常规移除通知。
+    /// 按安装身份消耗一份状态，按常规移除通知。
     Consumed(state::ModifierRef),
     /// 按名称驱散时，同一名称选中的旧实例一起结算。按实例驱散每次只传一份。
     Dispelled(&'r [state::ModifierRef]),

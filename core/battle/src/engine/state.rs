@@ -10,7 +10,7 @@ mod identity;
 pub(super) mod instance;
 mod limits;
 use crate::model::performers::ResourceId;
-pub(super) use instance::{BreakRef, DotRef, ModifierRef, UnitLife};
+pub(super) use instance::{BreakRef, DotRef, ModifierBinding, ModifierRef, UnitLife};
 
 mod insert_priorities;
 mod memosprites;

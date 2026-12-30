@@ -180,6 +180,15 @@ fn modifier_refs_follow_slots_across_compaction_but_reject_replacements() -> Res
     let middle = ModifierRef::capture(HERO, None, &marks[1]);
     let last = ModifierRef::capture(HERO, None, &marks[2]);
     let other = ModifierRef::capture(OWNER, None, &state.units[OWNER].modifiers.instances[1]);
+    let binding = other.bind_holder(&state);
+    assert!(binding.current(&state, false));
+    let mut changed = state.clone();
+    changed.units[OWNER].phase += 1;
+    assert!(other.is_current(&changed));
+    assert!(!binding.current(&changed, true));
+    let mut away = state.clone();
+    away.units[OWNER].absent = true;
+    assert!(!binding.current(&away, true));
     assert_eq!(middle.serial(), other.serial());
     assert!(middle != other);
     state.resolve_independent_damage(

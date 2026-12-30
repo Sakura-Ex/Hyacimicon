@@ -130,6 +130,7 @@ pub(super) struct CapturedResponse {
     event: BoundEvent,
     depth: u32,
     targets: state::ResponseTargets,
+    modifier: Option<state::ModifierBinding>,
     panel: Option<std::sync::Arc<(Element, Stats)>>,
     variables: crate::dynamic_scope::ScopeFrames,
     damage: state::DamageContext,
@@ -162,6 +163,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn capture_response(&mut self, actor: UnitId) -> CapturedResponse {
         CapturedResponse {
             executor: self.execution_actor(actor),
+            modifier: self.response_modifier(),
             attack: self.capture_attack(self.event),
             event: self.event.with_bindings(self.event_bindings()),
             depth: self.event_depth,
@@ -191,7 +193,7 @@ impl CapturedResponse {
                     SourceScope::InheritPanel(self.executor.summon),
                     |state| {
                         state.run_response(
-                            Response::hit_end(self.executor),
+                            Response::hit_end(self.executor).with_modifier(self.modifier),
                             self.targets,
                             origin,
                             effects,

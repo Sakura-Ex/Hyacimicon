@@ -1304,6 +1304,25 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
+    /// 移除触发当前状态响应的那一份状态，并结算共享镜像、回能和移除通知。
+    ///
+    /// 持有者和安装实例在收集响应时确定。联动出手和命中末尾任务沿用这份身份。
+    /// 同源叠层和续期保留身份。原实例已被替换、移除或持有者换命时跳过。
+    /// 场景监听和普通动作没有绑定实例，执行此效果时跳过。
+    ///
+    /// # 示例
+    ///
+    /// 将此响应登记在受击者的状态上，每份状态各自消耗一次。
+    ///
+    /// ```
+    /// use battle_core::model::{BattleEvent, Effect, ModifierTrigger};
+    /// let response = ModifierTrigger {
+    ///     event: BattleEvent::Hit,
+    ///     effects: vec![Effect::RemoveSelfModifier],
+    /// };
+    /// assert!(matches!(response.effects.as_slice(), [Effect::RemoveSelfModifier]));
+    /// ```
+    RemoveSelfModifier,
     /// 按当前条件选择一个效果分支。
     Conditional {
         /// 决定执行分支的条件。

@@ -1586,6 +1586,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     self.for_each_effect_target(actor, action, target, remove)?;
                 }
             }
+            RemoveSelfModifier => {
+                if let Some(binding) = self.response_modifier().filter(|m| m.current(self, true)) {
+                    let reference = binding.instance;
+                    let address = reference.id();
+                    self.remove_instances(
+                        actor,
+                        Removal::Consumed(reference),
+                        address.summon,
+                        Targets::one(address.holder),
+                    )?;
+                }
+            }
             RemoveModifier {
                 ref id,
                 from_any_source,

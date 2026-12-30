@@ -70,7 +70,10 @@ impl EventBindings {
 
 /// 效果入口指定续行规则，当前执行层持有它。嵌套事件和独立响应返回时恢复上层规则。
 #[derive(Clone, Copy)]
-pub(in crate::engine) struct Response(Continuation);
+pub(in crate::engine) struct Response {
+    continuation: Continuation,
+    pub(in crate::engine) modifier: Option<state::ModifierBinding>,
+}
 
 #[derive(Clone, Copy)]
 enum Continuation {
@@ -78,57 +81,61 @@ enum Continuation {
     Committed(UnitId),
     /// 监听器、挂载和解除沿用触发时的生命。亡语和状态响应允许来源倒下。
     Immediate(ExecutionActor),
-    /// 状态监听可为已提交命中的结果分支单独绑定复活后的生命。
-    Modifier(ExecutionActor),
     /// 命中末尾任务还依赖原来源、目标、明确借用的面板和存活的执行者。
     HitEnd(ExecutionActor),
 }
 
 impl Response {
     pub(super) fn committed(actor: UnitId) -> Self {
-        Self(Continuation::Committed(actor))
+        Self {
+            continuation: Continuation::Committed(actor),
+            modifier: None,
+        }
     }
 
     pub(super) fn immediate(actor: ExecutionActor) -> Self {
-        Self(Continuation::Immediate(actor))
-    }
-
-    pub(super) fn modifier_listener(actor: ExecutionActor) -> Self {
-        Self(Continuation::Modifier(actor))
-    }
-
-    /// 沿用原状态响应携带的绑定，仅更新执行者的生命检查。
-    pub(in crate::engine) fn with_revived_actor(mut self, actor: ExecutionActor) -> Self {
-        self.0 = Continuation::Modifier(actor);
-        self
-    }
-
-    pub(in crate::engine) fn modifier_actor(self) -> Option<ExecutionActor> {
-        match self.0 {
-            Continuation::Modifier(actor) => Some(actor),
-            _ => None,
+        Self {
+            continuation: Continuation::Immediate(actor),
+            modifier: None,
         }
     }
 
     pub(super) fn hit_end(actor: ExecutionActor) -> Self {
-        Self(Continuation::HitEnd(actor))
+        Self {
+            continuation: Continuation::HitEnd(actor),
+            modifier: None,
+        }
+    }
+
+    pub(super) fn with_modifier(mut self, modifier: Option<state::ModifierBinding>) -> Self {
+        self.modifier = modifier;
+        self
+    }
+
+    /// 已提交命中的续行仅更新本次响应的执行者。状态仍指向触发时的实例。
+    pub(in crate::engine) fn with_revived_actor(mut self, actor: ExecutionActor) -> Self {
+        self.continuation = Continuation::Immediate(actor);
+        self
+    }
+
+    pub(in crate::engine) fn modifier_actor(self) -> Option<ExecutionActor> {
+        match self.continuation {
+            Continuation::Immediate(actor) if self.modifier.is_some() => Some(actor),
+            _ => None,
+        }
     }
 
     pub(in crate::engine) fn actor(self) -> UnitId {
-        match self.0 {
+        match self.continuation {
             Continuation::Committed(id) => id,
-            Continuation::Immediate(actor)
-            | Continuation::Modifier(actor)
-            | Continuation::HitEnd(actor) => actor.id(),
+            Continuation::Immediate(actor) | Continuation::HitEnd(actor) => actor.id(),
         }
     }
 
     pub(in crate::engine) fn current<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
-        match self.0 {
+        match self.continuation {
             Continuation::Committed(_) => true,
-            Continuation::Immediate(actor) | Continuation::Modifier(actor) => {
-                actor.same_instance(state)
-            }
+            Continuation::Immediate(actor) => actor.same_instance(state),
             Continuation::HitEnd(actor) => {
                 actor.living(state) && state.event_bindings().current(state)
             }

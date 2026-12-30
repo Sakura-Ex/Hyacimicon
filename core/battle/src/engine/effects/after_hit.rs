@@ -63,7 +63,8 @@ impl<F: DamageFormula> State<'_, F> {
                 || matches!(self.reaction, Some(Reaction::Received { .. }))
             {
                 return self.run_response(
-                    Response::hit_end(self.execution_actor(actor)),
+                    Response::hit_end(self.execution_actor(actor))
+                        .with_modifier(self.response_modifier()),
                     self.capture_response_targets(),
                     action,
                     effects,

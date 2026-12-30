@@ -124,6 +124,12 @@ impl<F> State<'_, F> {
         context
     }
 
+    pub(in crate::engine) fn response_modifier(&self) -> Option<ModifierBinding> {
+        self.execution
+            .response
+            .and_then(|response| response.modifier)
+    }
+
     pub(in crate::engine) fn in_target_response(&self) -> bool {
         self.execution.response.is_some()
     }
