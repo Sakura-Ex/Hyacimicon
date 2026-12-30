@@ -12,10 +12,21 @@ pub(in crate::engine) enum SelectionRole {
     FirstRead,
 }
 
+/// 起手和分段由动作槽选人。普通效果没有动作槽，独立评分忽略嘲讽。
+pub(super) enum EnemyChoice {
+    Segment,
+    Immediate,
+    Score,
+}
+
+enum Requirement {
+    Action(SelectionRole, ActionId),
+    Effect { primary: bool },
+}
+
 pub(in crate::engine) struct TargetWindow<'s, 'a, F> {
     query: TargetQuery<'s, 'a, F>,
-    id: ActionId,
-    role: SelectionRole,
+    requirement: Requirement,
     side: bool,
     forced: Option<UnitId>,
 }
@@ -31,12 +42,19 @@ impl<'s, F: DamageFormula> TargetWindow<'s, '_, F> {
         let actor = self.query.actor;
         state.units[target].ally == self.side
             && self.query.selectable(target)
-            && match self.role {
-                SelectionRole::Party => state.is_participating_character(target),
-                SelectionRole::Ally => state.ally_rule_matches(actor, self.id, target),
-                SelectionRole::Segment => state.can_choose_primary(actor, self.id, target),
-                SelectionRole::Enemy | SelectionRole::FirstRead => {
-                    state.enemy_rule_matches(actor, self.id, target)
+            && match self.requirement {
+                Requirement::Effect { primary } => !primary || state.allows_enemy_primary(target),
+                Requirement::Action(SelectionRole::Party, _) => {
+                    state.is_participating_character(target)
+                }
+                Requirement::Action(SelectionRole::Ally, id) => {
+                    state.ally_rule_matches(actor, id, target)
+                }
+                Requirement::Action(SelectionRole::Segment, id) => {
+                    state.can_choose_primary(actor, id, target)
+                }
+                Requirement::Action(SelectionRole::Enemy | SelectionRole::FirstRead, id) => {
+                    state.enemy_rule_matches(actor, id, target)
                 }
             }
     }
@@ -113,14 +131,6 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
                 }))
     }
 
-    /// 分段选敌沿用当前动作的主目标权限。独立评分和普通命中仍可波及受限者。
-    pub(super) fn enemy_candidates(self, segment: bool) -> impl Iterator<Item = UnitId> + 's {
-        let state = self.state;
-        let primary = segment && self.selecting_for_action();
-        self.opponents()
-            .filter(move |&i| !primary || state.allows_enemy_primary(i))
-    }
-
     /// 扩散评分只读取有阵位的敌人，按与全体效果相同的顺序裁决同分。
     pub(super) fn opposing_formation(self) -> Targets {
         let state = self.state;
@@ -130,7 +140,7 @@ impl<'s, F: DamageFormula> TargetQuery<'s, '_, F> {
         )
     }
 
-    pub(super) fn active_taunt_source(&self) -> Option<UnitId> {
+    fn active_taunt_source(&self) -> Option<UnitId> {
         if !self.selecting_for_action() || self.state.current_summon.is_some() {
             return None;
         }
@@ -216,18 +226,58 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 重新点名按原动作的阵列、权限和嘲讽选敌，命中时仍由实际出手者检查可达性。
-    pub(super) fn enemy_query(
+    pub(super) fn enemy_window(
         &self,
         actor: UnitId,
         action: EffectOrigin<'_>,
-        segment: bool,
-    ) -> TargetQuery<'_, 'a, F> {
+        choice: EnemyChoice,
+    ) -> TargetWindow<'_, 'a, F> {
+        let segment = matches!(choice, EnemyChoice::Segment);
         if segment {
             if let Some((caster, id)) = self.selection_slot(actor, action) {
-                return self.action_targets(caster, id);
+                return self.target_window(caster, id, SelectionRole::Segment);
             }
         }
-        self.active_targets(actor)
+        let query = self.active_targets(actor);
+        let primary = segment && query.selecting_for_action();
+        let forced = match choice {
+            EnemyChoice::Score => None,
+            EnemyChoice::Immediate | EnemyChoice::Segment => query.active_taunt_source(),
+        };
+        TargetWindow {
+            query,
+            requirement: Requirement::Effect { primary },
+            side: !self.units[actor].ally,
+            forced,
+        }
+    }
+
+    /// 实际出手者复查选定的攻击落点。普通效果和表达式仍可引用同一对象。
+    pub(in crate::engine) fn context_target_valid(
+        &self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: UnitId,
+        validity: TargetValidity,
+    ) -> bool {
+        if validity == TargetValidity::Impact {
+            match self.target_context.frame.map(|f| f.impact) {
+                Some(state::ContextImpact::Enemy) => {
+                    return self.can_hit_bound_enemy(actor, target)
+                }
+                Some(state::ContextImpact::Primary) => {
+                    return self.can_use_bound_target(actor, action, target)
+                }
+                Some(state::ContextImpact::Reference) | None => {}
+            }
+        }
+        validity.accepts(self, target)
+    }
+
+    /// 已选定的普通敌方落点由出手者检查存活范围、当前阵列和禁选，保留待死亡命中范围。
+    pub(in crate::engine) fn can_hit_bound_enemy(&self, actor: UnitId, target: UnitId) -> bool {
+        self.units[target].ally != self.units[actor].ally
+            && self.active_targets(actor).attack_target(target)
     }
 
     pub(in crate::engine) fn active_targets(&self, actor: UnitId) -> TargetQuery<'_, 'a, F> {
@@ -284,8 +334,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         TargetWindow {
             query,
-            id,
-            role,
+            requirement: Requirement::Action(role, id),
             side,
             forced,
         }

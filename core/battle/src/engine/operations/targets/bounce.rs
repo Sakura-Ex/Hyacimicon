@@ -54,6 +54,7 @@ impl BounceTargets {
         };
         let anchor = state.units[target].position;
         let mut frame = self.frame;
+        frame.impact = state::ContextImpact::Enemy;
         frame.from_primary = first;
         if !bound {
             frame.primary = Some(target);
@@ -122,13 +123,5 @@ impl BounceTargets {
             });
             0
         }
-    }
-}
-
-impl<F: DamageFormula> State<'_, F> {
-    /// 弹射首段和齐射落点已确定，沿用直接命中的存活、阵位和禁选检查。
-    pub(in crate::engine) fn can_hit_bound_enemy(&self, actor: UnitId, target: UnitId) -> bool {
-        self.units[target].ally != self.units[actor].ally
-            && self.active_targets(actor).attack_target(target)
     }
 }

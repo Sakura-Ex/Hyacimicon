@@ -12,6 +12,7 @@ pub(in crate::engine) use occurrence::{TargetOccurrence, TargetValidity};
 pub(in crate::engine) use plan::TargetPlan;
 pub(in crate::engine) use primary::{PrimaryBinding, QueuedTarget};
 
+use crate::engine::operations::eligibility::EnemyChoice;
 use crate::{engine::*, entries::Entries};
 
 /// 合法操作无需在当前窗口指定主目标。显式指定时保留具体拒绝原因。
@@ -109,15 +110,18 @@ impl<F: DamageFormula> State<'_, F> {
         key: &crate::variables::ValueKey,
         manual: bool,
     ) -> Result<Option<UnitId>, String> {
-        let query = self.enemy_query(actor, action, manual);
-        if manual {
-            if let Some(i) = query.active_taunt_source() {
-                return Ok(Some(i));
-            }
+        let choice = if manual {
+            EnemyChoice::Segment
+        } else {
+            EnemyChoice::Score
+        };
+        let window = self.enemy_window(actor, action, choice);
+        if let Some(i) = window.forced() {
+            return Ok(Some(i));
         }
         let mut best = None;
         let mut tied = Vec::new();
-        for i in query.enemy_candidates(manual) {
+        for i in window.candidates() {
             let u = &self.units[i];
             let score = (
                 u.dynamic_values.get(key).copied().unwrap_or_default(),

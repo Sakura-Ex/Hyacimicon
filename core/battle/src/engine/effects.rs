@@ -145,6 +145,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> state::TargetFrame {
         state::TargetFrame {
             primary,
+            impact: state::ContextImpact::Reference,
             awaiting_opening: primary.is_none()
                 && self.controlled_opening.pending()
                 && self.event_depth == 0,
@@ -323,6 +324,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
         effects: &[Effect],
     ) -> Result<(), String> {
         self.with_target_context(self.target_context, |state| {
+            state.apply_effects(actor, action, effects)
+        })
+    }
+
+    /// 手选、自动评分与齐射都保留选定对象。实际伤害在读取上下文落点时复查出手者。
+    pub(in crate::engine) fn apply_to_selected_enemy(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: UnitId,
+        target_index: usize,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        let mut frame = self.target_scope(self.bound_target, target_index);
+        frame.impact = state::ContextImpact::Enemy;
+        self.with_target_scope(target, frame, |state| {
             state.apply_effects(actor, action, effects)
         })
     }
@@ -1425,7 +1442,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref effects,
             } => {
                 if let Some(i) = self.scored_enemy(actor, action, key, manual)? {
-                    self.apply_to_context_target(actor, action, i, 1, effects)?;
+                    self.apply_to_selected_enemy(actor, action, i, 1, effects)?;
                 }
             }
             PreselectedVolley {
@@ -1449,7 +1466,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.apply_effects(actor, action, opening)?;
                 self.for_each_active(actor, targets.into_iter().enumerate(), |state, (n, i)| {
                     if state.can_hit_bound_enemy(actor, i) {
-                        state.apply_to_context_target(actor, action, i, n + 1, effects)?;
+                        state.apply_to_selected_enemy(actor, action, i, n + 1, effects)?;
                     }
                     Ok(())
                 })?;

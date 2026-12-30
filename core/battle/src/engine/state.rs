@@ -170,10 +170,22 @@ impl ControlledOpening {
     }
 }
 
+/// 上下文对象的来源决定直接命中时是否要复查阵列。表达式读取始终保留原对象。
+#[derive(Clone, Copy)]
+pub(super) enum ContextImpact {
+    /// 具名绑定、历史命中和显式覆盖不可选者的名单沿用各自的资格。
+    Reference,
+    /// 从普通敌方候选中选定的攻击落点。
+    Enemy,
+    /// 从动作主目标展开的单体，沿用已锁定能力的例外。
+    Primary,
+}
+
 /// 选人时固定中心和序号。中心退场后，后续目标仍沿用原格。
 #[derive(Clone, Copy)]
 pub(super) struct TargetFrame {
     pub(super) primary: Option<UnitId>,
+    pub(super) impact: ContextImpact,
     /// 只补全首读前尚未指定中心的帧，保留其他选区和回调自己的中心。
     pub(super) awaiting_opening: bool,
     /// 当前选人以动作主目标为中心。遍历全体或随机选人即使落在同一单位也不继承。

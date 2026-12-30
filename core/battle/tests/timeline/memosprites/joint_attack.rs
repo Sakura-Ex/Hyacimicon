@@ -765,28 +765,10 @@ fn controlled_partner_only_attack_uses_the_casters_taunt() {
     close(state(&r, UnitId(2)).energy, 3.);
 }
 
-#[test]
-fn controlled_partner_cannot_reach_the_casters_redirected_target() {
-    for reselect in [false, true] {
-        check_redirected_partner(reselect);
-    }
-}
-
-fn check_redirected_partner(reselect: bool) {
-    let mut effects = Vec::new();
-    if reselect {
-        effects.push(Effect::SelectNextEnemy {
-            target: Target::EnemyLowestHp,
-        });
-    }
-    effects.push(damage(10., Target::AbilityTarget));
-    let mut s = controlled_joint(vec![
-        linked_to(UnitId(3), effects),
-        damage(20., Target::AbilityTarget),
-    ]);
+fn redirect_basic_to_reserve(s: &mut Scenario) {
     s.mechanics.queue_capacity = Some(1);
     s.mechanics.enemy_reserves.insert(UnitId(2), UnitId(1));
-    damage_mark(&mut s, "duel", 0.);
+    damage_mark(s, "duel", 0.);
     s.mechanics.detached_formations.insert(
         UnitId(1),
         DetachedFormation {
@@ -806,6 +788,98 @@ fn check_redirected_partner(reselect: bool) {
             delay_ratio: 1.,
         }],
     ));
+}
+
+#[test]
+fn linked_attack_checks_the_hitters_formation_after_the_caster_selects() {
+    for (manual, picked, hp) in [
+        (true, UnitId(2), [500., 980.]),
+        (false, UnitId(1), [490., 980.]),
+    ] {
+        let mut s = controlled_joint(vec![
+            linked_to(
+                UnitId(3),
+                vec![Effect::WithScoredEnemy {
+                    key: "score".into(),
+                    manual,
+                    effects: vec![
+                        Effect::SetDynamicValue {
+                            key: "selected_health".into(),
+                            value: Expression::TargetHealth {
+                                target: Target::ContextTarget,
+                                field: TargetHealthField::MaxHp,
+                            },
+                            target: Target::SelfUnit,
+                        },
+                        energy(7., Target::ContextTarget),
+                        damage(10., Target::ContextTarget),
+                    ],
+                }],
+            ),
+            damage(20., Target::AbilityTarget),
+        ]);
+        redirect_basic_to_reserve(&mut s);
+        let result = simulate(&s, 3).unwrap();
+        // 原落点仍供表达式和普通效果读取。搭档只能击中自己所在阵列的敌人。
+        close(
+            state(&result, UnitId(3)).dynamic_values[&"selected_health".into()],
+            1000.,
+        );
+        close(state(&result, picked).energy, 7.);
+        assert_eq!(
+            [state(&result, UnitId(1)).hp, state(&result, UnitId(2)).hp],
+            hp
+        );
+    }
+}
+
+#[test]
+fn selected_enemy_rechecks_target_permission_but_explicit_inclusive_area_can_hit() {
+    let mut s = joint(vec![]);
+    let lock = restrict_turn(
+        &mut s,
+        "hide",
+        Permission::Target,
+        Target::ContextTarget,
+        None,
+    );
+    let mut area = TargetSelection::new(TargetSide::Opposing);
+    area.area = TargetArea::AllIncludingUnselectable;
+    s.allies[0].actions[0].effects = vec![
+        Effect::WithScoredEnemy {
+            key: "score".into(),
+            manual: true,
+            effects: vec![lock, damage(50., Target::ContextTarget)],
+        },
+        Effect::WithTargets {
+            selection: area,
+            effects: vec![damage(7., Target::ContextTarget)],
+        },
+    ];
+    let result = simulate(&s, 3).unwrap();
+    close(state(&result, UnitId(1)).hp, 993.);
+}
+
+#[test]
+fn controlled_partner_cannot_reach_the_casters_redirected_target() {
+    for reselect in [false, true] {
+        check_redirected_partner(reselect);
+    }
+}
+
+fn check_redirected_partner(reselect: bool) {
+    let mut effects = Vec::new();
+    if reselect {
+        effects.push(Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        });
+    }
+    effects.push(damage(10., Target::AbilityTarget));
+    let mut s = controlled_joint(vec![
+        linked_to(UnitId(3), effects),
+        damage(20., Target::AbilityTarget),
+    ]);
+    redirect_basic_to_reserve(&mut s);
     s.mechanics.triggers.push(hook(
         UnitId(0),
         BattleEvent::AttackStart,

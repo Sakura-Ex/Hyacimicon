@@ -94,6 +94,7 @@ impl<'q> TargetPlan<'q> {
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<(Targets, state::TargetFrame), String> {
+        let enemy = matches!(self, Self::Pick(Pick::Enemy { .. } | Pick::Random(_)));
         let selected = match self {
             Self::Group(plan) => return state.select_area(actor, action, plan),
             Self::Primary(id, binding) => binding.bind(state, actor, id, action)?,
@@ -102,10 +103,11 @@ impl<'q> TargetPlan<'q> {
                 state.effect_binding(actor, action, target, validity)?
             }
         };
-        Ok((
-            Targets::from_iter(selected),
-            state.target_scope(state.bound_target, 1),
-        ))
+        let mut frame = state.target_scope(state.bound_target, 1);
+        if enemy {
+            frame.impact = state::ContextImpact::Enemy;
+        }
+        Ok((Targets::from_iter(selected), frame))
     }
 
     pub(in crate::engine) fn first<F: DamageFormula>(
@@ -129,11 +131,16 @@ impl Pick<'_> {
         let (ids, draw) = match self {
             Self::LowestAlly => return Ok(state.lowest_hp_target(actor, state.units[actor].ally)),
             Self::Enemy { selector, segment } => {
-                let query = state.enemy_query(actor, action, segment);
-                if let Some(source) = query.active_taunt_source() {
+                let choice = if segment {
+                    EnemyChoice::Segment
+                } else {
+                    EnemyChoice::Immediate
+                };
+                let window = state.enemy_window(actor, action, choice);
+                if let Some(source) = window.forced() {
                     return Ok(Some(source));
                 }
-                let candidates = query.enemy_candidates(segment);
+                let candidates = window.candidates();
                 match selector {
                     EnemySelector::LowestHp => return Ok(state.lowest_hp_among(candidates)),
                     EnemySelector::Draw(draw) => {

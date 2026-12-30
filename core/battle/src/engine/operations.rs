@@ -1434,9 +1434,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     // 离开上段后，即使旧目标仍可选，也不能把本段交还给它。
                     self.bound_target = valid.then_some(i);
                 }
-                Effect::ChoosePartyMember { effects } | Effect::WithScoredEnemy { effects, .. } => {
+                Effect::ChoosePartyMember { effects } => {
                     if valid {
                         self.apply_to_context_target(actor, origin, i, 1, effects)?;
+                    }
+                }
+                Effect::WithScoredEnemy { effects, .. } => {
+                    if valid {
+                        self.apply_to_selected_enemy(actor, origin, i, 1, effects)?;
                     }
                 }
                 _ => return Err("invalid target segment".into()),

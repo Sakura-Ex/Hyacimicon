@@ -258,6 +258,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             A::Support => C::Support,
             A::Beyond => C::Beyond,
         };
+        if plan.selection.side == TargetSide::Opposing {
+            frame.impact = match coverage {
+                C::Single(_) if area == A::Primary => state::ContextImpact::Primary,
+                C::Blast { .. }
+                | C::Slot(_)
+                | C::Participants
+                | C::Row {
+                    include_unselectable: false,
+                    ..
+                }
+                | C::All {
+                    include_unselectable: false,
+                } => state::ContextImpact::Enemy,
+                _ => state::ContextImpact::Reference,
+            };
+        }
         frame.include_pending_death = plan.validity == TargetValidity::IncludingPending;
         Ok(Area { frame, coverage })
     }
