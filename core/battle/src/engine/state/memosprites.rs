@@ -345,7 +345,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })?;
                 values.push((stat, value));
             }
-            unit.modifiers.set_inheritance(values);
+            unit.modifiers.book.set_inheritance(values);
         }
         if let Some(ratio) = fraction {
             unit.balances.hp = unit.health.max_hp * ratio;

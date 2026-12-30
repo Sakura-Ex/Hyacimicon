@@ -1,5 +1,5 @@
 //! 按目标实时弱点削韧。击破伤害和附带状态共享施加时的击破特攻。
-use super::notifications::{StatusWrite, WriteKind};
+use super::notifications::WriteKind;
 use super::*;
 use crate::engine::combat::{BreakPhase, DamagePreview, IndependentDamage};
 mod super_break;
@@ -94,12 +94,12 @@ impl BreakValues {
     }
 }
 
-struct Snapshot {
-    element: Element,
+pub(in crate::engine) struct Snapshot {
+    pub(in crate::engine) element: Element,
     immediate: f64,
-    base_break_effect: f64,
-    per_stack: f64,
-    stacks: u32,
+    pub(in crate::engine) base_break_effect: f64,
+    pub(in crate::engine) per_stack: f64,
+    pub(in crate::engine) stacks: u32,
     extra_delay: f64,
 }
 
@@ -720,35 +720,23 @@ impl<F: DamageFormula> State<'_, F> {
         } else if element == Element::Imaginary {
             let base = self.base_speed(victim);
             values.push((Property::Bonus(Attribute::Speed), -0.1 * base));
-            self.prepare_speed(victim, false)?;
         }
-        let book = &mut self.units[victim].modifiers;
-        // 风化叠层可沿用状态实例。每次重新施加都给跳伤单独编号，旧回调只认原编号。
-        let serial = book.next_serial();
-        let (instance, installed) =
-            book.apply(key, actor, s.stacks, definition(element), values, None);
-        let _stacks = instance.state.stacks;
-        let write = StatusWrite::capture(victim, None, instance, installed.before, Some(kind));
-        instance.break_tick = Some(Box::new(BreakTick {
-            element,
-            per_stack: s.per_stack,
-            base_break_effect: s.base_break_effect,
-            action: self.actions,
-            ticked: false,
-            serial,
-        }));
-        self.listeners
-            .register(listeners::Subscription::ModifierClock(
-                BattleEvent::NormalTurnStartEnd,
-            ));
-        let replacement = StatusBatch::replacing(victim, installed.displaced).finish(self)?;
+        let installed =
+            self.install_break_status((actor, victim), key, kind, definition(element), values, s)?;
         #[cfg(feature = "diagnostics")]
-        if installed.displaced.is_some() {
+        if installed.displaced {
             trace!(self, "modifier_removed", actor, victim, id);
         }
-        trace!(self, "break_status", actor, victim, id, f64::from(_stacks));
-        self.settle_replacement(replacement)?;
-        self.publish_write(action, write, WriteKind::Break, None)
+        trace!(
+            self,
+            "break_status",
+            actor,
+            victim,
+            id,
+            f64::from(installed.write.state.stacks)
+        );
+        self.settle_replacement(installed.pending)?;
+        self.publish_write(action, installed.write, WriteKind::Break, None)
     }
 
     /// 先结算回合开始伤害，再由 NormalTurnStartEnd 统一扣除寿命。

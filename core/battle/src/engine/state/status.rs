@@ -1,6 +1,9 @@
-//! 已生效状态的写入。纯计时同步已接收的镜像，层数与变量写完后再开放面板观察。
+//! 状态安装、变更与摘除。纯计时同步已接收的镜像，层数与变量写完后再开放面板观察。
+mod book;
+mod install;
 mod payment;
 mod periodic;
+mod removal;
 use super::*;
 use crate::{
     engine::effects::{Removals, SettledRemovals, StatusBatch, StatusWrite},
@@ -8,6 +11,8 @@ use crate::{
     modifiers::{ModifierDefinition, ModifierInstance},
     variables::ValueKey,
 };
+pub(in crate::engine) use book::ActiveModifiers;
+pub(in crate::engine) use install::StatusApplication;
 pub(in crate::engine) use payment::Substitute;
 
 /// 本人动作按配置补扣持有者的两种回合寿命。补扣没有施加者，也不产生自然回合事件。
@@ -79,7 +84,7 @@ impl<F: DamageFormula> State<'_, F> {
             (context.modifier_position(actor, variable)?, amount)
         };
         self.write_values(|write| {
-            write.state.units[holder].modifiers.instances[index]
+            write.state.units[holder].modifiers.book.instances[index]
                 .dynamic_values
                 .insert(variable.key.clone(), amount);
             Ok(())
@@ -150,7 +155,7 @@ impl<F: DamageFormula> State<'_, F> {
         holder: UnitId,
         tick: Option<BattleEvent>,
     ) {
-        for m in &mut self.units[holder].modifiers.instances {
+        for m in &mut self.units[holder].modifiers.book.instances {
             if self.modifier_index.inheritable_buff(m)
                 && tick.is_none_or(|event| m.ticks_on(event, Some(holder), true))
             {
@@ -167,7 +172,7 @@ impl<F: DamageFormula> State<'_, F> {
         element: Element,
         turns: u32,
     ) -> Result<(), String> {
-        for m in &mut self.units[holder].modifiers.instances {
+        for m in &mut self.units[holder].modifiers.book.instances {
             if m.dot_element() == Some(element) {
                 if let Some(left) = &mut m.state.remaining_ticks {
                     *left = left.checked_add(turns).ok_or("DOT lifetime overflow")?;
@@ -208,7 +213,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             };
             // 一个实例只声明一个寿命事件。实际时点和补扣合并匹配，按状态簿原顺序记录。
-            let (count, tracks_hp) = unit.modifiers.tick(event, actor, own, extra_ticks, record);
+            let (count, tracks_hp) =
+                unit.modifiers
+                    .book
+                    .tick(event, actor, own, extra_ticks, record);
             if count > 0 {
                 if !group.is_empty() {
                     groups.push(group);
@@ -227,7 +235,7 @@ impl<F: DamageFormula> State<'_, F> {
         for summon in &mut self.summons {
             let axis = summon.axis;
             if self.axes[axis].active(&self.units) {
-                summon.modifiers.tick(
+                summon.modifiers.book.tick(
                     event,
                     actor,
                     subject == Some(Source::Axis(axis)),

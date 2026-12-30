@@ -201,6 +201,88 @@ fn modifier_refs_follow_slots_across_compaction_but_reject_replacements() -> Res
 }
 
 #[test]
+fn status_writes_settle_speed_and_limits_without_a_script_boundary() -> Result<(), String> {
+    let mut scene = scene();
+    let haste = ModifierVariable {
+        id: "pace".into(),
+        key: "haste".into(),
+        source: Target::SelfUnit,
+        holder: Target::SelfUnit,
+    };
+    scene.mechanics.modifier_definitions.insert(
+        haste.id.clone(),
+        ModifierDefinition {
+            stack_mode: StackMode::ExtendBySource,
+            max_stacks: 1,
+            lifetime: Some(Lifetime {
+                unit: TickUnit::Owner,
+                event: BattleEvent::TurnEnd,
+                ticks: 1,
+            }),
+            properties: vec![
+                PropertyChange {
+                    property: Property::conversion(Attribute::Speed),
+                    value: haste.read(),
+                },
+                PropertyChange {
+                    property: Property::MaxHpRatioAboveSpeed { threshold: 150 },
+                    value: Expression::Constant { value: 0.5 },
+                },
+            ],
+        },
+    );
+    let mut state = State::new(State::prepare(&scene, StandardDamage)?, 1, false);
+    let axis = state.units[HERO].axis.unwrap();
+    let panel = |s: &State<'_, StandardDamage>| (s.axes[axis].speed, s.units[HERO].health.max_hp);
+    let apply = Effect::ApplyModifier {
+        id: haste.id.clone(),
+        target: Target::SelfUnit,
+        stacks: Expression::Constant { value: 1. },
+        options: Box::new(ModifierOptions {
+            variables: vec![(haste.key.clone(), Expression::Constant { value: 0. })],
+            ..Default::default()
+        }),
+    };
+    state.apply_effect(HERO, "first".into(), &apply)?;
+    let first = ModifierRef::capture(HERO, None, &state.units[HERO].modifiers.instances[0]);
+    // 直接读取行动轴和生命上限，既没有效果收尾，也没有监听器帮忙刷新。
+    state.set_modifier_value(
+        HERO,
+        "boost".into(),
+        &haste,
+        &Expression::Constant { value: 60. },
+        false,
+    )?;
+    assert_eq!(panel(&state), (170., 150.));
+    let refreshed = state.write_values(|batch| {
+        batch.extend_modifier(first, [(haste.key.clone(), 10.)].into(), None)
+    })?;
+    assert!(first == refreshed.reference);
+    assert_eq!(panel(&state), (120., 100.));
+    state.step_modifier_clock(first)?;
+    state.set_modifier_value(
+        HERO,
+        "boost".into(),
+        &haste,
+        &Expression::Constant { value: 50. },
+        true,
+    )?;
+    assert_eq!(panel(&state), (160., 150.));
+    state.step_modifier_clock(first)?;
+    assert!(!first.is_current(&state));
+    assert_eq!(panel(&state), (110., 100.));
+    state.apply_effect(HERO, "reapply".into(), &apply)?;
+    state.step_modifier_clock(first)?;
+    assert_eq!(
+        state.units[HERO].modifiers.instances[0]
+            .state
+            .remaining_ticks,
+        Some(1)
+    );
+    Ok(())
+}
+
+#[test]
 fn shared_clocks_follow_refresh_but_stack_gains_require_the_received_installation(
 ) -> Result<(), String> {
     for mode in [StackMode::Independent, StackMode::ReplaceBySource] {
@@ -227,9 +309,10 @@ fn shared_clocks_follow_refresh_but_stack_gains_require_the_received_installatio
         let mut mirrors = ModifierBook::default();
         let mut state = State::new(State::prepare(&scene, StandardDamage)?, 1, false);
         state.apply_effect(HERO, "first".into(), &add("mark"))?;
-        let mark = &mut state.units[HERO].modifiers.instances[0];
-        mark.state.remaining_ticks = Some(1);
-        let first = ModifierRef::capture(HERO, None, mark);
+        let first = ModifierRef::capture(HERO, None, &state.units[HERO].modifiers.instances[0]);
+        state.step_modifier_clock(first)?;
+        state.step_modifier_clock(first)?;
+        let mark = first.get(&state).unwrap();
         let key = mark.state.id;
         mirrors.receive(&rule, mark);
 
@@ -245,7 +328,7 @@ fn shared_clocks_follow_refresh_but_stack_gains_require_the_received_installatio
         // 替换模式下模拟镜像拒收第二次施加，沿用原来源的时钟，保留已接收的层数。
         assert!(!first.is_current(&state));
         assert!(second.is_current(&state));
-        let book = &mut state.units[HERO].modifiers;
+        let book = &mut state.units[HERO].modifiers.book;
         let gains = book.add_existing_stacks(key, Some(HERO), 2);
         mirrors.sync_shared(&rule, Some(book), gains.as_slice());
         assert_eq!(mirrors.instances.len(), 1);

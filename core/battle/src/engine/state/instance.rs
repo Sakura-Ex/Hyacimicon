@@ -105,14 +105,14 @@ impl<'a, F> State<'a, F> {
     }
 
     /// 按效果绑定的单位和召唤轴选择写入的状态簿。
-    pub(in crate::engine) fn effect_modifiers(
+    pub(super) fn effect_modifiers(
         &mut self,
         holder: UnitId,
         summon: Option<SummonId>,
     ) -> &mut ModifierBook<'a> {
         match summon {
-            Some(id) => &mut self.summons[id.0].modifiers,
-            None => &mut self.units[holder].modifiers,
+            Some(id) => &mut self.summons[id.0].modifiers.book,
+            None => &mut self.units[holder].modifiers.book,
         }
     }
 }
@@ -160,7 +160,7 @@ impl ModifierRef {
     }
 
     /// 指定持有者和状态簿必须与通知对象一致。先前回调已撤销或更换实例时移除数为零。
-    pub(in crate::engine) fn remove_from<'a, F>(
+    pub(super) fn remove_from<'a, F>(
         self,
         state: &mut State<'a, F>,
         holder: UnitId,

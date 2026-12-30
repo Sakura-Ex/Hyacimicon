@@ -65,7 +65,9 @@
 - `ExtendDot` 按元素和指定回合数延长，计数溢出报错。持续伤害不参与忆灵链接。
 - [共享镜像](../../../core/battle/src/engine/state/status_links.rs)（`Shared`）按已接收的原件槽位同步寿命。同源原位刷新沿用该时钟，独立叠层还要匹配接收时的实例。免疫拒收的新实例等待下次传递。`Copy` 按独立实例计时。忆灵退场时先撤下双向共享镜像，按解绑后的速度和上限记录旧实例，保留已接收的独立副本。重召时按新实例重新绑定。传统召唤轴使用自己的状态簿，轴状态到期保留诊断记录，单位移除通知由单位原件或独立副本产生。
 
-[显式移除](../../../core/battle/src/engine/effects/removal.rs)按目标结算。同一目标的一批旧实例与对应的共享镜像一起撤下。同源群体保护先撤下整组并固定资格，再逐人回能和通知。阶段清理等同批面板更新后发布移除。
+[显式移除](../../../core/battle/src/engine/effects/removal.rs)按目标结算。轮到每名持有者时，按当前链接一起撤下旧实例和共享镜像。例如，首名目标的移除回调召出下一名目标的忆灵，忆灵入场时接收主人的状态。随后移除主人状态时，共享镜像在主人移除通知前撤下，独立副本保留。见[移除中途召唤回归](../../../core/battle/tests/effects/status_events/application.rs)。
+
+同源群体保护先撤下整组并固定资格，再逐人回能和通知。阶段清理等同批面板更新后发布移除。
 
 [战技点抵扣](../../../core/battle/src/engine/state/status/payment.rs)按状态簿顺序选中首个本地同源标记。层数不足的部分用战技点支付。标记、战技点、能量和同批字段一起结算，耗尽标记的移除回调在付款通知后执行。回调可以读取其余实例的变量，也可以重新施加标记。见[独立标记抵扣测试](../../../core/battle/tests/session/core.rs)。
 
@@ -91,11 +93,15 @@
 
 ## 写入后怎么通知
 
+单位和召唤轴通过[运行状态簿](../../../core/battle/src/engine/state/status/book.rs)提供实例的只读借用。[安装入口](../../../core/battle/src/engine/state/status/install.rs)在旧件仍在时保存传递所需的速度和接收者，随后摘下互斥旧件、写入新件并同步镜像。转移时原持有者和接收者共用本批面板。[摘除入口](../../../core/battle/src/engine/state/status/removal.rs)把受影响的单位和镜像接收者记入同一批，效果层按逐目标移除或整组保护的时点派发通知。
+
 [状态簿](../../../core/battle/src/mechanics/modifiers.rs)在定位原件时记录旧层数和被撤销的来源。[通知入口](../../../core/battle/src/engine/effects/notifications.rs)保存写入时的接收者、施加者、层数和减防属性。后续回调换源或移除原件，当前通知仍使用原写入结果。
 
 [生效后的状态变更](../../../core/battle/src/engine/state/status.rs)按写入内容选择提交时点。续期把寿命和本次变量一起写入。直接加层先按各实例上限算出增量，再按接收时的安装序号同步共享镜像。两者都在首个状态回调前更新面板。单独给实例变量赋值时，实时转化随该笔写入生效，独立副本保留自己的值。条件赋值遇到缺键时跳过右侧表达式。
 
-刷新回调内再次写入时，嵌套变化先提交。外层的 `LifetimeStep` 在回调结束后按原安装扣次。同源续期或加层保留这次扣次，移除后重施的新件保留自己的寿命。见[续期与加层回归](../../../core/battle/tests/effects/status_events/application.rs)和[变量与速度回归](../../../core/battle/tests/effects/attributes/health.rs)。
+刷新回调内再次写入时，嵌套变化先提交。外层的 `LifetimeStep` 在回调结束后按原安装扣次。同源续期或加层保留这次扣次，移除后重施的新件保留自己的寿命。见[续期与加层回归](../../../core/battle/tests/effects/status_events/application.rs)、[变量与速度回归](../../../core/battle/tests/effects/attributes/health.rs)和[直接写入与旧安装引用回归](../../../core/battle/src/engine/state/instance/tests.rs)。
+
+周期结算和非空的成功、抵抗或失败分支在读取前各自确认当前面板。两处之间的监听器可以重入并改变状态，原写入时取得的快照只用于本次通知。
 
 | 写入方式 | 通知顺序 |
 | --- | --- |

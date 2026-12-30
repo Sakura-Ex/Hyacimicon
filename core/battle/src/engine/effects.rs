@@ -6,8 +6,8 @@ pub(super) use after_hit::HitTask;
 mod attack;
 pub(super) use attack::PreviewTarget;
 mod breaks;
-pub(super) use breaks::status_id as break_status_id;
 use breaks::Reduction;
+pub(super) use breaks::{status_id as break_status_id, Snapshot as BreakSnapshot};
 mod context;
 mod control;
 mod death;
@@ -22,6 +22,7 @@ mod status;
 mod step;
 pub(super) use context::AttackIdentity;
 pub(super) use context::{EventContext, EventLimits, EventResult, HitType, Source, SourceScope};
+pub(super) use status::Removal;
 use step::Entered;
 pub(super) use step::Script;
 mod events;
@@ -1919,7 +1920,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             // 轴保留撤镜前的总速度。即使此前没有速度修饰，接收结束时也要重算。
                             self.prepare_speed(recipient, false)?;
                         } else {
-                            self.units[recipient].modifiers.speed_dirty = true;
+                            self.units[recipient].modifiers.invalidate_speed(None);
                             self.axes[axis].speed = value;
                         }
                     }

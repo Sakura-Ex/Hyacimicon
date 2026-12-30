@@ -1,15 +1,14 @@
 //! 状态施加与显式移除。单次效果共用来源数值，逐个目标判定免疫、命中和快照。
 use super::control::StatusCheck;
-use super::notifications::{StatusWrite, WriteKind};
+use super::notifications::WriteKind;
 use super::*;
 use crate::variables::ValueKey;
 use crate::{
-    engine::resolution_batch::BatchEntries,
     expression::Expression,
     mechanics::binding::{CapturePoint, ValueBinding},
     modifiers::{
         ActiveHealing, HealingTrigger, ModifierAmounts, ModifierDefinition, ModifierValues,
-        PropertyBinding, RemovedModifier, StackMode,
+        PropertyBinding, StackMode,
     },
 };
 use std::collections::BTreeMap;
@@ -73,7 +72,7 @@ impl ModifierOptions {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Removal<'r> {
+pub(in crate::engine) enum Removal<'r> {
     BySource(ModifierId, Option<UnitId>),
     /// 本次治疗耗尽一份独立状态，按常规移除通知。
     Consumed(state::ModifierRef),
@@ -164,7 +163,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<StatusCheck, String> {
         if let Some(rule) = entry.status {
             let result = match summon {
-                Some(_) if self.effect_modifiers(recipient, summon).immune(rule.kind) => {
+                Some(_) if self.modifier_book(recipient, summon).immune(rule.kind) => {
                     StatusCheck::Immune
                 }
                 Some(_) => StatusCheck::Passed,
@@ -315,7 +314,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let amounts = options.amounts(stacks, definition, |value| {
             self.effect_value(caster, action, value)
         })?;
-        let tracks_speed = definition.tracks_speed();
         let tracks_hp = definition.tracks_hp();
         let summon = self.modifier_summon(target);
         if summon.is_some() && !options.variables.is_empty() {
@@ -328,17 +326,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let kind = entry.status.map(|rule| rule.kind);
         let mut healing = None;
         let mut delay = None;
-        let mut link_summon_speed = false;
         for &(property, base) in &values {
             let trigger = match property {
                 Property::Imprisonment if base != 1. || kind != Some(StatusKind::Control) => {
                     return Err(format!(
                         "imprisonment requires a control status and 1 in {id}"
                     ));
-                }
-                Property::SummonSpeedAddedRatio => {
-                    link_summon_speed = summon.is_none();
-                    continue;
                 }
                 Property::DelayOnApplication => {
                     if !base.is_finite() || base < 0. || delay.replace(base).is_some() {
@@ -383,8 +376,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Err("summon axis cannot resolve periodic damage".into());
         }
         let applied_kind = kind.or(dot.as_ref().map(|_| StatusKind::Debuff));
-        #[cfg(feature = "diagnostics")]
-        let track_weakness = self.trace && !entry.weaknesses.is_empty();
         let (mut recipients, includes_roster) = match target {
             Target::EnemyAuraRecipients => (self.enemy_field(caster, false), false),
             Target::TeamAuraRecipients => (self.team_aura_recipients(), true),
@@ -458,13 +449,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             if let Some(delta) = amounts.stack_increment.filter(|&n| n < 0) {
-                self.effect_modifiers(recipient, summon)
-                    .check_stack_decrease(
-                        key,
-                        actor,
-                        definition.stack_mode,
-                        delta.unsigned_abs(),
-                    )?;
+                self.modifier_book(recipient, summon).check_stack_decrease(
+                    key,
+                    actor,
+                    definition.stack_mode,
+                    delta.unsigned_abs(),
+                )?;
             }
             let initial = self.modifier_inputs(
                 caster,
@@ -485,67 +475,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 values.clone()
             };
-            if tracks_speed {
-                if summon.is_some() {
-                    return Err("summon axis speed must use a direct speed effect".into());
-                }
-                self.prepare_speed(recipient, definition.uses_base_speed())?;
-            }
-            let snapshot = if let Some(binding) = &dot {
-                let prior = if definition.stack_mode == StackMode::Independent {
-                    None
-                } else {
-                    self.effect_modifiers(recipient, summon)
-                        .dot_snapshot(key, actor)
-                        .cloned()
-                };
-                Some(self.bind_status_dot(actor, action, binding.clone(), prior)?)
-            } else {
-                None
-            };
-            if link_summon_speed {
-                for s in &mut self.summons {
-                    let axis = &self.axes[s.axis];
-                    if axis.unit() == recipient
-                        && axis.active(&self.units)
-                        && !s.speed_links.contains(&(key, actor))
-                    {
-                        s.speed_links.push((key, actor));
-                    }
-                }
-            }
-            let damage_snapshot = entry
-                .snapshot_element
-                .map(|element| {
-                    self.snapshot_attack(actor, element)
-                        .map(|stats| std::sync::Arc::new((element, stats)))
-                })
-                .transpose()?;
-            let links = self.prepare_status_links(recipient, summon, key, actor)?;
-            let displaced =
-                self.replace_group_member(actor, key, definition.stack_mode, recipient, summon)?;
-            #[cfg(feature = "diagnostics")]
-            let weakness_before = track_weakness.then(|| self.attached_mask(recipient));
-            let (instance, installed) = self.effect_modifiers(recipient, summon).apply(
-                key,
-                actor,
-                amounts,
-                definition,
-                contributions,
-                snapshot,
-            );
-            instance.dynamic_values.extend(initial);
-            instance.damage_snapshot = damage_snapshot;
-            instance.healing = healing.map(Box::new);
-            let _count = instance.state.stacks;
-            let write =
-                StatusWrite::capture(recipient, summon, instance, installed.before, applied_kind);
-            let pending = self.sync_status_write(
-                write.reference,
-                key,
-                displaced.or(installed.displaced),
-                None,
-                links,
+            let installed = self.install_status(
+                action,
+                (recipient, summon),
+                state::StatusApplication {
+                    key,
+                    source: actor,
+                    definition,
+                    amounts,
+                    values: contributions,
+                    dot: dot.clone(),
+                    variables: initial,
+                    healing,
+                    kind: applied_kind,
+                },
             )?;
             if let Some(fraction) = delay {
                 if let Some(axis) = self.effect_axis(recipient, target) {
@@ -561,16 +504,22 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             #[cfg(feature = "diagnostics")]
             {
-                if installed.displaced.is_some() {
+                if installed.displaced {
                     self.trace_modifier_change(actor, recipient, summon, key, None);
                 }
-                self.trace_modifier_change(actor, recipient, summon, key, Some(_count));
-                if let Some(before) = weakness_before {
+                self.trace_modifier_change(
+                    actor,
+                    recipient,
+                    summon,
+                    key,
+                    Some(installed.write.state.stacks),
+                );
+                if let Some(before) = installed.weakness_before {
                     self.record_weakness_change(recipient, before, Some(id.into()));
                 }
             }
-            self.settle_replacement(pending)?;
-            succeed(self, write, WriteKind::Apply)?;
+            self.settle_replacement(installed.pending)?;
+            succeed(self, installed.write, WriteKind::Apply)?;
         }
         Ok(())
     }
@@ -708,24 +657,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Ok(());
             }
         }
-        let links = self.prepare_status_links(to, None, key, actor)?;
-        if definition.tracks_speed() {
-            self.prepare_speed(to, definition.uses_base_speed())?;
-        }
-        self.remove_instances(
-            actor,
-            Removal::Local(state::ModifierRef::capture(from, None, &instance)),
-            None,
-            Targets::one(from),
-        )?;
-        let displaced = self.replace_group_member(actor, key, definition.stack_mode, to, None)?;
+        let (write, pending) = self.install_transferred_status(from, to, instance, kind)?;
         #[cfg(feature = "diagnostics")]
-        let stacks = instance.state.stacks;
-        let (installed, _) = self.units[to].modifiers.install(None, instance);
-        let write = StatusWrite::capture(to, None, installed, None, kind);
-        let pending = self.sync_status_write(write.reference, key, displaced, Some(from), links)?;
-        #[cfg(feature = "diagnostics")]
-        self.trace_modifier_change(actor, to, None, key, Some(stacks));
+        self.trace_modifier_change(actor, to, None, key, Some(write.state.stacks));
         self.settle_replacement(pending)?;
         self.notify_modifier_removed(from, key, actor)?;
         self.publish_write(action, write, WriteKind::Transfer, None)
@@ -786,77 +720,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         };
         self.remove_modifier_from_targets(actor, key, source, summon, recipients)
-    }
-
-    /// 判定成功后撤销同组旧实例。同源同名刷新沿用原快照。
-    /// 新实例安装并同步后再回能和通知，让监听器看到完整的组，避免反复移除它补回的状态。
-    fn replace_group_member(
-        &mut self,
-        actor: UnitId,
-        key: ModifierId,
-        mode: StackMode,
-        recipient: UnitId,
-        summon: Option<SummonId>,
-    ) -> Result<Option<RemovedModifier>, String> {
-        let StackMode::ReplaceGroup(group) = mode else {
-            return Ok(None);
-        };
-        let Some(old) = self.effect_modifiers(recipient, summon).group(group) else {
-            return Ok(None);
-        };
-        if old.is_from(key, actor) {
-            return Ok(None);
-        }
-        let previous = state::ModifierRef::capture(recipient, summon, old);
-        let displaced = RemovedModifier::of(old);
-        self.remove_instances(
-            actor,
-            Removal::Local(previous),
-            summon,
-            Targets::one(recipient),
-        )?;
-        Ok(Some(displaced))
-    }
-
-    /// 转移、同组互斥和全局换源都先撤下失效的镜像，再传递新件。
-    /// 原持有者可能通过反向链接重新获得同一项加成。
-    fn sync_status_write(
-        &mut self,
-        reference: state::ModifierRef,
-        key: ModifierId,
-        displaced: Option<RemovedModifier>,
-        from: Option<UnitId>,
-        links: state::StatusLinks<'a>,
-    ) -> Result<Option<super::removal::SettledRemovals>, String> {
-        let recipient = reference.id().holder;
-        if reference.id().summon.is_some() {
-            return Ok(None);
-        }
-        let mut batch = StatusBatch::replacing(recipient, displaced);
-        let old = from
-            .map(|holder| (holder, key))
-            .into_iter()
-            .chain(displaced.map(|m| (recipient, m.key)));
-        for (holder, id) in old {
-            if self.modifier_index[id]
-                .definition
-                .is_some_and(ModifierDefinition::tracks_hp)
-            {
-                batch.hp.record_once(holder);
-            }
-            self.update_shared_links(holder, id, &[], &mut batch.hp);
-        }
-        if let Some(definition) = self.modifier_index[key].definition {
-            if definition.tracks_hp() {
-                batch.hp.record_once(recipient);
-            }
-            // 全局叠层可沿用槽位并换源，拒收新来源的镜像也要先撤下旧来源。
-            if definition.stack_mode == StackMode::AddGlobal {
-                self.update_shared_links(recipient, key, &[], &mut batch.hp);
-            }
-        }
-        self.transfer_status_links(reference, links, &mut batch)?;
-        batch.finish(self)
     }
 
     #[cfg(feature = "diagnostics")]

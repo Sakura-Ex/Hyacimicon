@@ -1,7 +1,6 @@
 //! 状态摘除后，按原实例结算回能与生命周期通知。
 use super::{status::Removal, *};
 use crate::{
-    engine::resolution_batch::BatchEntries,
     entries::Entries,
     modifiers::{ModifierInstance, RemovedModifier},
 };
@@ -15,7 +14,10 @@ pub(in crate::engine) struct StatusBatch {
 }
 
 impl StatusBatch {
-    pub(super) fn replacing(recipient: UnitId, displaced: Option<RemovedModifier>) -> Self {
+    pub(in crate::engine) fn replacing(
+        recipient: UnitId,
+        displaced: Option<RemovedModifier>,
+    ) -> Self {
         Self {
             pending: displaced.map(|old| Removals::one(recipient, old)),
             ..Self::default()
@@ -34,7 +36,7 @@ impl StatusBatch {
         Ok(panel)
     }
 
-    pub(super) fn finish<F: DamageFormula>(
+    pub(in crate::engine) fn finish<F: DamageFormula>(
         mut self,
         state: &mut State<'_, F>,
     ) -> Result<Option<SettledRemovals>, String> {
@@ -112,6 +114,14 @@ impl Removals {
             group: self,
             refund,
         }
+    }
+
+    /// 同名的连续实例共用一次镜像同步。
+    pub(in crate::engine) fn changed_keys(&self) -> impl Iterator<Item = ModifierId> + '_ {
+        self.changes
+            .as_slice()
+            .chunk_by(|a, b| a.key == b.key)
+            .map(|same| same[0].key)
     }
 
     pub(in crate::engine) fn is_empty(&self) -> bool {
@@ -230,7 +240,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 返回本次直接撤下的实例数。嵌套移除、镜像同步和回调重施各自结算。
-    pub(super) fn remove_instances(
+    pub(in crate::engine) fn remove_instances(
         &mut self,
         actor: UnitId,
         removal: Removal<'_>,
@@ -255,67 +265,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
         batch: &mut StatusBatch,
     ) -> Result<usize, String> {
         let mut total = 0;
-        // 互斥替换和转移由 sync_status_write 在新实例安装后处理链接和上限。
-        let deferred = matches!(removal, Removal::Local(_));
         let grouped = matches!(removal, Removal::Protection(_));
         let mut pending = Vec::new();
-        let update_unit = !deferred && summon.is_none();
+        let update_unit = removal.updates_unit(summon);
         let dispelled = update_unit
             && matches!(removal, Removal::Dispelled(_))
             && self.listeners.observes(ModifierMoment::Dispelled.event());
         let report =
             dispelled || (update_unit && self.listeners.observes(ModifierMoment::Removed.event()));
-        let links = update_unit && self.has_status_links();
-        let record_ids = report || links;
-        #[cfg(feature = "diagnostics")]
-        let record_ids = record_ids || self.trace;
         for recipient in recipients {
             #[cfg(feature = "diagnostics")]
             let weakness_before = (self.trace && !self.rules().modifier_weaknesses.is_empty())
                 .then(|| self.attached_mask(recipient));
-            let mut group = Removals::new(recipient);
-            let mut record = |m: &ModifierInstance<'_>| group.record(m, record_ids);
-            let (removed, tracks_hp) = match removal {
-                Removal::Local(reference)
-                | Removal::Expired(reference)
-                | Removal::Consumed(reference) => {
-                    reference.remove_from(self, recipient, summon, record)
-                }
-                Removal::Dispelled(references) => {
-                    let mut count = 0;
-                    let mut hp = false;
-                    for reference in references {
-                        let (n, tracks_hp) =
-                            reference.remove_from(self, recipient, summon, &mut record);
-                        count += n;
-                        hp |= tracks_hp;
-                    }
-                    (count, hp)
-                }
-                Removal::BySource(key, source) => self
-                    .effect_modifiers(recipient, summon)
-                    .remove(key, source, record),
-                Removal::Protection(key) => {
-                    self.effect_modifiers(recipient, summon)
-                        .remove(key, Some(actor), record)
-                }
-                Removal::OnDelay => self
-                    .effect_modifiers(recipient, summon)
-                    .remove_on_delay(record),
-                Removal::Dots => self.effect_modifiers(recipient, summon).remove_dots(record),
-            };
+            let (removed, group) =
+                self.detach_statuses(actor, recipient, summon, removal, report, batch);
             if removed == 0 {
                 continue;
             }
             total += removed;
-            if links {
-                for same in group.changes.as_slice().chunk_by(|a, b| a.key == b.key) {
-                    self.update_shared_links(recipient, same[0].key, &[], &mut batch.hp);
-                }
-            }
-            if update_unit && tracks_hp {
-                batch.hp.record_once(recipient);
-            }
             #[cfg(feature = "diagnostics")]
             let trace = |state: &mut Self, group: &Removals| {
                 if state.trace {

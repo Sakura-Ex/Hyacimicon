@@ -243,7 +243,7 @@ pub(super) fn bind<'a>(
         }
         // 开战面板尚未计入变量，初值已封顶时首击也要重算。
         if unit.value_rules.iter().any(|rule| rule.damage_bonus) {
-            unit.modifiers.currency_wars_revision += 1;
+            unit.modifiers.invalidate_currency_wars();
         }
     }
     Ok(index)

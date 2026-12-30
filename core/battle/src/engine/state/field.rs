@@ -568,9 +568,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                                 .map(|m| (index, m.state.id, m.state.source)),
                         );
                     }
-                    unit.modifiers.instances.clear();
-                    unit.modifiers.speed_dirty = true;
-                    unit.modifiers.currency_wars_revision += 1;
+                    unit.modifiers.book.instances.clear();
+                    unit.modifiers.invalidate_speed(None);
+                    unit.modifiers.invalidate_currency_wars();
                 }
 
                 unit.toughness_basis = next.toughness.or(unit.toughness_basis);
@@ -675,7 +675,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let stat = Attribute::DamageReduction;
         if let Some(InheritedValue::Live(source)) = self.units[actor].modifiers.inherited(stat) {
             let value = self.inheritance_snapshot(*source, stat)?;
-            self.units[actor].modifiers.freeze_inheritance(stat, value);
+            self.units[actor]
+                .modifiers
+                .book
+                .freeze_inheritance(stat, value);
         }
         self.units[actor].balances.hp = 0.;
         self.remove_ally(actor)?;

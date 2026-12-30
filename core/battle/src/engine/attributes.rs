@@ -27,22 +27,26 @@ impl<F: DamageFormula> State<'_, F> {
         if unit.spec.stats.speed == 0. && mechanics.inactive_turns.contains(&id) {
             return Ok(());
         }
-        if uses_base {
-            unit.modifiers.base_speed = mechanics
-                .base_speed
-                .get(&id)
-                .copied()
-                .or_else(|| (!unit.ally).then_some(unit.spec.stats.speed))
-                .or_else(|| {
-                    mechanics
-                        .memosprites
-                        .iter()
-                        .find(|sprite| sprite.unit.id == id)
-                        .map(|sprite| sprite.unit.stats.speed)
-                })
-                .ok_or_else(|| format!("missing base_speed for {:?}", unit.spec.rule_id))?;
-        }
-        unit.modifiers.speed_dirty = true;
+        let base = if uses_base {
+            Some(
+                mechanics
+                    .base_speed
+                    .get(&id)
+                    .copied()
+                    .or_else(|| (!unit.ally).then_some(unit.spec.stats.speed))
+                    .or_else(|| {
+                        mechanics
+                            .memosprites
+                            .iter()
+                            .find(|sprite| sprite.unit.id == id)
+                            .map(|sprite| sprite.unit.stats.speed)
+                    })
+                    .ok_or_else(|| format!("missing base_speed for {:?}", unit.spec.rule_id))?,
+            )
+        } else {
+            None
+        };
+        unit.modifiers.invalidate_speed(base);
         if !self.speed_targets.contains(&recipient) {
             self.speed_targets.push(recipient);
         }

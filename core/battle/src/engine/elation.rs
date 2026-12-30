@@ -735,14 +735,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let unit = &mut self.units[actor];
         unit.borrowed = Some(Box::new(b.scaled(ratio)));
-        unit.modifiers.currency_wars_revision += 1;
+        unit.modifiers.invalidate_currency_wars();
         Ok(())
     }
 
     pub(super) fn end_elation_borrow(&mut self, actor: UnitId) {
         let unit = &mut self.units[actor];
         if unit.borrowed.take().is_some() {
-            unit.modifiers.currency_wars_revision += 1;
+            unit.modifiers.invalidate_currency_wars();
         }
     }
 

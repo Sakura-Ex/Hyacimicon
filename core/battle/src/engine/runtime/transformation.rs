@@ -155,10 +155,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         );
         unit.form_owner = Some(actor);
         unit.load_form(owner, rule);
-        unit.modifiers = owner.modifiers.clone();
-        unit.modifiers
-            .instances
-            .retain(|m| self.modifier_index.inheritable_buff(m));
+        unit.modifiers = owner.modifiers.inherited_buffs(&self.modifier_index);
         unit.unmodified_speed = owner.unmodified_speed;
         unit.refresh_hp_limits()?;
         let away: Vec<_> = self.living_allies().collect();

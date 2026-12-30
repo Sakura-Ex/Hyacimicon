@@ -198,6 +198,95 @@ fn team_buff_skips_a_sprite_recalled_by_the_first_recipient() {
 }
 
 #[test]
+fn removal_rechecks_the_next_holders_links_after_a_summon_callback() {
+    use battle_core::mechanics::attributes::Attribute;
+    let caster = UnitId(0);
+    let owner = UnitId(1);
+    let sprite = UnitId(3);
+    let position = |slot| BattlePosition::Line {
+        row: BattleRow::Front,
+        slot,
+    };
+    for mode in [StatusLinkMode::Shared, StatusLinkMode::Copy] {
+        let mut s = scenario(
+            vec![unit(caster, 100.), unit(owner, 80.)],
+            vec![vec![unit(UnitId(2), 1.)]],
+        );
+        s.max_av = 1.;
+        s.mechanics.ally_positions = vec![position(0), position(1)];
+        s.mechanics.memosprites.push(Memosprite {
+            owner,
+            unit: unit(sprite, 10.),
+            position: position(2),
+            dismiss_on_owner_death: true,
+            currency_wars: None,
+        });
+        let buff = timed_status(
+            &mut s,
+            "boost",
+            Buff,
+            2,
+            &[Property::MaxHpFlat, Property::Bonus(Attribute::Speed)],
+            None,
+            Target::AllAllies,
+        )
+        .unwrap();
+        s.mechanics
+            .memosprite_status_links
+            .push(MemospriteStatusLink {
+                memosprite: sprite,
+                modifier: BOOST.into(),
+                direction: StatusLinkDirection::OwnerToSprite,
+                mode,
+            });
+        let remove = Effect::RemoveModifier {
+            id: BOOST.into(),
+            target: Target::ParticipantRoster,
+            from_any_source: false,
+        };
+        s.mechanics
+            .register_trigger(Trigger::new(caster, BattleStart, vec![buff, remove]));
+        // 开始移除时场上没有链接。第一人的回调使第二人的忆灵入场，立即接收原件。
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(caster.into()),
+            ..Trigger::new(
+                owner,
+                ModifierRemoved,
+                vec![Effect::SummonMemosprite { id: sprite }],
+            )
+        });
+        let observe = |target, amount| Effect::Conditional {
+            condition: Condition::HasModifier {
+                id: BOOST.into(),
+                target,
+            },
+            then_effects: vec![count(amount)],
+            else_effects: vec![],
+        };
+        s.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::MemospriteEnter,
+            vec![observe(Target::EventTarget, 1.)],
+        ));
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(owner.into()),
+            ..Trigger::new(
+                owner,
+                ModifierRemoved,
+                vec![observe(Target::OwnedMemosprite, 10.)],
+            )
+        });
+        let result = simulate(&s, 1).unwrap();
+        let copy = mode == StatusLinkMode::Copy;
+        close(state(&result, owner).energy, if copy { 11. } else { 1. });
+        let received = state(&result, sprite);
+        assert_eq!(received.modifiers.len(), usize::from(copy));
+        close(received.max_hp, if copy { 1001. } else { 1000. });
+        close(received.speed, if copy { 11. } else { 10. });
+    }
+}
+
+#[test]
 fn same_source_extension_adds_one_tick_and_one_buff_event() {
     let mut s = sprite_scene();
     s.max_av = 1.;

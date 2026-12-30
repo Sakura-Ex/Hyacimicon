@@ -240,7 +240,7 @@ pub(in crate::engine) struct SummonAxis<'a> {
     /// 记录施加时在场的召唤轴所关联的主人状态与施加者。
     pub speed_links: Vec<(ModifierId, UnitId)>,
     pub action: &'a Action,
-    pub modifiers: ModifierBook<'a>,
+    pub modifiers: state::ActiveModifiers<'a>,
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {

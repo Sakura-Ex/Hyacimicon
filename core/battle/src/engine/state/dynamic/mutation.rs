@@ -209,7 +209,7 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
                         .iter()
                         .any(|r| r.id == id && r.damage_bonus)
                 {
-                    unit.modifiers.currency_wars_revision += 1;
+                    unit.modifiers.invalidate_currency_wars();
                 }
             }
         }

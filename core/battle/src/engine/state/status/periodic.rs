@@ -79,7 +79,7 @@ impl<F> State<'_, F> {
     ) -> Entries<ModifierRef> {
         use HealingTrigger::{Hit, LimitedHit, Turn};
         let mut marks: Entries<_> = Entries::Empty;
-        for m in &mut self.units[recipient].modifiers.instances {
+        for m in &mut self.units[recipient].modifiers.book.instances {
             let Some(heal) = &mut m.healing else { continue };
             match &mut heal.trigger {
                 Turn { phase } if !on_hit => *phase = TurnHealingPhase::Pending,

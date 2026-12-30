@@ -16,7 +16,7 @@ pub(super) struct ActiveLink<'a> {
 }
 
 #[derive(Default)]
-pub(in crate::engine) struct StatusLinks<'a>(Entries<Recipient<'a>>);
+pub(super) struct StatusLinks<'a>(Entries<Recipient<'a>>);
 
 #[derive(Clone, Copy)]
 struct Recipient<'a> {
@@ -150,8 +150,8 @@ impl<'a> ActiveLink<'a> {
         units: &'u mut [CombatUnit<'a>],
     ) -> (&'u ModifierBook<'a>, &'u mut ModifierBook<'a>) {
         let (before, after) = units.split_at_mut(self.sprite.index());
-        let owner = &mut before[self.owner.index()].modifiers;
-        let sprite = &mut after[0].modifiers;
+        let owner = &mut before[self.owner.index()].modifiers.book;
+        let sprite = &mut after[0].modifiers.book;
         match self.rule.direction {
             StatusLinkDirection::OwnerToSprite => (owner, sprite),
             StatusLinkDirection::SpriteToOwner => (sprite, owner),
@@ -209,7 +209,10 @@ impl<'a> ActiveLink<'a> {
                     continue;
                 }
             }
-            let displaced = state.units[target].modifiers.receive(self.rule, &instance);
+            let displaced = state.units[target]
+                .modifiers
+                .book
+                .receive(self.rule, &instance);
             state
                 .pending_mirrors
                 .finish(delivery, Decision::Accepted, &mut batch.hp);
@@ -236,7 +239,7 @@ impl<'a> ActiveLink<'a> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(in crate::engine) fn has_status_links(&self) -> bool {
+    pub(super) fn has_status_links(&self) -> bool {
         !self.status_links.is_empty()
     }
 
@@ -335,6 +338,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if link.rule.mode == StatusLinkMode::Shared
                 && self.units[target]
                     .modifiers
+                    .book
                     .sync_shared(link.rule, None, &[])
                 && link.definition.tracks_hp()
             {
@@ -346,7 +350,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     // 忆灵可能实时继承主人速度，必须在改写主人状态前取值。
-    pub(in crate::engine) fn prepare_status_links(
+    pub(super) fn prepare_status_links(
         &self,
         holder: UnitId,
         summon: Option<SummonId>,
@@ -375,7 +379,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     // 抵抗或副本换源的回调可能收回、重召忆灵或重施原件。每条链接复查原实例。
-    pub(in crate::engine) fn transfer_status_links(
+    pub(super) fn transfer_status_links(
         &mut self,
         reference: ModifierRef,
         links: StatusLinks<'a>,
@@ -416,7 +420,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 共享实例跟随原件移除和计时。收集受影响的持有者，等本批完成后一起刷新。
     /// 直接加层时传入各原件的实际增量。
-    pub(in crate::engine) fn update_shared_links(
+    pub(super) fn update_shared_links(
         &mut self,
         holder: UnitId,
         id: ModifierId,

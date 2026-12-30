@@ -129,14 +129,14 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             };
             if self.axes[axis].dormant() && unit.spec.stats.speed == 0. {
-                self.units[actor].modifiers.speed_dirty = false;
+                self.units[actor].modifiers.book.speed_dirty = false;
                 continue;
             }
             if self.axes[axis].speed != speed {
                 self.axes[axis].speed = speed;
                 changed_axes.record_once(axis);
             }
-            if self.units[actor].modifiers.update_speed_steps(speed) {
+            if self.units[actor].modifiers.book.update_speed_steps(speed) {
                 hp.record_once(actor);
                 crossed = true;
             }

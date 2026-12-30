@@ -61,7 +61,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
         self.grant_natural_action(i, timeline::ShiftTiming::ByTurn);
     }
     fn invalidate_speed(&mut self, i: UnitId) {
-        self.units[i].modifiers.speed_dirty = true;
+        self.units[i].modifiers.invalidate_speed(None);
     }
     fn refresh(&mut self, actors: &[UnitId]) -> Result<(), String> {
         for &i in actors {

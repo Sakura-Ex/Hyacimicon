@@ -16,7 +16,7 @@ mod scope;
 pub(super) use scope::{DamageContext, ResponseTargets, ScriptCursor, TargetContext};
 pub(super) use timeline::{Ability, PendingQueue};
 mod status;
-pub(super) use status::Substitute;
+pub(super) use status::{ActiveModifiers, StatusApplication, Substitute};
 mod status_links;
 mod vitals;
 use super::modifier_index::ModifierIndex;
@@ -24,7 +24,7 @@ use super::resources::{ChangeReason, ValueChange};
 use super::*;
 use field::FieldIndex;
 use memosprites::HpInheritance;
-pub(super) use status_links::StatusLinks;
+use status_links::StatusLinks;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, VecDeque},
@@ -378,7 +378,7 @@ pub(super) struct CombatUnit<'a> {
     /// 当前施放期间借用的专属面板。
     pub(super) borrowed: Option<Box<AhaBonuses>>,
     /// 当前活动属性状态。
-    pub(super) modifiers: ModifierBook<'a>,
+    pub(super) modifiers: ActiveModifiers<'a>,
     /// 本场剩余即时复活次数。
     pub(super) revivals_left: u8,
     pub(super) absent: bool,
@@ -609,7 +609,7 @@ impl<'a> CombatUnit<'a> {
             value_rules: &[],
             amplification: None,
             borrowed: None,
-            modifiers: ModifierBook::default(),
+            modifiers: ActiveModifiers::default(),
             revivals_left: spec.revival.map_or(0, |r| r.charges),
             spec,
             absent: false,
@@ -1553,7 +1553,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 base_speed: speed,
                 speed_links: Vec::new(),
                 action,
-                modifiers: ModifierBook::default(),
+                modifiers: ActiveModifiers::default(),
             });
             if self.axes[axis].dormant() {
                 continue;
@@ -1821,7 +1821,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for (snapshot, &id) in snapshots.iter_mut().zip(&self.public_order) {
             let unit = &mut self.units[id];
             snapshot.dynamic_values = std::mem::take(&mut unit.balances.dynamic_values).into_map();
-            snapshot.modifiers = std::mem::take(&mut unit.modifiers.instances)
+            snapshot.modifiers = std::mem::take(&mut unit.modifiers.book.instances)
                 .into_iter()
                 .map(|modifier| {
                     self.modifier_index

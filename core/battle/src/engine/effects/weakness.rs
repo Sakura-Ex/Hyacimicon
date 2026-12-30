@@ -170,7 +170,7 @@ impl<F: DamageFormula> State<'_, F> {
         ))
     }
 
-    pub(super) fn attached_mask(&self, owner: UnitId) -> u8 {
+    pub(in crate::engine) fn attached_mask(&self, owner: UnitId) -> u8 {
         element_mask(self.attached_weaknesses(owner))
     }
 
