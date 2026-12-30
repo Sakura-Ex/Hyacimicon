@@ -6,7 +6,17 @@ use Expression::{Constant, Variable};
 #[test]
 fn front_guard_skips_an_unaffordable_payment_without_consuming_the_marker() {
     let owner = UnitId(1);
-    for (floor, protected) in [(6., true), (7., false)] {
+    use ResourceDomain::{Integer, Real};
+    for (domain, floor, cost, protected) in [
+        (Integer, 6., 4., true),
+        (Integer, 7., 4., false),
+        (Real, 9., 1., true),
+        (Real, 9., f64::from_bits(1_f64.to_bits() + 1), false),
+        (Real, 0., 10., true),
+        (Real, 1., 10., false),
+        (Real, 1e-16, 10., false),
+        (Real, f64::from_bits(1), 10., false),
+    ] {
         let mut s = lethal_case(1000.);
         s.mechanics.ally_positions = vec![
             BattlePosition::Line {
@@ -25,7 +35,7 @@ fn front_guard_skips_an_unaffordable_payment_without_consuming_the_marker() {
             .insert(
                 "meter".into(),
                 ResourceLimit {
-                    domain: ResourceDomain::Integer,
+                    domain,
                     minimum: floor,
                     maximum: ResourceMaximum::Fixed(10.),
                 },
@@ -35,7 +45,7 @@ fn front_guard_skips_an_unaffordable_payment_without_consuming_the_marker() {
             FrontLethalGuard {
                 resource: "meter".into(),
                 used: "used".into(),
-                cost: 4.,
+                cost,
                 after_payment: vec![],
             },
         );
@@ -45,7 +55,10 @@ fn front_guard_skips_an_unaffordable_payment_without_consuming_the_marker() {
         assert_eq!(target.hp, if protected { 1. } else { 500. });
         assert_eq!(target.revivals_left, u8::from(protected));
         assert_eq!(fields[&"used".into()], f64::from(protected));
-        assert_eq!(fields[&"meter".into()], if protected { 6. } else { 10. });
+        assert_eq!(
+            fields[&"meter".into()],
+            if protected { 10. - cost } else { 10. }
+        );
     }
 }
 

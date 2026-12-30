@@ -4,24 +4,73 @@ use super::*;
 const LARGE: f64 = 9_007_199_254_740_992.; // 2^53，正向相邻余额相差两点。
 
 #[test]
-fn energy_uses_the_gap_and_preserves_both_endpoints() {
+fn real_delta_preserves_cancellation_across_zero() {
+    for (before, minimum, maximum) in [(-1e16, -1e16, 1.), (1e16, -1., 1e16)] {
+        let change = ValueChange::bounded(
+            before,
+            Request::Delta(-before),
+            minimum,
+            maximum,
+            ChangeReason::Assign,
+        );
+        assert_eq!(
+            (change.after, change.overflow, change.underflow),
+            (0., 0., 0.)
+        );
+    }
+}
+
+#[test]
+fn real_receipts_keep_low_bits_at_the_limit_and_across_overflow() {
+    let tiny = f64::from_bits(1);
+    let next = f64::from_bits(1_f64.to_bits() + 1);
+    let half = f64::EPSILON / 2.;
+    for (before, amount, cap, overflow) in [
+        (0.1, 0.2, 0.3, 2_f64.powi(-55)),
+        (tiny, 1., 1., tiny),
+        (1., half, 1., half),
+        (1., next, 1., next),
+        (f64::MAX, f64::MAX, f64::MAX, f64::MAX),
+    ] {
+        let change = Range::capped(cap)
+            .settle(before, Request::Delta(amount), ChangeReason::Assign)
+            .unwrap();
+        assert_eq!(
+            (change.after, change.overflow, change.underflow),
+            (cap, overflow, 0.)
+        );
+    }
+    let unbounded = Range::capped(f64::INFINITY);
+    assert!(unbounded
+        .settle(f64::MAX, Request::Delta(f64::MAX), ChangeReason::Assign)
+        .unwrap_err()
+        .contains("resource balance"));
+}
+
+#[test]
+fn energy_preserves_both_endpoints_and_reports_excess_before_rounding() {
+    let delta = |before, amount, cap, reason| {
+        Range::capped(cap)
+            .settle(before, Request::Delta(amount), reason)
+            .unwrap()
+    };
     let reason = ChangeReason::Energy(FixedEffect);
     for (requested, expected, actual, overflow) in [
         (1., LARGE, 0., 0.),
         (3., LARGE + 4., 4., 0.),
         (5., LARGE + 4., 4., 1.),
     ] {
-        let change = ValueChange::delta(LARGE, requested, LARGE + 4., reason);
+        let change = delta(LARGE, requested, LARGE + 4., reason);
         assert_eq!((change.before, change.after), (LARGE, expected));
         assert_eq!((change.requested, change.actual), (requested, actual));
         assert_eq!((change.overflow, change.underflow), (overflow, 0.));
     }
-    let full = ValueChange::delta(f64::MAX, f64::MAX, f64::MAX, reason);
+    let full = delta(f64::MAX, f64::MAX, f64::MAX, reason);
     assert_eq!(
         (full.after, full.actual, full.overflow),
         (f64::MAX, 0., f64::MAX)
     );
-    let drained = ValueChange::delta(1.25, -3.5, 5., reason);
+    let drained = delta(1.25, -3.5, 5., reason);
     assert_eq!(
         (
             drained.after,
@@ -68,17 +117,25 @@ fn assignment_preserves_the_target_even_when_the_delta_loses_it() {
 }
 
 #[test]
-fn only_a_complete_gap_reaches_the_requested_endpoint() {
+fn explicit_fill_preserves_the_cap_even_when_the_computed_gap_rounds_down() {
     let (before, cap) = (16.1_f64, 100.8_f64);
     let gap = cap - before;
     let short = f64::from_bits(gap.to_bits() - 1);
     for reason in [ChangeReason::Energy(FixedEffect), ChangeReason::Ultimate] {
-        let filled = ValueChange::delta(before, gap, cap, reason);
+        let filled = Range::capped(cap)
+            .settle(before, Request::Set(cap), reason)
+            .unwrap();
         assert_eq!(
             (filled.after, filled.actual, filled.overflow),
             (cap, gap, 0.)
         );
-        assert!(ValueChange::delta(before, short, cap, reason).after < cap);
+        for amount in [short, gap] {
+            let added = Range::capped(cap)
+                .settle(before, Request::Delta(amount), reason)
+                .unwrap();
+            assert_eq!(added.after, before + amount);
+            assert!(added.after < cap);
+        }
     }
     for reason in [ChangeReason::Healing, ChangeReason::Supply] {
         let filled = ValueChange::replenish(before, 100., cap, reason);

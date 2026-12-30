@@ -256,7 +256,9 @@ impl ResourceReceipt {
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum ResourceDomain {
-    /// 有限的双精度数值。
+    /// 有限的双精度数值。增减按输入值的精确和限幅，再舍入为余额。
+    /// 上溢和缺口分别从舍入前的和计算，最小次正规数的缺口也会阻止足额付款。
+    /// 需要精确补至已知端点时，使用 [`ResourceOperation::Set`]。
     #[default]
     Real,
     /// 整数点数，余额和端点的绝对值最多为 2^53 − 1。

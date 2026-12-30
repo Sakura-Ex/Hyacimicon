@@ -3,6 +3,7 @@
 mod access;
 mod change;
 mod range;
+mod real;
 pub(super) use range::{Range, Request};
 #[cfg(test)]
 mod tests;
@@ -248,10 +249,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             return Ok(());
         }
-        let missing = unit.spec.max_energy - unit.energy;
+        let maximum = unit.spec.max_energy;
         let actions = &unit.spec.actions;
-        if missing > 0. && actions.iter().any(|a| a.kind == ActionKind::Ultimate) {
-            self.change_energy(actor, recipient, action, missing, FixedEffect)?;
+        if unit.energy < maximum && actions.iter().any(|a| a.kind == ActionKind::Ultimate) {
+            self.apply_resource(
+                actor,
+                action,
+                Account::Energy(recipient),
+                Request::Set(maximum),
+                FixedEffect,
+            )?;
         }
         Ok(())
     }

@@ -1,6 +1,6 @@
 //! 一次结算保留写入前后的原值。事件、追踪和后续奖励读取同一笔结果。
 //!
-//! 增减按有符号点数请求，赋值按目标余额请求。达到缺口时直接采用已知的端点，
+//! 增减按有符号点数请求，赋值按目标余额请求。补满时直接指定端点，
 //! 避免由差值反算余额。小额治疗按实收量、动作按完整费用、普通回能按余额差记账。
 
 use super::{Range, Request, ResourceOrigin, ShieldMode};
@@ -70,16 +70,6 @@ impl ValueChange {
         }
     }
 
-    /// 按原始缺口计算溢出。补满时即使相加会舍入或溢出，仍精确写入上限。
-    pub(in crate::engine) fn delta(
-        before: f64,
-        requested: f64,
-        maximum: f64,
-        reason: ChangeReason,
-    ) -> Self {
-        Self::bounded(before, Request::Delta(requested), 0., maximum, reason)
-    }
-
     /// 整数余额的两端都能逐点表示，跨零距离却可能大于 2^53。先用宽整数确定落点和缺口。
     pub(super) fn bounded_integer(
         before: f64,
@@ -105,7 +95,7 @@ impl ValueChange {
         }
     }
 
-    /// 赋值按端点直接裁剪。增减先比较与端点的距离，保留原请求和未入账的部分。
+    /// 余额按请求结果限幅。越界量从原始操作数独立计算，避免余额舍入掩盖缺口。
     pub(super) fn bounded(
         before: f64,
         request: Request,
@@ -114,20 +104,18 @@ impl ValueChange {
         reason: ChangeReason,
     ) -> Self {
         let requested = request.value();
-        let (lower, upper) = match request {
-            Request::Set(_) => (minimum, maximum),
-            Request::Delta(_) => (minimum - before, maximum - before),
-        };
-        let after = match request {
-            Request::Set(value) => value.clamp(minimum, maximum),
-            Request::Delta(n) if n > 0. && n >= upper => maximum,
-            Request::Delta(n) if n < 0. && n <= lower => minimum,
-            Request::Delta(n) => (before + n).clamp(minimum, maximum),
+        let (desired, overflow, underflow) = match request {
+            Request::Set(value) => (value, (value - maximum).max(0.), (minimum - value).max(0.)),
+            Request::Delta(n) => (
+                before + n,
+                super::real::excess(before, n, maximum),
+                super::real::excess(-before, -n, -minimum),
+            ),
         };
         Self {
-            overflow: (requested - upper).max(0.),
-            underflow: (lower - requested).max(0.),
-            ..Self::measured(before, requested, after, reason)
+            overflow,
+            underflow,
+            ..Self::measured(before, requested, desired.clamp(minimum, maximum), reason)
         }
     }
 
@@ -180,9 +168,19 @@ impl ValueChange {
         reason: ChangeReason,
     ) -> Self {
         let maximum = maximum.max(before);
-        let mut change = Self::delta(before, requested, maximum, reason);
+        let gap = maximum - before;
+        let after = if requested >= gap {
+            maximum
+        } else {
+            (before + requested).clamp(0., maximum)
+        };
+        let mut change = Self {
+            overflow: (requested - gap).max(0.),
+            underflow: (-before - requested).max(0.),
+            ..Self::measured(before, requested, after, reason)
+        };
         if matches!(reason, ChangeReason::Healing | ChangeReason::Supply) {
-            change.actual = requested.min(maximum - before);
+            change.actual = requested.min(gap);
         }
         change
     }
