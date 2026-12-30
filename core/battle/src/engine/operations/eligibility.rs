@@ -143,6 +143,38 @@ impl<'a, F: DamageFormula> State<'a, F> {
             && self.units[self.hp_recipient(id)].pending_zero_on_field()
     }
 
+    /// 施放者与当次联动搭档共用动作槽。监听器和能力回调独立选人。
+    pub(super) fn selection_slot(
+        &self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+    ) -> Option<(UnitId, ActionId)> {
+        let active = self.current_action?;
+        if self.event_depth != 0
+            || self.in_target_response
+            || (active.actor != actor && !self.is_linked_actor(actor))
+            || action.action() != Some(active.definition.id.as_str())
+        {
+            return None;
+        }
+        Some((active.actor, active.source.slot()?))
+    }
+
+    /// 重新点名按原动作的阵列、权限和嘲讽选敌，命中时仍由实际出手者检查可达性。
+    pub(super) fn enemy_query(
+        &self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        segment: bool,
+    ) -> TargetQuery<'_, 'a, F> {
+        if segment {
+            if let Some((caster, id)) = self.selection_slot(actor, action) {
+                return self.action_targets(caster, id);
+            }
+        }
+        self.active_targets(actor)
+    }
+
     pub(in crate::engine) fn active_targets(&self, actor: UnitId) -> TargetQuery<'_, 'a, F> {
         self.target_query(actor, None)
     }

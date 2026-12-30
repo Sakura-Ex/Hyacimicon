@@ -386,12 +386,17 @@ fn each_counter_uses_its_own_attacker_and_the_original_queued_follow_up_still_wa
     close(state(&r, UnitId(1)).hp, 940.);
 }
 
-fn controlled_joint(effects: Vec<Effect>) -> Scenario {
+fn two_enemy_joint(effects: Vec<Effect>) -> Scenario {
     let mut s = joint_with_sprite(UnitId(3), effects);
     s.max_actions = 1;
     s.allies[0].initial_hp = 800.;
     s.waves[0][0].initial_hp = 500.;
     s.waves[0].push(unit(UnitId(2), 1.));
+    s
+}
+
+fn controlled_joint(effects: Vec<Effect>) -> Scenario {
+    let mut s = two_enemy_joint(effects);
     let control = timed_status(
         &mut s,
         "control",
@@ -574,6 +579,86 @@ fn a_controlled_partner_reselects_before_the_casters_first_primary_read() {
     assert_eq!(controlled_enemy_hp(&s), [470., 900.]);
 }
 
+fn taunt_caster(s: &mut Scenario) {
+    let taunt = timed_status(
+        s,
+        "taunt",
+        StatusKind::Debuff,
+        2,
+        &[Property::ForcedTaunt],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    s.mechanics
+        .triggers
+        .push(hook(UnitId(2), BattleEvent::BattleStart, None, vec![taunt]));
+}
+
+#[test]
+fn linked_reselection_uses_the_casters_primary_permissions_and_taunt() {
+    for controlled in [false, true] {
+        for taunt in [false, true] {
+            let effects = vec![
+                linked_to(
+                    UnitId(3),
+                    vec![
+                        Effect::SelectNextEnemy {
+                            target: Target::EnemyLowestHp,
+                        },
+                        damage(10., Target::AbilityTarget),
+                    ],
+                ),
+                damage(20., Target::AbilityTarget),
+            ];
+            let mut s = if controlled {
+                controlled_joint(effects)
+            } else {
+                two_enemy_joint(effects)
+            };
+            if taunt {
+                taunt_caster(&mut s);
+            } else {
+                let hide = crate::common::restrict_turn(
+                    &mut s,
+                    "hide",
+                    Permission::PrimaryTarget,
+                    Target::SelfUnit,
+                    None,
+                );
+                s.mechanics.register_trigger(Trigger::new(
+                    UnitId(1),
+                    BattleEvent::BattleStart,
+                    vec![hide],
+                ));
+            }
+            assert_eq!(
+                controlled_enemy_hp(&s),
+                [500., 970.],
+                "controlled={controlled}, taunt={taunt}"
+            );
+        }
+    }
+}
+
+#[test]
+fn linked_scoring_only_inherits_the_casters_taunt_for_a_primary_choice() {
+    let score = |manual, amount| Effect::WithScoredEnemy {
+        key: "score".into(),
+        manual,
+        effects: vec![damage(amount, Target::ContextTarget)],
+    };
+    let mut s = controlled_joint(vec![linked_to(
+        UnitId(3),
+        vec![score(true, 10.), score(false, 20.)],
+    )]);
+    s.mechanics
+        .dynamic_values
+        .insert(UnitId(1), [("score".into(), 1.)].into());
+    taunt_caster(&mut s);
+    assert_eq!(controlled_enemy_hp(&s), [480., 990.]);
+}
+
 #[test]
 fn controlled_partner_opens_before_the_random_hit() {
     let s = controlled_joint(vec![
@@ -601,19 +686,7 @@ fn controlled_partner_only_attack_uses_the_casters_taunt() {
             ..idle()
         },
     );
-    let taunt = timed_status(
-        &mut s,
-        "taunt",
-        StatusKind::Debuff,
-        2,
-        &[Property::ForcedTaunt],
-        None,
-        Target::EnemyLowestHp,
-    )
-    .unwrap();
-    s.mechanics
-        .triggers
-        .push(hook(UnitId(2), BattleEvent::BattleStart, None, vec![taunt]));
+    taunt_caster(&mut s);
     // 攻击开始应已绑定 2 号。嘲讽保留种子 3 的第一次抽取，监听器也选到 2 号。
     s.mechanics.triggers.push(hook(
         UnitId(3),
@@ -632,8 +705,21 @@ fn controlled_partner_only_attack_uses_the_casters_taunt() {
 
 #[test]
 fn controlled_partner_cannot_reach_the_casters_redirected_target() {
+    for reselect in [false, true] {
+        check_redirected_partner(reselect);
+    }
+}
+
+fn check_redirected_partner(reselect: bool) {
+    let mut effects = Vec::new();
+    if reselect {
+        effects.push(Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        });
+    }
+    effects.push(damage(10., Target::AbilityTarget));
     let mut s = controlled_joint(vec![
-        linked_to(UnitId(3), vec![damage(10., Target::AbilityTarget)]),
+        linked_to(UnitId(3), effects),
         damage(20., Target::AbilityTarget),
     ]);
     s.mechanics.queue_capacity = Some(1);
@@ -665,7 +751,8 @@ fn controlled_partner_cannot_reach_the_casters_redirected_target() {
         vec![energy(1., Target::SelfUnit)],
     ));
     let r = simulate(&s, 3).unwrap();
-    close(state(&r, UnitId(0)).energy, 0.);
+    // 已绑定时搭档不出手。搭档先重选时进入攻击，只有施放者能命中副阵列。
+    close(state(&r, UnitId(0)).energy, if reselect { 1. } else { 0. });
     close(state(&r, UnitId(1)).hp, 500.);
     close(state(&r, UnitId(2)).hp, 980.);
 }

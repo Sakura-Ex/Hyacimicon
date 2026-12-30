@@ -196,18 +196,10 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        if !self.controlled_opening.pending() || self.event_depth != 0 {
+        if !self.controlled_opening.pending() {
             return Ok(());
         }
-        // 联动分支首次读取主目标时，选敌仍使用原施放者的动作槽与嘲讽。
-        let Some((caster, id)) = self
-            .current_action
-            .filter(|a| {
-                (a.actor == actor || self.is_linked_actor(actor))
-                    && action.action() == Some(a.definition.id.as_str())
-            })
-            .and_then(|a| a.source.slot().map(|id| (a.actor, id)))
-        else {
+        let Some((caster, id)) = self.selection_slot(actor, action) else {
             return Ok(());
         };
         let primary = self.select_primary(caster, id, PrimaryBinding::FirstRead)?;

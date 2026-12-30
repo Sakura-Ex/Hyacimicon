@@ -109,7 +109,7 @@ impl<F: DamageFormula> State<'_, F> {
         key: &crate::variables::ValueKey,
         manual: bool,
     ) -> Result<Option<UnitId>, String> {
-        let query = self.active_targets(actor);
+        let query = self.enemy_query(actor, action, manual);
         if manual {
             if let Some(i) = query.active_taunt_source() {
                 return Ok(Some(i));

@@ -125,13 +125,11 @@ impl Pick<'_> {
         actor: UnitId,
         action: EffectOrigin<'_>,
     ) -> Result<Option<UnitId>, String> {
-        let query = state.active_targets(actor);
         let opponents: Targets;
         let (ids, draw) = match self {
-            Self::LowestAlly => {
-                return Ok(state.lowest_hp_among(query.candidates(state.units[actor].ally)));
-            }
+            Self::LowestAlly => return Ok(state.lowest_hp_target(actor, state.units[actor].ally)),
             Self::Enemy { selector, segment } => {
+                let query = state.enemy_query(actor, action, segment);
                 if let Some(source) = query.active_taunt_source() {
                     return Ok(Some(source));
                 }
@@ -145,7 +143,7 @@ impl Pick<'_> {
                 }
             }
             Self::Random(draw) => {
-                opponents = query.opponents().collect();
+                opponents = state.active_targets(actor).opponents().collect();
                 (opponents.as_slice(), draw)
             }
             Self::FromList(ids, draw) => (ids, draw),
