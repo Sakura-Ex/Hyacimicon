@@ -49,6 +49,25 @@ impl BoundOperation {
     pub(super) fn action(self) -> ActionId {
         self.action
     }
+
+    /// 过滤临时不可选的操作。保留求值错误，由消费候选的窗口立即返回。
+    fn eligible(self, allowed: Result<bool, String>) -> Option<Result<Self, String>> {
+        allowed.map(|yes| yes.then_some(self)).transpose()
+    }
+
+    /// 按原顺序挑选首个符合策略的合法操作。选中或出错后都停止读取后续候选。
+    pub(super) fn first_matching(
+        operations: impl Iterator<Item = Result<Self, String>>,
+        mut accepts: impl FnMut(&Self) -> Result<bool, String>,
+    ) -> Result<Option<Self>, String> {
+        for op in operations {
+            let op = op?;
+            if accepts(&op)? {
+                return Ok(Some(op));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// 施放方式决定费用规则。复制窗口结束后才为本次施放扣费。
@@ -327,7 +346,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .slot()
             .filter(|&id| self.action_table(actor).still_binds(id, active.definition))
             .ok_or("missing replay action")?;
-        if !self.affordable(actor, index, CastMode::FreeUltimate) {
+        if !self.affordable(actor, index, CastMode::FreeUltimate)? {
             return self.request_replay_turn(actor);
         }
 
@@ -392,7 +411,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let id = requested.ok_or("missing inserted effect action")?;
         let index = Self::insert_effect_index(self.action_table(actor), id)?;
-        if !self.can_insert_effects(actor, index) {
+        if !self.can_insert_effects(actor, index)? {
             return Ok(());
         }
         let mut targets = self.targets(actor, id.into(), target)?;
@@ -882,58 +901,97 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .filter(move |(id, _)| !actions.choices.selections[id.0].request_only)
     }
 
-    pub(super) fn turn_actions(
+    /// 按交权、本人招式的顺序列出本档动作槽。恢复已选动作时先按槽位定位，再复查资格。
+    fn turn_slots(
         &self,
         actor: UnitId,
         point: DecisionPoint,
-    ) -> impl Iterator<Item = BoundOperation> + '_ {
-        self.turn_candidates(actor, point, false)
-    }
-
-    /// 强化按钮和自动选招共用下一档能直接施放的普攻。
-    pub(super) fn turn_candidates(
-        &self,
-        actor: UnitId,
-        point: DecisionPoint,
-        automatic: bool,
     ) -> impl Iterator<Item = BoundOperation> + '_ {
         let rule = self.basic_enhancement(actor);
         let tier = self.turn_tier(point);
-        let can_enhance = move || {
-            !self.units[actor].modifiers.restricted(Permission::Skill)
-                && self.selectable_actions(actor).any(|(action, a)| {
-                    a.kind == ActionKind::Basic
-                        && Some(a.sp_cost) == tier.checked_add(1)
-                        && self.affordable(actor, action, CastMode::Normal)
-                        && (!automatic
-                            || self
-                                .automatic_choice(Some(actor), &BoundOperation { actor, action }))
-                })
-        };
-        let own = self
-            .selectable_actions(actor)
-            .filter_map(move |(action, a)| {
-                let op = BoundOperation { actor, action };
-                let legal = match self.turn_choice(Some(actor), op) {
-                    TurnChoice::Enhance => can_enhance(),
-                    TurnChoice::Cancel => tier > 0,
-                    TurnChoice::Assist => false,
-                    TurnChoice::Cast => {
-                        a.kind.is_turn_action()
-                            && (rule.is_none() || a.kind != ActionKind::Basic || a.sp_cost == tier)
-                            && self.affordable(actor, action, CastMode::Normal)
-                    }
-                };
-                legal.then_some(op)
-            });
         let assist = self
-            .assist_operations(actor, tier)
+            .assist_slots(actor, tier)
             .map(|(actor, action)| BoundOperation { actor, action })
             .filter(move |&op| {
                 self.turn_choice(Some(actor), op) == TurnChoice::Assist
                     && !self.selection(op.actor, op.action).request_only
             });
+        let own = self
+            .selectable_actions(actor)
+            .filter_map(move |(action, a)| {
+                let op = BoundOperation { actor, action };
+                let listed = match self.turn_choice(Some(actor), op) {
+                    TurnChoice::Enhance => {
+                        !self.units[actor].modifiers.restricted(Permission::Skill)
+                    }
+                    TurnChoice::Cancel => tier > 0,
+                    TurnChoice::Assist => false,
+                    TurnChoice::Cast => {
+                        a.kind.is_turn_action()
+                            && (rule.is_none() || a.kind != ActionKind::Basic || a.sp_cost == tier)
+                    }
+                };
+                listed.then_some(op)
+            });
         assist.chain(own)
+    }
+
+    /// 强化按钮按下一档普攻的实际资格开放。自动切档还要求策略愿意使用该普攻。
+    fn turn_slot_available(
+        &self,
+        user: UnitId,
+        point: DecisionPoint,
+        op: BoundOperation,
+        automatic: bool,
+    ) -> Result<bool, String> {
+        match self.turn_choice(Some(user), op) {
+            TurnChoice::Cast | TurnChoice::Assist => {
+                self.affordable_for(op.actor, op.action, user, CastMode::for_turn(point))
+            }
+            TurnChoice::Cancel => Ok(true),
+            TurnChoice::Enhance => {
+                let next = self.turn_tier(point).checked_add(1);
+                for (action, basic) in self.selectable_actions(user) {
+                    if basic.kind != ActionKind::Basic || Some(basic.sp_cost) != next {
+                        continue;
+                    }
+                    let candidate = BoundOperation {
+                        actor: user,
+                        action,
+                    };
+                    if self.affordable(user, action, CastMode::for_turn(point))?
+                        && (!automatic || self.automatic_choice(Some(user), &candidate)?)
+                    {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    pub(super) fn turn_candidates(
+        &self,
+        actor: UnitId,
+        point: DecisionPoint,
+        automatic: bool,
+    ) -> impl Iterator<Item = Result<BoundOperation, String>> + '_ {
+        self.turn_slots(actor, point).filter_map(move |op| {
+            op.eligible(self.turn_slot_available(actor, point, op, automatic))
+        })
+    }
+
+    /// 暂无可选动作时，调度器可以先处理补充资源的请求。
+    pub(super) fn has_turn_action(
+        &self,
+        actor: UnitId,
+        point: DecisionPoint,
+    ) -> Result<bool, String> {
+        Ok(self
+            .turn_candidates(actor, point, false)
+            .next()
+            .transpose()?
+            .is_some())
     }
 
     /// 内部绑定操作转为公开操作位置。
@@ -958,10 +1016,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         point: DecisionPoint,
         actor: Option<UnitId>,
-    ) -> impl Iterator<Item = BoundOperation> + '_ {
+    ) -> impl Iterator<Item = Result<BoundOperation, String>> + '_ {
         let turns = actor
             .into_iter()
-            .flat_map(move |i| self.turn_actions(i, point));
+            .flat_map(move |i| self.turn_candidates(i, point, false));
         let ultimates = (point != DecisionPoint::ExtraTurn)
             .then(|| self.legal_ultimates(self.selection_permission()));
         turns.chain(ultimates.into_iter().flatten())
@@ -971,17 +1029,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn legal_ultimates(
         &self,
         permission: InputPermission,
-    ) -> impl Iterator<Item = BoundOperation> + '_ {
+    ) -> impl Iterator<Item = Result<BoundOperation, String>> + '_ {
         self.field.ultimates().iter().filter_map(move |op| {
             let actor = op.actor;
-            (permission.allows_registration(self.rule_id(actor))
-                && self.affordable(actor, op.action, CastMode::Normal)
-                && self.can_act(actor)
-                && !self.pending.has_ultimate(actor))
-            .then_some(BoundOperation {
+            if !permission.allows_registration(self.rule_id(actor))
+                || !self.can_act(actor)
+                || self.pending.has_ultimate(actor)
+            {
+                return None;
+            }
+            let op = BoundOperation {
                 actor,
                 action: op.action,
-            })
+            };
+            op.eligible(self.affordable(actor, op.action, CastMode::Normal))
         })
     }
 
@@ -1020,12 +1081,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         automatic: bool,
         declined: &[(UnitId, &Action)],
-    ) -> bool {
-        self.legal_ultimates(self.selection_permission()).any(|op| {
-            !self.declined_insert(op, declined)
-                && ((!automatic && !self.is_forced_operation(&op))
-                    || self.automatic_choice(None, &op))
-        })
+    ) -> Result<bool, String> {
+        let ultimates = self.legal_ultimates(self.selection_permission());
+        Ok(BoundOperation::first_matching(ultimates, |op| {
+            Ok(!self.declined_insert(*op, declined)
+                && ((!automatic && !self.is_forced_operation(op))
+                    || self.automatic_choice(None, op)?))
+        })?
+        .is_some())
     }
 
     /// 插入窗口仅队首的自动终结技可抢先执行。其余自动项留到手动放弃后重查。
@@ -1035,32 +1098,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: Option<UnitId>,
         declined: &[(UnitId, &Action)],
         buffers: &mut DecisionBuffers,
-    ) -> ManualWindow {
+    ) -> Result<ManualWindow, String> {
         let legal = &mut buffers.legal;
         legal.clear();
-        let operations = self
-            .legal_operations(point, actor)
-            .filter(|op| point != DecisionPoint::Insert || !self.declined_insert(*op, declined));
         let mut skipped = false;
         let automatic = self.player_control() || !self.rules().automatic_allies.is_empty();
-        for op in operations {
+        for op in self.legal_operations(point, actor) {
+            let op = op?;
+            if point == DecisionPoint::Insert && self.declined_insert(op, declined) {
+                continue;
+            }
             if !automatic || !self.is_forced_operation(&op) {
                 legal.push(self.public_operation(op));
-            } else if !self.automatic_choice(actor, &op) {
+            } else if !self.automatic_choice(actor, &op)? {
                 skipped = true;
             } else if point != DecisionPoint::Insert || legal.is_empty() {
-                return ManualWindow::Forced(op);
+                return Ok(ManualWindow::Forced(op));
             }
         }
         if point == DecisionPoint::ExtraTurn && self.player_control() && !legal.is_empty() {
-            legal.extend(self.player_ultimates(self.selection_permission()));
+            self.add_player_ultimates(legal, self.selection_permission(), |_| true)?;
         }
         // 通用会话保留空插入观测，玩家会话直接越过只能放弃的窗口。
         if legal.is_empty() && (self.player_control() || skipped || point != DecisionPoint::Insert)
         {
-            ManualWindow::Pass
+            Ok(ManualWindow::Pass)
         } else {
-            ManualWindow::Await
+            Ok(ManualWindow::Await)
         }
     }
 
@@ -1089,21 +1153,30 @@ impl<'a, F: DamageFormula> State<'a, F> {
             })
     }
 
-    pub(super) fn player_ultimates(
+    /// 额外回合与登记窗口共用玩家可选的终结技。登记时还要排除已选动作的执行者。
+    pub(super) fn add_player_ultimates(
         &self,
+        legal: &mut Vec<Operation>,
         permission: InputPermission,
-    ) -> impl Iterator<Item = Operation> + '_ {
-        self.legal_ultimates(permission)
-            .filter(|op| !self.is_forced_operation(op))
-            .map(|op| self.public_operation(op))
+        allowed: impl Fn(UnitId) -> bool,
+    ) -> Result<(), String> {
+        for op in self.legal_ultimates(permission) {
+            let op = op?;
+            if !self.is_forced_operation(&op) && allowed(op.actor) {
+                legal.push(self.public_operation(op));
+            }
+        }
+        Ok(())
     }
 
-    pub(super) fn forced_insert(&self) -> Option<BoundOperation> {
+    pub(super) fn forced_insert(&self) -> Result<Option<BoundOperation>, String> {
         if !self.player_control() && self.rules().automatic_allies.is_empty() {
-            return None;
+            return Ok(None);
         }
-        self.legal_ultimates(self.selection_permission())
-            .find(|op| self.is_forced_operation(op) && self.automatic_choice(None, op))
+        let ultimates = self.legal_ultimates(self.selection_permission());
+        BoundOperation::first_matching(ultimates, |op| {
+            Ok(self.is_forced_operation(op) && self.automatic_choice(None, op)?)
+        })
     }
 
     /// 普通窗口沿用刚筛出的手动列表。分段操作独占窗口，按当前段生成选项。
@@ -1342,7 +1415,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 BoundOperation { actor, action: id },
                 action,
                 Admission::Recast(active.payment_mode()),
-            )
+            )?
         {
             return Ok(false);
         }

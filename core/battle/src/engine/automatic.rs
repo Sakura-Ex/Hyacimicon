@@ -36,7 +36,7 @@ impl<F: DamageFormula> State<'_, F> {
             if self.transformed(i) {
                 return self.automatic_form_action(i, point);
             }
-            if let Some(choice) = self.automatic_turn(i, point) {
+            if let Some(choice) = self.automatic_turn(i, point)? {
                 return Ok(Some(choice));
             }
         }
@@ -44,26 +44,36 @@ impl<F: DamageFormula> State<'_, F> {
         if !whole_battle {
             return Ok(None);
         }
-        Ok(self
-            .legal_operations(point, None)
-            .find(|op| self.automatic_choice(actor, op)))
+        BoundOperation::first_matching(self.legal_operations(point, None), |op| {
+            self.automatic_choice(actor, op)
+        })
     }
 
     /// 保留动作表顺序。先遇到普攻时，允许明确与它比较的战技凭更高分取代它。
-    fn automatic_turn(&self, actor: UnitId, point: DecisionPoint) -> Option<BoundOperation> {
+    fn automatic_turn(
+        &self,
+        actor: UnitId,
+        point: DecisionPoint,
+    ) -> Result<Option<BoundOperation>, String> {
         let table = self.action_table(actor);
         let selections = &table.choices.selections;
-        let mut candidates = self.turn_candidates(actor, point, true);
+        let candidates = self.turn_candidates(actor, point, true);
         if selections.iter().all(|s| s.compared_attack().is_none()) {
-            return candidates.find(|op| self.automatic_choice(Some(actor), op));
+            return BoundOperation::first_matching(candidates, |op| {
+                self.automatic_choice(Some(actor), op)
+            });
         }
         // 交权动作排在本人的招式之前。本人招式按当前窗口过滤一次，保留当档可用的普攻。
         let mut available = Vec::with_capacity(selections.len());
-        for op in candidates.filter(|op| self.automatic_candidate(Some(actor), op)) {
+        for op in candidates {
+            let op = op?;
+            if !self.automatic_candidate(Some(actor), &op)? {
+                continue;
+            }
             if self.turn_choice(Some(actor), op) != TurnChoice::Assist {
                 available.push(op);
-            } else if self.passes_precheck(&op, &[]) {
-                return Some(op);
+            } else if self.passes_precheck(&op, &[])? {
+                return Ok(Some(op));
             }
         }
         let mut basic = None;
@@ -77,23 +87,31 @@ impl<F: DamageFormula> State<'_, F> {
                 continue;
             }
 
-            if !self.passes_precheck(&op, &available) {
+            if !self.passes_precheck(&op, &available)? {
                 continue;
             }
             if definition.kind != ActionKind::Basic {
-                return Some(op);
+                return Ok(Some(op));
             }
             basic = Some((op, definition.id.as_str()));
         }
-        basic.map(|(op, _)| op)
+        Ok(basic.map(|(op, _)| op))
     }
 
     /// 单独检查插入和强化候选时，当前窗口没有与它竞争的普攻。
-    pub(super) fn automatic_choice(&self, user: Option<UnitId>, op: &BoundOperation) -> bool {
-        self.automatic_candidate(user, op) && self.passes_precheck(op, &[])
+    pub(super) fn automatic_choice(
+        &self,
+        user: Option<UnitId>,
+        op: &BoundOperation,
+    ) -> Result<bool, String> {
+        Ok(self.automatic_candidate(user, op)? && self.passes_precheck(op, &[])?)
     }
 
-    fn automatic_candidate(&self, user: Option<UnitId>, op: &BoundOperation) -> bool {
+    fn automatic_candidate(
+        &self,
+        user: Option<UnitId>,
+        op: &BoundOperation,
+    ) -> Result<bool, String> {
         let (actor, id) = (op.actor(), op.action());
         let unit = &self.units[actor];
         let action = unit.spec.actions.get(id);
@@ -108,7 +126,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .ally_status
                 .is_some_and(|(key, cost)| sp < cost || !unit.modifiers.contains(key))
         {
-            return false;
+            return Ok(false);
         }
         let minimum = auto.and_then(|r| r.minimum_score);
         let needs_ally =
@@ -121,13 +139,13 @@ impl<F: DamageFormula> State<'_, F> {
                 })
             })
         {
-            return false;
+            return Ok(false);
         }
         if action.kind == ActionKind::Ultimate
             && rules.auto_wait_for_team_action.contains(&unit.spec.rule_id)
-            && self.condition(actor, &Condition::CurrentActorInTeam) == Ok(true)
+            && self.condition(actor, &Condition::CurrentActorInTeam)?
         {
-            return false;
+            return Ok(false);
         }
 
         let needs_healing = match selection.heal {
@@ -141,13 +159,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .any(|i| self.units[i].on_row(*row) && self.hp_ratio(i) <= *limit),
             _ => true,
         };
-        let allowed = match self.turn_choice(user, *op) {
-            TurnChoice::Cancel => false,
-            TurnChoice::Assist => self.auto_assist(user, actor, id),
-            TurnChoice::Enhance | TurnChoice::Cast => true,
-        };
-        needs_healing
-            && allowed
+        Ok(needs_healing
             && selection.skip.is_none_or(|(key, threshold)| {
                 threshold.is_some_and(|limit| sp >= limit) || !unit.modifiers.contains(key)
             })
@@ -155,6 +167,11 @@ impl<F: DamageFormula> State<'_, F> {
             && selection
                 .designation
                 .is_none_or(|rule| sp >= rule.refresh_sp || self.designated_ally().is_none())
+            && match self.turn_choice(user, *op) {
+                TurnChoice::Cancel => false,
+                TurnChoice::Assist => self.auto_assist(user, actor, id)?,
+                TurnChoice::Enhance | TurnChoice::Cast => true,
+            })
     }
 
     /// 层数评分按动作分别寻找最高分，普攻也可沿用扩散评分。
@@ -185,7 +202,11 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 仅与本窗口可用的普攻比较。战技仍需满足自身的目标和分数要求。
-    fn passes_precheck(&self, op: &BoundOperation, available: &[BoundOperation]) -> bool {
+    fn passes_precheck(
+        &self,
+        op: &BoundOperation,
+        available: &[BoundOperation],
+    ) -> Result<bool, String> {
         let (actor, action) = (op.actor(), op.action());
         let selection = self.selection(actor, action);
         let automatic = selection.automatic;
@@ -202,48 +223,46 @@ impl<F: DamageFormula> State<'_, F> {
                     a.kind == ActionKind::Basic && a.id == attack
                 })
         };
-        if let Some(rule) = automatic.and_then(|r| r.compare_enemy_scores.as_ref()) {
-            let Ok(Some(skill)) = self.comparison_score(actor, action, None, false) else {
-                return false;
+        let prefers_skill =
+            |score: f64, attack: &str, scoring, independent| -> Result<bool, String> {
+                let Some(id) = available_basic(attack) else {
+                    return Ok(true);
+                };
+                let score = finite(score, "automatic skill score")?;
+                let basic = self.comparison_score(actor, id, scoring, independent)?;
+                Ok(basic.is_none_or(|value| score > value))
             };
-            return available_basic(&rule.attack).is_none_or(|basic| {
-                let score = skill + sp_bonus(&rule.by_sp);
-                score.is_finite()
-                    && self
-                        .comparison_score(actor, basic, None, false)
-                        .is_ok_and(|basic| basic.is_none_or(|value| score > value))
-            });
+        if let Some(rule) = automatic.and_then(|r| r.compare_enemy_scores.as_ref()) {
+            let Some(skill) = self.comparison_score(actor, action, None, false)? else {
+                return Ok(false);
+            };
+            let score = skill + sp_bonus(&rule.by_sp);
+            return prefers_skill(score, &rule.attack, None, false);
         }
-        let prefers_skill = |score: f64, attack: &str, scoring, independent| {
-            available_basic(attack).is_none_or(|id| {
-                self.comparison_score(actor, id, Some(scoring), independent)
-                    .is_ok_and(|basic| basic.is_none_or(|value| score > value))
-            })
-        };
         if let Some((rule, basic, skill)) = selection.blast {
             let precheck = automatic.and_then(|r| r.blast_precheck);
             let independent = precheck.is_some();
             let (basic, skill) = precheck.map_or((basic, skill), |p| (p.basic, p.skill));
-            let Ok(Some(score)) = self.comparison_score(actor, action, Some(skill), independent)
+            let Some(score) = self.comparison_score(actor, action, Some(skill), independent)?
             else {
-                return false;
+                return Ok(false);
             };
             let score = score + sp_bonus(&rule.by_sp);
-            if !prefers_skill(score, &rule.attack, basic, independent) {
-                return false;
+            if !prefers_skill(score, &rule.attack, Some(basic), independent)? {
+                return Ok(false);
             }
         }
         if let Some((rule, scoring, key)) = selection.marked {
             let coverage = automatic.and_then(|r| r.marked_coverage);
             let Some(score) = self.marked_attack_score(op, rule, key, coverage, points) else {
-                return false;
+                return Ok(false);
             };
             if let Some(check) = coverage {
                 if available_basic(&rule.attack).is_some() && score <= f64::from(check.basic) {
-                    return false;
+                    return Ok(false);
                 }
-            } else if !prefers_skill(score, &rule.attack, scoring, false) {
-                return false;
+            } else if !prefers_skill(score, &rule.attack, Some(scoring), false)? {
+                return Ok(false);
             }
         }
         if let Some(AutoHeal::CompareAttack { curve, attack }) = selection.heal {
@@ -253,21 +272,21 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 self.lowest_hp_target(actor, self.units[actor].ally)
             };
-            let Some(i) = patient else { return false };
+            let Some(i) = patient else { return Ok(false) };
             let hp = self.hp_ratio(i);
             let Some(score) = curve.windows(2).find_map(|pair| {
                 let (x, y) = pair[0];
                 let (end, value) = pair[1];
                 (x <= hp && hp <= end && x < end).then(|| y + (value - y) * (hp - x) / (end - x))
             }) else {
-                return false;
+                return Ok(false);
             };
-            return score > 0.
-                && selection
-                    .heal_attack
-                    .is_some_and(|scoring| prefers_skill(score, attack, scoring, false));
+            let Some(scoring) = selection.heal_attack else {
+                return Ok(false);
+            };
+            return Ok(score > 0. && prefers_skill(score, attack, Some(scoring), false)?);
         }
-        true
+        Ok(true)
     }
 
     /// 群攻统计本次可命中的所有标记敌人，嘲讽仅限制单攻的主目标。
@@ -301,23 +320,34 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 登记者优先续上增益。有资格取得额外回合的队员优先交权。
-    fn auto_assist(&self, user: Option<UnitId>, owner: UnitId, action: ActionId) -> bool {
+    fn auto_assist(
+        &self,
+        user: Option<UnitId>,
+        owner: UnitId,
+        action: ActionId,
+    ) -> Result<bool, String> {
         let Some(rule) = self.assist_rule(owner, action) else {
-            return true;
+            return Ok(true);
         };
         let caster = &self.units[owner];
         if user != Some(owner) {
-            return rule.all_extra
-                || user.is_some_and(|i| rule.partners.contains(&self.rule_id(i)));
+            return Ok(
+                rule.all_extra || user.is_some_and(|i| rule.partners.contains(&self.rule_id(i)))
+            );
         }
-        let refresh = &caster.spec.actions.choices.refresh;
-        caster
+        if caster
             .dynamic_values
             .get(&rule.flag_turns)
             .is_some_and(|&turns| turns > 0.)
-            || !refresh
-                .iter()
-                .any(|&id| self.affordable(owner, id, CastMode::Normal))
+        {
+            return Ok(true);
+        }
+        for &id in &caster.spec.actions.choices.refresh {
+            if self.affordable(owner, id, CastMode::Normal)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// 变身优先表自行判断使用时机。切换强化档位时仍需确保下一档有愿意使用的普攻。
@@ -326,23 +356,22 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         point: DecisionPoint,
     ) -> Result<Option<BoundOperation>, String> {
-        let candidates: Entries<_> = self.turn_candidates(actor, point, true).collect();
+        let candidates = self
+            .turn_candidates(actor, point, true)
+            .collect::<Result<Entries<_>, _>>()?;
         if candidates.as_slice().is_empty() {
             return Ok(None);
         }
-        'priority: for &(action, checks) in &self.action_table(actor).choices.priority {
+        for &(action, checks) in &self.action_table(actor).choices.priority {
             let Some(&op) = candidates
                 .iter()
                 .find(|op| op.actor() == actor && op.action() == action)
             else {
                 continue;
             };
-            for check in checks {
-                if !self.condition(actor, check)? {
-                    continue 'priority;
-                }
+            if self.form_conditions_met(actor, action, "actions", checks)? {
+                return Ok(Some(op));
             }
-            return Ok(Some(op));
         }
         Err("transformation policy declined all legal actions".into())
     }

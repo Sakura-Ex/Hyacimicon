@@ -57,7 +57,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Err(format!("unknown transformation skill {owner:?}/{id:?}"));
                 }
             }
-            // 选招接口只返回可用性，提前校验所有分支，避免将字段误用当作条件不满足。
+            // 诊断模式按实体布局核对持久变量句柄。条件值等到对应动作参与选招时再读。
             #[cfg(feature = "diagnostics")]
             for (action, conditions) in &rule.required {
                 let layout = s.mechanics.variable_keys.get(&rule.entity_id);

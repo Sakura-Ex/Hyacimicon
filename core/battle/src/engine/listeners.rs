@@ -724,7 +724,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 CastMode::Normal
             };
-            self.can_act(w.actor) && self.affordable(w.actor, w.action, mode)
+            self.can_act(w.actor) && self.affordable(w.actor, w.action, mode)?
         };
         Ok(allowed
             && (if w.needs_enemy_target {

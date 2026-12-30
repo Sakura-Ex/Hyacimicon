@@ -58,12 +58,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let actor = turn.actor();
         if self.state.turns.assist_turn()
             || (!self.state.mutual_controlled(actor)
-                && self
-                    .state
-                    .turn_actions(actor, turn.point())
-                    .next()
-                    .is_none()
-                && self.has_pending_insert(automatic))
+                && !self.state.has_turn_action(actor, turn.point())?
+                && self.has_pending_insert(automatic)?)
         {
             self.state.turns.save_selection(turn);
             return Ok(());
@@ -101,7 +97,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     ) -> Result<Option<TurnSelection>, String> {
         match self.open_extra_turn(actor, policy, selected.is_some(), cancel)? {
             TurnStart::Finished => return Ok(None),
-            TurnStart::Select(turn) if selected.is_none_or(|plan| self.state.can_resume(plan)) => {
+            TurnStart::Select(turn)
+                if selected.map_or(Ok(true), |plan| self.state.can_resume(plan))? =>
+            {
                 return Ok(Some(turn));
             }
             TurnStart::Select(_) | TurnStart::Close => {}
@@ -184,7 +182,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             };
             self.selecting = Some(turn);
-        } else if !self.state.can_resume(&plan) {
+        } else if !self.state.can_resume(&plan)? {
             // 已作废的请求直接执行取消或复放策略，不打开新的登记窗口。
             return self.deliver_action(plan);
         }

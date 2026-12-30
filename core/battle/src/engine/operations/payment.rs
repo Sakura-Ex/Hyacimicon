@@ -119,14 +119,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 队员交权和本人选招共用动作限制。次数、标记与关联上限由实付路径一起试算。
-    pub(in crate::engine) fn affordable_for(
+    pub(super) fn affordable_for(
         &self,
         actor: UnitId,
         id: ActionId,
         user: UnitId,
         mode: CastMode,
-    ) -> bool {
-        !self.mutual_controlled(actor) && self.available_for(actor, id, user, mode)
+    ) -> Result<bool, String> {
+        Ok(!self.mutual_controlled(actor) && self.available_for(actor, id, user, mode)?)
     }
 
     pub(in crate::engine) fn affordable(
@@ -134,21 +134,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         id: ActionId,
         mode: CastMode,
-    ) -> bool {
+    ) -> Result<bool, String> {
         self.affordable_for(actor, id, actor, mode)
     }
 
     /// 强制执行本人招式时仍检查形态、资源和行动权限。
-    pub(in crate::engine) fn action_available(
+    pub(super) fn action_available(
         &self,
         actor: UnitId,
         id: ActionId,
         mode: CastMode,
-    ) -> bool {
+    ) -> Result<bool, String> {
         self.available_for(actor, id, actor, mode)
     }
 
-    fn available_for(&self, actor: UnitId, id: ActionId, user: UnitId, mode: CastMode) -> bool {
+    fn available_for(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+        user: UnitId,
+        mode: CastMode,
+    ) -> Result<bool, String> {
         let unit = &self.units[actor];
         let action = unit.spec.actions.get(id);
         if let Some(input) = self.selection(actor, id).preparation {
@@ -156,22 +162,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if uses.iter().any(|&(skill, used)| {
                 std::ptr::eq(skill, action) && used >= input.max_uses_per_turn
             }) {
-                return false;
+                return Ok(false);
             }
         }
-        self.action_payment(actor, action, mode, self.assist_cast(actor, id, user))
-            .is_ok()
+        let permitted = match action.kind {
+            ActionKind::Basic => true,
+            ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),
+            ActionKind::Ultimate => !unit.modifiers.restricted(Permission::Ultimate),
+            ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
+            ActionKind::Elation | ActionKind::InsertEffects => false,
+        };
+        // 试付被拒表示当前余额、助战标记或关联上限无法满足这笔付款，窗口可继续选招。
+        Ok(permitted
             && unit
                 .ultimate_resource
                 .is_none_or(|balance| balance.allows_cast(unit, id, mode))
-            && self.character_allows(actor, id)
-            && match action.kind {
-                ActionKind::Basic => true,
-                ActionKind::Skill => !unit.modifiers.restricted(Permission::Skill),
-                ActionKind::Ultimate => !unit.modifiers.restricted(Permission::Ultimate),
-                ActionKind::FollowUp => !unit.modifiers.restricted(Permission::FollowUp),
-                ActionKind::Elation | ActionKind::InsertEffects => false,
-            }
+            && self
+                .action_payment(actor, action, mode, self.assist_cast(actor, id, user))
+                .is_ok()
+            && self.character_allows(actor, id)?)
     }
 
     /// 绑定主目标后扣清全部字段。移除标记和交权回能可以触发各自的嵌套操作。

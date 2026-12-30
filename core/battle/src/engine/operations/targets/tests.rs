@@ -68,7 +68,7 @@ fn resumed_requests_recheck_the_definition_and_never_draw_before_eligibility() {
         };
         let start = state.targets.get_word_pos();
         let plan = state.plan_request(&request).unwrap().unwrap();
-        assert!(state.can_resume(&plan));
+        assert!(state.can_resume(&plan).unwrap());
         state.units[1].fixture_hp(0.);
         if replace_table {
             state.units[ACTOR].spec.actions = state.units[2].spec.actions.clone();
@@ -85,7 +85,7 @@ fn resumed_requests_recheck_the_definition_and_never_draw_before_eligibility() {
                 .unwrap();
         }
         let allowed = affordable && !replace_table;
-        assert_eq!(state.can_resume(&plan), allowed);
+        assert_eq!(state.can_resume(&plan), Ok(allowed));
         assert_eq!(state.targets.get_word_pos(), start);
         let result = state.deliver(plan).unwrap();
         assert_eq!(
@@ -134,7 +134,7 @@ fn lost_ultimate_binding_cancels_paid_request_and_replays_on_another_enemy_for_f
         let plan = state.plan_request(&request).unwrap().unwrap();
         let hp = state.units[2].hp;
         state.units[1].fixture_hp(0.);
-        assert_eq!(state.can_resume(&plan), replay);
+        assert_eq!(state.can_resume(&plan), Ok(replay));
         let result = state.deliver(plan).unwrap();
         assert_eq!(matches!(result, Delivery::Cancelled), !replay);
         assert_eq!(state.units[ACTOR].energy, 50.);

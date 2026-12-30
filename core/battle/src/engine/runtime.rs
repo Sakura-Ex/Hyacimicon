@@ -61,13 +61,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn selection(&self, actor: UnitId, id: ActionId) -> &action::Selection<'a> {
         &self.units[actor].spec.actions.choices.selections[id.0]
     }
+
     fn action_modifier_allows(&self, actor: UnitId, id: ActionId) -> bool {
         let unit = &self.units[actor];
         self.selection(actor, id)
             .requirement
             .is_none_or(|(key, required)| unit.modifiers.contains(key) == required)
     }
-    pub(super) fn character_allows(&self, actor: UnitId, id: ActionId) -> bool {
+
+    /// 动作替换、状态限制和起手目标先排除当前不可选的招式，再读取该招的实时条件。
+    pub(super) fn character_allows(&self, actor: UnitId, id: ActionId) -> Result<bool, String> {
         let unit = &self.units[actor];
         let table = &unit.spec.actions;
         let action = table.get(id);
@@ -87,24 +90,49 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 |names| !names.contains(&action.id),
             );
             if replaced {
-                return false;
+                return Ok(false);
             }
         }
-        let selection = self.selection(actor, id);
-        let performers = &self.listeners.performers;
         let allowed = self.action_modifier_allows(actor, id)
-            && self.breath_allows(actor, id)
-            && selection.form_checks.is_none_or(|checks| {
-                checks
-                    .iter()
-                    .all(|c| matches!(self.condition(actor, c), Ok(true)))
-            })
-            && performers
+            && self
+                .listeners
+                .performers
                 .personal(actor)
                 .allows
                 .is_none_or(|check| check(&action.id, unit))
-            && self.companions.allows(actor, &action.id);
-        allowed && self.opening_targets_available(actor, id)
+            && self.companions.allows(actor, &action.id)
+            && self.opening_targets_available(actor, id)
+            && self.breath_allows(actor, id)?;
+        if !allowed {
+            return Ok(false);
+        }
+        match self.selection(actor, id).form_checks {
+            Some(checks) => self.form_conditions_met(actor, id, "required", checks),
+            None => Ok(true),
+        }
+    }
+
+    /// 资格与自动优先级都按声明顺序短路。保留失败的动作、条件位置和底层原因。
+    pub(super) fn form_conditions_met(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+        list: &'static str,
+        checks: &[Condition],
+    ) -> Result<bool, String> {
+        for (index, check) in checks.iter().enumerate() {
+            let passes = self.condition(actor, check).map_err(|error| {
+                let action = &self.action_table(actor).get(id).id;
+                format!(
+                    "form {actor:?} action {action:?} {list} condition {}: {error}",
+                    index + 1
+                )
+            })?;
+            if !passes {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// 时刻内外都按实际欢愉技检查状态，普通选招的目标和资源条件由各自窗口处理。

@@ -222,14 +222,14 @@ impl<F: DamageFormula> SessionCore<'_, F> {
     }
 
     /// 同一窗口只补问尚未回答的操作。自动队员也在这里检查刚就绪的终结技。
-    pub(super) fn has_unanswered_insert(&self, automatic: bool) -> bool {
+    pub(super) fn has_unanswered_insert(&self, automatic: bool) -> Result<bool, String> {
         self.state
             .has_insert_choice(automatic, &self.declined_inserts)
     }
 
     /// 倒计时归零时，先处理就绪请求和未回答的插入，再结束回合。
-    pub(super) fn has_pending_insert(&self, automatic: bool) -> bool {
-        self.state.request_window().ready() || self.has_unanswered_insert(automatic)
+    pub(super) fn has_pending_insert(&self, automatic: bool) -> Result<bool, String> {
+        Ok(self.state.request_window().ready() || self.has_unanswered_insert(automatic)?)
     }
 
     /// 只在倒计时归零时查找同刻行动。已开始的自然回合优先完成收尾。
@@ -321,7 +321,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         let expired = self.state.cycle_av() == 0.;
         let closing = self.state.turns.closing();
         let can_start = self.state.can_start_action();
-        if closing && (!can_start || (expired && !self.has_pending_insert(automatic))) {
+        if closing && (!can_start || (expired && !self.has_pending_insert(automatic)?)) {
             return self.advance_after_insert(window, cancel, automatic);
         }
 
@@ -402,11 +402,11 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 .natural_turn()
                 .is_some_and(NaturalTurn::resolving)
                 && !closing
-                && !self.has_pending_insert(automatic)
+                && !self.has_pending_insert(automatic)?
             {
                 return self.end_normal_turn();
             }
-            if !self.zero_time_due() && !self.has_unanswered_insert(automatic) {
+            if !self.zero_time_due() && !self.has_unanswered_insert(automatic)? {
                 return self.end_cycle(cancel);
             }
         }
@@ -416,7 +416,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         // 续选只补问未回答的终结技。普通会话初次进入窗口时也允许返回空列表。
         if !skip_insert
             && ((!continuing && window != InsertWindow::Answered)
-                || self.has_unanswered_insert(automatic))
+                || self.has_unanswered_insert(automatic)?)
         {
             return self.decide_or_pause(None, automatic);
         }
@@ -455,17 +455,17 @@ impl<F: DamageFormula> SessionCore<'_, F> {
                 let protected = self.state.request_window().protected();
                 if protected {
                     // 自动登记同样只占队列位置。仍有可用操作时，先完成原回合的施放。
-                    if let Some(op) = self.state.forced_insert() {
+                    if let Some(op) = self.state.forced_insert()? {
                         self.state.register_ultimate(op, None)?;
                     }
                 }
-                if self.state.turn_actions(actor, point).next().is_none() {
+                if !self.state.has_turn_action(actor, point)? {
                     if protected {
                         if let Some(request) = self.state.pop_for_stalled_selection() {
                             return self.execute_request(request, automatic, cancel);
                         }
                     }
-                    if self.has_unanswered_insert(automatic) {
+                    if self.has_unanswered_insert(automatic)? {
                         return self.decide_or_pause(None, automatic);
                     }
                     self.discard_continuation()?;

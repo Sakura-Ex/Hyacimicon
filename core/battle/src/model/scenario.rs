@@ -259,9 +259,14 @@ pub struct Transformation {
     pub speed_cap: f64,
     pub speed_bonus_ratio: f64,
     pub weakness: Element,
-    /// 顺序及条件控制自动选招。
+    /// 自动选招优先表。按顺序检查可用招式，选取首个条件全部成立的动作。
+    /// 手动选招沿用 [`Self::required`]，跳过这里的额外条件。
     pub actions: Vec<(String, Vec<Condition>)>,
-    /// 手动和自动共同检查的动作条件。
+    /// 按动作名登记手动、自动选招和请求复查共用的资格条件。
+    ///
+    /// 动作通过当前窗口的费用、权限和起手目标检查后，由变身实体依次求值。
+    /// 空列表直接通过。遇到首个假值就停止检查，该动作本次不可用。
+    /// 已求值的条件出错时，会话返回动作名和失败原因。修正场景后重新开始模拟。
     pub required: BTreeMap<String, Vec<Condition>>,
     pub finisher: String,
     pub end_effects: Vec<Effect>,

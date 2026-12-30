@@ -109,7 +109,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.prepare_payment_fields(user, owner, marks.into_iter().chain(charge))
     }
 
-    pub(super) fn assist_operations(
+    /// 先列出当前队员可以交权的动作槽。可选性与本人招式共用同一轮资格检查。
+    pub(super) fn assist_slots(
         &self,
         user: UnitId,
         tier: u8,
@@ -132,9 +133,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             {
                 return None;
             }
-            let action = self.units[owner].spec.actions.choices.assist?;
-            self.affordable_for(owner, action, user, CastMode::Normal)
-                .then_some((owner, action))
+            Some((owner, self.units[owner].spec.actions.choices.assist?))
         })
     }
 

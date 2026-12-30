@@ -1111,13 +1111,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             ResumeAction::Moment(_) | ResumeAction::Independent(_) => InputPermission::Open,
         };
         self.buffers.legal.clear();
-        self.buffers
-            .legal
-            .extend(self.state.player_ultimates(preparation).filter(|op| {
-                let actor = self.state.runtime_actor_index(op.actor);
-                let registrant = self.state.rule_id(actor);
-                reserved != Some(actor) && permission.allows_registration(registrant)
-            }));
+        self.state
+            .add_player_ultimates(&mut self.buffers.legal, preparation, |actor| {
+                reserved != Some(actor) && permission.allows_registration(self.state.rule_id(actor))
+            })?;
         if self.buffers.legal.is_empty() {
             return self.resume_action(action);
         }
@@ -1173,7 +1170,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return self.resume_action(action);
             }
         }
-        if let Some(forced) = self.state.forced_insert() {
+        if let Some(forced) = self.state.forced_insert()? {
             self.state.register_ultimate(forced, None)?;
         } else if self.selecting.is_some() {
             // 普通回合只剩可选的终结技。放弃后本次选招结束，施放后仍可回来重查资源。
@@ -1337,15 +1334,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 if point == DecisionPoint::NormalTurn {
                     self.state.turns.resolve_natural_turn();
                 }
-                let Some(action) = self.state.select_control_action(i, point) else {
+                let Some(action) = self.state.select_control_action(i, point)? else {
                     return self.finish_turn_action(point, i);
                 };
                 return self.start_action(ResumeAction::Controlled(turn, action), automatic);
             }
             let modifiers = &self.state.units[i].modifiers;
-            if modifiers.restricted(Permission::Skill)
-                && self.state.turn_actions(i, point).next().is_none()
-            {
+            if modifiers.restricted(Permission::Skill) && !self.state.has_turn_action(i, point)? {
                 self.skip_window(point, actor)?;
                 return Ok(());
             }
@@ -1355,16 +1350,18 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if let Some(choice) = self.state.automatic_operation(point, actor, automatic)? {
                 return self.execute_choice(point, choice, None, automatic);
             }
-            if !automatic && point == DecisionPoint::NormalTurn && self.has_unanswered_insert(false)
+            if !automatic
+                && point == DecisionPoint::NormalTurn
+                && self.has_unanswered_insert(false)?
             {
                 // 切到全队插入窗口，保留选招者，插入回点后仍可继续原回合选招。
                 point = DecisionPoint::Insert;
                 actor = None;
             } else {
-                if actor.is_some_and(|i| {
-                    !self.state.transformed(i) && self.state.turn_actions(i, point).next().is_some()
-                }) {
-                    return Err("turn policy declined all legal actions".into());
+                if let Some(i) = actor {
+                    if !self.state.transformed(i) && self.state.has_turn_action(i, point)? {
+                        return Err("turn policy declined all legal actions".into());
+                    }
                 }
                 self.skip_window(point, actor)?;
                 return Ok(());
@@ -1375,7 +1372,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             actor,
             &self.declined_inserts,
             &mut self.buffers,
-        ) {
+        )? {
             ManualWindow::Forced(op) => return self.execute_choice(point, op, None, true),
             ManualWindow::Pass => self.skip_window(point, actor)?,
             ManualWindow::Await => return self.new_decision(point),

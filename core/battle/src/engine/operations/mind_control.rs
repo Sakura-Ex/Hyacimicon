@@ -344,27 +344,33 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         actor: UnitId,
         point: DecisionPoint,
-    ) -> Option<ControlledAction<'a>> {
+    ) -> Result<Option<ControlledAction<'a>>, String> {
         match self.status_control(actor) {
             Some(ControlledTurn::Fixed(owner, action)) => {
-                return Some(ControlledAction(ControlChoice::Fixed(owner, action)));
+                return Ok(Some(ControlledAction(ControlChoice::Fixed(owner, action))));
             }
             None => {
-                let (owner, c) = self.control?;
-                return Some(ControlledAction(ControlChoice::Mutual(owner, c.action)));
+                return Ok(self
+                    .control
+                    .map(|(owner, c)| ControlledAction(ControlChoice::Mutual(owner, c.action))));
             }
             Some(ControlledTurn::Basic) => {}
         }
         let mode = CastMode::for_turn(point);
-        let basic = self.selectable_actions(actor).find(|(id, a)| {
-            a.kind == ActionKind::Basic
-                && !self.targets_allies(actor, *id)
+        for (id, action) in self.selectable_actions(actor) {
+            if action.kind == ActionKind::Basic
+                && !self.targets_allies(actor, id)
                 && self.basic_enhancement(actor).is_none_or(|buttons| {
-                    !buttons.contains(id) && a.sp_cost == self.turn_tier(point)
+                    !buttons.contains(&id) && action.sp_cost == self.turn_tier(point)
                 })
-                && self.action_available(actor, *id, mode)
-        });
-        basic.map(|(id, action)| ControlledAction(ControlChoice::Basic(id, action, mode)))
+                && self.action_available(actor, id, mode)?
+            {
+                return Ok(Some(ControlledAction(ControlChoice::Basic(
+                    id, action, mode,
+                ))));
+            }
+        }
+        Ok(None)
     }
 
     pub(in crate::engine) fn control_permission(

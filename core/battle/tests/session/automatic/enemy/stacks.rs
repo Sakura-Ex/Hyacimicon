@@ -114,6 +114,29 @@ fn a_stack_skill_can_compare_a_blast_basic_and_skip_unavailable_basics() {
 }
 
 #[test]
+fn a_failed_score_comparison_cannot_silently_select_the_basic() {
+    let mut s = compared();
+    s.mechanics
+        .enemy_scores
+        .get_mut(&UnitId(0))
+        .unwrap()
+        .get_mut("skill")
+        .unwrap()
+        .strength = [f64::MAX; 3];
+    automatic(&mut s, "skill")
+        .compare_enemy_scores
+        .as_mut()
+        .unwrap()
+        .by_sp = vec![f64::MAX];
+    let error = simulate(&s, 42).unwrap_err();
+    assert!(error.contains("nonfinite automatic skill score"), "{error}");
+
+    // 普攻不可选时，战技按自己的目标资格施放，跳过比分。
+    s.allies[0].actions[0].sp_cost = 1;
+    check_hp(&s, [920., 1000.]);
+}
+
+#[test]
 fn invalid_score_comparisons_and_nonfinite_scaled_strength_fail_at_setup() {
     let mut s = compared();
     automatic(&mut s, "skill")

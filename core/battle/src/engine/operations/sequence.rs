@@ -62,37 +62,41 @@ impl<'a> ActionTable<'a> {
 
 impl<'a, F: DamageFormula> State<'a, F> {
     /// 读取当前忆灵与主人共享的施放条件。主人资源优先于生命阈值。
-    pub(super) fn breath_skill(&self, actor: UnitId, rule: BoundBreath<'a>) -> ActionId {
+    fn breath_skill(&self, actor: UnitId, rule: BoundBreath<'a>) -> Result<ActionId, String> {
         let unit = &self.units[actor];
-        let charged = self.memosprite_owner(actor).is_some_and(|owner| {
-            self.sequence_value(owner, rule.config.ardor)
-                .is_ok_and(|v| v > 0.)
-        });
+        let charged = match self.memosprite_owner(actor) {
+            Some(owner) => self.sequence_value(owner, rule.config.ardor)? > 0.,
+            None => false,
+        };
         if charged || unit.hp > unit.health.max_hp * rule.config.cost_fraction {
-            rule.breath
+            Ok(rule.breath)
         } else {
-            rule.finish
+            Ok(rule.finish)
         }
     }
 
     /// 已完成倒数第二个回合时，下一次行动必须连续施放至终演。
-    pub(super) fn can_end_breath(&self, actor: UnitId, rule: BoundBreath<'a>) -> bool {
-        self.memosprite_owner(actor).is_some_and(|owner| {
-            self.sequence_value(owner, rule.config.turns)
-                .is_ok_and(|v| v + 1. < f64::from(rule.config.limit))
-        })
+    fn can_end_breath(&self, actor: UnitId, rule: BoundBreath<'a>) -> Result<bool, String> {
+        let Some(owner) = self.memosprite_owner(actor) else {
+            return Ok(false);
+        };
+        Ok(self.sequence_value(owner, rule.config.turns)? + 1. < f64::from(rule.config.limit))
     }
 
     /// 初次选招与连续施放使用相同的生命、替代资源和回合限制。
-    pub(in crate::engine) fn breath_allows(&self, actor: UnitId, id: ActionId) -> bool {
+    pub(in crate::engine) fn breath_allows(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+    ) -> Result<bool, String> {
         let table = self.action_table(actor);
         let Some(rule) = table.choices.breath else {
-            return true;
+            return Ok(true);
         };
         if rule.claw == id {
             return self.can_end_breath(actor, rule);
         }
-        table.get(id).kind != ActionKind::Skill || self.breath_skill(actor, rule) == id
+        Ok(table.get(id).kind != ActionKind::Skill || self.breath_skill(actor, rule)? == id)
     }
 
     pub(super) fn sequence_options(
@@ -112,8 +116,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         } else if let Some(rule) = table.breath_sequence(action) {
             SequenceOptions {
-                first: self.breath_skill(actor, rule),
-                second: self.can_end_breath(actor, rule).then_some(rule.claw),
+                first: self.breath_skill(actor, rule)?,
+                second: self.can_end_breath(actor, rule)?.then_some(rule.claw),
                 prefer_second: false,
             }
         } else if let Some(rule) = table.charge_sequence(action) {

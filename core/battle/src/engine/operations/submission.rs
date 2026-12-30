@@ -198,7 +198,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(Some(plan))
     }
 
-    fn available_slot(&self, plan: &PlannedAction<'_>) -> bool {
+    fn available_slot(&self, plan: &PlannedAction<'_>) -> Result<bool, String> {
         let admission = match plan.origin {
             Origin::Turn { user, point } => Admission::Turn(user, point),
             Origin::Request { mode, .. } => Admission::Request(mode),
@@ -212,21 +212,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
         op: BoundOperation,
         definition: &Action,
         admission: Admission,
-    ) -> bool {
+    ) -> Result<bool, String> {
         let BoundOperation { actor, action } = op;
         if !self.action_table(actor).still_binds(action, definition) {
-            return false;
+            return Ok(false);
         }
-        match admission {
+        Ok(match admission {
             Admission::Turn(user, point) => {
+                // 恢复只复查这次提交的操作，其他招式可能依赖已经失效的上下文。
                 self.can_act(user)
                     && !self.turn_choice(Some(user), op).is_control()
                     && self
-                        .turn_actions(user, point)
+                        .turn_slots(user, point)
                         .any(|candidate| candidate == op)
+                    && self.turn_slot_available(user, point, op, false)?
             }
             Admission::Request(mode) => {
-                self.can_execute_request(actor) && self.affordable(actor, action, mode)
+                self.can_execute_request(actor) && self.affordable(actor, action, mode)?
             }
             Admission::Controlled(mode) | Admission::Recast(mode) => {
                 self.can_act(actor)
@@ -236,16 +238,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .next()
                         .is_some()
                     && if matches!(admission, Admission::Controlled(_)) {
-                        self.action_available(actor, action, mode)
+                        self.action_available(actor, action, mode)?
                     } else {
-                        self.affordable(actor, action, mode)
+                        self.affordable(actor, action, mode)?
                     }
             }
-        }
+        })
     }
 
-    pub(in crate::engine) fn can_resume(&self, plan: &PlannedAction<'_>) -> bool {
-        self.available_slot(plan) && plan.checked_target(self).is_ok()
+    pub(in crate::engine) fn can_resume(&self, plan: &PlannedAction<'_>) -> Result<bool, String> {
+        Ok(self.available_slot(plan)? && plan.checked_target(self).is_ok())
     }
 
     /// 消费暂存的意图。可支付后才执行随机选择，费用回调不能把一次绑定改成另一名受益者。
@@ -254,7 +256,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         plan: PlannedAction<'a>,
     ) -> Result<Delivery<'a>, String> {
         let BoundOperation { actor, action } = plan.op;
-        if !self.available_slot(&plan) {
+        if !self.available_slot(&plan)? {
             if matches!(
                 plan.origin,
                 Origin::Request {
@@ -420,7 +422,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         // 登记期间阵列可能变化。群攻和后段才选敌的普攻只要求阵列内还有可攻击对象。
         let op = BoundOperation { actor, action: id };
-        if !self.can_use_slot(op, definition, Admission::Controlled(mode)) {
+        if !self.can_use_slot(op, definition, Admission::Controlled(mode))? {
             return Ok(());
         }
         // 选队员会暂停动作，首读资格随动作保留到重选敌人或动作收尾。

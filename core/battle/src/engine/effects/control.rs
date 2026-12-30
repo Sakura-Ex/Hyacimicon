@@ -67,7 +67,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         id: ActionId,
     ) -> Result<bool, String> {
-        if !self.can_insert_effects(actor, id) {
+        if !self.can_insert_effects(actor, id)? {
             return Ok(false);
         }
         let ability = self.selection(actor, id).ability;
@@ -79,7 +79,11 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 纯插入效果受行动禁用和控制约束。单独封锁追击时仍可救援。
     /// 直接读生效中的状态，连同不可驱散的控制、共享状态和击破控制一起检查。
-    pub(in crate::engine) fn can_insert_effects(&self, actor: UnitId, id: ActionId) -> bool {
+    pub(in crate::engine) fn can_insert_effects(
+        &self,
+        actor: UnitId,
+        id: ActionId,
+    ) -> Result<bool, String> {
         let ability = self.selection(actor, id).ability;
         let ready = if ability.is_some_and(|rule| rule.permission == InsertPermission::Alive) {
             let unit = &self.units[actor];
@@ -87,7 +91,7 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             self.can_rescue(actor)
         };
-        ready && self.character_allows(actor, id)
+        Ok(ready && self.character_allows(actor, id)?)
     }
 
     /// 检查救援与普通插入效果共用的行动权限，包括不可驱散控制和击破控制。
