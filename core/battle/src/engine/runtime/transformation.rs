@@ -122,15 +122,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .and_then(|forms| forms.get(&owner.spec.rule_id))
             .cloned()
             .ok_or("missing transformation action binding")?;
-        if let Some(turn) = self.turn {
-            let axis = turn.axis();
-            let current = self.axes[axis].unit();
+        if let Some(turn) = self.timeline.natural_turn() {
+            let current = turn.actor();
             if self.units[current].ally {
-                if self.axes[axis].summon().is_none() {
+                if turn.summon().is_none() {
                     // TurnStart 已结算，仅补回本次 TurnEnd 将扣除的增益寿命。
                     self.extend_buff_clocks(current, Some(BattleEvent::TurnEnd));
                 }
-                self.turn = Some(state::NaturalTurn::Resolving(axis));
+                self.timeline.resolve_natural_turn();
             }
         }
         let owner = &self.units[actor];

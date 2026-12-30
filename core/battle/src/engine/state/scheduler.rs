@@ -374,7 +374,10 @@ impl<F: DamageFormula> State<'_, F> {
             return Some(ReadyRequest::Turn(i));
         }
         let continuing = !self.continuations.is_empty();
-        let selecting = matches!(self.turn, Some(NaturalTurn::Selecting(_)));
+        let selecting = self
+            .timeline
+            .natural_turn()
+            .is_some_and(timeline::NaturalTurn::selecting);
         let locked = self.enemy_timeline_suspension.active();
         let turns = &self.pending.turns;
         // 同回合续选前可以插入终结技和追击，普通额外回合等本回合结束。
@@ -382,7 +385,7 @@ impl<F: DamageFormula> State<'_, F> {
             (!continuing || p.kind != RequestKind::ExtraTurn)
                 && (!locked || self.units[p.actor].ally || !self.units[p.actor].alive())
         }) {
-            if self.turn.is_none() || turns[i].1.kind != RequestKind::ExtraTurn {
+            if self.timeline.natural_turn().is_none() || turns[i].1.kind != RequestKind::ExtraTurn {
                 return Some(ReadyRequest::Turn(i));
             }
             if !selecting {

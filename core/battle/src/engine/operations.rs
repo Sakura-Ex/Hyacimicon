@@ -1193,11 +1193,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let owner = match (
             self.extra_turns.last(),
             self.continuations.last(),
-            self.turn,
+            self.timeline.natural_turn(),
         ) {
             (Some(turn), _, _) => turn.owner,
             (_, Some(&(_, actor, ..)), _) => actor,
-            (_, _, Some(state::NaturalTurn::Selecting(axis))) => self.axes[axis].unit(),
+            (_, _, Some(turn)) if turn.selecting() => turn.actor(),
             _ => return InputPermission::Open,
         };
         self.preparation_permission(owner)

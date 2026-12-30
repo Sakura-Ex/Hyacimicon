@@ -1,7 +1,6 @@
 //! 行动距离与同时就绪的顺序。先选人再拉条和直接群拉使用同一批次。
 use super::*;
 use crate::engine::resolution_batch::{BatchEntries, Duplicate, ResolutionBatch};
-use crate::engine::state::instance::InstanceVersion;
 use crate::engine::timeline::axis::{AxisRef, AxisTieOrder};
 
 /// 同一次拉条中，按归零前的预计等待时间和原有同刻顺序排列。
@@ -27,7 +26,7 @@ impl AdvanceBatch<'_> {
         if let Some(&original) = self
             .order
             .iter()
-            .find(|entry| entry.axis.same_deployment(current.axis))
+            .find(|entry| entry.axis.id() == current.axis.id())
         {
             return ReadyAxis {
                 axis: current.axis,
@@ -36,7 +35,7 @@ impl AdvanceBatch<'_> {
         }
         // 新轴没有批前就绪名次。同刻按登记顺序排在原就绪组之后。
         let added = ReadyAxis {
-            rank: AxisTieOrder::Registered(current.axis.id()),
+            rank: AxisTieOrder::Registered(current.axis.slot()),
             ..current
         };
         self.order.push(added);
@@ -160,7 +159,7 @@ impl<F: DamageFormula> State<'_, F> {
             return None;
         }
         Some(ReadyAxis {
-            axis: self.axes[axis].version.bind(axis),
+            axis: self.axis_ref(axis),
             wait: self.axis_wait(axis)?,
             rank: self.axis_tie_order(axis),
         })
@@ -169,7 +168,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// 后一次拉条整批插到队首。同一主人及其召唤物使用相同排序键。
     pub(super) fn prioritize_advanced(&mut self, mut batch: Vec<ReadyAxis>) {
         batch.retain(|entry| {
-            let index = entry.axis.id();
+            let index = entry.axis.slot();
             entry.axis.is_current(self)
                 && self.axes[index].remaining == 0.
                 && self.axes[index].active(&self.units)
@@ -179,10 +178,8 @@ impl<F: DamageFormula> State<'_, F> {
             return;
         }
         batch.sort_by(|a, b| a.wait.total_cmp(&b.wait).then(a.rank.cmp(&b.rank)));
-        self.ready_group
-            .retain(|i| !batch.iter().any(|entry| entry.axis.id() == *i));
-        self.ready_group
-            .splice(..0, batch.into_iter().map(|entry| entry.axis.id()));
+        self.timeline
+            .prepend_ready(batch.iter().map(|entry| entry.axis));
     }
 
     /// 普通拉条和先选人再拉条共用一次目标结算，整批登记顺序交给调用方。
@@ -395,13 +392,12 @@ impl<F: DamageFormula> State<'_, F> {
         let bar = &self.axes[axis];
         self.check_enemy_spawn_axis(bar.unit(), distance, bar.speed)?;
         let delayed = distance > bar.remaining;
-        if delayed && bar.remaining == 0. {
-            self.axes[axis].invalidate_ready_position()?;
+        if delayed {
+            self.delay_ready_axis(axis)?;
         }
         self.axes[axis].remaining = distance;
         // 被延后的单位离开就绪组，下次拉条时按新的排期排序。
         if delayed {
-            self.ready_group.retain(|&i| i != axis);
             if let AxisKind::Normal(unit) = self.axes[axis].kind {
                 self.remove_instances(actor, status::Removal::OnDelay, None, Targets::one(unit))?;
             }
@@ -509,15 +505,15 @@ mod tests {
                 .unwrap();
         }
         // 两人都在场时按批前排期入队。若有人在提交前退场，就绪组和状态都跳过他。
-        state.prioritize_advanced(batch.axes.clone());
-        assert_eq!(state.ready_group, [earlier, later]);
-        state.ready_group.clear();
+        let mut live = state.clone();
+        live.prioritize_advanced(batch.axes.clone());
+        assert_eq!(live.ready_slots().collect::<Vec<_>>(), [earlier, later]);
         state.units[other].hp = 0.;
         state.target_context.target = Some(other);
         state
             .finish_advance_batch(actor, "basic".into(), batch)
             .unwrap();
-        assert_eq!(state.ready_group, [later]);
+        assert_eq!(state.ready_slots().collect::<Vec<_>>(), [later]);
         assert_eq!(state.units[actor].health.max_hp, 104.);
         let marks = &state.units[actor].modifiers.instances;
         assert_eq!(marks.len(), 2);
@@ -551,7 +547,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(error, "unknown modifier definition break/burn");
         assert_eq!(
-            state.ready_group,
+            state.ready_slots().collect::<Vec<_>>(),
             [state.primary(actor), state.primary(other)]
         );
         assert_eq!(state.target_context.target, Some(other));

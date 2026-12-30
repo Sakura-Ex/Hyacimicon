@@ -142,43 +142,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || target.is_some_and(|i| owner == self.memosprite_owner_or_self(i))
     }
 
-    fn set_summon_active(
-        &mut self,
-        index: usize,
-        owner: UnitId,
-        active: bool,
-    ) -> Result<(), String> {
-        let axis = self.summons[index].axis;
-        if self.axes[axis].dormant != active {
-            return Ok(());
-        }
-        self.axes[axis].remaining = DISTANCE;
-        self.axes[axis].next_shift = 0.;
-        if active {
-            self.axes[axis].redeploy()?;
-            trace!(self, "summon_spawn", TraceAxis(axis), owner);
-        } else {
-            self.dismiss_summon(index, owner);
-        }
-        Ok(())
-    }
-
-    /// 休眠模板只清除本次召唤获得的加速和同刻排期。自然退场保留行动条的结算进度。
-    fn dismiss_summon(&mut self, index: usize, _owner: UnitId) {
-        let summon = &mut self.summons[index];
-        let axis = summon.axis;
-        summon.speed_links.clear();
-        self.axes[axis].dormant = true;
-        self.axes[axis].speed = summon.base_speed;
-        self.ready_group.retain(|&i| i != axis);
-        trace!(self, "summon_despawn", TraceAxis(axis), _owner);
-    }
-
     fn self_summon(&self, target: Target) -> Option<SummonId> {
         self.current_summon.filter(|_| target == Target::SelfUnit)
-    }
-    fn is_turn_axis(&self, axis: usize) -> bool {
-        self.turn.map(state::NaturalTurn::axis) == Some(axis)
     }
     fn effect_axis(&self, recipient: UnitId, target: Target) -> Option<usize> {
         self.self_summon(target)

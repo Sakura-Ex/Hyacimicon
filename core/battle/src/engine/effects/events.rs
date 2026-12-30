@@ -153,8 +153,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn dispatch_turn(
         &mut self,
         event: BattleEvent,
-        axis: usize,
+        turn: timeline::NaturalTurn,
     ) -> Result<(), String> {
+        let axis = turn.axis();
         match self.axes[axis].kind {
             AxisKind::Normal(id) => self.dispatch(event, Some(id), None),
             AxisKind::Summon { .. } => self.dispatch_event(

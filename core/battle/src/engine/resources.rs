@@ -81,7 +81,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         if let Some(turn) = self.extra_turns.last_mut() {
             turn.roster_spent += spent;
-        } else if self.turn.is_some() {
+        } else if self.timeline.natural_turn().is_some() {
             self.natural_roster_spent += spent;
         }
     }

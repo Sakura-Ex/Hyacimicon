@@ -8,7 +8,7 @@ pub(in crate::engine) enum Next {
     Boundary,
     /// 只结算到期效果，保留已经回答过的插入窗口。
     Continue,
-    Act(usize),
+    Act(Deployment),
 }
 
 /// 群拉期间就绪组可能增减。分开保存组内名次和登记编号，同刻顺序才能跨回调比较。
@@ -18,27 +18,43 @@ pub(in crate::engine) enum AxisTieOrder {
     Registered(usize),
 }
 
-/// 重召会重用轴位。延后离开就绪组时只作废待提交的归零，保留本次部署的批前排期。
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(in crate::engine) struct AxisVersion {
-    deployment: u64,
-    delays: u64,
+/// 轴位用于查表，同一轴位的两次部署有不同的身份。只有时间线能签发它。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) struct Deployment {
+    slot: usize,
+    generation: u64,
 }
 
-pub(in crate::engine) type AxisRef = InstanceRef<AxisVersion>;
+impl Deployment {
+    pub(in crate::engine) fn slot(self) -> usize {
+        self.slot
+    }
 
-impl InstanceVersion for AxisVersion {
-    type Id = usize;
+    pub(in crate::engine) fn is_current<F>(self, state: &State<'_, F>) -> bool {
+        let axis = &state.axes[self.slot];
+        axis.generation == self.generation && !(axis.summon().is_some() && axis.dormant)
+    }
+}
+
+/// 就绪登记额外绑定一次归零。真实延后会让旧登记失效，批前排期仍属于原部署。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::engine) struct ReadyVersion(u64);
+
+pub(in crate::engine) type AxisRef = InstanceRef<ReadyVersion>;
+
+impl InstanceVersion for ReadyVersion {
+    type Id = Deployment;
     type Position = usize;
 
-    fn locate<F>(id: usize, state: &State<'_, F>) -> Option<(usize, Self)> {
-        Some((id, state.axes.get(id)?.version))
+    fn locate<F>(id: Deployment, state: &State<'_, F>) -> Option<(usize, Self)> {
+        id.is_current(state)
+            .then(|| (id.slot, state.axes[id.slot].version))
     }
 }
 
 impl AxisRef {
-    pub(in crate::engine) fn same_deployment(self, other: Self) -> bool {
-        self.id() == other.id() && self.version().deployment == other.version().deployment
+    pub(in crate::engine) fn slot(self) -> usize {
+        self.id().slot
     }
 }
 
@@ -63,7 +79,8 @@ pub(in crate::engine) enum AxisKind {
 
 #[derive(Clone)]
 pub(in crate::engine) struct Axis {
-    pub version: AxisVersion,
+    generation: u64,
+    version: ReadyVersion,
     pub id: EventId,
     pub kind: AxisKind,
     pub speed: f64,
@@ -75,7 +92,8 @@ pub(in crate::engine) struct Axis {
 impl Axis {
     pub fn new(id: EventId, speed: f64, kind: AxisKind) -> Self {
         Self {
-            version: AxisVersion::default(),
+            generation: 0,
+            version: ReadyVersion::default(),
             id,
             kind,
             speed,
@@ -85,20 +103,33 @@ impl Axis {
         }
     }
 
-    pub(in crate::engine) fn redeploy(&mut self) -> Result<(), String> {
-        self.version.deployment = self
-            .version
-            .deployment
+    pub(in crate::engine) fn countdown(budget: f64) -> Self {
+        Self {
+            remaining: budget,
+            ..Self::new(EventId::Axis("$countdown".into()), 1., AxisKind::Countdown)
+        }
+    }
+
+    fn deployment(&self, slot: usize) -> Deployment {
+        Deployment {
+            slot,
+            generation: self.generation,
+        }
+    }
+
+    pub(super) fn redeploy(&mut self) -> Result<(), String> {
+        self.generation = self
+            .generation
             .checked_add(1)
             .ok_or("summon deployment overflow")?;
         self.dormant = false;
         Ok(())
     }
 
-    pub(in crate::engine) fn invalidate_ready_position(&mut self) -> Result<(), String> {
-        self.version.delays = self
+    pub(super) fn invalidate_ready_position(&mut self) -> Result<(), String> {
+        self.version.0 = self
             .version
-            .delays
+            .0
             .checked_add(1)
             .ok_or("axis delay count overflow")?;
         Ok(())
@@ -191,15 +222,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .expect("scheduled unit has a primary axis")
     }
 
-    pub(in crate::engine) fn axes_in_tie_order(&self) -> impl Iterator<Item = (usize, &Axis)> {
-        let ready = &self.ready_group;
-        ready
+    pub(in crate::engine) fn axis_ref(&self, index: usize) -> AxisRef {
+        let axis = &self.axes[index];
+        axis.version.bind(axis.deployment(index))
+    }
+
+    pub(in crate::engine) fn ready_slots(&self) -> impl Iterator<Item = usize> + '_ {
+        self.timeline
+            .ready
             .iter()
-            .filter(|&&i| self.axes[i].remaining == 0.)
-            .chain(self.field.axes()[1..].iter().filter(|&&i| {
-                ready.is_empty() || self.axes[i].remaining != 0. || !ready.contains(&i)
+            .copied()
+            .filter(|entry| entry.is_current(self) && self.axes[entry.slot()].remaining == 0.)
+            .map(AxisRef::slot)
+    }
+
+    pub(in crate::engine) fn axes_in_tie_order(&self) -> impl Iterator<Item = (usize, &Axis)> {
+        self.ready_slots()
+            .chain(self.field.axes()[1..].iter().copied().filter(|&i| {
+                self.axes[i].remaining != 0. || !self.ready_slots().any(|slot| slot == i)
             }))
-            .map(|&i| (i, &self.axes[i]))
+            .map(|i| (i, &self.axes[i]))
     }
 
     pub(in crate::engine) fn active_axes(&self) -> impl Iterator<Item = (usize, &Axis)> {
@@ -241,7 +283,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 同刻优先组先于普通轴，其他轴沿用入场登记次序。
     pub(in crate::engine) fn axis_tie_order(&self, index: usize) -> AxisTieOrder {
         if self.axes[index].remaining == 0. {
-            if let Some(rank) = self.ready_group.iter().position(|&i| i == index) {
+            if let Some(rank) = self.ready_slots().position(|i| i == index) {
                 return AxisTieOrder::Ready(rank);
             }
         }
@@ -252,7 +294,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn axis_tie_rank(&self, index: usize) -> usize {
         match self.axis_tie_order(index) {
             AxisTieOrder::Ready(rank) => rank,
-            AxisTieOrder::Registered(axis) => self.ready_group.len() + axis,
+            AxisTieOrder::Registered(axis) => self.timeline.ready.len() + axis,
         }
     }
 
@@ -289,7 +331,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let wait = axis.wait_av();
             if wait < delta || (unit_first && matches!(next, Next::Boundary) && wait == delta) {
                 delta = wait;
-                next = Next::Act(i);
+                next = Next::Act(axis.deployment(i));
             }
         }
         if let Some(wait) = self.form_wait()?.filter(|&wait| wait <= delta) {

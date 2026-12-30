@@ -63,6 +63,60 @@ fn control_helper(active: bool) -> Effect {
     }
 }
 
+fn helper_turn(event: BattleEvent, effects: Vec<Effect>) -> Scenario {
+    let mut s = pair();
+    add_helper(&mut s, 0);
+    s.mechanics.traditional_summons[0].speed = 100.;
+    s.mechanics.controlled_summons.insert("helper".into(), true);
+    start(&mut s, 0, pull_own_summons(1.));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(EventId::Axis("helper".into())),
+        uses: 1,
+        ..Trigger::new(UnitId(0), event, effects)
+    });
+    s
+}
+
+#[test]
+fn a_summon_replaced_at_turn_start_waits_for_its_own_turn() {
+    let mut s = helper_turn(
+        BattleEvent::TurnStart,
+        vec![control_helper(false), control_helper(true)],
+    );
+    // 旧部署失去本次出手，新部署从 100 AV 开始等待。
+    s.max_actions = 1;
+    let r = check_axes(&s, 42, &[EventId::Axis("helper".into())], [1]);
+    close(r.elapsed_av, 50.);
+    close(r.summon_axes[0].remaining_distance, 5000.);
+}
+
+#[test]
+fn ending_a_turn_preserves_the_replacements_own_schedule() {
+    for (advance, remaining) in [
+        (all_axes(Target::AllAllies, 1.), 0.),
+        (with_summons(Target::AllAllies), 0.),
+        (pull_own_summons(0.4), 6000.),
+    ] {
+        let s = helper_turn(
+            BattleEvent::TurnEnd,
+            vec![
+                control_helper(false),
+                control_helper(true),
+                advance,
+                Effect::AdvanceAxes {
+                    scope: AxisScope::Primary,
+                    target: Target::AllAllies,
+                    fraction: 1.,
+                },
+            ],
+        );
+        // 1 号先于主人行动。旧回合的重置不能覆盖新召唤物已经取得的距离。
+        let r = check_axes(&s, 42, &[EventId::Axis("helper".into())], [1]);
+        close(r.elapsed_av, 0.);
+        close(r.summon_axes[0].remaining_distance, remaining);
+    }
+}
+
 fn all_axes(target: Target, fraction: f64) -> Effect {
     Effect::AdvanceAxes {
         target,

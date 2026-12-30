@@ -647,6 +647,10 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 行动条显示和选人依据 TurnBasedGameData 4.8.0（dde48a738）的 HideInTimeline、TargetSortByActionOrder 及玩家描述。显示策略、同刻排序和群体拉条的批次顺序是模拟器约定，客户端的同值裁决仍待实测。见[行动轴回归](../../../core/battle/tests/session/boundary_cases.rs)。
 
+行动轴有三种需要区分的身份。轴位用于登记、显示和同刻裁决。自然回合从起手、插入到收尾都绑定起手时的部署。就绪登记还要核对本次归零的版本，延后离开零距离时旧登记失效。三者由[时间线](../../../core/battle/src/engine/timeline/axis.rs)维护。
+
+召唤物在回合开始时被撤下，新部署从自己的排期开始等待。原回合仍以原主体派发结束事件。结束回调里的重召和提前立即作用于新部署，[原回合的收尾](../../../core/battle/src/engine/timeline/turns.rs)仅能重置自己的距离和下次提前量。变身移交控制权时沿用原部署。
+
 直接群拉按一批处理。`WithTargets` 或 `WithFilteredTargets` 选人后，若唯一的子效果是对 `ContextTarget` 拉条，整份名单也按一批处理。选区内有多项子效果时，逐人按声明顺序执行。
 
 `Advance`、`AdvanceByTurn`、`MakeTargetReady`、`SetActionDistance`、`AdvanceAxes` 和 `AdvanceWithSummons` 在本批第一次拉条开始回调前记下排期。归零的轴按当时的预计等待时间排列。同刻先沿用批前就绪组的顺序，其余按轴登记顺序排列。`AdvanceAxes` 的各条轴使用各自的排期，`AdvanceWithSummons` 的整组使用领队的排期。

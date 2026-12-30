@@ -1,0 +1,159 @@
+//! 部署的存续、自然回合的阶段和同刻行动权由时间线一起维护。
+use super::axis::{AxisRef, Deployment};
+use crate::engine::*;
+
+/// 回合事件保留开始时的主体，写回排期还须持有同一次部署。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct NaturalTurn {
+    deployment: Deployment,
+    actor: UnitId,
+    summon: Option<SummonId>,
+    selecting: bool,
+}
+
+impl NaturalTurn {
+    pub(in crate::engine) fn axis(self) -> usize {
+        self.deployment.slot()
+    }
+    pub(in crate::engine) fn actor(self) -> UnitId {
+        self.actor
+    }
+    pub(in crate::engine) fn summon(self) -> Option<SummonId> {
+        self.summon
+    }
+    pub(in crate::engine) fn selecting(self) -> bool {
+        self.selecting
+    }
+    pub(in crate::engine) fn resolving(self) -> bool {
+        !self.selecting
+    }
+    pub(in crate::engine) fn current<F>(self, state: &State<'_, F>) -> bool {
+        self.deployment.is_current(state)
+    }
+}
+
+impl Timeline {
+    pub(in crate::engine) fn natural_turn(&self) -> Option<NaturalTurn> {
+        self.natural
+    }
+
+    /// 变身、受控选招和恢复选招都只改变原回合的阶段。
+    pub(in crate::engine) fn resolve_natural_turn(&mut self) {
+        if let Some(turn) = &mut self.natural {
+            turn.selecting = false;
+        }
+    }
+
+    pub(in crate::engine) fn select_natural_action(&mut self) {
+        if let Some(turn) = &mut self.natural {
+            turn.selecting = true;
+        }
+    }
+
+    pub(in crate::engine) fn remove_departed_axes(&mut self, field: &[usize]) {
+        self.ready.retain(|entry| field.contains(&entry.slot()));
+    }
+
+    pub(in crate::engine) fn forget_ready(&mut self, index: usize) {
+        self.ready.retain(|entry| entry.slot() != index);
+    }
+
+    pub(in crate::engine) fn prepend_ready(
+        &mut self,
+        entries: impl Iterator<Item = AxisRef> + Clone,
+    ) {
+        self.ready
+            .retain(|old| !entries.clone().any(|entry| old.slot() == entry.slot()));
+        self.ready.splice(..0, entries);
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn is_turn_axis(&self, index: usize) -> bool {
+        self.timeline
+            .natural
+            .is_some_and(|turn| turn.axis() == index && turn.current(self))
+    }
+
+    pub(in crate::engine) fn begin_natural_turn(
+        &mut self,
+        deployment: Deployment,
+    ) -> Result<NaturalTurn, String> {
+        if self.timeline.natural.is_some() || !deployment.is_current(self) {
+            return Err("invalid natural turn deployment".into());
+        }
+        let index = deployment.slot();
+        let bar = &self.axes[index];
+        let turn = NaturalTurn {
+            deployment,
+            actor: bar.unit(),
+            summon: bar.summon(),
+            selecting: false,
+        };
+        self.timeline.forget_ready(index);
+        self.timeline.natural = Some(turn);
+        self.natural_roster_spent = 0;
+        self.natural_preparations.clear();
+        Ok(turn)
+    }
+
+    /// TurnEnd 中可以撤下并重召。先派发原回合，再决定是否消费它的下回合位移。
+    pub(in crate::engine) fn finish_natural_turn(&mut self) -> Result<NaturalTurn, String> {
+        let turn = self.timeline.natural.ok_or("missing natural turn")?;
+        self.dispatch_turn(BattleEvent::TurnEnd, turn)?;
+        if turn.current(self) {
+            let index = turn.axis();
+            let axis = &self.axes[index];
+            // 召唤物的主人暂离时仍为它准备下次距离。永久退场保留最后一帧。
+            if turn.summon.is_none() || axis.active(&self.units) || self.units[axis.unit()].absent {
+                let distance = (DISTANCE - axis.next_shift).max(0.);
+                self.check_enemy_spawn_axis(axis.unit(), distance, axis.speed)?;
+                self.axes[index].remaining = distance;
+            }
+            self.axes[index].next_shift = 0.;
+        }
+        self.timeline.natural = None;
+        Ok(turn)
+    }
+
+    /// 无效的重复开关保持部署和排期，真正重新出场才创建新身份。
+    pub(in crate::engine) fn set_summon_active(
+        &mut self,
+        index: usize,
+        owner: UnitId,
+        active: bool,
+    ) -> Result<(), String> {
+        let axis = self.summons[index].axis;
+        if self.axes[axis].dormant != active {
+            return Ok(());
+        }
+        self.axes[axis].remaining = DISTANCE;
+        self.axes[axis].next_shift = 0.;
+        if active {
+            self.axes[axis].redeploy()?;
+            trace!(self, "summon_spawn", TraceAxis(axis), owner);
+        } else {
+            self.dismiss_summon(index, owner);
+        }
+        Ok(())
+    }
+
+    /// 休眠模板只清除本次召唤获得的加速和同刻排期。自然退场保留行动条的结算进度。
+    pub(in crate::engine) fn dismiss_summon(&mut self, index: usize, _owner: UnitId) {
+        let summon = &mut self.summons[index];
+        let axis = summon.axis;
+        summon.speed_links.clear();
+        self.axes[axis].dormant = true;
+        self.axes[axis].speed = summon.base_speed;
+        self.timeline.forget_ready(axis);
+        trace!(self, "summon_despawn", TraceAxis(axis), _owner);
+    }
+
+    pub(in crate::engine) fn delay_ready_axis(&mut self, index: usize) -> Result<(), String> {
+        if self.axes[index].remaining == 0. {
+            self.axes[index].invalidate_ready_position()?;
+        }
+        self.timeline.forget_ready(index);
+        Ok(())
+    }
+}

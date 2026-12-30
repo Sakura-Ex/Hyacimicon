@@ -2,6 +2,9 @@
 //! 单位在 TurnEnd 时重排行动距离。
 pub(super) mod axis;
 pub(super) mod timer;
+mod turns;
+
+pub(super) use turns::NaturalTurn;
 
 use super::finite;
 
@@ -17,6 +20,9 @@ pub struct Timeline {
     pub cycle: usize,
     /// 各倒计时轮次的初始额度。
     budgets: std::sync::Arc<[f64]>,
+    // 回合只绑定部署，临时的行动距离变化不会把它变成另一个回合。
+    natural: Option<NaturalTurn>,
+    ready: Vec<axis::AxisRef>,
     /// Sum of the later allowances in battle order, validated on cycle entry.
     later_allowances: f64,
 }
@@ -46,6 +52,8 @@ impl Timeline {
             now: 0.0,
             cycle: 0,
             budgets: allowances.into(),
+            natural: None,
+            ready: Vec::new(),
             later_allowances,
         })
     }

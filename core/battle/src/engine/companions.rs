@@ -59,7 +59,7 @@ impl<'a, F: DamageFormula> Battle for State<'a, F> {
             return;
         }
         let axis = self.primary(i);
-        if self.turn.map(state::NaturalTurn::axis) == Some(axis) {
+        if self.is_turn_axis(axis) {
             self.axes[axis].next_shift = DISTANCE;
         } else {
             self.axes[axis].remaining = 0.;

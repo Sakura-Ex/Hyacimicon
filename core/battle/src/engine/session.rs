@@ -8,8 +8,8 @@ use super::*;
 use observation::DecisionBuffers;
 use operations::{ManualWindow, NoPrimary, TurnChoice};
 use result::BattleSummary;
-use state::NaturalTurn;
 use std::sync::Arc;
+use timeline::NaturalTurn;
 
 /// 推进到的外部可见边界。借用结束后可以向同一会话提交选择。
 #[derive(Debug)]
@@ -812,7 +812,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         // 其他恢复点仍在推进时间或执行新Action前观察暂停期间的取消。
         let finishing_turn = matches!(self.phase, Phase::AfterInsert(_))
             && self.state.cycle_av() == 0.0
-            && (matches!(self.state.turn, Some(NaturalTurn::Resolving(_)))
+            && (self
+                .state
+                .timeline
+                .natural_turn()
+                .is_some_and(NaturalTurn::resolving)
                 || self.state.closing_extra_turn.is_some())
             && self.state.continuations.is_empty()
             && !self.state.has_ready_request();
@@ -1152,9 +1156,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         if let Some(forced) = self.state.forced_insert() {
             self.enqueue_ultimate(forced, None)?;
-        } else if let Some(actor) = self.selecting_unit {
+        } else if self.selecting_unit.is_some() {
             // 普通回合只剩可选的终结技。放弃后本次选招结束，施放后仍可回来重查资源。
-            self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(actor)));
+            self.state.timeline.resolve_natural_turn();
         }
         self.phase = Phase::AfterInsert(InsertWindow::Answered);
         Ok(())
@@ -1223,9 +1227,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             .selecting_unit
             .ok_or("turn choice without a turn owner")?;
         if point == DecisionPoint::NormalTurn {
-            let axis = self.state.primary(user);
-            debug_assert!(matches!(self.state.turn, Some(NaturalTurn::Selecting(i)) if i == axis));
-            self.state.turn = Some(NaturalTurn::Resolving(axis));
+            self.state.timeline.resolve_natural_turn();
         }
         if let Some(rule) = self.state.assist_rule(op.actor, op.action) {
             self.pending_assist =
@@ -1336,8 +1338,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         match actor {
             None => self.phase = Phase::AfterInsert(InsertWindow::Answered),
             Some(i) if point == DecisionPoint::ExtraTurn => self.close_extra_turn(i),
-            Some(i) => {
-                self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(i)));
+            Some(_) => {
+                self.state.timeline.resolve_natural_turn();
                 self.phase = Phase::Boundary(InsertWindow::Open);
             }
         }
@@ -1360,7 +1362,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             debug_assert!(self.state.can_act(i));
             if self.state.mutual_controlled(i) {
                 if point == DecisionPoint::NormalTurn {
-                    self.state.turn = Some(NaturalTurn::Resolving(self.state.primary(i)));
+                    self.state.timeline.resolve_natural_turn();
                 }
                 let Some(action) = self.state.select_control_action(i, point) else {
                     return self.finish_turn_action(point, i);
@@ -1426,9 +1428,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         #[cfg(feature = "diagnostics")]
         if let Some(actor) = self
             .state
-            .turn
+            .timeline
+            .natural_turn()
+            .filter(|turn| turn.summon().is_some())
             .map(NaturalTurn::axis)
-            .filter(|&actor| self.state.axes[actor].summon().is_some())
         {
             self.record_axis("normal_turn_interrupted", actor, None);
         }
@@ -1539,7 +1542,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     fn zero_time_due(&self) -> bool {
         self.state.can_start_action()
             && (self.state.closing_extra_turn.is_some()
-                || self.state.turn.is_some()
+                || self.state.timeline.natural_turn().is_some()
                 || self
                     .state
                     .form
@@ -1784,8 +1787,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
             if expired {
-                if let Some(turn) = self.state.turn {
-                    return self.end_normal_turn(turn.axis());
+                if self.state.timeline.natural_turn().is_some() {
+                    return self.end_normal_turn();
                 }
                 return self.end_cycle(cancel);
             }
@@ -1795,16 +1798,26 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
         // 额外回合打断普通选招时，先开放它自己的终结技窗口，再恢复被打断的选招。
         let continuing = !self.state.continuations.is_empty()
-            || (closing && matches!(self.state.turn, Some(NaturalTurn::Selecting(_))));
+            || (closing
+                && self
+                    .state
+                    .timeline
+                    .natural_turn()
+                    .is_some_and(NaturalTurn::selecting));
         let skip_insert = self.protected_continuation()
             || self.state.priority_request().is_some()
             || (!continuing && self.resume_natural_selection());
 
         if expired && !continuing && !skip_insert {
-            if let Some(NaturalTurn::Resolving(axis)) = self.state.turn {
-                if !closing && !self.has_pending_insert(automatic) {
-                    return self.end_normal_turn(axis);
-                }
+            if self
+                .state
+                .timeline
+                .natural_turn()
+                .is_some_and(NaturalTurn::resolving)
+                && !closing
+                && !self.has_pending_insert(automatic)
+            {
+                return self.end_normal_turn();
             }
             if !self.zero_time_due() && !self.has_unanswered_insert(automatic) {
                 return self.end_cycle(cancel);
@@ -1860,7 +1873,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return Ok(());
             }
             if point == DecisionPoint::NormalTurn {
-                self.state.turn = Some(NaturalTurn::Selecting(self.state.primary(actor)));
+                self.state.timeline.select_natural_action();
             }
             *self.turn_tier_mut(point) = tier;
             if protected && !self.state.mutual_controlled(actor) {
@@ -1886,20 +1899,15 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
             self.state.continuations.pop();
             self.decide_or_pause(point, Some(actor), automatic)?;
-        } else if let Some(turn) = self.state.turn {
-            match turn {
-                NaturalTurn::Selecting(axis) => self.decide_or_pause(
-                    DecisionPoint::NormalTurn,
-                    Some(self.state.axes[axis].unit()),
-                    automatic,
-                )?,
-                NaturalTurn::Resolving(axis) => {
-                    if self.state.cycle_av() == 0. {
-                        // 放弃最后一次插入后，回合结束本身不重复询问。
-                        self.phase = Phase::Boundary(window);
-                    }
-                    self.end_normal_turn(axis)?;
+        } else if let Some(turn) = self.state.timeline.natural_turn() {
+            if turn.selecting() {
+                self.decide_or_pause(DecisionPoint::NormalTurn, Some(turn.actor()), automatic)?;
+            } else {
+                if self.state.cycle_av() == 0. {
+                    // 放弃最后一次插入后，回合结束本身不重复询问。
+                    self.phase = Phase::Boundary(window);
                 }
+                self.end_normal_turn()?;
             }
         } else if self.state.form.as_ref().is_some_and(|f| f.selecting) {
             self.resume_form_turn(automatic)?;

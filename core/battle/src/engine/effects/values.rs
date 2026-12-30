@@ -388,9 +388,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                         }))
             }
             NoReadyEnemy => !self.active_axes().any(|(axis, a)| {
-                a.remaining == 0.
-                    && a.is_enemy(&self.units)
-                    && self.turn.map(state::NaturalTurn::axis) != Some(axis)
+                a.remaining == 0. && a.is_enemy(&self.units) && !self.is_turn_axis(axis)
             }),
             EnemyTimelineSuspended => self.enemy_timeline_suspension.active(),
             CycleCountdownSuspended => self.cycle_suspension.active(),
@@ -527,13 +525,21 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .extra_turns
                 .last()
                 .map(|turn| turn.owner)
-                .or_else(|| self.turn.map(|turn| self.axes[turn.axis()].unit()))
+                .or_else(|| {
+                    self.timeline
+                        .natural_turn()
+                        .map(timeline::NaturalTurn::actor)
+                })
                 .is_some_and(same_team),
             TurnRosterSpentAtLeast { amount } => self
                 .extra_turns
                 .last()
                 .map(|turn| turn.roster_spent)
-                .or_else(|| self.turn.map(|_| self.natural_roster_spent))
+                .or_else(|| {
+                    self.timeline
+                        .natural_turn()
+                        .map(|_| self.natural_roster_spent)
+                })
                 .is_some_and(|spent| spent >= *amount),
             AlliedSource { row } => {
                 allied_source().is_some_and(|i| row.is_none_or(|r| self.units[i].on_row(r)))
@@ -629,9 +635,8 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                     && (self.memosprite_owner(caster).is_some()
                         || (caster != actor && self.acting_unit().is_none()))
             }),
-            OwnSummonTurn => self.turn.is_some_and(|turn| {
-                let axis = &self.axes[turn.axis()];
-                matches!(axis.kind, AxisKind::Summon { owner, .. } if owner == actor)
+            OwnSummonTurn => self.timeline.natural_turn().is_some_and(|turn| {
+                turn.summon().is_some() && turn.current(self) && turn.actor() == actor
             }),
             GroupHitOwnedModifier { id, follow_up } => {
                 self.finished_hit_list().is_some()

@@ -884,20 +884,6 @@ pub(super) struct Pending {
     pub(super) target_policy: TargetPolicy,
 }
 
-/// 自然回合在插入期间保留当前轴位和选招进度。
-#[derive(Clone, Copy)]
-pub(super) enum NaturalTurn {
-    Selecting(usize),
-    Resolving(usize),
-}
-impl NaturalTurn {
-    pub(super) fn axis(self) -> usize {
-        match self {
-            Self::Selecting(axis) | Self::Resolving(axis) => axis,
-        }
-    }
-}
-
 /// 每次额外回合独立记录持有人和我方阵容角色实付的战技点，直到结束监听完成。
 #[derive(Clone)]
 pub(super) struct ExtraTurn<'a> {
@@ -1030,8 +1016,6 @@ pub(super) struct State<'a, F> {
     pub(super) axes: Vec<Axis>,
     pub(super) timers: Vec<timeline::timer::Timer>,
     pub(super) summons: Vec<SummonAxis<'a>>,
-    /// 同刻按技能指定顺序行动的轴。开始自然回合时消费，常规同速顺序保持原样。
-    pub(super) ready_group: Vec<usize>,
     /// 本场时钟及各轮剩余额度。
     pub(super) timeline: Timeline,
     pub(super) enemy_timeline_suspension: TimelineSuspension,
@@ -1045,8 +1029,6 @@ pub(super) struct State<'a, F> {
     /// 按归零顺序登记，在动作或独立结算结束后统一换血条。
     pub(super) pending_phases: Vec<UnitId>,
     pub(super) independents: Independents,
-    /// 当前自然回合。
-    pub(super) turn: Option<NaturalTurn>,
     /// 本次自然回合内我方阵容角色实付的战技点，嵌套额外回合期间保留。
     pub(super) natural_roster_spent: u32,
     pub(super) natural_preparations: Vec<(&'a Action, u8)>,
@@ -1554,7 +1536,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             axes: opening.axes,
             timers: Vec::new(),
             summons: Vec::with_capacity(s.mechanics.traditional_summons.len()),
-            ready_group: Vec::new(),
             timeline: opening.timeline,
             enemy_timeline_suspension: TimelineSuspension::default(),
             cycle_suspension: TimelineSuspension::default(),
@@ -1567,7 +1548,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             pending: Default::default(),
             death_rattles: Default::default(),
             pending_phases: Vec::new(),
-            turn: None,
             natural_roster_spent: 0,
             natural_preparations: Vec::new(),
             preparing: None,

@@ -57,10 +57,7 @@ impl FieldIndex {
         let mut axes = Vec::with_capacity(
             1 + units.len() + s.mechanics.traditional_summons.len() + Independents::capacity_for(s),
         );
-        axes.push(Axis {
-            remaining: budget,
-            ..Axis::new(EventId::Axis("$countdown".into()), 1.0, AxisKind::Countdown)
-        });
+        axes.push(Axis::countdown(budget));
         let first_wave = s.regular_wave(0);
         let capacity = s.mechanics.queue_capacity.unwrap_or(0);
         let mut queue_slots = Vec::new();
@@ -696,7 +693,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.pending.remove_actor(actor);
         self.field.ultimates.retain(|op| op.actor != actor);
         self.field.axes.retain(|&i| Some(i) != unit.axis);
-        self.ready_group.retain(|&i| Some(i) != unit.axis);
+        self.timeline.remove_departed_axes(self.field.axes());
         // 先离场，等失效镜像对历史面板的影响结清后，再停止跟踪该实例的速度。
         if unit.form_owner.is_none() && self.has_status_links() {
             self.unbind_status_links(actor)?;
@@ -727,7 +724,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 同刻就绪组也能直接参与调度。保留仍在场的休眠轴，清掉退场者的所有轴。
         let keep_axis = |&i: &usize| self.axes[i].owner().is_none_or(present);
         self.field.axes.retain(keep_axis);
-        self.ready_group.retain(keep_axis);
+        self.timeline.remove_departed_axes(self.field.axes());
     }
 
     /// 使用装载时固定的实例区间。前一个回调即使打倒后续敌人，也不能抹去其入场事实。
@@ -872,12 +869,15 @@ mod tests {
             [UnitId(0), UnitId(1), UnitId(4)]
         );
 
-        state.axes[3].remaining = 0.;
-        state.axes[4].remaining = 0.;
-        state.ready_group = vec![3, 4];
+        for unit in [actor, UnitId(2)] {
+            state
+                .apply_effects(unit, "check".into(), &[Effect::ActImmediately])
+                .unwrap();
+        }
+        assert_eq!(state.ready_slots().collect::<Vec<_>>(), [3, 4]);
         state.units[2].hp = 0.;
         state.retire_enemies();
-        assert_eq!(state.ready_group, [4]);
+        assert_eq!(state.ready_slots().collect::<Vec<_>>(), [4]);
         assert_eq!(state.spawn_enemy(enemy, 0).unwrap(), UnitId(3));
         assert_eq!(
             state.field.members(),

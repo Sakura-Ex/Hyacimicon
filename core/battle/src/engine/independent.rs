@@ -212,7 +212,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 全部施放及结束通知结清后才重排行动轴，下次自然同刻按登记顺序行动。
     pub(super) fn reset_independent_axis(&mut self, axis: usize) {
-        self.ready_group.retain(|&i| i != axis);
+        self.timeline.forget_ready(axis);
         self.axes[axis].remaining = DISTANCE;
     }
 }
