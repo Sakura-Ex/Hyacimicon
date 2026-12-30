@@ -1,31 +1,48 @@
 //! 行动距离与同时就绪的顺序。先选人再拉条和直接群拉使用同一批次。
 use super::*;
 use crate::engine::resolution_batch::{BatchEntries, Duplicate, ResolutionBatch};
+use crate::engine::timeline::axis::AxisTieOrder;
 
 /// 同一次拉条中，按归零前的预计等待时间和原有同刻顺序排列。
 #[derive(Clone, Copy)]
 pub(super) struct ReadyAxis {
     axis: usize,
     wait: f64,
-    rank: usize,
+    rank: AxisTieOrder,
 }
 
 /// 行动轴按批次开始时的排期去重。状态按命中次数保留每次选人的上下文。
 pub(super) struct AdvanceBatch<'e> {
     effect: &'e Effect,
     axes: Vec<ReadyAxis>,
-    // 设距可先延后再归零，首次写入还可能改变其他轴的同刻名次。
-    distance_order: Vec<ReadyAxis>,
+    order: Vec<ReadyAxis>,
     after: Option<ModifierId>,
     marks: ResolutionBatch<(UnitId, state::TargetFrame)>,
 }
 
 impl AdvanceBatch<'_> {
-    fn record(&mut self, position: Option<ReadyAxis>) {
-        if let Some(position) = position {
-            self.axes
-                .record_by(position, Duplicate::KeepFirst, |entry| entry.axis);
+    // 每次命中用实际写入的距离决定是否入队。仅在其他批次归零的轴保留那一批的顺序。
+    fn record(&mut self, position: Option<ReadyAxis>, remaining: f64) -> Option<ReadyAxis> {
+        let current = position?;
+        let original = match self.order.iter().find(|entry| entry.axis == current.axis) {
+            Some(&entry) => entry,
+            None => {
+                // 新轴没有批前就绪名次。同刻按登记顺序排在原就绪组之后。
+                let added = ReadyAxis {
+                    rank: AxisTieOrder::Registered(current.axis),
+                    ..current
+                };
+                self.order.push(added);
+                added
+            }
+        };
+        if remaining != 0. {
+            self.axes.retain(|entry| entry.axis != current.axis);
+            return None;
         }
+        self.axes
+            .record_by(original, Duplicate::KeepFirst, |entry| entry.axis);
+        Some(original)
     }
 }
 
@@ -36,15 +53,30 @@ pub(super) fn selected_advance(effects: &[Effect]) -> Option<&Effect> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 在拉条的开始回调前保存排期。直接群拉在回调后选人，召唤物也可能独立参与排序。
+    pub(super) fn advance_order(&self, effect: &Effect) -> Vec<ReadyAxis> {
+        if effect.semantics().batch_advance_target().is_none() {
+            return Vec::new();
+        }
+        self.field
+            .axes()
+            .iter()
+            .copied()
+            .filter(|&axis| self.axes[axis].combatant().is_some())
+            .filter_map(|axis| self.ready_position(axis))
+            .collect()
+    }
+
     pub(super) fn advance_targets(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         effect: &Effect,
         target: Target,
+        order: Vec<ReadyAxis>,
     ) -> Result<(), String> {
-        let mut recipients = self.targets(actor, action, target)?;
-        let mut batch = self.advance_batch(effect, recipients.as_mut_slice())?;
+        let recipients = self.targets(actor, action, target)?;
+        let mut batch = self.advance_batch(effect, order)?;
         for (index, recipient) in recipients.enumerate() {
             self.advance_recipient(actor, action, recipient, index + 1, &mut batch)?;
         }
@@ -54,7 +86,7 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn advance_batch<'e>(
         &self,
         effect: &'e Effect,
-        recipients: &[UnitId],
+        order: Vec<ReadyAxis>,
     ) -> Result<AdvanceBatch<'e>, String> {
         let after = match effect {
             Effect::AdvanceWithSummons {
@@ -62,21 +94,10 @@ impl<F: DamageFormula> State<'_, F> {
             } => Some(self.modifier_index.required(name)?),
             _ => None,
         };
-        let mut distance_order = Vec::new();
-        if matches!(effect, Effect::SetActionDistance { .. }) {
-            for &id in recipients {
-                if let Some(position) = self.units[id]
-                    .axis
-                    .and_then(|axis| self.ready_position(axis))
-                {
-                    distance_order.record_by(position, Duplicate::KeepFirst, |p| p.axis);
-                }
-            }
-        }
         Ok(AdvanceBatch {
             effect,
             axes: Vec::new(),
-            distance_order,
+            order,
             after,
             marks: ResolutionBatch::default(),
         })
@@ -122,7 +143,7 @@ impl<F: DamageFormula> State<'_, F> {
         Some(ReadyAxis {
             axis,
             wait: self.axis_wait(axis)?,
-            rank: self.axis_tie_rank(axis),
+            rank: self.axis_tie_order(axis),
         })
     }
 
@@ -152,7 +173,7 @@ impl<F: DamageFormula> State<'_, F> {
         match *effect {
             Effect::MakeTargetReady { .. } => {
                 if self.allows_advance(actor, Some(recipient)) {
-                    batch.record(self.make_unit_ready(recipient)?);
+                    batch.record(self.make_unit_ready(recipient)?, 0.);
                 }
             }
             Effect::SetNextTurnDistance { ref ratio, target } => {
@@ -192,14 +213,7 @@ impl<F: DamageFormula> State<'_, F> {
                     if self.is_turn_axis(axis) || !self.can_shift_axis(actor, axis, change) {
                         return Ok(());
                     }
-                    if distance == 0. {
-                        let prior = batch
-                            .distance_order
-                            .iter()
-                            .find(|p| p.axis == axis)
-                            .copied();
-                        batch.record(prior.or_else(|| self.ready_position(axis)));
-                    }
+                    batch.record(self.ready_position(axis), distance);
                     self.set_remaining_distance(actor, axis, distance)?;
                     trace!(
                         self,
@@ -218,14 +232,15 @@ impl<F: DamageFormula> State<'_, F> {
                     let next = matches!(effect, Effect::AdvanceNext { .. })
                         || (matches!(effect, Effect::AdvanceByTurn { .. })
                             && self.is_turn_axis(axis));
-                    batch.record(self.shift_axis(
+                    let position = self.shift_axis(
                         actor,
                         action,
                         axis,
                         fraction,
                         next,
                         self.self_summon(target),
-                    )?);
+                    )?;
+                    batch.record(position, self.axes[axis].remaining);
                 }
             }
             Effect::AdvanceAxes {
@@ -233,16 +248,18 @@ impl<F: DamageFormula> State<'_, F> {
             } => {
                 if scope != AxisScope::Summons {
                     if let Some(axis) = self.units[recipient].axis {
-                        batch.record(self.shift_axis(actor, action, axis, fraction, false, None)?);
+                        let position =
+                            self.shift_axis(actor, action, axis, fraction, false, None)?;
+                        batch.record(position, self.axes[axis].remaining);
                     }
                 }
                 if scope != AxisScope::Primary {
                     for i in 0..self.summons.len() {
                         let axis = self.summons[i].axis;
                         if self.axes[axis].unit() == recipient && !self.axes[axis].dormant {
-                            batch.record(
-                                self.shift_axis(actor, action, axis, fraction, false, None)?,
-                            );
+                            let position =
+                                self.shift_axis(actor, action, axis, fraction, false, None)?;
+                            batch.record(position, self.axes[axis].remaining);
                         }
                     }
                 }
@@ -326,8 +343,7 @@ impl<F: DamageFormula> State<'_, F> {
                     |entry| entry.axis,
                 );
             } else {
-                leader = Some(position);
-                batch.record(Some(position));
+                leader = batch.record(Some(position), 0.);
             }
         }
         Ok(includes_owner)
@@ -369,7 +385,7 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 每次命中都调整距离。正向提前返回本次调整前的排期，整批结束后再检查哪些轴到零。
+    /// 每次命中都调整距离。正向提前时返回本次写入前的排期，供批中新增的行动轴使用。
     pub(super) fn shift_axis(
         &mut self,
         _actor: UnitId,
@@ -388,7 +404,6 @@ impl<F: DamageFormula> State<'_, F> {
             self.axes[axis].next_shift += DISTANCE * fraction;
         } else if !self.is_turn_axis(axis) {
             let distance = (bar.remaining - DISTANCE * fraction).max(0.0);
-            // 放回抽样可能多次提前才归零，第一次命中就要记下原排期。
             if fraction > 0. {
                 position = self.ready_position(axis);
             }
@@ -459,7 +474,7 @@ mod tests {
         state.axes[earlier].remaining = DISTANCE / 2.;
         let effect = marked("mark");
         let mut batch = state
-            .advance_batch(&effect, &[actor, other, actor])
+            .advance_batch(&effect, state.advance_order(&effect))
             .unwrap();
         for (index, recipient) in [(1, actor), (2, other), (3, actor)] {
             if index == 3 {
@@ -469,7 +484,7 @@ mod tests {
                 .advance_recipient(actor, "basic".into(), recipient, index, &mut batch)
                 .unwrap();
         }
-        // 排期在首次登记时固定，施加状态前仍要检查存活。
+        // 排期在批次开始时固定，施加状态前仍要检查存活。
         state.units[other].hp = 0.;
         state.target_context.target = Some(other);
         state
@@ -499,7 +514,13 @@ mod tests {
         // 内置击破名称能绑定编号，但没有可用作普通状态的定义。
         let effect = marked("break/burn");
         let error = state
-            .advance_targets(actor, "basic".into(), &effect, Target::AllAllies)
+            .advance_targets(
+                actor,
+                "basic".into(),
+                &effect,
+                Target::AllAllies,
+                state.advance_order(&effect),
+            )
             .unwrap_err();
         assert_eq!(error, "unknown modifier definition break/burn");
         assert_eq!(

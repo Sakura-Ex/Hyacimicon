@@ -356,7 +356,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         effects: &[Effect],
     ) -> Result<(), String> {
         let mut advance = advance::selected_advance(effects)
-            .map(|effect| self.advance_batch(effect, targets.as_mut_slice()))
+            .map(|effect| self.advance_batch(effect, self.advance_order(effect)))
             .transpose()?;
         let mut ends = ResolutionBatch::default();
         let validity = if advance.is_some() {
@@ -482,6 +482,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.controlled_opening.pending() && self.event_depth == 0 {
             self.bind_controlled_opening(actor, action, effect)?;
         }
+        let advance_order = self.advance_order(effect);
         self.script_step(actor, action, effect, affects_speed, |state| {
             // 即时持续伤害和引爆沿用父攻击的累计值，命中别名从本次监听器开始。
             if state.attack.depth != state.event_depth
@@ -499,10 +500,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             {
                 return state.with_damage_context(Default::default(), |state| {
                     state.damage_context.begin_attack();
-                    state.apply_effect_inner(actor, action, effect)
+                    state.resolve_effect(actor, action, effect, advance_order)
                 });
             }
-            state.apply_effect_inner(actor, action, effect)
+            state.resolve_effect(actor, action, effect, advance_order)
         })
     }
 
@@ -676,12 +677,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(count as u32)
     }
 
-    /// 按效果分支修改资源、属性、变量或排队请求。
+    /// 分段选择和监听攻击已进入当前节点，沿用该节点的执行次数和起止通知。
     pub(super) fn apply_effect_inner(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         effect: &Effect,
+    ) -> Result<(), String> {
+        self.resolve_effect(actor, action, effect, self.advance_order(effect))
+    }
+
+    /// 按效果分支修改资源、属性、变量或排队请求。
+    fn resolve_effect(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effect: &Effect,
+        advance_order: Vec<advance::ReadyAxis>,
     ) -> Result<(), String> {
         if !self.attack.is_current(actor, self.event_depth) && effect.semantics().starts_attack() {
             return self.attack_scope(actor, action, attack::Scope::Listener(effect));
@@ -2068,7 +2080,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             | AdvanceByTurn { target, .. }
             | AdvanceAxes { target, .. }
             | AdvanceWithSummons { target, .. } => {
-                self.advance_targets(actor, action, effect, target)?;
+                self.advance_targets(actor, action, effect, target, advance_order)?;
             }
             Speed { value, target } => {
                 for recipient in self.targets(actor, action, target)? {

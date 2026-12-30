@@ -1,11 +1,10 @@
 //! 同一主人可以有多条召唤轴。选人顺序决定状态序号，联动顺序决定行动次序。
 use super::*;
 
-fn two_sprites() -> Scenario {
-    let mut s = sprite_team(3);
+fn add_second_sprite(s: &mut Scenario, speed: f64) {
     s.mechanics.memosprites.push(Memosprite {
         owner: UnitId(2),
-        unit: unit(UnitId(5), 400.),
+        unit: unit(UnitId(5), speed),
         position: BattlePosition::Line {
             row: BattleRow::Front,
             slot: 4,
@@ -13,6 +12,11 @@ fn two_sprites() -> Scenario {
         dismiss_on_owner_death: true,
         currency_wars: None,
     });
+}
+
+fn two_sprites() -> Scenario {
+    let mut s = sprite_team(3);
+    add_second_sprite(&mut s, 400.);
     start(&mut s, 2, Effect::SummonMemosprite { id: UnitId(5) });
     indexed_marker(&mut s, None);
     s
@@ -26,6 +30,132 @@ fn by_wait(effect: Effect) -> Effect {
         },
         effect,
     )
+}
+
+fn pull_own_summons(fraction: f64) -> Effect {
+    Effect::AdvanceAxes {
+        target: Target::SelfUnit,
+        scope: AxisScope::Summons,
+        fraction,
+    }
+}
+
+#[test]
+fn explicit_summon_axes_sort_by_their_own_wait_before_the_callback() {
+    for scope in [AxisScope::Summons, AxisScope::All] {
+        let mut s = pair();
+        add_helper(&mut s, 0);
+        s.mechanics.traditional_summons[0].speed = 100.;
+        s.mechanics.traditional_summons.push(TraditionalSummon {
+            id: "other".into(),
+            owner: UnitId(1),
+            speed: 400.,
+            ..s.mechanics.traditional_summons[0].clone()
+        });
+        let advance = Effect::AdvanceAxes {
+            target: Target::ContextTarget,
+            scope,
+            fraction: 1.,
+        };
+        // helper 从 100 AV 提前到 12.5 AV，跨过原需 25 AV 的 other 和 50 AV 的 1 号。
+        on_first_start(&mut s, 0, &advance, pull_own_summons(0.875));
+        start(&mut s, 0, by_wait(advance));
+        let other = EventId::Axis("other".into());
+        let helper = EventId::Axis("helper".into());
+        if scope == AxisScope::Summons {
+            check_axes(&s, 42, &[other, helper], []);
+        } else {
+            s.max_actions = 4;
+            let [slow, fast] = [0, 1].map(|i| EventId::Unit(UnitId(i)));
+            check_axes(&s, 42, &[other, fast, helper, slow], [1, 0]);
+        }
+    }
+}
+
+fn advance_after_resummoning(s: &mut Scenario, ready: bool) {
+    let advance = Effect::MakeTargetReady {
+        target: Target::AllAllies,
+    };
+    let mut response = vec![
+        Effect::DismissMemosprite { id: UnitId(4) },
+        Effect::SummonMemosprite { id: UnitId(4) },
+    ];
+    if ready {
+        response.push(pull(Target::OwnedMemosprite, 1.));
+    }
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(UnitId(2), advance.on_start(), response)
+    });
+    start(s, 0, advance);
+}
+
+#[test]
+fn direct_advance_picks_the_sprite_resummoned_by_its_start_callback() {
+    let mut s = sprite_team(3);
+    advance_after_resummoning(&mut s, false);
+    check(&s, &[5, 1, 2, 0], [5, 1, 2, 0]);
+}
+
+#[test]
+fn equal_wait_sprites_keep_registration_order_when_the_ready_group_shrinks() {
+    let mut s = sprite_team(3);
+    add_second_sprite(&mut s, 300.);
+    s.max_actions = 5;
+    let advance = Effect::MakeTargetReady {
+        target: Target::AllAllies,
+    };
+    for actor in [0, 2, 1] {
+        start(&mut s, actor, Effect::ActImmediately);
+        on_first_start(&mut s, actor, &advance, pull(Target::SelfUnit, -1.));
+    }
+    // 4 号排期时有三条就绪轴，5 号入场时已全部延后。两只忆灵同速且同刻行动。
+    on_first_start(
+        &mut s,
+        2,
+        &advance,
+        Effect::SummonMemosprite { id: UnitId(5) },
+    );
+    start(&mut s, 0, advance);
+    check(&s, &[1, 2, 0, 4, 5], [1, 2, 0, 4, 5]);
+}
+
+#[test]
+fn newly_ready_sprite_follows_the_original_ready_group() {
+    let mut s = sprite_team(0);
+    for actor in [2, 1, 0] {
+        start(&mut s, actor, Effect::ActImmediately);
+    }
+    // 5 号在回调中归零，且站在第一格。原来就绪的 0、1、2 号仍排在它之前。
+    advance_after_resummoning(&mut s, true);
+    check(&s, &[0, 1, 2, 5], [0, 1, 2, 5]);
+}
+
+#[test]
+fn sprite_selected_first_joins_its_owner_at_the_original_wait() {
+    let mut s = sprite_team(3);
+    add_helper(&mut s, 2);
+    s.max_actions = 5;
+    let advance = with_summons(Target::ContextTarget);
+    on_first_start(&mut s, 2, &advance, pull(Target::SelfUnit, 0.75));
+    start(&mut s, 0, by_wait(advance));
+    let [fast, owner, sprite, slow] = [1, 2, 4, 0].map(|i| EventId::Unit(UnitId(i)));
+    let ready = [fast, owner, EventId::Axis("helper".into()), sprite, slow];
+    check_axes(&s, 42, &ready, [1, 2, 4, 0]);
+}
+
+#[test]
+fn leading_summon_keeps_its_original_wait_while_the_owner_acts() {
+    let mut s = sprite_team(3);
+    add_helper(&mut s, 2);
+    s.mechanics.traditional_summons[0].speed = 100.;
+    let advance = with_summons(Target::ContextTarget);
+    on_first_start(&mut s, 2, &advance, pull_own_summons(0.75));
+    start(&mut s, 2, Effect::ActImmediately);
+    s.allies[2].actions[0] = action("link", vec![by_wait(advance)]);
+    s.max_actions = 5;
+    // 主人正在行动，传统召唤物领队。原需 100 AV 的召唤组排在 1 号之后。
+    check(&s, &[2], [2, 1, 4, 0]);
 }
 
 #[test]

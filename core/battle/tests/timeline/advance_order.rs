@@ -459,29 +459,166 @@ fn repeated_absolute_distance_orders_ready_axes_by_their_original_wait() {
     }
 }
 
-#[test]
-fn selected_distance_uses_the_order_before_start_callbacks() {
-    use battle_core::expression::Expression;
-    let mut s = pair();
-    let distance = Effect::SetActionDistance {
-        fraction: Expression::Constant { value: 0. },
-        target: Target::ContextTarget,
-    };
-    // 第一次执行设距前把 0 号从 200 AV 拉到 10 AV，本批仍按 1、0 的原排期归零。
+fn on_first_start(s: &mut Scenario, actor: usize, effect: &Effect, response: Effect) {
     s.mechanics.register_trigger(Trigger {
         uses: 1,
-        ..Trigger::new(
-            UnitId(0),
-            distance.on_start(),
-            vec![pull(Target::SelfUnit, 0.95)],
-        )
+        ..Trigger::new(UnitId(actor), effect.on_start(), vec![response])
     });
-    start(
-        &mut s,
-        0,
-        selected(TargetSelection::new(TargetSide::Friendly), distance),
-    );
-    check(&s, &[1, 0], [1, 0]);
+}
+
+#[test]
+fn selected_advances_keep_the_wait_before_the_first_start_callback() {
+    // 0 号原需 200 AV，开始回调将它提前到 10 AV。归零时仍由原需 50 AV 的 1 号先行动。
+    for effect in full_advances(Target::ContextTarget) {
+        let selection = TargetSelection::new(TargetSide::Friendly);
+        for group in [
+            selected(selection, effect.clone()),
+            Effect::WithFilteredTargets {
+                selection,
+                condition: Condition::OnBattleSide {
+                    target: Target::ContextTarget,
+                    ally: true,
+                },
+                effects: vec![effect.clone()],
+                empty_effects: vec![],
+            },
+        ] {
+            let mut s = pair();
+            on_first_start(&mut s, 0, &effect, pull(Target::SelfUnit, 0.95));
+            start(&mut s, 0, group);
+            check(&s, &[1, 0], [1, 0]);
+        }
+    }
+}
+
+#[test]
+fn direct_group_advances_keep_the_wait_before_the_start_callback() {
+    for effect in full_advances(Target::AllAllies) {
+        let mut s = pair();
+        on_first_start(&mut s, 0, &effect, pull(Target::SelfUnit, 0.95));
+        start(&mut s, 0, effect);
+        check(&s, &[1, 0], [1, 0]);
+    }
+}
+
+#[test]
+fn already_ready_axes_keep_their_rank_before_a_nested_advance() {
+    for effect in full_advances(Target::ContextTarget) {
+        let mut s = team();
+        for actor in [1, 2, 0] {
+            start(&mut s, actor, Effect::ActImmediately);
+        }
+        // 回调把 1 号提到队首，外层的 1、2 号仍按原就绪组中的 2、1 排队。
+        on_first_start(&mut s, 1, &effect, Effect::ActImmediately);
+        let selection = TargetSelection {
+            exclude_self: true,
+            ..TargetSelection::new(TargetSide::Friendly)
+        };
+        start(&mut s, 0, selected(selection, effect));
+        check(&s, &[2, 1, 0], [2, 1, 0]);
+    }
+}
+
+#[test]
+fn zero_fraction_preserves_the_order_set_by_the_start_callback() {
+    let target = Target::ContextTarget;
+    for effect in [
+        pull(target, 0.),
+        Effect::AdvanceByTurn {
+            target,
+            fraction: 0.,
+        },
+        Effect::AdvanceAxes {
+            target,
+            scope: AxisScope::All,
+            fraction: 0.,
+        },
+    ] {
+        let mut s = team();
+        for actor in 0..3 {
+            start(&mut s, actor, Effect::ActImmediately);
+        }
+        on_first_start(&mut s, 0, &effect, Effect::ActImmediately);
+        start(
+            &mut s,
+            0,
+            selected(TargetSelection::new(TargetSide::Friendly), effect),
+        );
+        check(&s, &[0, 2, 1], [0, 2, 1]);
+    }
+}
+
+#[test]
+fn partial_hits_preserve_the_ready_order_of_a_nested_advance() {
+    use battle_core::expression::{Expression as E, TargetContextField};
+    let target = Target::ContextTarget;
+    for advance in [
+        Effect::SetActionDistance {
+            target,
+            fraction: E::Constant { value: 0.5 },
+        },
+        pull(target, 0.5),
+        Effect::AdvanceByTurn {
+            target,
+            fraction: 0.5,
+        },
+        Effect::AdvanceAxes {
+            target,
+            scope: AxisScope::Primary,
+            fraction: 0.5,
+        },
+    ] {
+        let mut s = team();
+        s.allies[2].stats.speed = 150.;
+        // 外层把 0、1 号分别拉到半程。第二人开始时，独立群拉按 2、0 归零。
+        // 0 号只在回调里归零，外层提交时应保留 2 号领先。
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(2),
+            advance.on_start(),
+            vec![Effect::Conditional {
+                condition: Condition::Compare {
+                    left: E::TargetContext {
+                        field: TargetContextField::TargetIndex,
+                    },
+                    comparison: Comparison::Equal,
+                    right: E::Constant { value: 2. },
+                },
+                then_effects: vec![Effect::AdvanceWithSummons {
+                    target: Target::AllAllies,
+                    excluded: vec![UnitId(1)],
+                    after: None,
+                }],
+                else_effects: vec![],
+            }],
+        ));
+        let selection = TargetSelection {
+            exclude_self: true,
+            ..TargetSelection::new(TargetSide::Friendly)
+        };
+        start(&mut s, 2, selected(selection, advance));
+        check(&s, &[2, 0], [2, 0, 1]);
+    }
+}
+
+#[test]
+fn repeated_partial_advances_apply_live_distances_but_keep_the_batch_order() {
+    let mut s = pair();
+    s.allies[0].stats.speed = 100.;
+    s.allies[1].stats.speed = 80.;
+    start(&mut s, 1, pull(Target::SelfUnit, 0.5));
+    let advance = Effect::AdvanceByTurn {
+        target: Target::ContextTarget,
+        fraction: 0.5,
+    };
+    // 原排期为 1 号 62.5 AV、0 号 100 AV。回调使 0 号剩 56.25 AV。
+    // 种子 3 依次抽到 1、0、0。0 号第一次命中后还剩 6.25 AV，第二次才归零。
+    on_first_start(&mut s, 0, &advance, pull(Target::SelfUnit, 0.4375));
+    let mut twice = s.clone();
+    start(&mut twice, 0, draw(2, advance.clone()));
+    let result = check_seed(&twice, 3, &[1], [1, 0]);
+    close(result.elapsed_av, 6.25);
+    start(&mut s, 0, draw(3, advance));
+    check_seed(&s, 3, &[1, 0], [1, 0]);
 }
 
 #[test]
@@ -634,6 +771,28 @@ fn mark_callback_advances_in_a_new_batch_after_the_whole_selection() {
             vec![Effect::ActImmediately],
         )
     });
+    check(&s, &[0, 1, 2], [0, 1, 2]);
+}
+
+#[test]
+fn mark_callback_starts_a_group_advance_with_its_own_order() {
+    let mut s = team();
+    indexed_marker(&mut s, None);
+    let inner = Effect::MakeTargetReady {
+        target: Target::AllAllies,
+    };
+    // 外层提交 1、2、0。状态回调先把 0 号提到队首，再群拉。
+    // 这次群拉的开始回调又把 2 号提到队首，归零仍使用 0、1、2。
+    on_first_start(&mut s, 2, &inner, Effect::ActImmediately);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(0).into()),
+        ..Trigger::new(
+            UnitId(0),
+            BattleEvent::BuffApplied,
+            vec![Effect::ActImmediately, inner],
+        )
+    });
+    start(&mut s, 0, marked(Target::AllAllies));
     check(&s, &[0, 1, 2], [0, 1, 2]);
 }
 

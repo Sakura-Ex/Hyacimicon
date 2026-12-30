@@ -10,6 +10,13 @@ pub(in crate::engine) enum Next {
     Act(usize),
 }
 
+/// 群拉期间就绪组可能增减。分开保存组内名次和登记编号，同刻顺序才能跨回调比较。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::engine) enum AxisTieOrder {
+    Ready(usize),
+    Registered(usize),
+}
+
 /// 本场战斗的传统召唤物表下标。
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
@@ -185,13 +192,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 同刻优先组先于普通轴，其他轴沿用入场登记次序。
-    pub(in crate::engine) fn axis_tie_rank(&self, index: usize) -> usize {
+    pub(in crate::engine) fn axis_tie_order(&self, index: usize) -> AxisTieOrder {
         if self.axes[index].remaining == 0. {
             if let Some(rank) = self.ready_group.iter().position(|&i| i == index) {
-                return rank;
+                return AxisTieOrder::Ready(rank);
             }
         }
-        self.ready_group.len() + index
+        AxisTieOrder::Registered(index)
+    }
+
+    /// 一次选人期间就绪组固定，按其长度把登记编号排在组内名次之后。
+    pub(in crate::engine) fn axis_tie_rank(&self, index: usize) -> usize {
+        match self.axis_tie_order(index) {
+            AxisTieOrder::Ready(rank) => rank,
+            AxisTieOrder::Registered(axis) => self.ready_group.len() + axis,
+        }
     }
 
     pub(in crate::engine) fn cycle_av(&self) -> f64 {
