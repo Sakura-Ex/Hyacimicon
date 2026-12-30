@@ -408,25 +408,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .restricted(Permission::PrimaryTarget)
     }
 
-    /// 兼容按监听器指令绑定友方的追击，指令指定的阵营由监听器负责。
-    pub(in crate::engine) fn retains_primary(
-        &self,
-        actor: UnitId,
-        id: ActionId,
-        target: UnitId,
-    ) -> bool {
-        let selection = self.selection(actor, id);
-        if self.action_table(actor).get(id).kind == ActionKind::FollowUp
-            && selection.required_enemy_mark.is_none()
-            && self.units[target].ally == self.units[actor].ally
-        {
-            return self
-                .target_window(actor, id, SelectionRole::Ally)
-                .retains(target);
-        }
-        self.opening_window(actor, id).retains(target)
-    }
-
     fn formation_of(&self, i: UnitId, redirect: Option<ActionKind>) -> Option<UnitId> {
         let u = &self.units[i];
         if !u.ally {

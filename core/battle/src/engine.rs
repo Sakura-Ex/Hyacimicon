@@ -75,7 +75,7 @@ enum TraceData<'a> {
 
 use crate::mechanics::attributes::{Attribute, Read};
 mod action;
-use action::{ActionId, ActionTable, BoundOperation, EventNameId, EventNames};
+use action::{ActionId, ActionTable, EventNameId, EventNames};
 mod assist;
 mod attributes;
 mod automatic;
@@ -107,7 +107,7 @@ use currency_wars::{starskiff, CurrencyWarsDamage};
 use effects::{
     check_nonnegative, finite, DamageReport, EventContext, EventLimits, EventResult, Source,
 };
-use operations::CastMode;
+use operations::{BoundOperation, CastMode};
 #[cfg(feature = "diagnostics")]
 pub(crate) use recorded_rng::RecordedDraw;
 #[cfg(feature = "diagnostics")]

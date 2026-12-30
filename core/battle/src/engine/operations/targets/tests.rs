@@ -1,6 +1,6 @@
 //! 合成场景覆盖选区定位、首次实际读取、名单重复、出队失效与延后死亡。
 use super::*;
-use crate::engine::operations::CastSource;
+use crate::engine::operations::{BoundOperation, CastStart};
 use crate::expression::{Expression, TargetContextField};
 
 const ACTOR: UnitId = UnitId(0);
@@ -34,18 +34,131 @@ fn battle(scene: &Scenario) -> State<'_, StandardDamage> {
     State::new(State::prepare(scene, StandardDamage).unwrap(), 7, false)
 }
 
+fn pending_scene(kind: ActionKind) -> Scenario {
+    let mut scene = scene(1, 2);
+    let unit = &mut scene.allies[0];
+    unit.initial_energy = 50.;
+    unit.max_energy = 100.;
+    let action = &mut unit.actions[0];
+    action.kind = kind;
+    action.energy_cost = 20.;
+    action.energy_gain = 0.;
+    action.sp_cost = 0;
+    action.sp_gain = 0;
+    action.effects = vec![Effect::Damage {
+        scale: Scale::Attack,
+        ratio: 0.,
+        flat: 1.,
+        hits: 1,
+        can_crit: false,
+        target: Target::AbilityTarget,
+    }];
+    scene
+}
+
+#[test]
+fn resumed_requests_recheck_the_definition_and_never_draw_before_eligibility() {
+    use crate::engine::{operations::Delivery, state::TargetPolicy};
+    let scene = pending_scene(ActionKind::FollowUp);
+    for (replace_table, affordable) in [(true, true), (false, false), (false, true)] {
+        let mut state = battle(&scene);
+        let request = Pending {
+            target_policy: TargetPolicy::EnemyOrRandom,
+            ..Pending::for_action(ACTOR, RequestKind::FollowUp, BASIC, Some(UnitId(1)))
+        };
+        let start = state.targets.get_word_pos();
+        let plan = state.plan_request(&request).unwrap().unwrap();
+        assert!(state.can_resume(&plan));
+        state.units[1].fixture_hp(0.);
+        if replace_table {
+            state.units[ACTOR].spec.actions = state.units[2].spec.actions.clone();
+        }
+        if !affordable {
+            state
+                .change_energy(
+                    ACTOR,
+                    ACTOR,
+                    "payment".into(),
+                    -50.,
+                    crate::engine::resources::ResourceOrigin::FixedEffect,
+                )
+                .unwrap();
+        }
+        let allowed = affordable && !replace_table;
+        assert_eq!(state.can_resume(&plan), allowed);
+        assert_eq!(state.targets.get_word_pos(), start);
+        let result = state.deliver(plan).unwrap();
+        assert_eq!(
+            matches!(
+                result,
+                Delivery::Request {
+                    start: CastStart::Started,
+                    ..
+                }
+            ),
+            allowed
+        );
+        assert_eq!(state.actions, u32::from(allowed));
+        assert_eq!(
+            state.units[ACTOR].energy,
+            if allowed {
+                30.
+            } else if affordable {
+                50.
+            } else {
+                0.
+            }
+        );
+        assert_eq!(
+            state.targets.get_word_pos(),
+            start + if allowed { 2 } else { 0 }
+        );
+    }
+}
+
+#[test]
+fn lost_ultimate_binding_cancels_paid_request_and_replays_on_another_enemy_for_free() {
+    use crate::engine::{operations::Delivery, state::TargetPolicy};
+    let scene = pending_scene(ActionKind::Ultimate);
+    for replay in [false, true] {
+        let mut state = battle(&scene);
+        let kind = if replay {
+            RequestKind::FreeUltimate
+        } else {
+            RequestKind::Ultimate
+        };
+        let mut request = Pending::for_action(ACTOR, kind, BASIC, Some(UnitId(1)));
+        if replay {
+            request.target_policy = TargetPolicy::ReplayUltimate;
+        }
+        let plan = state.plan_request(&request).unwrap().unwrap();
+        let hp = state.units[2].hp;
+        state.units[1].fixture_hp(0.);
+        assert_eq!(state.can_resume(&plan), replay);
+        let result = state.deliver(plan).unwrap();
+        assert_eq!(matches!(result, Delivery::Cancelled), !replay);
+        assert_eq!(state.units[ACTOR].energy, 50.);
+        assert_eq!(state.units[2].hp < hp, replay);
+    }
+}
+
 fn controlled_opening(scene: &Scenario) -> State<'_, StandardDamage> {
     let mut state = battle(scene);
     state.controlled_opening = state::ControlledOpening::Pending;
-    assert!(state
-        .begin_action(
-            ACTOR,
-            &scene.allies[0].actions[0],
-            CastSource::Slot(BASIC),
+    let cast = state
+        .test_cast(
+            BoundOperation {
+                actor: ACTOR,
+                action: BASIC,
+            },
             CastMode::Normal,
-            None
+            None,
         )
-        .unwrap());
+        .unwrap();
+    assert!(matches!(
+        state.try_begin_action(cast).unwrap(),
+        CastStart::Started
+    ));
     state
 }
 
@@ -225,7 +338,7 @@ fn queued_reselection_and_frozen_bounce_treat_the_same_dead_binding_differently(
         Some(first)
     );
     state.units[first].fixture_hp(0.);
-    assert!(!state.retains_primary(ACTOR, BASIC, first));
+    assert!(!state.opening_window(ACTOR, BASIC).retains(first));
     let mut bounce = BounceTargets::new(
         BounceSelection::BoundFirst,
         state.target_scope(Some(first), 1),
@@ -494,7 +607,7 @@ fn primary_restriction_filters_the_queue_and_manual_centers_but_preserves_splash
         .unwrap()
         .collect::<Vec<_>>();
     assert_eq!(centers, [UnitId(1), UnitId(3)]);
-    assert!(!state.retains_primary(ACTOR, BASIC, restricted));
+    assert!(!state.opening_window(ACTOR, BASIC).retains(restricted));
     let start = state.targets.get_word_pos();
     let chosen = state
         .select_primary(ACTOR, BASIC, PrimaryBinding::QueuedEnemy(Some(restricted)))
@@ -543,9 +656,17 @@ fn omitted_friendly_target_uses_the_injured_ally_and_manual_override_keeps_the_s
                 .unwrap()
                 .collect::<Vec<_>>();
             assert_eq!(centers, [ACTOR, UnitId(1), UnitId(2)]);
-            state
-                .act_turn(ACTOR, BASIC, CastMode::Normal, submitted)
+            let cast = state
+                .test_cast(
+                    BoundOperation {
+                        actor: ACTOR,
+                        action: BASIC,
+                    },
+                    CastMode::Normal,
+                    submitted,
+                )
                 .unwrap();
+            state.cast_turn(cast).unwrap();
             let splash = pattern == TargetPattern::Blast;
             assert_eq!(
                 state.units[1].hp,

@@ -1,25 +1,9 @@
 //! 处理已经出队的插入请求、额外回合收尾和亡语。请求的优先级由 State::ready_request 决定。
 use super::*;
-use operations::{CastStart, PrimaryBinding, QueuedTarget};
+use operations::CastStart;
 use state::TargetPolicy;
 
-impl<F: DamageFormula> SessionCore<'_, F> {
-    /// 预选回合在扣费或作废时记录余额，现场选招在回合开始时记录。
-    fn record_insert_start(&mut self, _actor: UnitId, _kind: RequestKind, _preselected: bool) {
-        trace!(
-            self.state,
-            if _kind == RequestKind::ExtraTurn {
-                "extra_turn_start"
-            } else {
-                "ultimate_turn_start"
-            },
-            _actor,
-            None,
-            None,
-            _preselected.then(|| self.state.units[_actor].request_balance(_kind))
-        );
-    }
-
+impl<'input, F: DamageFormula> SessionCore<'input, F> {
     /// 先登记回合持有人，开始监听内触发的动作也能读取本回合归属。
     fn open_extra_turn(
         &mut self,
@@ -28,7 +12,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         preselected: bool,
     ) -> Result<(), String> {
         if !preselected {
-            self.record_insert_start(actor, RequestKind::ExtraTurn, false);
+            self.state
+                .record_insert_start(actor, RequestKind::ExtraTurn, false);
         }
         self.state.extra_turns.push(state::ExtraTurn {
             owner: actor,
@@ -97,7 +82,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         &mut self,
         actor: UnitId,
         policy: TargetPolicy,
-        selected: Option<(ActionId, &Action, Option<UnitId>)>,
+        selected: Option<&PlannedAction<'input>>,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<bool, String> {
         self.phase = Phase::Boundary(InsertWindow::Open);
@@ -108,25 +93,22 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         }
         if active
             && self.state.can_execute_request(actor)
-            && selected.is_none_or(|(slot, action, target)| {
-                self.state.action_table(actor).still_binds(slot, action)
-                    && self.state.affordable(actor, slot, CastMode::Normal)
-                    && target.is_none_or(|i| self.state.retains_primary(actor, slot, i))
-            })
+            && selected.is_none_or(|plan| self.state.can_resume(plan))
         {
             self.state.extra_tier = 0;
             return Ok(true);
         }
         if selected.is_some() {
             // 作废时记录未付款的余额。
-            self.record_insert_start(actor, RequestKind::ExtraTurn, true);
+            self.state
+                .record_insert_start(actor, RequestKind::ExtraTurn, true);
             trace!(self.state, "request_invalid", actor, None);
         }
         if self.state.can_start_action() && policy != TargetPolicy::ResumeTurn {
             self.abort_insert_action(
                 actor,
-                selected.map(|(_, skill, _)| skill),
-                selected.and_then(|(_, _, target)| target),
+                selected.map(PlannedAction::definition),
+                selected.and_then(PlannedAction::target),
             )?;
         }
         self.close_extra_turn(actor);
@@ -193,149 +175,71 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             self.phase = Phase::Boundary(InsertWindow::Open);
             return self.start_action(ResumeAction::Summon(i), automatic);
         }
-        let skill = self.state.action_table(actor).get(action);
-        let watched = self.state.request_watch(&request);
-        if let Some(index) = watched {
-            if !self.state.watch_can_cast(index)? {
-                trace!(
-                    self.state,
-                    "request_invalid",
-                    actor,
-                    None,
-                    skill.id.as_str()
-                );
-                return self.abort_insert_action(actor, Some(skill), request.primary_target);
-            }
-        }
-        let mut primary = request.primary_target;
-        let binding = QueuedTarget::from(policy);
-        if binding == QueuedTarget::Replay {
-            primary = primary.filter(|&i| self.state.retains_primary(actor, action, i));
-        }
-        if let Some(i) = watched.and_then(|i| self.state.listeners.persistent[i].ordered) {
-            primary = self.state.ordered_target(i, primary)?;
-            if primary.is_none() {
-                return self.abort_insert_action(actor, Some(skill), request.primary_target);
-            }
-        }
-        let mode = match kind {
-            RequestKind::Ultimate | RequestKind::FollowUp => CastMode::Normal,
-            RequestKind::ExtraTurn => CastMode::ExtraTurn(None),
-            RequestKind::FreeUltimate => CastMode::FreeUltimate,
-            RequestKind::ExtraSkill => CastMode::ExtraSkill {
-                copy_can_repeat: policy == TargetPolicy::EnemyOrRandom,
-            },
-            RequestKind::InsertEffects => unreachable!("pure effects are handled before actions"),
+        let Some(plan) = self.state.plan_request(&request)? else {
+            let skill = self.state.action_table(actor).get(action);
+            return self.abort_insert_action(actor, Some(skill), request.primary_target);
         };
-        if mode == CastMode::FreeUltimate && skill.kind != ActionKind::Ultimate {
-            return Err("free ultimate requires an ultimate action".into());
-        }
-        let selection = self.state.selection(actor, action);
-        if self
-            .state
-            .basic_enhancement(actor)
-            .is_some_and(|rule| rule.contains(&action))
-            || selection.preparation.is_some()
-        {
-            return Err("a selection control cannot be a requested action".into());
-        }
-        if binding != QueuedTarget::ReselectEnemy
-            && primary.is_some_and(|i| !self.state.retains_primary(actor, action, i))
-        {
-            trace!(self.state, "request_target_invalid", actor, primary);
-            return self.abort_insert_action(actor, Some(skill), primary);
-        }
-        // 额外回合开始可以补充代付资源，须在支付检查和随机改选之前结算。
         if kind == RequestKind::ExtraTurn {
-            if !self.begin_extra_turn(actor, policy, Some((action, skill, primary)), cancel)? {
+            if !self.begin_extra_turn(actor, policy, Some(&plan), cancel)? {
                 return Ok(());
             }
-        } else if !self.state.affordable(actor, action, mode) {
-            if binding == QueuedTarget::Replay {
-                return self.state.request_replay_turn(actor);
-            }
-            trace!(self.state, "request_invalid", actor, None);
-            return self.abort_insert_action(actor, Some(skill), primary);
-        }
-        // 先核对执行资格，作废的请求不推进随机流。
-        if binding == QueuedTarget::ReselectEnemy {
-            primary =
-                self.state
-                    .select_primary(actor, action, PrimaryBinding::QueuedEnemy(primary))?;
-            if primary.is_none() {
-                trace!(
-                    self.state,
-                    "request_target_invalid",
-                    actor,
-                    request.primary_target,
-                    skill.id.as_str()
-                );
-                return self.abort_insert_action(actor, Some(skill), request.primary_target);
-            }
+        } else if !self.state.can_resume(&plan) {
+            // 已作废的请求直接执行取消或复放策略，不打开新的登记窗口。
+            return self.deliver_action(plan);
         }
         self.phase = Phase::Boundary(InsertWindow::Open);
-        let op = BoundOperation { actor, action };
-        self.start_action(
-            ResumeAction::Request(op, kind, mode, primary, watched),
-            automatic,
-        )
+        self.start_action(ResumeAction::Planned(plan), automatic)
     }
 
-    pub(super) fn cast_request(
-        &mut self,
-        op: BoundOperation,
-        kind: RequestKind,
-        mut mode: CastMode,
-        primary: Option<UnitId>,
-        watched: Option<usize>,
-    ) -> Result<(), String> {
-        let BoundOperation { actor, action } = op;
-        let skill = self.state.action_table(actor).get(action);
-        let inserted = matches!(
-            kind,
-            RequestKind::Ultimate | RequestKind::FreeUltimate | RequestKind::ExtraTurn
-        );
-        if inserted {
-            // 有复制窗口的预选动作等副本结束后再付费。其余预选沿用既有扣费和记录顺序。
-            if mode != CastMode::FreeUltimate && !self.state.can_copy_action(actor, action, mode) {
-                let paid = self.state.pay(actor, skill, mode)?;
-                mode = if kind == RequestKind::ExtraTurn {
-                    CastMode::ExtraTurn(Some(paid))
-                } else {
-                    CastMode::Prepaid(paid)
-                };
-            }
-            self.record_insert_start(actor, kind, true);
-        }
-        let start = if kind == RequestKind::ExtraTurn {
-            self.assist_turn = false;
-            self.state.cast_turn(actor, action, mode, primary)?
-        } else if inserted
-            && self
+    /// 恢复后只处理回合归属和中止通知。动作模块在最后一次资格检查后接管目标与付款。
+    pub(super) fn deliver_action(&mut self, plan: PlannedAction<'input>) -> Result<(), String> {
+        let turn = plan.turn();
+        if let Some((user, DecisionPoint::NormalTurn)) = turn {
+            debug_assert!(self
                 .state
-                .try_start_segments(actor, action, mode, primary)?
-        {
-            return self.finish_turn_action(DecisionPoint::Insert, actor);
-        } else {
-            if let Some(index) = watched {
-                self.state.listeners.persistent[index].running = true;
-            }
-            let start = self.state.cast_slot(actor, action, mode, primary)?;
-            if let Some(index) = watched {
-                self.state.listeners.persistent[index].running = false;
-            }
-            start
-        };
-        if let CastStart::Invalidated(target) = start {
-            // 优先沿用请求选定的主目标，未指定时使用复制窗口打开前绑定的目标。
-            self.abort_insert_action(actor, Some(skill), primary.or(target))?;
+                .timeline
+                .natural_turn()
+                .is_some_and(|turn| turn.selecting() && turn.actor() == user));
+            self.state.timeline.resolve_natural_turn();
         }
-        if kind == RequestKind::ExtraTurn {
-            return self.finish_turn_action(DecisionPoint::ExtraTurn, actor);
-        } else if inserted {
-            return self.finish_turn_action(DecisionPoint::Insert, actor);
+        let actor = plan.operation().actor();
+        let skill = plan.definition();
+        let primary = plan.target();
+        let extra = plan.extra_request();
+        if extra {
+            self.assist_turn = false;
         }
-        Ok(())
+        match self.state.deliver(plan)? {
+            Delivery::Turn(assist) => {
+                let (user, point) = turn.ok_or("missing turn selection")?;
+                self.pending_assist = assist;
+                self.finish_turn_action(point, user)
+            }
+            Delivery::Cancelled => {
+                if let Some((user, point)) = turn {
+                    return self.finish_turn_action(point, user);
+                }
+                if extra {
+                    self.state
+                        .record_insert_start(actor, RequestKind::ExtraTurn, true);
+                }
+                self.abort_insert_action(actor, Some(skill), primary)?;
+                if extra {
+                    self.close_extra_turn(actor);
+                }
+                Ok(())
+            }
+            Delivery::ReplayedAsTurn => Ok(()),
+            Delivery::Request { point, start } => {
+                if let CastStart::Invalidated(target) = start {
+                    self.abort_insert_action(actor, Some(skill), primary.or(target))?;
+                }
+                if let Some(point) = point {
+                    return self.finish_turn_action(point, actor);
+                }
+                Ok(())
+            }
+        }
     }
 
     /// 若本次行动触发亡语，等亡语结算后再结束插入回合。
@@ -357,14 +261,14 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         &mut self,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<bool, String> {
-        while let Some(PendingDeathRattle {
-            owner,
-            action,
-            source,
-        }) = self.state.death_rattles.pop_front()
-        {
+        while let Some(pending) = self.state.death_rattles.pop_front() {
+            let PendingDeathRattle {
+                owner,
+                action: _action,
+                source,
+            } = pending;
             #[cfg(feature = "diagnostics")]
-            let action_id = &self.state.units[owner].spec.actions.get(action).id;
+            let action_id = &self.state.units[owner].spec.actions.get(_action).id;
             let invalid = source.is_some_and(|i| !self.state.is_primary_enemy(owner, i));
             if !invalid && self.stop_before_action(cancel) {
                 return Ok(true);
@@ -383,13 +287,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             if invalid {
                 continue;
             }
-            // 登记时已确认该动作没有资源消耗或收益。
-            let mode = if source.is_some() {
-                CastMode::Prepaid(0)
-            } else {
-                CastMode::UntargetedDeathRattle
-            };
-            self.state.act(owner, action, mode, source)?;
+            self.state.cast_death_rattle(pending)?;
         }
         Ok(false)
     }

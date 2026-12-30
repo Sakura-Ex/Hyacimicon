@@ -724,7 +724,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             request.points = self.highest_banger();
         }
         self.independents.active_elation = Some(request);
-        let result = self.act(actor, index, CastMode::Moment, None);
+        let result = self.cast_moment(actor, index);
         let done = self
             .independents
             .active_elation
@@ -802,7 +802,7 @@ impl<F: DamageFormula> moment::MomentTurn for MomentStep<'_, '_, F> {
         if state.can_act(owner) && state.has_living_enemy(owner) {
             let action = state.elation_skill(owner).ok_or("missing elation skill")?;
             if let Some(index) = state.moment_action(owner, action)? {
-                state.act(owner, index, CastMode::Moment, None)?;
+                state.cast_moment(owner, index)?;
                 state.independents.performers.push(owner);
                 self.progress.registration_pending = true;
             }

@@ -1,6 +1,15 @@
 //! 心控沿用状态寿命、选敌随机流和完整动作入口。补控只在调度边界尝试一次。
 use super::*;
-use crate::engine::session::ControlledAction;
+/// 登记期间仅保存受控动作和原定义。受控普攻在首个实际读取点才抽取目标。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct ControlledAction<'a>(ControlChoice<'a>);
+
+#[derive(Clone, Copy)]
+enum ControlChoice<'a> {
+    Basic(ActionId, &'a Action, CastMode),
+    Fixed(UnitId, &'a Action),
+    Mutual(UnitId, &'a Action),
+}
 
 enum ControlledTurn<'a> {
     Basic,
@@ -318,19 +327,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Option<ControlledAction<'a>> {
         match self.status_control(actor) {
             Some(ControlledTurn::Fixed(owner, action)) => {
-                return Some(ControlledAction::Fixed(owner, action));
+                return Some(ControlledAction(ControlChoice::Fixed(owner, action)));
             }
             None => {
                 let (owner, c) = self.control?;
-                return Some(ControlledAction::Mutual(owner, c.action));
+                return Some(ControlledAction(ControlChoice::Mutual(owner, c.action)));
             }
             Some(ControlledTurn::Basic) => {}
         }
-        let mode = if point == DecisionPoint::ExtraTurn {
-            CastMode::ExtraTurn(None)
-        } else {
-            CastMode::Normal
-        };
+        let mode = CastMode::for_turn(point);
         let basic = self.selectable_actions(actor).find(|(id, a)| {
             a.kind == ActionKind::Basic
                 && !self.targets_allies(actor, *id)
@@ -339,19 +344,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })
                 && self.action_available(actor, *id, mode)
         });
-        basic.map(|(id, _)| ControlledAction::Basic(id, mode))
+        basic.map(|(id, action)| ControlledAction(ControlChoice::Basic(id, action, mode)))
     }
 
-    fn force_basic(&mut self, actor: UnitId, id: ActionId, mode: CastMode) -> Result<(), String> {
-        // 登记期间阵列可能变化。群攻和后段才选敌的普攻只要求阵列内还有可攻击对象。
-        if !self.opening_targets_available(actor, id)
-            || self.action_targets(actor, id).opponents().next().is_none()
-        {
-            return Ok(());
+    pub(in crate::engine) fn control_permission(
+        &self,
+        actor: UnitId,
+        choice: &ControlledAction<'_>,
+    ) -> InputPermission {
+        match choice.0 {
+            ControlChoice::Basic(id, ..) => self.selection(actor, id).input_permission,
+            ControlChoice::Fixed(_, action) | ControlChoice::Mutual(_, action) => {
+                self.action_permission(actor, action)
+            }
         }
-        // 选队员会暂停动作，首读资格随动作保留到重选敌人或动作收尾。
-        self.controlled_opening = state::ControlledOpening::Pending;
-        self.act_turn(actor, id, mode, None)
     }
 
     /// 嵌套分支里实际执行的重选结束首段。攻击开始前先绑定已经确定的落点。
@@ -377,9 +383,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         choice: ControlledAction<'a>,
     ) -> Result<(), String> {
-        let (owner, action, target) = match choice {
-            ControlledAction::Basic(id, mode) => return self.force_basic(actor, id, mode),
-            ControlledAction::Fixed(owner, action) => {
+        let (owner, action, target) = match choice.0 {
+            ControlChoice::Basic(id, definition, mode) => {
+                return self.force_basic(actor, id, definition, mode)
+            }
+            ControlChoice::Fixed(owner, action) => {
                 let side = if owner == actor {
                     TargetSide::Opposing
                 } else {
@@ -401,16 +409,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 (owner, action, targets.next())
             }
             // 独处时的伤害已在回合开始结算，仍需完成受控动作的计数和收尾。
-            ControlledAction::Mutual(owner, action) => {
+            ControlChoice::Mutual(owner, action) => {
                 (owner, action, self.charm_target(owner, actor))
             }
         };
-        self.execute_action(
-            actor,
-            action,
-            CastSource::Controlled,
-            CastMode::Controlled(owner),
-            Some(target.unwrap_or(actor)),
-        )
+        self.execute_controlled(actor, owner, action, target.unwrap_or(actor))
     }
 }

@@ -443,13 +443,6 @@ impl<'a> ActionTable<'a> {
     }
 }
 
-/// 引擎生成的合法操作，或已通过当前决策窗口校验的手动选择。
-#[derive(Clone, Copy)]
-pub(super) struct BoundOperation {
-    pub(super) actor: UnitId,
-    pub(super) action: ActionId,
-}
-
 /// 监听器按全场名称匹配，覆盖不同单位的同名技能及状态、独立事件等来源。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct EventNameId(usize);

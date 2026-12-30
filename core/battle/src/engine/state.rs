@@ -2095,11 +2095,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         let free = mode == CastMode::FreeUltimate && action.kind == ActionKind::Ultimate;
-        let can_pay =
-            free || matches!(
-                mode,
-                CastMode::Copy | CastMode::Prepaid(_) | CastMode::ExtraTurn(Some(_))
-            ) || action.energy_cost <= unit.energy
+        let can_pay = free
+            || mode == CastMode::Copy
+            || action.energy_cost <= unit.energy
                 && self.sp_payment(actor, action, mode).0 <= self.sp[self.side(actor)];
         can_pay
             && unit

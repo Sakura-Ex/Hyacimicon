@@ -4,10 +4,13 @@ pub(super) use eligibility::SelectionRole;
 mod formation;
 mod inserts;
 mod mind_control;
-pub(super) use mind_control::ControlActions;
+pub(super) use mind_control::{ControlActions, ControlledAction};
 mod profiles;
 pub(super) use profiles::{ActionProfile, ActionProfiles};
 mod sequence;
+mod submission;
+use submission::{Admission, AuthorizedCast, Receipt};
+pub(super) use submission::{Delivery, PlannedAction};
 mod targets;
 pub(super) use targets::{
     BounceTargets, NoPrimary, PrimaryBinding, QueuedTarget, TargetPlan, TargetValidity, Targets,
@@ -19,39 +22,52 @@ use super::observation::DecisionBuffers;
 use super::state::TargetPolicy;
 use super::*;
 
-/// 动作的执行方式决定实际费用；普通和额外施放共用同一份战技定义。
+/// 操作表内的位置只能由本模块列举，或从本次决策已校验的菜单项还原。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct BoundOperation {
+    actor: UnitId,
+    action: ActionId,
+}
+
+impl BoundOperation {
+    pub(super) fn actor(self) -> UnitId {
+        self.actor
+    }
+    pub(super) fn action(self) -> ActionId {
+        self.action
+    }
+}
+
+/// 执行方式只决定费用规则。实付值由本次授权持有。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CastMode {
     Normal,
     /// 受控者执行动作，效果由控制者的面板结算。
     Controlled(UnitId),
     Moment,
-    Prepaid(u8),
-    UntargetedDeathRattle,
-    ExtraTurn(Option<u8>),
+    DeathRattle,
+    ExtraTurn,
     FreeUltimate,
     ExtraSkill {
         copy_can_repeat: bool,
     },
-    /// 助战作为额外战技时，在标记回调前结清能量，保留额外战技身份。
-    PrepaidExtraSkill,
+
     Copy,
 }
 
 impl CastMode {
     pub(super) fn is_extra_skill(self) -> bool {
-        matches!(self, Self::ExtraSkill { .. } | Self::PrepaidExtraSkill)
+        matches!(self, Self::ExtraSkill { .. })
     }
 
     pub(super) fn sp_cost(self, action: &Action) -> u8 {
         match self {
-            Self::UntargetedDeathRattle
+            Self::DeathRattle
             | Self::FreeUltimate
             | Self::Copy
             | Self::ExtraSkill { .. }
-            | Self::PrepaidExtraSkill
             | Self::Controlled(_) => 0,
-            Self::Normal | Self::Prepaid(_) | Self::ExtraTurn(_) | Self::Moment => action.sp_cost,
+            Self::Normal | Self::ExtraTurn | Self::Moment => action.sp_cost,
         }
     }
 }
@@ -134,7 +150,7 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn in_extra_turn(&self, actor: UnitId) -> bool {
         self.current_action
-            .is_some_and(|a| a.actor == actor && matches!(a.mode, CastMode::ExtraTurn(_)))
+            .is_some_and(|a| a.actor == actor && a.mode == CastMode::ExtraTurn)
     }
 }
 
@@ -261,24 +277,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    /// 调用前已确认可支付。保留实付值供行动开始后的资源事件使用。
+    #[cfg(all(test, feature = "diagnostics"))]
     pub(super) fn pay(
         &mut self,
         actor: UnitId,
         action: &Action,
         mode: CastMode,
     ) -> Result<u8, String> {
+        Ok(self.debit(actor, action, mode)?.0)
+    }
+
+    /// 只有通过提交检查后才能结清费用。付款记录随本次施放交给开始事件。
+    fn debit(&mut self, actor: UnitId, action: &Action, mode: CastMode) -> Result<Receipt, String> {
         self.pay_with_markers(actor, action, mode, None)
     }
 
     /// 校验共享点数和能量后一次扣清。标记和次数在首次通知前写入，实付事件留到动作开始。
-    pub(super) fn pay_with_markers(
+    fn pay_with_markers(
         &mut self,
         actor: UnitId,
         action: &Action,
         mode: CastMode,
         markers: Option<state::PaymentFields<'_>>,
-    ) -> Result<u8, String> {
+    ) -> Result<Receipt, String> {
         if action.energy_cost > self.units[actor].energy {
             return Err("insufficient energy".into());
         }
@@ -345,7 +366,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             );
             self.notify_modifier_removed(actor, key, actor)?;
         }
-        Ok(spent)
+        Ok(Receipt(spent))
     }
 
     /// Queue an insertion, deduplicating ultimates and like-for-like counters.
@@ -1035,10 +1056,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 legal.then_some(op)
             });
-        let assist = self.assist_operations(actor, tier).filter(move |&op| {
-            self.turn_choice(Some(actor), op) == TurnChoice::Assist
-                && !self.selection(op.actor, op.action).request_only
-        });
+        let assist = self
+            .assist_operations(actor, tier)
+            .map(|(actor, action)| BoundOperation { actor, action })
+            .filter(move |&op| {
+                self.turn_choice(Some(actor), op) == TurnChoice::Assist
+                    && !self.selection(op.actor, op.action).request_only
+            });
         assist.chain(own)
     }
 
@@ -1050,8 +1074,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    /// 已校验的公开操作还原为内部实例身份。
-    pub(super) fn bound_operation(&self, op: Operation) -> BoundOperation {
+    /// 公开操作来自本次决策的菜单，转换前已核对决策号、行动者和槽位。
+    pub(super) fn bound_operation(&self, choice: session::CheckedOperation<'_>) -> BoundOperation {
+        let op = choice.operation();
         BoundOperation {
             actor: self.runtime_actor_index(op.actor),
             action: ActionId(op.action),
@@ -1233,20 +1258,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let mut push = |action: ActionId| {
                 legal.push(self.public_operation(BoundOperation { actor, action }))
             };
-            let table = self.action_table(actor);
-            if let Some(rule) = table.combo(segment.action) {
-                push(rule.broken);
-                push(rule.intact);
-            } else if let Some(rule) = table.breath_sequence(segment.action) {
-                push(self.breath_skill(actor, rule));
-                if self.can_end_breath(actor, rule) {
-                    push(rule.claw);
-                }
-            } else if let Some(rule) = table.charge_sequence(segment.action) {
-                push(rule.charge);
-                if self.sequence_value(actor, rule.config.resource)? > 0. {
-                    push(rule.release);
-                }
+            if let Some(choices) = self.sequence_options(segment)? {
+                choices.actions().for_each(push);
             } else {
                 push(segment.action);
             }
@@ -1263,36 +1276,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
     }
 
-    /// 执行一个完整动作，依次处理绑定、付费、效果、收益与结束事件。
-    pub(super) fn act(
-        &mut self,
-        actor: UnitId,
-        index: ActionId,
-        mode: CastMode,
-        primary_target: Option<UnitId>,
-    ) -> Result<(), String> {
-        self.cast_slot(actor, index, mode, primary_target)
-            .map(|_| ())
-    }
-
-    /// 执行技能槽中的完整动作，向预选请求返回首次施放的结果。
-    pub(super) fn cast_slot(
-        &mut self,
-        actor: UnitId,
-        index: ActionId,
-        mut mode: CastMode,
-        primary_target: Option<UnitId>,
-    ) -> Result<CastStart, String> {
-        let skill = self.action_table(actor).get(index);
-        if matches!(mode, CastMode::ExtraSkill { .. }) {
-            if let Some(rule) = self.assist_rule(actor, index) {
-                self.pay_assist(actor, actor, skill, rule, mode)?;
-                mode = CastMode::PrepaidExtraSkill;
-            }
-        }
-        self.begin_elation_borrow(actor, mode, skill.kind)?;
-        let result =
-            self.try_execute_action(actor, skill, CastSource::Slot(index), mode, primary_target);
+    /// 执行已授权的动作。挂起时仅保留意图，实付记录不能随会话分叉重放。
+    fn cast_slot(&mut self, cast: AuthorizedCast<'a>) -> Result<CastStart, String> {
+        let actor = cast.actor;
+        self.begin_elation_borrow(actor, cast.mode, cast.definition.kind)?;
+        let result = self.try_execute_action(cast);
         self.end_elation_borrow(actor);
         result
     }
@@ -1303,41 +1291,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         (self.axes[summon.axis].unit(), summon.action)
     }
 
-    pub(super) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
-        let (owner, action) = self.summon_action(i);
-        if self.units[owner]
-            .modifiers
-            .delta(Property::SummonRequiresUncontrolledOwner)?
-            > 0.
-            && !self.can_rescue(owner)
-        {
-            return Ok(());
-        }
-        self.execute_action(owner, action, CastSource::Summon(i), CastMode::Normal, None)
-    }
-
-    /// 召唤物和强制动作没有待清理的预选请求。
-    fn execute_action(
-        &mut self,
-        actor: UnitId,
-        action: &'a Action,
-        source: CastSource,
-        mode: CastMode,
-        primary_target: Option<UnitId>,
-    ) -> Result<(), String> {
-        self.try_execute_action(actor, action, source, mode, primary_target)
-            .map(|_| ())
-    }
-
-    fn try_execute_action(
-        &mut self,
-        actor: UnitId,
-        action: &'a Action,
-        source: CastSource,
-        mode: CastMode,
-        primary_target: Option<UnitId>,
-    ) -> Result<CastStart, String> {
-        let start = self.try_begin_action(actor, action, source, mode, primary_target)?;
+    fn try_execute_action(&mut self, cast: AuthorizedCast<'a>) -> Result<CastStart, String> {
+        let (actor, action, source, mode, primary_target) = (
+            cast.actor,
+            cast.definition,
+            cast.source,
+            cast.mode,
+            cast.primary,
+        );
+        let start = self.try_begin_action(cast)?;
         if !matches!(start, CastStart::Started) {
             return Ok(start);
         }
@@ -1350,30 +1312,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(start)
     }
 
-    /// 回合选招先处理准备输入，完整施放沿用分段和连续选招入口。
-    pub(super) fn act_turn(
-        &mut self,
-        actor: UnitId,
-        id: ActionId,
-        mode: CastMode,
-        primary: Option<UnitId>,
-    ) -> Result<(), String> {
-        let Some(preparation) = self.selection(actor, id).preparation else {
-            return self.cast_turn(actor, id, mode, primary).map(|_| ());
-        };
-        if !matches!(mode, CastMode::Normal | CastMode::ExtraTurn(None))
-            || !self.affordable(actor, id, mode)
-        {
-            return Err("skill preparation requires an available turn choice".into());
-        }
-        self.preparing = Some(actor);
-        let result = self.prepare_skill(actor, id, mode, primary, preparation);
-        self.preparing = None;
-        result?;
-        self.continue_turn = true;
-        self.settle_enemy_phases()
-    }
-
     /// 按本次输入的目标付费并执行效果，原回合继续持有选招权。
     fn prepare_skill(
         &mut self,
@@ -1384,7 +1322,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         preparation: action::Preparation,
     ) -> Result<(), String> {
         let action = self.action_table(actor).get(id);
-        let target = self.bind_primary(actor, id, primary)?;
+        let (target, _) = self.bind_opening(actor, id, primary)?;
         self.record_resolution(Some(actor), &action.id)?;
         let uses = self
             .extra_turns
@@ -1399,7 +1337,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .map_or(0, |index| uses.swap_remove(index).1);
         uses.push((action, used + 1));
         self.with_bound_target(target, |state| {
-            let paid = state.pay(actor, action, mode)?;
+            let paid = state.debit(actor, action, mode)?.0;
             let spent = if preparation.count_free_sp {
                 action.sp_cost
             } else {
@@ -1419,25 +1357,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 现场选招和预选回合共用第一段绑定与后续选敌。预选已付款的动作沿用原支付记录。
-    pub(super) fn cast_turn(
-        &mut self,
-        actor: UnitId,
-        action: ActionId,
-        mode: CastMode,
-        primary: Option<UnitId>,
-    ) -> Result<CastStart, String> {
-        let table = self.action_table(actor);
-        let skill = table.get(action);
-        let breath = table.breath_sequence(action);
+    fn cast_turn(&mut self, cast: AuthorizedCast<'a>) -> Result<CastStart, String> {
+        let actor = cast.actor;
+        let action = cast.source.slot().ok_or("missing turn action")?;
+        let skill = cast.definition;
+        let breath = self.action_table(actor).breath_sequence(action);
         if breath.is_none() && next_turn_selection(&skill.effects).is_none() {
-            return self.cast_slot(actor, action, mode, primary);
+            return self.cast_slot(cast);
         }
-        let point = if matches!(mode, CastMode::ExtraTurn(_)) {
+        let point = if cast.mode == CastMode::ExtraTurn {
             DecisionPoint::ExtraTurn
         } else {
             DecisionPoint::NormalTurn
         };
-        let start = self.try_begin_action(actor, skill, CastSource::Slot(action), mode, primary)?;
+        let start = self.try_begin_action(cast)?;
         if !matches!(start, CastStart::Started) {
             return Ok(start);
         }
@@ -1448,8 +1381,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             index: if breath.is_some() { 1 } else { 2 },
             turn: Some(point),
         };
-        if let Some(rule) = breath {
-            self.advance_breath(segment, rule, Some(action))?;
+        if breath.is_some() {
+            self.advance_breath(segment, action)?;
         } else {
             self.advance_segments(segment, 0)?;
         }
@@ -1588,14 +1521,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 预选回合和施放入口共用复制资格，避免在副本之前消费原动作费用。
-    pub(super) fn can_copy_action(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
+    fn can_copy_action(&self, actor: UnitId, id: ActionId, mode: CastMode) -> bool {
         self.listeners.observes(BattleEvent::BeforeActionCopy)
             && matches!(
                 mode,
-                CastMode::Normal
-                    | CastMode::Prepaid(_)
-                    | CastMode::ExtraTurn(_)
-                    | CastMode::ExtraSkill { .. }
+                CastMode::Normal | CastMode::ExtraTurn | CastMode::ExtraSkill { .. }
             )
             && self.selection(actor, id).targets.cast
             && !self.targets_allies(actor, id)
@@ -1615,11 +1545,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let action = active.definition;
         self.bound_target = None;
         self.current_action = None;
-        if !self.can_act(actor)
-            || !self.action_table(actor).still_binds(id, action)
-            || self.action_targets(actor, id).opponents().next().is_none()
-            || !self.affordable(actor, id, active.payment_mode())
-        {
+        if !self.can_use_slot(
+            BoundOperation { actor, action: id },
+            action,
+            Admission::Recast(active.payment_mode()),
+        ) {
             return Ok(false);
         }
         // 当前动作决定默认选敌、效果目标和随机重选所在的阵列。
@@ -1644,71 +1574,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 分段终结技只在原动作开始后进入选段流程。
-    fn begin_action(
-        &mut self,
-        actor: UnitId,
-        action: &'a Action,
-        source: CastSource,
-        mode: CastMode,
-        primary_target: Option<UnitId>,
-    ) -> Result<bool, String> {
-        Ok(matches!(
-            self.try_begin_action(actor, action, source, mode, primary_target)?,
-            CastStart::Started
-        ))
-    }
-
-    fn try_begin_action(
-        &mut self,
-        actor: UnitId,
-        action: &'a Action,
-        source: CastSource,
-        mode: CastMode,
-        primary_target: Option<UnitId>,
-    ) -> Result<CastStart, String> {
-        let table = self.action_table(actor);
-        let choices = &table.choices;
+    fn try_begin_action(&mut self, cast: AuthorizedCast<'a>) -> Result<CastStart, String> {
+        let actor = cast.actor;
+        let action = cast.definition;
+        let source = cast.source;
+        let mode = cast.mode;
         let slot = source.slot();
-        if slot.is_some_and(|id| choices.selections[id.0].preparation.is_some()) {
-            return Err("skill preparation cannot be cast".into());
-        }
-        if action.kind == ActionKind::FollowUp
-            && (choices
-                .combo
-                .is_some_and(|r| slot == Some(r.broken) || slot == Some(r.intact))
-                || choices
-                    .charge
-                    .is_some_and(|r| slot == Some(r.charge) || slot == Some(r.release)))
-        {
-            return Err("sequence choices require an active ultimate".into());
-        }
-        if (action.kind == ActionKind::Elation) != (mode == CastMode::Moment)
-            || (mode == CastMode::Moment
-                && self.independents.moment_damage.is_none()
-                && self.independents.active_elation.is_none()
-                && !self
-                    .rules()
-                    .elation_skills
-                    .contains_key(&self.rule_id(actor)))
-        {
-            return Err("elation skill requires the independent moment axis".into());
-        }
-        // 普通选招已通过当前合法列表；排队请求在实际入口重新检查资源。
-        // 群体额外战技没有主目标，跳过默认选敌。
-        let defer_primary = mode == CastMode::UntargetedDeathRattle
-            || self.controlled_opening.pending()
-            || slot.is_some_and(|id| {
-                self.selection(actor, id).opening == action::Opening::AfterLaunch
-            });
-        let primary_target = if defer_primary {
-            None
-        } else if !matches!(mode, CastMode::Controlled(_)) {
-            slot.and_then(|id| self.opening_window(actor, id).forced())
-                .or(primary_target)
-        } else {
-            primary_target
-        };
-        let assist = slot.is_some_and(|id| choices.assist == Some(id));
         let (profile, event_name) = self.resolve_profile(actor, action, source);
         let active = ActiveAction {
             spent_sp: false,
@@ -1722,34 +1593,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             definition: action,
         };
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
-        self.bound_target = if defer_primary || (mode.is_extra_skill() && primary_target.is_none())
-        {
-            None
-        } else if assist && primary_target.is_some() {
-            // 交权时已核验。数值表达式仍可读取原对象，具体效果按当前可选性筛选受益者。
-            primary_target
-        } else if let Some(id) = slot {
-            self.bind_primary(actor, id, primary_target)?
-        } else if let Some(id) = source
-            .summon()
-            .and_then(|id| self.summons[id.0].designation)
-            .filter(|(owner, _)| *owner == self.rule_id(actor))
-            .and_then(|(_, rule)| {
-                self.action_table(actor)
-                    .find(&rule.action, |a| a.kind == ActionKind::Skill)
-            })
-        {
-            self.default_primary(actor, id, SelectionRole::Ally)?
-        } else if profile.friendly_primary {
-            primary_target.or_else(|| self.lowest_hp_target(actor, self.units[actor].ally))
-        } else {
-            primary_target
-                .or_else(|| self.companion_target(actor, action))
-                .or_else(|| self.lowest_hp_target(actor, !self.units[actor].ally))
-        };
-        let mut trace_target = primary_target;
+        self.bound_target = cast.primary;
+        let mut trace_target = cast.trace_target;
+        let receipt = cast.into_receipt();
         if let Some(id) = slot.filter(|&id| {
-            self.can_copy_action(actor, id, mode)
+            receipt.is_none()
+                && self.can_copy_action(actor, id, mode)
                 && self
                     .bound_target
                     .is_none_or(|i| self.is_primary_enemy(actor, i))
@@ -1780,11 +1629,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if first.is_copy() {
                 locked = self.bound_target;
-                self.start_cast(first, locked)?;
+                self.start_cast(first, locked, None)?;
                 self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
                 self.finish_action(actor, action, None)?;
                 // 原动作施放时由 start_cast 重置续选。若原动作失效，保留副本给本回合的续选。
-                self.continue_turn &= matches!(mode, CastMode::Normal | CastMode::ExtraTurn(_));
+                self.continue_turn &= matches!(mode, CastMode::Normal | CastMode::ExtraTurn);
                 if !self.can_start_action() || !self.revalidate_enemy_cast(&active, id, locked)? {
                     return Ok(CastStart::CopyOnly);
                 }
@@ -1794,7 +1643,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 trace_target = self.bound_target;
             }
         }
-        self.start_cast(active, trace_target)?;
+        self.start_cast(active, trace_target, receipt)?;
         Ok(CastStart::Started)
     }
 
@@ -1827,6 +1676,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         active: ActiveAction<'a>,
         _primary_target: Option<UnitId>,
+        receipt: Option<Receipt>,
     ) -> Result<(), String> {
         let ActiveAction {
             actor,
@@ -1838,13 +1688,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.continue_turn = false;
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
         self.attack.owner = Some(actor);
-        let spent = match mode {
-            CastMode::Prepaid(points) | CastMode::ExtraTurn(Some(points)) => points,
-            CastMode::FreeUltimate
-            | CastMode::Copy
-            | CastMode::Controlled(_)
-            | CastMode::PrepaidExtraSkill => 0,
-            _ => self.pay(actor, action, mode)?,
+        let spent = match receipt {
+            Some(Receipt(points)) => points,
+            None if matches!(
+                mode,
+                CastMode::FreeUltimate
+                    | CastMode::Copy
+                    | CastMode::Controlled(_)
+                    | CastMode::DeathRattle
+            ) =>
+            {
+                0
+            }
+            None => self.debit(actor, action, mode)?.0,
         };
         if let Some(active) = &mut self.current_action {
             active.spent_sp = spent > 0;

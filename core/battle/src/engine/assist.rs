@@ -5,13 +5,13 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) struct AssistCast<'a> {
     pub(super) user: UnitId,
-    owner: UnitId,
-    rule: &'a AssistSkill,
-    partner: bool,
+    pub(super) owner: UnitId,
+    pub(super) rule: &'a AssistSkill,
+    pub(super) partner: bool,
 }
 
 impl AssistSkill {
-    fn uses_charge(&self, user: UnitId, owner: UnitId) -> bool {
+    pub(super) fn uses_charge(&self, user: UnitId, owner: UnitId) -> bool {
         user != owner || !self.self_free
     }
 }
@@ -29,7 +29,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         user: UnitId,
         tier: u8,
-    ) -> impl Iterator<Item = BoundOperation> + '_ {
+    ) -> impl Iterator<Item = (UnitId, ActionId)> + '_ {
         let rules = &self.rules().assist_skills;
         let unit = &self.units[user];
         let eligible = !rules.is_empty()
@@ -59,85 +59,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let action = caster.spec.actions.choices.assist?;
             self.affordable(owner, action, CastMode::Normal)
-                .then_some(BoundOperation {
-                    actor: owner,
-                    action,
-                })
-        })
-    }
-
-    /// 普通交权和额外战技共用标记。额外施放沿用战技的能量费，保留助战次数。
-    pub(super) fn pay_assist(
-        &mut self,
-        owner: UnitId,
-        user: UnitId,
-        action: &Action,
-        rule: &AssistSkill,
-        mode: CastMode,
-    ) -> Result<(bool, u8), String> {
-        let index = rule
-            .partners
-            .iter()
-            .position(|&id| id == self.rule_id(user));
-        let marks = [
-            (&rule.self_use, f64::from(user == owner)),
-            (&rule.partner_index, index.map_or(0., |i| (i + 1) as f64)),
-        ];
-        let charge = if !mode.is_extra_skill() && rule.uses_charge(user, owner) {
-            let charges = self.units[owner]
-                .dynamic_values
-                .get(&rule.charges)
-                .ok_or("missing assist charges")?;
-            if *charges < 1. {
-                return Err("insufficient assist charges".into());
-            }
-            Some((&rule.charges, charges - 1.))
-        } else {
-            None
-        };
-        let fields = self.prepare_payment_fields(user, owner, marks.into_iter().chain(charge))?;
-        let paid = self.pay_with_markers(owner, action, mode, Some(fields))?;
-        Ok((index.is_some(), paid))
-    }
-
-    pub(super) fn cast_assist(
-        &mut self,
-        user: UnitId,
-        op: &BoundOperation,
-        rule: &'a AssistSkill,
-        primary: Option<UnitId>,
-        point: DecisionPoint,
-    ) -> Result<AssistCast<'a>, String> {
-        let owner = op.actor;
-        let action = self.action_table(owner).get(op.action);
-        // 指定和自动选择的队友都在交权时确定。付款监听可以使其退场，不能改选另一名队友。
-        let primary = if self.targets_allies(owner, op.action) {
-            self.bind_primary(owner, op.action, primary)?
-        } else {
-            primary
-        };
-        // 标记回调和交权者回能都可以再次改变余额，施放沿用已结清的费用。
-        let (partner, paid) = self.pay_assist(owner, user, action, rule, CastMode::Normal)?;
-        if user != owner && rule.user_energy != 0. {
-            self.change_energy(
-                owner,
-                user,
-                (&rule.action).into(),
-                rule.user_energy,
-                resources::ResourceOrigin::RegularEffect,
-            )?;
-        }
-        let mode = if point == DecisionPoint::ExtraTurn {
-            CastMode::ExtraTurn(Some(paid))
-        } else {
-            CastMode::Prepaid(paid)
-        };
-        self.act_turn(owner, op.action, mode, primary)?;
-        Ok(AssistCast {
-            user,
-            owner,
-            rule,
-            partner,
+                .then_some((owner, action))
         })
     }
 

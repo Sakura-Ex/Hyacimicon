@@ -6,7 +6,7 @@ mod requests;
 
 use super::*;
 use observation::DecisionBuffers;
-use operations::{ManualWindow, NoPrimary, TurnChoice};
+use operations::{ControlledAction, Delivery, ManualWindow, NoPrimary, PlannedAction, TurnChoice};
 use result::BattleSummary;
 use std::sync::Arc;
 use timeline::NaturalTurn;
@@ -58,23 +58,48 @@ enum Phase {
     Failed(String),
 }
 
+/// 仅由本次决策的合法列表产生，不能把外部下标直接作为动作槽。
+pub(super) struct CheckedOperation<'a>(&'a Operation);
+
+impl<'a> CheckedOperation<'a> {
+    pub(super) fn operation(self) -> &'a Operation {
+        self.0
+    }
+}
+
+struct CheckedOptions<'a> {
+    point: DecisionPoint,
+    legal: &'a [Operation],
+    choice: Option<CheckedOperation<'a>>,
+}
+
 impl Phase {
     fn checked_options<'a>(
         &'a self,
         id: u64,
         buffers: &'a DecisionBuffers,
         choice: Option<&Operation>,
-    ) -> Result<(DecisionPoint, &'a [Operation]), String> {
+    ) -> Result<CheckedOptions<'a>, String> {
         let (current, point, legal) = self
             .options(buffers)
             .ok_or("battle is not awaiting a decision")?;
         if id != current {
             return Err("stale decision id".into());
         }
-        if choice.is_some_and(|op| !legal.contains(op)) {
-            return Err("policy returned an illegal operation".into());
-        }
-        Ok((point, legal))
+        let choice = choice
+            .map(|submitted| {
+                legal
+                    .iter()
+                    .find(|op| *op == submitted)
+                    .map(CheckedOperation)
+                    .ok_or("policy returned an illegal operation")
+            })
+            .transpose()?;
+        Ok(CheckedOptions {
+            point,
+            legal,
+            choice,
+        })
     }
 
     fn options<'a>(
@@ -615,27 +640,13 @@ enum SessionSetup {
     Trace(Option<Vec<RecordedDraw>>),
 }
 
-/// 受控者先确定动作，恢复施放时才按原有规则抽取目标。
-#[derive(Clone, Copy)]
-pub(super) enum ControlledAction<'a> {
-    Basic(ActionId, CastMode),
-    Fixed(UnitId, &'a Action),
-    Mutual(UnitId, &'a Action),
-}
-
 #[derive(Clone)]
 enum ResumeAction<'a> {
-    Turn(DecisionPoint, BoundOperation, Option<UnitId>),
+    Planned(PlannedAction<'a>),
     Summon(SummonId),
     Independent(usize),
     Moment(elation::PausedMoment),
-    Request(
-        BoundOperation,
-        RequestKind,
-        CastMode,
-        Option<UnitId>,
-        Option<usize>,
-    ),
+
     Controlled(DecisionPoint, UnitId, ControlledAction<'a>),
 }
 
@@ -928,7 +939,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         {
             return Err(NoPrimary::Unbound);
         }
-        self.state.primary_candidates(op.actor, op.action)
+        self.state.primary_candidates(op.actor(), op.action())
     }
 
     fn legal_primary_targets(
@@ -937,12 +948,16 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         choice: &Operation,
         optional: bool,
     ) -> Result<Vec<UnitId>, String> {
-        self.phase
+        let checked = self
+            .phase
             .checked_options(decision_id, &self.buffers, Some(choice))?;
         if self.state.choosing_sequence() {
             return Ok(Vec::new());
         }
-        let targets = match self.choice_targets(self.state.bound_operation(choice.clone())) {
+        let op = self
+            .state
+            .bound_operation(checked.choice.ok_or("missing operation")?);
+        let targets = match self.choice_targets(op) {
             Ok(it) => it,
             Err(_) if optional => return Ok(Vec::new()),
             Err(reason) => return Err(reason.into()),
@@ -956,9 +971,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         choice: Option<Operation>,
         target: Option<UnitId>,
     ) -> Result<(), String> {
-        let (point, legal) =
-            self.phase
-                .checked_options(decision_id, &self.buffers, choice.as_ref())?;
+        let CheckedOptions {
+            point,
+            legal,
+            choice,
+        } = self
+            .phase
+            .checked_options(decision_id, &self.buffers, choice.as_ref())?;
         if choice.is_none() && point != DecisionPoint::Insert {
             return Err("turn policy declined all legal actions".into());
         }
@@ -974,7 +993,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 let side = if self.state.choosing_party_member() {
                     "party member"
                 } else if point != DecisionPoint::SegmentTarget
-                    && self.state.targets_allies(op.actor, op.action)
+                    && self.state.targets_allies(op.actor(), op.action())
                 {
                     "ally"
                 } else {
@@ -1042,20 +1061,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let mut permission = InputPermission::Open;
         let mut preparation = self.state.selection_permission();
         let selected = match &self.selected_action {
-            Some(ResumeAction::Turn(_, op, _) | ResumeAction::Request(op, ..)) => Some(*op),
+            Some(ResumeAction::Planned(plan)) => Some(plan.operation()),
             Some(ResumeAction::Controlled(_, actor, action)) => {
-                // 受控者选定动作时，自然回合已转入结算阶段。
                 preparation = self.state.preparation_permission(*actor);
-                match action {
-                    ControlledAction::Basic(id, _) => Some(BoundOperation {
-                        actor: *actor,
-                        action: *id,
-                    }),
-                    ControlledAction::Fixed(_, skill) | ControlledAction::Mutual(_, skill) => {
-                        permission = self.state.action_permission(*actor, skill);
-                        None
-                    }
-                }
+                permission = self.state.control_permission(*actor, action);
+                None
             }
             Some(ResumeAction::Summon(i)) => {
                 let (owner, action) = self.state.summon_action(*i);
@@ -1066,13 +1076,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         };
         let mut reserved = None;
         if let Some(op) = selected {
-            let selection = self.state.selection(op.actor, op.action);
+            let selection = self.state.selection(op.actor(), op.action());
             permission = selection.input_permission;
             // 新的准备输入可切换面板。最终施放时，助战也须遵守交出行动者的准备权限。
             if selection.preparation.is_some() && permission != InputPermission::Open {
                 preparation = InputPermission::Open;
             }
-            reserved = self.is_ultimate(op).then_some(op.actor);
+            reserved = self.is_ultimate(op).then_some(op.actor());
         }
         self.buffers
             .legal
@@ -1093,7 +1103,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     fn resume_action(&mut self, resume: ResumeAction<'input>) -> Result<(), String> {
         match resume {
-            ResumeAction::Turn(point, op, target) => self.cast_selected_turn(point, op, target),
+            ResumeAction::Planned(plan) => self.deliver_action(plan),
             ResumeAction::Moment(paused) => self.state.resume_moment(paused),
             ResumeAction::Summon(i) => self.state.act_summon(i),
             ResumeAction::Independent(axis) => {
@@ -1102,9 +1112,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 };
                 self.state.act_independent(id, axis)
             }
-            ResumeAction::Request(op, kind, mode, primary, watched) => {
-                self.cast_request(op, kind, mode, primary, watched)
-            }
+
             ResumeAction::Controlled(point, actor, action) => {
                 self.state.force_control_action(actor, action)?;
                 self.finish_turn_action(point, actor)?;
@@ -1118,20 +1126,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
     }
 
     fn is_ultimate(&self, op: BoundOperation) -> bool {
-        self.state.action_table(op.actor).get(op.action).kind == ActionKind::Ultimate
-    }
-
-    fn enqueue_ultimate(
-        &mut self,
-        op: BoundOperation,
-        primary_target: Option<UnitId>,
-    ) -> Result<(), String> {
-        self.state.enqueue(Pending::for_action(
-            op.actor,
-            RequestKind::Ultimate,
-            op.action,
-            primary_target,
-        ))
+        self.state.action_table(op.actor()).get(op.action()).kind == ActionKind::Ultimate
     }
 
     fn into_result(mut self, previous: Option<Observation>) -> Result<BattleResult, String> {
@@ -1155,7 +1150,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
         }
         if let Some(forced) = self.state.forced_insert() {
-            self.enqueue_ultimate(forced, None)?;
+            self.state.register_ultimate(forced, None)?;
         } else if self.selecting_unit.is_some() {
             // 普通回合只剩可选的终结技。放弃后本次选招结束，施放后仍可回来重查资源。
             self.state.timeline.resolve_natural_turn();
@@ -1177,7 +1172,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         if point == DecisionPoint::Insert
             || ((point == DecisionPoint::NormalTurn || player) && self.is_ultimate(op))
         {
-            self.enqueue_ultimate(op, primary_target)?;
+            self.state.register_ultimate(op, primary_target)?;
             if !player {
                 self.phase = Phase::AfterInsert(InsertWindow::Answered);
                 return Ok(());
@@ -1202,10 +1197,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             } else {
                 0
             };
-            self.phase = Phase::Selecting(point, op.actor);
+            self.phase = Phase::Selecting(point, op.actor());
             return Ok(());
         }
-        self.start_action(ResumeAction::Turn(point, op, primary_target), automatic)
+        let user = self
+            .selecting_unit
+            .ok_or("turn choice without a turn owner")?;
+        let plan = self.state.plan_turn(op, user, point, primary_target);
+        self.start_action(ResumeAction::Planned(plan), automatic)
     }
 
     /// 额外回合和自然回合各自保留强化档位，切档与续选使用同一份记录。
@@ -1215,36 +1214,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         } else {
             &mut self.state.normal_tier
         }
-    }
-
-    fn cast_selected_turn(
-        &mut self,
-        point: DecisionPoint,
-        op: BoundOperation,
-        primary_target: Option<UnitId>,
-    ) -> Result<(), String> {
-        let user = self
-            .selecting_unit
-            .ok_or("turn choice without a turn owner")?;
-        if point == DecisionPoint::NormalTurn {
-            self.state.timeline.resolve_natural_turn();
-        }
-        if let Some(rule) = self.state.assist_rule(op.actor, op.action) {
-            self.pending_assist =
-                Some(
-                    self.state
-                        .cast_assist(user, &op, rule, primary_target, point)?,
-                );
-        } else {
-            let mode = if point == DecisionPoint::ExtraTurn {
-                CastMode::ExtraTurn(None)
-            } else {
-                CastMode::Normal
-            };
-            self.state
-                .act_turn(op.actor, op.action, mode, primary_target)?;
-        }
-        self.finish_turn_action(point, user)
     }
 
     fn new_decision(&mut self, point: DecisionPoint) -> Result<(), String> {
@@ -1278,7 +1247,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             }
         }
         if self.state.choosing_sequence() {
-            self.state.resume_sequence(choice.map(|op| op.action))?;
+            self.state
+                .resume_sequence(choice.map(BoundOperation::action))?;
         } else {
             self.state.resume_segment(target)?;
         }
@@ -1754,9 +1724,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 return self.run_boundary_action(cancel, |s| s.state.act_extra_moment());
             }
             if let Some((actor, index)) = self.state.pending_performance()? {
-                return self.run_boundary_action(cancel, |s| {
-                    s.state.act(actor, index, CastMode::Moment, None)
-                });
+                return self.run_boundary_action(cancel, |s| s.state.cast_moment(actor, index));
             }
         }
         // 换波和补位已结清。续射在目标出现时入队，执行时再检查动作额度。
@@ -1874,7 +1842,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if protected && !self.state.mutual_controlled(actor) {
                 // 自动登记同样只占队列位置。原回合仍有可选操作时，先完成选招和施放。
                 if let Some(op) = self.state.forced_insert() {
-                    self.enqueue_ultimate(op, None)?;
+                    self.state.register_ultimate(op, None)?;
                 }
                 if self.state.turn_actions(actor, point).next().is_none() {
                     // 保留本层续选和面板，插入结算后再按实际资源判断能否继续。

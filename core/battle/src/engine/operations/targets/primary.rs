@@ -7,7 +7,7 @@ use state::TargetPolicy;
 /// 各入口只传已有的绑定和使用时点。首读按原动作槽找敌人，分段沿用当前阵列。
 #[derive(Clone, Copy)]
 pub(in crate::engine) enum PrimaryBinding {
-    Submitted(Option<UnitId>),
+    Default,
     FirstRead,
     Segment(AutoSegmentTarget),
     Recast { locked: UnitId, mode: CastMode },
@@ -26,15 +26,7 @@ impl PrimaryBinding {
         let role = match self {
             Self::FirstRead => SelectionRole::FirstRead,
             Self::Segment(_) => SelectionRole::Segment,
-            Self::Submitted(None)
-                if matches!(
-                    selection.opening,
-                    action::Opening::Unbound | action::Opening::AfterLaunch
-                ) =>
-            {
-                return Ok(None)
-            }
-            Self::Submitted(_) if selection.opening == action::Opening::Ally => SelectionRole::Ally,
+            Self::Default if selection.opening == action::Opening::Ally => SelectionRole::Ally,
             _ => SelectionRole::Enemy,
         };
         let window = state.target_window(actor, id, role);
@@ -42,15 +34,6 @@ impl PrimaryBinding {
             return Ok(Some(source));
         }
         match self {
-            Self::Submitted(Some(target)) => {
-                return if state.retains_primary(actor, id, target) {
-                    Ok(Some(target))
-                } else if selection.required_enemy_mark.is_some() {
-                    Err("missing selectable marked enemy".into())
-                } else {
-                    Err("invalid primary teammate".into())
-                };
-            }
             Self::Segment(AutoSegmentTarget::Retain)
                 if state.bound_target.is_some_and(|i| window.contains(i)) =>
             {
@@ -66,7 +49,7 @@ impl PrimaryBinding {
         let uniform = match self {
             Self::FirstRead | Self::QueuedEnemy(_) => true,
             Self::Recast { mode, .. } => mode.is_extra_skill(),
-            Self::Submitted(_) | Self::Segment(_) => false,
+            Self::Default | Self::Segment(_) => false,
         };
         if uniform {
             let pool: Targets = window.candidates().collect();
@@ -102,14 +85,27 @@ impl From<TargetPolicy> for QueuedTarget {
 }
 
 impl<F: DamageFormula> State<'_, F> {
-    /// 交权、准备输入和正式施放都在提交处检查指定对象。未指定时才走自动选人。
-    pub(in crate::engine) fn bind_primary(
+    /// 已有点名在交付意图中完成复查。此处只应用当前强制指向或执行一次默认选人。
+    /// 第二项保留旧记录中的显式点名和强制目标，默认选择由效果记录反映。
+    pub(in crate::engine::operations) fn bind_opening(
         &mut self,
         actor: UnitId,
         id: ActionId,
-        primary: Option<UnitId>,
-    ) -> Result<Option<UnitId>, String> {
-        self.select_primary(actor, id, PrimaryBinding::Submitted(primary))
+        submitted: Option<UnitId>,
+    ) -> Result<(Option<UnitId>, Option<UnitId>), String> {
+        let opening = self.selection(actor, id).opening;
+        if matches!(
+            opening,
+            action::Opening::AfterLaunch | action::Opening::Unbound
+        ) {
+            return Ok((None, None));
+        }
+        let explicit = self.opening_window(actor, id).forced().or(submitted);
+        let selected = match explicit {
+            Some(_) => explicit,
+            None => self.select_primary(actor, id, PrimaryBinding::Default)?,
+        };
+        Ok((selected, explicit))
     }
 
     /// 以真实动作槽确定抽取记录的来源，联动出手者与借用面板不会改变该槽。

@@ -11,8 +11,8 @@ impl<F: DamageFormula> State<'_, F> {
         neighbors: usize,
     ) -> Result<f64, String> {
         use AutoTargetCheck::*;
-        let actor = op.actor;
-        let mark = self.selection(actor, op.action).mark;
+        let actor = op.actor();
+        let mark = self.selection(actor, op.action()).mark;
         let unit = &self.units[target];
         let rank = self.enemy_rank(target);
         let value = |key| {

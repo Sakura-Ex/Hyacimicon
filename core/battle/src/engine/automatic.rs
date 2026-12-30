@@ -61,13 +61,14 @@ impl<F: DamageFormula> State<'_, F> {
         let mut available = Vec::with_capacity(selections.len());
         for op in candidates.filter(|op| self.automatic_candidate(Some(actor), op)) {
             if self.turn_choice(Some(actor), op) != TurnChoice::Assist {
-                available.push(op.action);
+                available.push(op);
             } else if self.passes_precheck(&op, &[]) {
                 return Some(op);
             }
         }
         let mut basic = None;
-        for &action in &available {
+        for &op in &available {
+            let action = op.action();
             let definition = table.get(action);
             if basic.is_some_and(|(_, name)| {
                 definition.kind != ActionKind::Skill
@@ -75,7 +76,7 @@ impl<F: DamageFormula> State<'_, F> {
             }) {
                 continue;
             }
-            let op = BoundOperation { actor, action };
+
             if !self.passes_precheck(&op, &available) {
                 continue;
             }
@@ -93,7 +94,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     fn automatic_candidate(&self, user: Option<UnitId>, op: &BoundOperation) -> bool {
-        let BoundOperation { actor, action: id } = *op;
+        let (actor, id) = (op.actor(), op.action());
         let unit = &self.units[actor];
         let action = unit.spec.actions.get(id);
         let selection = self.selection(actor, id);
@@ -184,18 +185,22 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 仅与本窗口可用的普攻比较。战技仍需满足自身的目标和分数要求。
-    fn passes_precheck(&self, op: &BoundOperation, available: &[ActionId]) -> bool {
-        let BoundOperation { actor, action } = *op;
+    fn passes_precheck(&self, op: &BoundOperation, available: &[BoundOperation]) -> bool {
+        let (actor, action) = (op.actor(), op.action());
         let selection = self.selection(actor, action);
         let automatic = selection.automatic;
         let points = usize::from(self.skill_points()[self.side(actor)]);
         let sp_bonus = |scores: &[f64]| scores[points.min(scores.len() - 1)];
         let available_basic = |attack: &str| {
             let table = self.action_table(actor);
-            available.iter().copied().find(|&id| {
-                let a = table.get(id);
-                a.kind == ActionKind::Basic && a.id == attack
-            })
+            available
+                .iter()
+                .copied()
+                .map(BoundOperation::action)
+                .find(|&id| {
+                    let a = table.get(id);
+                    a.kind == ActionKind::Basic && a.id == attack
+                })
         };
         if let Some(rule) = automatic.and_then(|r| r.compare_enemy_scores.as_ref()) {
             let Ok(Some(skill)) = self.comparison_score(actor, action, None, false) else {
@@ -274,10 +279,10 @@ impl<F: DamageFormula> State<'_, F> {
         coverage: Option<MarkedCoverage>,
         points: usize,
     ) -> Option<f64> {
-        let actor = op.actor;
+        let actor = op.actor();
         let mut marked = 0;
         let mut total = 0;
-        for i in self.action_targets(actor, op.action).opponents() {
+        for i in self.action_targets(actor, op.action()).opponents() {
             total += 1;
             marked += usize::from(self.units[i].modifiers.contains(key));
         }
@@ -326,18 +331,18 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(None);
         }
         'priority: for &(action, checks) in &self.action_table(actor).choices.priority {
-            if !candidates
+            let Some(&op) = candidates
                 .iter()
-                .any(|op| op.actor == actor && op.action == action)
-            {
+                .find(|op| op.actor() == actor && op.action() == action)
+            else {
                 continue;
-            }
+            };
             for check in checks {
                 if !self.condition(actor, check)? {
                     continue 'priority;
                 }
             }
-            return Ok(Some(BoundOperation { actor, action }));
+            return Ok(Some(op));
         }
         Err("transformation policy declined all legal actions".into())
     }

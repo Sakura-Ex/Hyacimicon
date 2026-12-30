@@ -18,6 +18,12 @@ pub(in crate::engine) struct Form<'a> {
     finisher: ActionId,
 }
 
+impl Form<'_> {
+    pub(in crate::engine) fn finisher(&self) -> ActionId {
+        self.finisher
+    }
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn bind_transformations(s: &'a Scenario) -> Result<FormActions, String> {
         let mut bindings = BTreeMap::<UnitId, _>::new();
@@ -247,7 +253,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let entity = form.entity;
         let owner = form.owner;
         let rule = form.rule;
-        self.act(entity, form.finisher, CastMode::Normal, None)?;
+        self.cast_finisher()?;
         let form = self
             .form
             .as_ref()
