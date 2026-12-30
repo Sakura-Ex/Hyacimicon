@@ -47,6 +47,8 @@ use crate::{
 /// 带 `target` 的读取要求能解析到一个单位，例如 [`Target::SelfUnit`]、
 /// [`Target::AbilityTarget`] 或 [`Target::ContextTarget`]。群体选择器或缺失的绑定会报错。
 pub enum Expression {
+    /// 读取当前直接操作的结算回执。
+    Outcome { field: crate::model::OutcomeField },
     /// 用 [`crate::model::ResourceChangeField::read`] 在 [`crate::model::Effect::ChangeResource`] 的 `on_result` 中读取快照。
     /// 嵌套写入返回后恢复外层快照。缺少结果上下文时求值报错。
     ResourceChange {

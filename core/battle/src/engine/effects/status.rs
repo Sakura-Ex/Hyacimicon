@@ -2,6 +2,8 @@
 use super::control::StatusCheck;
 use super::notifications::WriteKind;
 use super::*;
+use crate::engine::outcome::OutcomeAmounts;
+use crate::model::{EffectStatus, OutcomeKind};
 use crate::variables::ValueKey;
 use crate::{
     expression::Expression,
@@ -384,17 +386,28 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let recipients = recipients.as_mut_slice();
         for (index, &recipient) in recipients.iter().enumerate() {
+            let life = self.unit_life(recipient);
+            let record = |state: &mut Self, status, amounts| {
+                state.record_outcome(OutcomeKind::Modifier, Some(life), status, amounts);
+            };
+            let requested = f64::from(amounts.stacks);
+            let uncommitted = OutcomeAmounts {
+                requested,
+                ..Default::default()
+            };
             // 前一人的回调可能已经消耗同源的整组免死保护。
             if !self.can_resume_effects(caster)
                 || (index > 0
                     && (spent(self) || (options.source.is_some() && !self.units[actor].alive())))
             {
+                record(self, EffectStatus::Interrupted, uncommitted);
                 break;
             }
             // 前一名接收者的回调可能收回后续忆灵。名单光环仍覆盖倒下的参战角色。
             let roster_member = includes_roster && recipient.index() < self.input.allies.len();
             let keeps_self = target == Target::SelfUnit && self.keeps_self_state(caster);
             if !roster_member && !keeps_self && !self.units[recipient].alive() {
+                record(self, EffectStatus::Skipped, uncommitted);
                 continue;
             }
             let run = |state: &mut Self, effects: &[Effect]| {
@@ -407,7 +420,34 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     s.apply_effects(caster, action, effects)
                 })
             };
-            let succeed = |state: &mut Self, write, operation| {
+            let succeed = |state: &mut Self, write: StatusWrite, operation| {
+                // 层数来自提交快照。原件可能已在替换回调中被移除或重新施加。
+                let before = write.before.unwrap_or(0);
+                let actual = f64::from(write.state.stacks.saturating_sub(before));
+                let (requested, overflow) = if operation == WriteKind::Extend {
+                    (requested, 0.)
+                } else if write.before.is_some() && definition.stack_mode.accumulates() {
+                    let delta = amounts.stack_increment.map_or(requested, f64::from);
+                    (
+                        delta,
+                        (f64::from(before) + delta - f64::from(write.state.max_stacks)).max(0.),
+                    )
+                } else {
+                    (
+                        requested,
+                        (requested - f64::from(write.state.max_stacks)).max(0.),
+                    )
+                };
+                record(
+                    state,
+                    EffectStatus::Applied,
+                    OutcomeAmounts {
+                        requested,
+                        actual,
+                        overflow,
+                        ..Default::default()
+                    },
+                );
                 state.publish_write(action, write, operation, options.lifetime_step)?;
                 run(state, &options.on_success)
             };
@@ -436,7 +476,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 } else {
                     check(self)?
                 };
-                if result.blocked() {
+                let rejection = match result {
+                    StatusCheck::Resisted => Some(EffectStatus::Resisted),
+                    StatusCheck::Immune => Some(EffectStatus::Blocked),
+                    StatusCheck::Failed => Some(EffectStatus::Skipped),
+                    StatusCheck::Passed => None,
+                };
+                if let Some(status) = rejection {
+                    record(self, status, uncommitted);
                     let context = summon.is_none().then(|| {
                         EventContext::for_unit(actor, recipient, EventResult::RejectedModifier(key))
                     });

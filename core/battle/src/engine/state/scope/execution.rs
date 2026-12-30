@@ -10,6 +10,7 @@ struct Bindings {
     primary: Option<UnitId>,
     opening: ControlledOpening,
     context: TargetContext,
+    outcome_life: Option<UnitLife>,
 }
 
 impl Bindings {
@@ -33,6 +34,7 @@ impl Bindings {
 pub(in crate::engine) struct ResponseTargets {
     primary: Option<UnitId>,
     context: TargetContext,
+    outcome_life: Option<UnitLife>,
 }
 
 #[derive(Clone, Copy)]
@@ -109,8 +111,16 @@ impl<F> State<'_, F> {
         self.execution.active.opening
     }
 
-    pub(in crate::engine) fn target_context(&self) -> TargetContext {
-        self.execution.active.context
+    pub(in crate::engine) fn target_context(&self) -> TargetContext
+    where
+        F: DamageFormula,
+    {
+        let active = self.execution.active;
+        let mut context = active.context;
+        if active.outcome_life.is_some_and(|life| !life.living(self)) {
+            context.target = None;
+        }
+        context
     }
 
     pub(in crate::engine) fn in_target_response(&self) -> bool {
@@ -154,10 +164,14 @@ impl<F> State<'_, F> {
         self.execution.active.context = context;
     }
 
-    pub(in crate::engine) fn capture_response_targets(&self) -> ResponseTargets {
+    pub(in crate::engine) fn capture_response_targets(&self) -> ResponseTargets
+    where
+        F: DamageFormula,
+    {
         ResponseTargets {
             primary: self.bound_target(),
             context: self.target_context(),
+            outcome_life: self.execution.active.outcome_life,
         }
     }
 }
@@ -194,6 +208,7 @@ impl<F: DamageFormula> State<'_, F> {
         let next = Bindings {
             primary: targets.primary,
             context: targets.context,
+            outcome_life: targets.outcome_life,
             opening: ControlledOpening::Closed,
         };
         // 预告只模拟目标返回位置，执行资格始终归正在运行的响应所有。
@@ -262,8 +277,19 @@ impl<F: DamageFormula> State<'_, F> {
         context: TargetContext,
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
+        self.with_outcome_target(context, None, run)
+    }
+
+    /// 逐笔回调固定原生命。独立选区切换绑定，返回时恢复原生命并重新检查。
+    pub(in crate::engine) fn with_outcome_target<T>(
+        &mut self,
+        context: TargetContext,
+        outcome_life: Option<UnitLife>,
+        run: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut next = Bindings {
             context,
+            outcome_life,
             ..self.execution.active
         };
         next.resolve_frame();

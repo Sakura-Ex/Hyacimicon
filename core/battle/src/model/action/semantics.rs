@@ -39,6 +39,9 @@ pub(crate) enum BranchRole<'a> {
     Resisted,
     Failure,
     ResourceResult,
+    DirectOperation,
+    OutcomeEach,
+    OutcomeComplete,
     Opening,
     Linked,
     Repeat(RepeatRule<'a>),
@@ -122,6 +125,8 @@ pub(crate) enum EffectSemantics<'a> {
     /// 条件允许时在当前绑定下执行，跳过时保留原主目标。
     OptionalSequence(&'a [Effect]),
     Sequence(&'a [Effect]),
+    /// 直接操作沿用当前绑定，逐笔回调另行绑定接收者，完成回调恢复外层绑定。
+    WithResult(&'a Effect, &'a [Effect], &'a [Effect]),
 }
 
 /// 节点与当前攻击的关系。收尾、监听器开帧和命中预告共用这份判定。
@@ -164,6 +169,11 @@ impl Effect {
         use Effect::*;
         use EffectSemantics as S;
         match self {
+            WithResult {
+                effect,
+                on_each,
+                on_complete,
+            } => S::WithResult(effect, on_each, on_complete),
             Damage { hits: 0, .. }
             | DynamicDamage { hits: 0, .. }
             | DynamicElementalDamage { hits: 0, .. } => S::ZeroHits,
@@ -470,6 +480,14 @@ impl Effect {
                 return false;
             }
             let node = effect.semantics();
+            if let EffectSemantics::WithResult(direct, each, complete) = node {
+                return direct.outcome_kind().is_some()
+                    && separate(direct, rules, depth)
+                    && each
+                        .iter()
+                        .chain(complete)
+                        .all(|child| separate(child, rules, depth + 1));
+            }
             match node.attack_use() {
                 AttackUse::Separate => true,
                 AttackUse::Continue | AttackUse::Start { .. } => false,
@@ -495,6 +513,11 @@ impl<'a> EffectSemantics<'a> {
         use BranchRole as R;
         let edge = |role, effects| Some(EffectEdge { role, effects });
         let (first, second, third) = match self {
+            Self::WithResult(effect, each, complete) => (
+                edge(R::DirectOperation, std::slice::from_ref(effect)),
+                edge(R::OutcomeEach, each),
+                edge(R::OutcomeComplete, complete),
+            ),
             Self::Sequence(body)
             | Self::Instance(body)
             | Self::Segment(body)
@@ -576,6 +599,9 @@ impl<'a> EffectSemantics<'a> {
     /// 返回新增状态的接收者。光环与移除状态的目标资格不同。
     pub(crate) fn added_modifier_target(self) -> Option<Target> {
         match self {
+            Self::WithResult(effect, ..) => effect
+                .outcome_kind()
+                .and_then(|_| effect.semantics().added_modifier_target()),
             Self::Modifier(target, _) => Some(target),
             _ => None,
         }
@@ -592,6 +618,9 @@ impl<'a> EffectSemantics<'a> {
     /// 施放对象推断与实际队友检查共用这组支援目标。
     pub(crate) fn support_target(self) -> Option<Target> {
         match self {
+            Self::WithResult(effect, ..) => effect
+                .outcome_kind()
+                .and_then(|_| effect.semantics().support_target()),
             Self::Support(target) => Some(target),
             Self::ResourceResult(resource, _) => resource.target(),
             _ => self
@@ -640,12 +669,18 @@ impl<'a> EffectSemantics<'a> {
             | Self::Retarget(..)
             | Self::Repeat(..)
             | Self::OptionalSequence(_)
+            | Self::WithResult(..)
             | Self::Sequence(_) => AttackUse::Children,
         }
     }
 
     /// 可预告的直接命中。借用面板时仍能读取声明的落点。
     pub(crate) fn direct_attack_target(self) -> Option<Target> {
+        if let Self::WithResult(effect, ..) = self {
+            return effect
+                .outcome_kind()
+                .and_then(|_| effect.semantics().direct_attack_target());
+        }
         match self.attack_use() {
             AttackUse::Start { direct } => direct,
             _ => None,
@@ -654,6 +689,9 @@ impl<'a> EffectSemantics<'a> {
 
     /// 当前节点能否开启隐式攻击。监听器据此决定是否建立自己的攻击帧。
     pub(crate) fn starts_attack(self) -> bool {
+        if let Self::WithResult(effect, ..) = self {
+            return effect.outcome_kind().is_some() && effect.semantics().starts_attack();
+        }
         matches!(self.attack_use(), AttackUse::Start { .. })
     }
 
@@ -685,6 +723,9 @@ impl<'a> EffectSemantics<'a> {
             node => node,
         };
         match current {
+            Self::WithResult(effect, ..) => {
+                effect.outcome_kind().is_some() && effect.semantics().uses_primary_now()
+            }
             Self::Selection { .. } => current.primary_side() == Some(TargetSide::Opposing),
             Self::Bounce(BounceSelection::BoundFirst | BounceSelection::PreferUnhit, _)
             | Self::DotAttack(Target::AbilityTarget)

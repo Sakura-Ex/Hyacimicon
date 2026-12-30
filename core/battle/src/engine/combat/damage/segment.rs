@@ -1,7 +1,8 @@
 //! 分摊段先固定份额，再扣盾扣血，最后统一分派事件和处理退场。
 use super::{DamageOrigin, *};
+use crate::engine::outcome::OutcomeAmounts;
 use crate::engine::resolution_batch::ResolutionBatch;
-use crate::model::UnitId;
+use crate::model::{EffectStatus, OutcomeKind, UnitId};
 
 pub(super) struct PlannedHit {
     hit: DamageResult,
@@ -10,6 +11,7 @@ pub(super) struct PlannedHit {
     scope: state::TargetContext,
     damage: state::DamageContext,
     shares: Vec<Share>,
+    outcome: Option<usize>,
 }
 
 impl PlannedHit {
@@ -30,9 +32,39 @@ struct Share {
 pub(in crate::engine) struct DamageBatch {
     shared: bool,
     hits: ResolutionBatch<PlannedHit>,
+    outcomes: Vec<DirectOutcome>,
+}
+
+/// 同段先预留回执，再按原命中的位置填入实扣。复查撤销的命中保留中断记录。
+struct DirectOutcome {
+    life: UnitLife,
+    frame: state::TargetFrame,
+    amounts: Option<OutcomeAmounts>,
+}
+
+impl DamageReceipt {
+    /// 请求量取原目标分摊后、扣盾前的伤害。超出可扣生命的余量计入溢出。
+    fn outcome(self) -> OutcomeAmounts {
+        OutcomeAmounts {
+            requested: self.amount,
+            actual: self.hp_loss,
+            absorbed: self.absorbed,
+            overflow: (self.amount - self.absorbed - self.hp_loss).max(0.),
+            ..Default::default()
+        }
+    }
 }
 
 impl DamageBatch {
+    /// 首次受击响应可能撤销预留，故先保存本击生命和选人上下文。
+    pub(super) fn begin_direct(&mut self, life: UnitLife, frame: state::TargetFrame) {
+        self.outcomes.push(DirectOutcome {
+            life,
+            frame,
+            amounts: None,
+        });
+    }
+
     pub(super) fn pending_hits(&self) -> impl Iterator<Item = &PendingHit> {
         self.hits.iter().filter_map(|plan| plan.origin.pending())
     }
@@ -81,6 +113,7 @@ impl<F: DamageFormula> State<'_, F> {
             life: origin.life(self, victim),
             origin,
             shares: Vec::new(),
+            outcome: None,
             scope: self.target_context(),
             damage: self.damage_context,
         }
@@ -119,10 +152,17 @@ impl<F: DamageFormula> State<'_, F> {
         }
         // 回调也可能刚刚安装分摊。进入批次前已经即时结算的命中保留原顺序。
         batch.shared |= !plan.shares.is_empty();
+        if plan.origin.pending().is_some() {
+            plan.outcome = batch.outcomes.len().checked_sub(1);
+        }
         if batch.shared {
             batch.hits.record(plan);
         } else {
-            self.resolve_hit(action, plan)?;
+            let index = plan.outcome;
+            let receipt = self.resolve_hit(action, plan)?;
+            if let Some(index) = index {
+                batch.outcomes[index].amounts = receipt.map(DamageReceipt::outcome);
+            }
         }
         Ok(())
     }
@@ -153,8 +193,19 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         self.recheck_damage_batch(&mut batch);
         batch.hits.commit(self, |state, hits| {
-            state.with_hit_boundary(|s| s.apply_planned_hits(action, hits))
-        })
+            state.with_hit_boundary(|s| s.apply_planned_hits(action, hits, &mut batch.outcomes))
+        })?;
+        for entry in batch.outcomes {
+            self.with_target_scope(entry.life.id(), entry.frame, |state| {
+                let (status, amounts) = match entry.amounts {
+                    Some(amounts) => (EffectStatus::Applied, amounts),
+                    None => (EffectStatus::Interrupted, OutcomeAmounts::default()),
+                };
+                state.record_outcome(OutcomeKind::Damage, Some(entry.life), status, amounts);
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 
     /// 预留覆盖原命中与其全部份额。前一目标或上一份的付款可能已经结束原组。
@@ -191,6 +242,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         action: EffectOrigin<'_>,
         hits: std::vec::IntoIter<PlannedHit>,
+        outcomes: &mut [DirectOutcome],
     ) -> Result<(), String> {
         let mut settlement = DamageSettlement::default();
         let mut applied: Vec<AppliedHit> = Vec::with_capacity(hits.len());
@@ -198,7 +250,11 @@ impl<F: DamageFormula> State<'_, F> {
         for plan in hits {
             self.with_target_context(plan.scope, |state| {
                 let direct = plan.origin.pending().is_some();
+                let index = plan.outcome;
                 let original = state.apply_plan(action, plan, &mut settlement, &mut shares)?;
+                if let (Some(index), Some(hit)) = (index, &original) {
+                    outcomes[index].amounts = Some(hit.report.receipt.outcome());
+                }
                 // 付款期间若原命中撤销，已扣的份额仍保留付款结束时的正式计数。
                 let counts = if direct {
                     original

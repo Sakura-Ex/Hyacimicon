@@ -248,6 +248,7 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                         AccumulatedHpLoss => unit.health.accumulated_hp_loss,
                     })
                 }
+                (Expression::Outcome { field }, ctx) => ctx.outcome_value(*field),
                 (Expression::ResourceChange { field }, ctx) => ctx
                     .dynamic_scopes
                     .resource

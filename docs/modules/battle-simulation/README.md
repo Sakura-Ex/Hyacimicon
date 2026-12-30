@@ -15,6 +15,7 @@ cargo doc --locked --no-deps --lib -p battle-core --all-features --open
 | 运行一场战斗或比较两种操作 | [运行示例](#运行示例)、[Rust 接口](#rust-接口)、[分步示例](../../../core/battle/examples/step_battle.rs) |
 | 配置技能和选人规则 | [动作范围](effects.md#查询范围与施放对象)、[自动选招](automatic.md)、[提交主目标](effects.md#提交主目标)、[分段选择与预告](effects.md#预告与实际命中) |
 | 核对命中和结算 | [执行者、出手者与面板](effects.md#执行者出手者与面板)、[逐命中条件](#逐命中条件)、[攻击收尾](#攻击收尾与触发次数)、[最终伤害公式](#最终伤害公式)、[命中结束时的子效果](#在命中结束时执行子效果) |
+| 读取前一步的结算结果 | [逐笔与整批分支](#按效果回执继续执行)、[可包装操作](effects.md#效果回执的记录范围) |
 | 配置资源和变量 | [定义余额和范围](#定义资源和范围)、[查询余额](#读资源和实时范围)、[写入和读取本笔结果](#结算一笔资源变更)、[施放付款](effects.md#施放费用与实付记录)、[变量标识](#怎样选择变量标识) |
 | 施加状态并响应事件 | [施加结果](#按本次状态施加结果执行效果)、[状态传递](timing.md#忆灵如何接收状态)、[写入完成后的面板](timing.md#状态提交与观察顺序)、[效果与响应的执行顺序](timing.md#效果与响应的执行顺序) |
 | 判断何时行动 | [行动条显示与排序](#行动条显示与排序)、[当前回合的行动距离](#当前回合的行动距离)、[登记终结技](#在玩家回合中登记终结技)、[战场结算与下一次行动](timing.md#战场结算与下一次行动)、[独立事件](#独立事件与状态选招) |
@@ -367,6 +368,40 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 `Condition::CopiedAction` 和 `Condition::ExtraSkill` 可以同时成立。对敌额外战技的副本可用 `RequestExtraSkillFromCopy` 再申请一次同名战技，派生战技的副本到此为止。指定队友的战技通过 `RequestKind::ExtraSkill` 和 `Target::ContextTarget` 绑定当前选中的队友。见[额外战技测试](../../../core/battle/tests/effects/extra_skill.rs)。
 
 `RequestExtraTurnOrSave` 按指定优先级排队。出队时本人存活但无法行动或没有可选敌人，改为叠加一层指定状态。变身期间，暂离者可通过自身效果更新状态和能量。归队并回写资源后，以原持有者为主体派发 `FormExit`。见[额外回合与归队测试](../../../core/battle/tests/session/extra_turn.rs)。以上行为由合成场景验证，具体游戏版本的触发条件由装配方提供。
+
+### 按效果回执继续执行
+
+用 [`Effect::WithResult`](../../../core/battle/src/model/action.rs) 包住一项操作，将依赖其结果的步骤放进 `on_each` 或 `on_complete`。需要其他单位响应时，使用[事件监听](#监听动作效果和状态的执行结果)。要查询回调结束后的当前余额，使用[资源查询](#读资源和实时范围)。
+
+例如，队友恢复能量后，将全队本次溢出量存入执行者的变量。某位队友原有 97 点能量，上限 100 点，本次请求恢复 10 点。即使能量通知中立即扣除 5 点，本笔仍记录实收 3 点、溢出 7 点。
+
+```rust
+use battle_core::{expression::Expression, model::*};
+
+let restore = Effect::WithResult {
+    effect: Box::new(Effect::ChangeResource {
+        resource: Resource::Target {
+            target: Target::AllAllies,
+            kind: UnitResource::Energy,
+        },
+        operation: ResourceOperation::Add,
+        amount: Expression::Constant { value: 10. },
+        on_result: vec![],
+    }),
+    on_each: vec![],
+    on_complete: vec![Effect::SetDynamicValue {
+        key: "overflow".into(),
+        target: Target::SelfUnit,
+        value: OutcomeField::TotalOverflow.read(),
+    }],
+};
+```
+
+- `on_each` 按结算顺序读取单笔记录。对有接收者的记录，用 `Target::ContextTarget` 指向该单位。需要对成功的目标追加效果时，在这里用 `Effect::Conditional` 检查 `Condition::OutcomeIs { status: EffectStatus::Applied }`。
+- `on_complete` 读取整批统计。空批次的记录数为 0。用 `OutcomeField::SuccessCount` 统计成立次数，用 `OutcomeField::StatusCount { status: EffectStatus::Resisted }` 统计抵抗次数。多段攻击对同一单位的多次命中分别计数。
+- [单笔与汇总字段](../../../core/battle/src/model/outcome.rs)均可通过 `.read()` 参与表达式。嵌套回执退出后恢复外层读数。后续独立动作需要引用本次结果时，在结果分支里显式保存。
+
+见[效果回执的记录范围](effects.md#效果回执的记录范围)和[资源结算回归](../../../core/battle/tests/outcomes/resource.rs)。
 
 ### 监听动作、效果和状态的执行结果
 

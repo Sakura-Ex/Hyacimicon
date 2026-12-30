@@ -1,8 +1,10 @@
 //! 主动耗血绕过护盾。普通治疗与表达式治疗共用加成和溢出计算。
 use super::status::Removal;
 use super::*;
+use crate::engine::outcome::OutcomeAmounts;
 use crate::engine::resources::{ChangeReason, ValueChange};
 use crate::mechanics::binding::ValueBinding;
+use crate::model::{EffectStatus, OutcomeKind};
 use crate::modifiers::{HealingSnapshot, HealingTrigger};
 
 impl<F: DamageFormula> State<'_, F> {
@@ -412,6 +414,7 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
+    /// 按选中顺序记录直接治疗。回执绑定受疗者，生命变化事件仍归入共享生命池。
     pub(super) fn heal_targets(
         &mut self,
         source: Participants,
@@ -422,9 +425,13 @@ impl<F: DamageFormula> State<'_, F> {
         // 选人前校验一次基础量，逐人读取前一轮回调结束后的治疗属性。
         let healing = ValueBinding::Live(nonnegative(base, "base healing")?);
         self.for_each_effect_target(source.caster, action, target, |state, recipient| {
-            if source.available(state) {
-                state.apply_healing(source, action, recipient, &healing)?;
-            }
+            let life = state.unit_life(recipient);
+            let (status, amounts) = if source.available(state) {
+                state.apply_healing(source, action, recipient, &healing)?
+            } else {
+                (EffectStatus::Interrupted, OutcomeAmounts::default())
+            };
+            state.record_outcome(OutcomeKind::Heal, Some(life), status, amounts);
             Ok(())
         })
     }
@@ -633,21 +640,31 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 直接治疗逐目标读取治疗者面板。持续治疗和已捕获的救援使用当时的面板。
     /// 先求来源值，再检查接收限制；受疗属性和缺血比例始终按本次接收者计算。
+    /// 返回本次结算的数值，持续治疗和救援可直接丢弃。接收限制在加成计算前生效时，保留基础请求量。
     pub(super) fn apply_healing(
         &mut self,
         source: Participants,
         action: EffectOrigin<'_>,
         recipient: UnitId,
         healing: &ValueBinding<f64, HealingSnapshot>,
-    ) -> Result<(), String> {
+    ) -> Result<(EffectStatus, OutcomeAmounts), String> {
         let actor = source.actor();
         let snapshot = healing.read(|base| self.healing_snapshot(source.panel(), base))?;
+        let blocked = |requested| {
+            (
+                EffectStatus::Blocked,
+                OutcomeAmounts {
+                    requested,
+                    ..Default::default()
+                },
+            )
+        };
         if self.supply_only(recipient) {
-            return Ok(());
+            return Ok(blocked(snapshot.base));
         }
         let target = self.health_target(recipient);
         if !target.accepts_healing(self) {
-            return Ok(());
+            return Ok(blocked(snapshot.base));
         }
         let mut incoming = self.total(target.direct, Attribute::IncomingHealingBonus)?;
         if target.healed_by_other(self, actor) {
@@ -667,7 +684,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let raw = math::heal(snapshot.base, outgoing, incoming)?;
         if self.convert_support(recipient, action, raw)? {
-            return Ok(());
+            return Ok(blocked(raw));
         }
         let unit = &self.units[recipient];
         let change = ValueChange::replenish(
@@ -700,6 +717,14 @@ impl<F: DamageFormula> State<'_, F> {
         if change.actual > 0. {
             self.notify_hp_change_in_life(recipient, action, change.before == 0., notification)?;
         }
-        Ok(())
+        Ok((
+            EffectStatus::Applied,
+            OutcomeAmounts {
+                requested: raw,
+                actual: change.actual,
+                overflow: change.overflow,
+                ..Default::default()
+            },
+        ))
     }
 }

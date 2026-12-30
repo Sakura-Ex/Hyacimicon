@@ -873,6 +873,7 @@ pub(super) struct State<'a, F> {
     pub(super) event_depth: u32,
     /// 嵌套效果的当前深度。
     pub(super) effect_depth: u32,
+    pub(super) outcomes: super::outcome::Outcomes,
     /// 当前顶层效果调用链已执行的节点数。
     pub(super) effect_steps: u32,
     /// 峰值由状态提交入口成批更新，表达式只读当前轮的值。
@@ -1373,6 +1374,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             independents: Independents::default(),
             elation: Default::default(),
             effect_depth: 0,
+            outcomes: Default::default(),
             attribute_peaks: Vec::new(),
             speed_targets: Vec::new(),
             hp_inheritance: Vec::new(),

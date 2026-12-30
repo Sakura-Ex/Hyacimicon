@@ -10,6 +10,7 @@ mod fields;
 mod hit_groups;
 mod interactions;
 mod operation_completion;
+mod outcomes;
 mod profiles;
 mod recipient;
 mod session;

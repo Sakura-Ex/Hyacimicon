@@ -94,6 +94,7 @@ mod declarations;
 mod modifier_index;
 mod observation;
 mod operations;
+mod outcome;
 mod performers;
 mod resolution_batch;
 mod resources;

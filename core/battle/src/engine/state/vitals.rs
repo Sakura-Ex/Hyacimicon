@@ -275,7 +275,7 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
         layer: Layer,
         cap: f64,
         mode: ShieldMode,
-    ) -> Result<Layer, String> {
+    ) -> Result<crate::engine::shield::Grant, String> {
         let actual = self.state.units[recipient]
             .balances
             .shields
@@ -291,7 +291,7 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
         &mut self,
         actor: UnitId,
         layer: Layer,
-    ) -> Result<Layer, String> {
+    ) -> Result<crate::engine::shield::Grant, String> {
         let ally = self.state.units[actor].ally;
         let actual = self.state.team_shields[usize::from(ally)].grant(
             layer,

@@ -593,6 +593,13 @@ impl<F: DamageFormula> State<'_, F> {
             if !self.can_hit(victim) {
                 continue;
             }
+            let mut frame = self.selected_frame(target, primary, index + 1);
+            frame.selection_count = frame.selection_count.or(count);
+            frame.hit_index = Some(usize::from(hit));
+            if !additional && self.captures_outcome(crate::model::OutcomeKind::Damage) {
+                // 固定伤害沿用原求值环境，逐笔分支单独保留选人序号和段号。
+                batch.begin_direct(self.unit_life(victim), frame);
+            }
             let mut resolve = |state: &mut Self, value| {
                 state.resolve_damage_hit(action, &strike, victim, value, batch)
             };
@@ -602,9 +609,6 @@ impl<F: DamageFormula> State<'_, F> {
                     scale, ratio, flat, ..
                 } => {
                     // 绑定表达式的接收者，保留显式 ContextTarget 的外层序号与分母。
-                    let mut frame = self.selected_frame(target, primary, index + 1);
-                    frame.selection_count = frame.selection_count.or(count);
-                    frame.hit_index = Some(usize::from(hit));
                     self.with_target_scope(victim, frame, |state| {
                         let (ratio, flat) = state
                             .effect_values(actor, action)
@@ -1154,21 +1158,22 @@ impl<F: DamageFormula> State<'_, F> {
         let origin = DamageOrigin::independent(self, HitSource::unit(roles), kind);
         let plan = self.plan_hit(victim, amount.into(), origin);
         self.resolve_hit(action, plan)
+            .map(|hit| hit.map(|receipt| receipt.amount))
     }
 
-    /// 立即结算时返回屏障判定后、扣盾前的伤害。失效返回 None，已结算的零伤害返回 Some(0.)。
+    /// 即时命中返回通知前冻结的实扣记录。失效返回 None，零伤害仍保留命中记录。
     fn resolve_hit(
         &mut self,
         action: EffectOrigin<'_>,
         plan: segment::PlannedHit,
-    ) -> Result<Option<f64>, String> {
+    ) -> Result<Option<DamageReceipt>, String> {
         self.with_hit_boundary(|state| {
             let Some(applied) =
                 state.apply_hit(action, plan.into_charge(), &mut DamageSettlement::default())?
             else {
                 return Ok(None);
             };
-            let amount = applied.report.amount;
+            let receipt = applied.report.receipt;
             let is_break = applied.report.break_damage;
             let notify = |s: &mut Self| {
                 if let Some(hit) = s.notify_damage(action, applied)? {
@@ -1182,7 +1187,7 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 state.with_damage_context(Default::default(), notify)?;
             }
-            Ok(Some(amount))
+            Ok(Some(receipt))
         })
     }
 

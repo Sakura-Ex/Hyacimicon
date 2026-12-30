@@ -76,6 +76,23 @@
 
 助战开始时分别记录交出行动的队员和登记者的[本次生命](#单位生命与状态实例)。前者失去资格时，尚未发放的回能、额外回合和后续选敌权随之失效，已付费的助战按默认规则选敌。本人或队友效果、搭档效果在各组开始前分别复查登记者。第一组让登记者复活时，第二组随原施放者失效。
 
+### 效果回执的记录范围
+
+[`WithResult`](README.md#按效果回执继续执行) 收集被包装操作直接产生的记录。执行顺序为内层操作的开始通知、直接操作及原有同步回调、逐笔分支、整批分支、面板提交、内层操作的结束通知。通过包装对象的 `on_start()` 或 `on_end()` 可订阅内层操作。按类型订阅时直接使用对应的 `EffectKind`。监听和子效果产生的操作各自结算。需要读取它们的结果时，在对应子列表中单独包装。
+
+| 操作 | 记录与读数 |
+| --- | --- |
+| [资源](../../../core/battle/tests/outcomes/resource.rs) | `ChangeResource` 按实际账户记账，同阵营战技点只记一次。增减请求和实际变化带符号，设值请求取目标余额。`Overflow` 和 `Underflow` 分别表示溢出与缺口。原有 `on_result` 可读取本笔变更前后的余额 |
+| [状态施加](../../../core/battle/tests/outcomes/status.rs) | `ApplyModifier`、`AddModifier` 按接收者记录判定。用 `Applied` 判断施加成功，用 `Actual` 读取新增层数。满层刷新可成功且新增零层。抵抗记为 `Resisted`，免疫记为 `Blocked`，固定概率未命中记为 `Skipped` |
+| [驱散](../../../core/battle/tests/outcomes/status.rs) | `Dispel`、`DispelLatest`、`DispelMatching`、`DispelWith` 记录实际移除的实例数。用 `TotalActual` 统计全体移除数。无匹配实例时记为 `Skipped` |
+| [治疗](../../../core/battle/tests/outcomes/vitals.rs) | `Heal`、`DynamicHeal`、`HealBy` 记录实际恢复的生命值 |
+| [护盾](../../../core/battle/tests/outcomes/vitals.rs) | `Shield`、`LayeredShield`、`TeamShield` 记录护盾净增量。较弱护盾替换原盾时净增量为零，队伍盾按提供者记一笔 |
+| [直接伤害](../../../core/battle/tests/outcomes/damage.rs) | `Damage`、`DynamicDamage`、`DynamicElementalDamage`、`ElementalDamage`、`ElementalDamageBy` 按段及目标顺序记录。已预留的命中在提交前撤销时记为 `Interrupted`。`Requested` 取分摊后、扣盾前的伤害，`Overflow` 取扣盾后超过生命实扣的余量。用 `Actual` 读取实际扣除的生命值，用 `Absorbed` 读取护盾吸收量。护盾全额吸收时仍可命中 |
+
+逐笔分支沿用原接收者的生命。接收者换命后，回执仍能读取，指向 `ContextTarget` 的后续效果跳过旧目标。按阵营直接定位战技点或操作全场笑点时，逐笔分支沿用调用处的选区。见[嵌套与换命测试](../../../core/battle/tests/outcomes/runtime.rs)。
+
+用 `Count` 统计记录数，用 `TotalRequested`、`TotalActual`、`TotalOverflow`、`TotalUnderflow`、`TotalAbsorbed` 读取各项合计。需要分别判断操作结果和数值变化时，分别使用结果条件和数值比较。
+
 ### 预告与实际命中
 
 `Damage`、`DynamicDamage` 和 `DynamicElementalDamage` 每段按声明的选区选人一次。选人前的预告回调可以改变名单。名单确定后，逐人检查出手者和接收者能否继续结算。动态表达式绑定当前接收者时沿用这份名单。显式写出 `ContextTarget` 的子效果在执行时按外层选区的来源检查落点。

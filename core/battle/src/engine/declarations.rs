@@ -19,12 +19,21 @@ impl Hash for Declaration<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutcomeScope {
+    Outside,
+    Each,
+    Complete,
+}
+
 pub(super) struct References<'a, 'i> {
     index: &'i mut modifier_index::ModifierIndex<'a>,
     rules: &'a Mechanics,
     declared: usize,
-    invalid_resource: Option<String>,
+    invalid_declaration: Option<String>,
     resource_depth: u32,
+    outcome: OutcomeScope,
+    effect_depth: u32,
     local: Vec<(&'a str, RequestKind)>,
     modifiers: Vec<(&'a str, bool)>,
     implants: Vec<(&'a [String], u32, u32)>,
@@ -44,8 +53,10 @@ impl<'a, 'i> References<'a, 'i> {
         let mut refs = Self {
             declared,
             rules: &s.mechanics,
-            invalid_resource: None,
+            invalid_declaration: None,
             resource_depth: 0,
+            outcome: OutcomeScope::Outside,
+            effect_depth: 0,
             index,
             modifiers: vec![],
             implants: vec![],
@@ -155,7 +166,7 @@ impl<'a, 'i> References<'a, 'i> {
         if let Some(r) = m.finale.as_ref().and_then(|f| f.reward.as_ref()) {
             refs.effects(&r.effects);
         }
-        if let Some(error) = refs.invalid_resource {
+        if let Some(error) = refs.invalid_declaration {
             return Err(error);
         }
         refs.index.bind(&refs.modifiers, &refs.implants)
@@ -173,13 +184,34 @@ impl<'a, 'i> References<'a, 'i> {
     fn expression(&mut self, e: &'a Expression) {
         use Expression::*;
         match e {
+            Outcome { field } => {
+                use OutcomeField::*;
+                let single = match field {
+                    Requested | Actual | Overflow | Underflow | Absorbed => true,
+                    Count
+                    | SuccessCount
+                    | TotalRequested
+                    | TotalActual
+                    | TotalOverflow
+                    | TotalUnderflow
+                    | TotalAbsorbed
+                    | StatusCount { .. } => false,
+                };
+                if self.outcome == OutcomeScope::Outside {
+                    self.invalid_declaration
+                        .get_or_insert_with(|| "no active effect outcome".into());
+                } else if single && self.outcome != OutcomeScope::Each {
+                    self.invalid_declaration
+                        .get_or_insert_with(|| "single outcome field requires on_each".into());
+                }
+            }
             ResourceChange { .. } if self.resource_depth == 0 => {
-                self.invalid_resource
+                self.invalid_declaration
                     .get_or_insert_with(|| "no active resource result".into());
             }
             Resource { resource, .. } => {
                 if let Err(e) = resource.validate_query(self.rules, self.declared) {
-                    self.invalid_resource.get_or_insert(e);
+                    self.invalid_declaration.get_or_insert(e);
                 }
             }
             When { condition, value } => {
@@ -211,6 +243,10 @@ impl<'a, 'i> References<'a, 'i> {
     fn condition(&mut self, c: &'a Condition) {
         use Condition::*;
         match c {
+            OutcomeIs { .. } if self.outcome != OutcomeScope::Each => {
+                self.invalid_declaration
+                    .get_or_insert_with(|| "OutcomeIs requires on_each".into());
+            }
             BattleEventId { id, .. } => self.expression(id),
             CanFundFollowUp { available, .. } => self.expression(available),
             Compare { left, right, .. } => {
@@ -248,8 +284,24 @@ impl<'a, 'i> References<'a, 'i> {
     }
     fn effects(&mut self, list: &'a [Effect]) {
         use Effect::*;
+        if !list.is_empty() && self.effect_depth >= Effect::MAX_DEPTH {
+            let message = if self.resource_depth >= Effect::MAX_DEPTH {
+                "resource result nesting exceeds effect budget"
+            } else {
+                "effect nesting exceeds effect budget"
+            };
+            self.invalid_declaration
+                .get_or_insert_with(|| message.into());
+            return;
+        }
         for e in list {
             match e {
+                WithResult { effect, .. } if effect.outcome_kind().is_none() => {
+                    self.invalid_declaration.get_or_insert_with(|| {
+                        format!("WithResult does not support {}", effect.kind().name())
+                    });
+                    return;
+                }
                 ChangeResource {
                     resource,
                     operation,
@@ -259,7 +311,7 @@ impl<'a, 'i> References<'a, 'i> {
                     if let Err(e) =
                         resource.validate_update(self.rules, self.declared, *operation, amount)
                     {
-                        self.invalid_resource.get_or_insert(e);
+                        self.invalid_declaration.get_or_insert(e);
                     }
                     self.expression(amount);
                 }
@@ -416,16 +468,22 @@ impl<'a, 'i> References<'a, 'i> {
             }
             for edge in e.semantics().edges() {
                 let depth = self.resource_depth;
+                let outer = self.outcome;
                 let mut linked_start = None;
                 match edge.role {
+                    BranchRole::DirectOperation => {
+                        // 执行器复用已进入的节点，直接操作与包装共用一层预算。
+                        self.effects(edge.effects);
+                        continue;
+                    }
+                    BranchRole::OutcomeEach => self.outcome = OutcomeScope::Each,
+                    BranchRole::OutcomeComplete => self.outcome = OutcomeScope::Complete,
+                    BranchRole::Body if matches!(e, AtHitEnd { .. }) => {
+                        // 命中结束时才执行的任务可能晚于发起回调的返回。
+                        self.outcome = OutcomeScope::Outside;
+                    }
                     BranchRole::Linked => linked_start = Some(self.local.len()),
                     BranchRole::ResourceResult => {
-                        if depth >= Effect::MAX_DEPTH {
-                            self.invalid_resource.get_or_insert_with(|| {
-                                "resource result nesting exceeds effect budget".into()
-                            });
-                            return;
-                        }
                         self.resource_depth += 1;
                     }
                     BranchRole::Repeat(RepeatRule::Count(count)) => self.expression(count),
@@ -456,7 +514,10 @@ impl<'a, 'i> References<'a, 'i> {
                     | BranchRole::Failure
                     | BranchRole::Opening => {}
                 }
+                self.effect_depth += 1;
                 self.effects(edge.effects);
+                self.effect_depth -= 1;
+                self.outcome = outer;
                 self.resource_depth = depth;
                 if let Some(start) = linked_start {
                     self.local.truncate(start);

@@ -123,7 +123,10 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             return hit.unit(*target).map(Some);
         }
         let unit = self.unit_binding(actor, *target, Some(check))?;
-        if *target == Target::ContextTarget && unit.is_none() {
+        if *target == Target::ContextTarget
+            && unit.is_none()
+            && self.target_context().frame.is_none()
+        {
             return Err("context target check used outside a target scope".into());
         }
         Ok(unit)
@@ -190,7 +193,10 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             Target::AllAllies => self.living_side(ally).any(test),
             Target::EnemyAuraRecipients => self.living_side(!ally).any(test),
             Target::AllEnemies => self.active_targets(actor).opponents().any(test),
-            Target::ContextTarget if self.target_context().target.is_none() => {
+            Target::ContextTarget
+                if self.target_context().target.is_none()
+                    && self.target_context().frame.is_none() =>
+            {
                 return Err("context target modifier check used outside a target scope".into());
             }
             _ => self.unit_binding(actor, *target, None)?.is_some_and(|i| {
@@ -268,6 +274,13 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                     }
                 }
                 !stop
+            }
+            ContextTargetHasWeakness { .. } | ContextTargetIsEventSource
+                if !matches!(self, Self::Hit(_, _))
+                    && self.target_context().frame.is_some()
+                    && self.target_context().target.is_none() =>
+            {
+                false
             }
             ContextTargetHasWeakness { element } => {
                 let target = match self {
@@ -680,6 +693,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                     if self.modifier_index[key].definition.is_some_and(|d|
                         d.stack_mode == crate::modifiers::StackMode::ReplaceGroup(*group))
             ),
+            OutcomeIs { status } => self.outcome_is(*status),
             AppliedModifier { id } => matches!(
                 self.event.change, EventResult::AppliedModifier { key, .. } | EventResult::ModifierWrite { key, .. }
                     if self.modifier_index[key].name == id.as_str()

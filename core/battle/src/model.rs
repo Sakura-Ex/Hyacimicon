@@ -15,6 +15,8 @@
 //! 例如队友受击时，监听 [`BattleEvent::Hit`]，通过 [`Target::EventTarget`] 取得受击者。
 //! [`Target::SelfUnit`] 指监听效果的执行者。跨回调判断单位是否仍在场见 [`UnitLifeState`]。
 mod action;
+mod outcome;
+pub use outcome::*;
 pub mod links;
 pub use links::LinkSignal;
 mod control;

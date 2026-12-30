@@ -20,6 +20,15 @@ impl PreviewTarget {
             .map(|effect| {
                 let node = effect.semantics();
                 match node {
+                    // 同一节点先预告直接命中，完成分支重选后才能确定后续主目标。
+                    EffectSemantics::WithResult(direct, _, complete)
+                        if node.direct_attack_target().is_some()
+                            && ActionTargets::analyze(complete).may_reselect() =>
+                    {
+                        let mut steps = Self::list(std::slice::from_ref(direct), depth);
+                        steps.push(Self::Reselect);
+                        Self::Segment(steps)
+                    }
                     EffectSemantics::Segment(effects) => {
                         Self::Segment(Self::list(effects, depth + 1))
                     }

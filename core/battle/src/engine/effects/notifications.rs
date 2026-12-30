@@ -14,7 +14,7 @@ pub(super) enum WriteKind {
 pub(in crate::engine) struct StatusWrite {
     pub(in crate::engine) reference: state::ModifierRef,
     pub(super) state: ActiveModifier,
-    before: Option<u32>,
+    pub(super) before: Option<u32>,
     kind: Option<StatusKind>,
     defense_down: bool,
 }

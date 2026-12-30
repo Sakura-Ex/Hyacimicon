@@ -184,6 +184,18 @@ pub(super) struct Entered<'e> {
 }
 
 impl<'e> Entered<'e> {
+    pub(super) fn direct(
+        effect: &'e Effect,
+        order: timeline::AdvanceOrder,
+        input: Option<SegmentDecision>,
+    ) -> Self {
+        Self {
+            effect,
+            order,
+            input,
+        }
+    }
+
     pub(super) fn effect(&self) -> &'e Effect {
         self.effect
     }
@@ -221,6 +233,7 @@ impl<F: DamageFormula> State<'_, F> {
         effect: &Effect,
         input: Option<SegmentInput>,
     ) -> Result<(), String> {
+        let direct = effect.direct_operation();
         // 失效帧的下一段连开始事件也跳过。监听器和独立攻击会建立自己的帧。
         if self.attack.is_current(actor, self.event_depth)
             && effect.semantics().starts_attack()
@@ -229,12 +242,12 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         if self.controlled_opening().pending() && self.event_depth == 0 {
-            self.bind_controlled_opening(actor, action, effect)?;
+            self.bind_controlled_opening(actor, action, direct)?;
         }
-        let order = self.advance_order(effect);
-        self.script_step(actor, action, effect, |state| {
+        let order = self.advance_order(direct);
+        self.script_step(actor, action, direct, |state| {
             let input = match input {
-                Some(choice) => choice.resolve(state, actor, effect)?,
+                Some(choice) => choice.resolve(state, actor, direct)?,
                 None => None,
             };
             let entered = Entered {
@@ -293,11 +306,16 @@ impl<F: DamageFormula> State<'_, F> {
         self.counted_effect(|state| {
             let mut end = None;
             if state.listeners.observes_any([Effect::START, Effect::END]) {
-                let target = state
-                    .target_context()
-                    .target
-                    .or(state.event.target)
-                    .or(state.bound_target());
+                let context = state.target_context();
+                // 逐笔选区仍在，原生命已经失效。事件不能改用施放主目标。
+                let target = if context.frame.is_some() {
+                    context.target
+                } else {
+                    context
+                        .target
+                        .or(state.event.target)
+                        .or(state.bound_target())
+                };
                 let event = ScriptEvent {
                     identity: state.attack_identity(actor),
                     executor: state.execution_actor(actor),

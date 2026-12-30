@@ -1,7 +1,9 @@
 //! 状态判定、免疫与可驱散状态选择。
 use super::status::Removal;
 use super::*;
+use crate::engine::outcome::OutcomeAmounts;
 use crate::entries::Entries;
+use crate::model::{EffectStatus, OutcomeKind};
 use crate::modifiers::{ActiveModifier, ModifierInstance};
 
 #[derive(PartialEq, Debug, Clone, Copy)]
@@ -324,6 +326,30 @@ impl<F: DamageFormula> State<'_, F> {
                 }))
     }
 
+    /// 逐名持有者记录直接驱散。按名称分配名额时，一份名额可以移除多个实例。
+    /// 无上限时请求量取本轮固定的候选实例数。复活清理直接调用内部驱散。
+    pub(super) fn dispel_effect(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        target: Target,
+        order: DispelOrder<'_>,
+    ) -> Result<usize, String> {
+        let life = self.unit_life(recipient);
+        let (status, requested, removed) = self.resolve_dispel(actor, recipient, target, order)?;
+        self.record_outcome(
+            OutcomeKind::Dispel,
+            Some(life),
+            status,
+            OutcomeAmounts {
+                requested: requested as f64,
+                actual: removed as f64,
+                ..Default::default()
+            },
+        );
+        Ok(removed)
+    }
+
     pub(super) fn dispel(
         &mut self,
         actor: UnitId,
@@ -331,6 +357,18 @@ impl<F: DamageFormula> State<'_, F> {
         target: Target,
         order: DispelOrder<'_>,
     ) -> Result<usize, String> {
+        self.resolve_dispel(actor, recipient, target, order)
+            .map(|(_, _, removed)| removed)
+    }
+
+    /// 先固定候选，再沿原移除路径累计实际摘下的实例，跳过回调已替换的旧件。
+    fn resolve_dispel(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        target: Target,
+        order: DispelOrder<'_>,
+    ) -> Result<(EffectStatus, usize, usize), String> {
         let summon = self.modifier_summon(target);
         let book = self.modifier_book(recipient, summon);
         let remove = |state: &mut Self, references: &[state::ModifierRef]| {
@@ -342,6 +380,7 @@ impl<F: DamageFormula> State<'_, F> {
             )
         };
         let mut removed = 0;
+        let requested;
         match order {
             DispelOrder::Latest {
                 category,
@@ -354,7 +393,11 @@ impl<F: DamageFormula> State<'_, F> {
                         .resolve(id)
                         .is_some_and(|key| book.contains(key))
                 }) {
-                    return Ok(0);
+                    return Ok((
+                        EffectStatus::Blocked,
+                        if limit == usize::MAX { 0 } else { limit },
+                        0,
+                    ));
                 }
                 let matches = book
                     .instances
@@ -367,6 +410,11 @@ impl<F: DamageFormula> State<'_, F> {
                 candidates
                     .as_mut_slice()
                     .sort_unstable_by_key(|r| std::cmp::Reverse(r.serial()));
+                requested = if limit == usize::MAX {
+                    candidates.as_slice().len()
+                } else {
+                    limit
+                };
                 for &reference in candidates.iter().take(limit) {
                     removed += remove(self, &[reference])?;
                 }
@@ -387,11 +435,20 @@ impl<F: DamageFormula> State<'_, F> {
                         groups.push((m.state.id, Entries::One(reference)));
                     }
                 }
+                requested = count.map_or_else(
+                    || groups.iter().map(|(_, group)| group.as_slice().len()).sum(),
+                    usize::from,
+                );
                 for (_, group) in groups {
                     removed += remove(self, group.as_slice())?;
                 }
             }
         }
-        Ok(removed)
+        let status = if removed == 0 {
+            EffectStatus::Skipped
+        } else {
+            EffectStatus::Applied
+        };
+        Ok((status, requested, removed))
     }
 }

@@ -710,7 +710,7 @@ impl Lifecycle for Effect {
     const END: BattleEvent = EffectKind::END;
 
     fn lifecycle_name(&self) -> &str {
-        self.kind().name()
+        self.direct_operation().kind().name()
     }
 }
 

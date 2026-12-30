@@ -396,6 +396,32 @@ impl ActionTargets {
         };
         for node in effects.iter().map(Effect::semantics) {
             match node {
+                Node::WithResult(effect, each, complete) => {
+                    if effect.outcome_kind().is_none() {
+                        continue;
+                    }
+                    self.visit(std::slice::from_ref(effect), context, depth, preparing);
+                    if matches!(
+                        effect,
+                        Effect::ChangeResource {
+                            resource: Resource::Punchlines | Resource::SkillPoints { .. },
+                            ..
+                        }
+                    ) {
+                        let skipped = self.paths;
+                        visit(self, each, context);
+                        self.paths.optional(skipped, preparing);
+                        visit(self, complete, context);
+                        continue;
+                    }
+                    let direct = effect.semantics();
+                    let binding = direct
+                        .direct_attack_target()
+                        .or_else(|| direct.support_target())
+                        .map_or(Binding::UNBOUND, |target| context.resolve(target));
+                    self.scoped_optional(branch(each, binding), preparing);
+                    visit(self, complete, context);
+                }
                 Node::Direct(target) | Node::Borrowed(target) | Node::Additional(target) => {
                     let binding = context.resolve(target);
                     self.offensive(binding);

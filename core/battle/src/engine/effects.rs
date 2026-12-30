@@ -527,6 +527,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         use crate::model::Effect::*;
         use resources::ResourceOrigin::{FixedEffect, RegularEffect};
         match *effect {
+            WithResult {
+                ref effect,
+                ref on_each,
+                ref on_complete,
+            } => {
+                let direct = Entered::direct(effect, advance_order, input);
+                self.with_result(actor, action, effect, on_each, on_complete, |state| {
+                    state.resolve_effect(actor, action, direct)
+                })?;
+            }
             PendingTask {
                 ref source,
                 ref pointer,
@@ -890,7 +900,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if !self.units[recipient].alive() {
                         continue;
                     }
-                    self.dispel(
+                    self.dispel_effect(
                         actor,
                         recipient,
                         target,
@@ -953,7 +963,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         self.dispel_targets(actor, action, target, options.include_defeated)?
                     {
                         if options.include_defeated || self.units[recipient].alive() {
-                            removed += self.dispel(actor, recipient, target, order)?;
+                            removed += self.dispel_effect(actor, recipient, target, order)?;
                         }
                     }
                 }

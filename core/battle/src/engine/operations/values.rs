@@ -192,7 +192,11 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 });
             }
             Target::ContextTarget => {
-                let context = self.target_context().target;
+                let scope = self.target_context();
+                let context = scope.target;
+                if context.is_none() && scope.frame.is_some() {
+                    return Ok(None);
+                }
                 if let BindingUse::Effect(action, validity) = usage {
                     let id = context.ok_or("context target used outside a retarget scope")?;
                     return Ok(self

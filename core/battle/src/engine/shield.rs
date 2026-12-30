@@ -2,7 +2,9 @@
 //! 角色本体在普通回合开始时推进自己的护盾时钟。
 use super::resources::{ChangeReason, ValueChange};
 use super::*;
+use crate::engine::outcome::OutcomeAmounts;
 use crate::entries::Entries;
+use crate::model::{EffectStatus, OutcomeKind};
 
 #[derive(Clone, Copy)]
 pub(super) struct Layer {
@@ -67,6 +69,12 @@ impl Absorption {
     }
 }
 
+/// 同一次写入产生的获盾事件参数与结算回执。替换较弱的盾时净增加量为零。
+pub(in crate::engine) struct Grant {
+    gained: Layer,
+    amounts: OutcomeAmounts,
+}
+
 impl ShieldBook {
     pub(super) fn start_cooldown(&mut self, entry: (UnitId, u32, u16)) {
         self.control_cooldowns.push(entry);
@@ -96,13 +104,13 @@ impl ShieldBook {
         self.keyed_layers().any(|pair| pair == (source, key))
     }
 
-    /// 写入完整盾层，返回本次实际增加的部分供事件使用。
+    /// 写入完整盾层，分别保留净增加量和受上下限约束的数值。
     pub(super) fn grant(
         &mut self,
         mut layer: Layer,
         mut cap: f64,
         mode: ShieldMode,
-    ) -> Result<Layer, String> {
+    ) -> Result<Grant, String> {
         let total = self.total();
         let old = self
             .layers
@@ -135,7 +143,16 @@ impl ShieldBook {
             self.layers.push(layer);
         }
         layer.amount = change.actual.max(0.);
-        Ok(layer)
+        Ok(Grant {
+            gained: layer,
+            amounts: OutcomeAmounts {
+                requested: change.requested,
+                actual: layer.amount,
+                overflow: change.overflow,
+                underflow: change.underflow,
+                ..Default::default()
+            },
+        })
     }
 
     /// 有时限的盾优先，同期限按首次施加顺序，最后扣开场盾。
@@ -216,8 +233,15 @@ impl<F: DamageFormula> State<'_, F> {
             amount,
             turns: 0,
         };
-        let actual = self.write_values(|write| write.grant_team_shield(actor, layer))?;
-        self.notify_shield_grant(action, actor, actor, actual)
+        let life = self.unit_life(actor);
+        let grant = self.write_values(|write| write.grant_team_shield(actor, layer))?;
+        self.record_outcome(
+            OutcomeKind::Shield,
+            Some(life),
+            EffectStatus::Applied,
+            grant.amounts,
+        );
+        self.notify_shield_grant(action, actor, actor, grant.gained)
     }
 
     fn notify_shield_grant(
@@ -324,12 +348,28 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         }
         self.for_each_effect_target(actor, action, target, |state, recipient| {
+            let life = state.unit_life(recipient);
             if state.convert_support(recipient, action, layer.amount)? {
+                state.record_outcome(
+                    OutcomeKind::Shield,
+                    Some(life),
+                    EffectStatus::Blocked,
+                    OutcomeAmounts {
+                        requested: layer.amount,
+                        ..Default::default()
+                    },
+                );
                 return Ok(());
             }
-            let actual =
+            let grant =
                 state.write_values(|write| write.grant_shield(recipient, layer, cap, mode))?;
-            state.notify_shield_grant(action, actor, recipient, actual)
+            state.record_outcome(
+                OutcomeKind::Shield,
+                Some(life),
+                EffectStatus::Applied,
+                grant.amounts,
+            );
+            state.notify_shield_grant(action, actor, recipient, grant.gained)
         })
     }
 
@@ -368,7 +408,7 @@ mod tests {
                     .grant(layer(key, 100., 2), 100.8, ShieldMode::Stack)
                     .unwrap();
                 assert_eq!(shields.total(), 100.8);
-                assert_eq!(gain.amount, 100.8 - before);
+                assert_eq!(gain.gained.amount, 100.8 - before);
             }
         }
     }
@@ -385,14 +425,14 @@ mod tests {
             .grant(layer(Some(1), 1., 3), cap, ShieldMode::Stack)
             .unwrap();
         assert_eq!(
-            (shields.total(), gain.amount, shields.layers[0].turns),
+            (shields.total(), gain.gained.amount, shields.layers[0].turns),
             (large, 0., 3)
         );
         let gain = shields
             .grant(layer(Some(1), 3., 1), cap, ShieldMode::Stack)
             .unwrap();
         assert_eq!(
-            (shields.total(), gain.amount, shields.layers[0].turns),
+            (shields.total(), gain.gained.amount, shields.layers[0].turns),
             (cap, 4., 3)
         );
     }
@@ -410,18 +450,18 @@ mod tests {
         let gain = shields
             .grant(layer(None, 9., 1), 5., ShieldMode::Replace)
             .unwrap();
-        assert_eq!((shields.total(), gain.amount), (10., 0.));
+        assert_eq!((shields.total(), gain.gained.amount), (10., 0.));
         shields
             .grant(layer(Some(1), 8., 2), 8., ShieldMode::Replace)
             .unwrap();
         for mode in [ShieldMode::KeepStronger, ShieldMode::Stack] {
             let gain = shields.grant(layer(Some(1), 6., 1), 3., mode).unwrap();
-            assert_eq!((shields.total(), gain.amount), (18., 0.));
+            assert_eq!((shields.total(), gain.gained.amount), (18., 0.));
         }
         let gain = shields
             .grant(layer(Some(1), 6., 2), 3., ShieldMode::Replace)
             .unwrap();
-        assert_eq!((shields.total(), gain.amount), (13., 0.));
+        assert_eq!((shields.total(), gain.gained.amount), (13., 0.));
         let hit = Absorption::resolve(15., [&mut shields]);
         assert_eq!(
             (hit.absorbed, hit.remaining, shields.total()),

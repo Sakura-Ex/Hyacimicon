@@ -2,9 +2,11 @@
 use super::*;
 use crate::engine::{
     operations::{TargetPlan, TargetValidity, Targets, ValueContext},
+    outcome::OutcomeAmounts,
     state::ValueField,
 };
 use crate::expression::Expression;
+use crate::model::{EffectStatus, OutcomeKind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Account {
@@ -333,7 +335,21 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
             let request = operation.request(state.effect_value(actor, action, amount)?)?;
+            // 入账通知可能让接收者换命。本笔沿用入账前的生命和结算层保存的数值。
+            let recipient = target.map(|id| state.unit_life(id));
             let receipt = state.apply_resource(actor, action, account, request, FixedEffect)?;
+            state.record_outcome(
+                OutcomeKind::Resource,
+                recipient,
+                EffectStatus::Applied,
+                OutcomeAmounts {
+                    requested: receipt.requested,
+                    actual: receipt.actual,
+                    overflow: receipt.overflow,
+                    underflow: receipt.underflow,
+                    ..Default::default()
+                },
+            );
             if on_result.is_empty() {
                 return Ok(());
             }

@@ -522,6 +522,20 @@ define_effects! {
 /// 执行到非法参数、缺少必要绑定或引用未知动作的效果时，错误沿调用链返回。
 /// 此前已经结算的效果可能已改变运行状态。修正输入后从原场景重新模拟。
 pub enum Effect {
+    /// 直接操作结束后，按记录顺序绑定当前目标并执行 on_each，再执行一次 on_complete。空批仍执行完成分支。
+    ///
+    /// 逐笔分支可用 [Condition::OutcomeIs] 判断当前结果。两个分支都可用 [OutcomeField::read] 读取整批统计。
+    /// 嵌套回调返回后恢复外层回执。延迟任务需要的读数可事先保存到变量。
+    /// 通过本对象的 [Lifecycle::on_start] 和 [Lifecycle::on_end] 订阅内层操作。
+    /// 开始通知先于直接操作，结束通知在结果分支完成后派发。按类型监听时使用内层操作的 [EffectKind]。
+    WithResult {
+        /// 直接结算的资源、状态、驱散、治疗、护盾或伤害操作。建场时检查支持范围。
+        effect: Box<Effect>,
+        /// 按记录顺序执行，目标沿用记录中的生命版本。
+        on_each: Vec<Effect>,
+        /// 逐笔分支结束后在外层目标上下文执行一次。
+        on_complete: Vec<Effect>,
+    },
     /// 保留脚本中尚未绑定的操作。实际执行到这里时返回原始位置和操作名。
     /// 未选中的条件分支和没有触发的回调不会报错。
     PendingTask {
@@ -2069,6 +2083,8 @@ impl Comparison {
 /// assert_eq!(result.units.iter().find(|u| u.id == battle_core::model::UnitId(0)).unwrap().energy, 15.);
 /// ```
 pub enum Condition {
+    /// 在逐笔回调中检查当前记录的结算状态。
+    OutcomeIs { status: crate::model::EffectStatus },
     /// 目标是当前持有者的忆灵。
     OwnedSprite { target: Target },
     /// 目标是任意在场忆灵。
