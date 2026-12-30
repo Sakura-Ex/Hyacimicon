@@ -141,6 +141,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let child = table.get(selected);
         self.apply_combo_segment(actor, (&skill.id).into(), &child.effects)?;
         if selected == segment.action
+            && self.cast_is_current()
             && self.units[actor].alive()
             && self.has_selectable_enemy(actor)
         {
@@ -227,7 +228,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let child = table.get(id);
             let before = self.sequence_value(actor, rule.config.remaining)?;
             rule.run_part(self, actor, &child.effects, Script::Combo)?;
-            if self.sequence_value(actor, rule.config.remaining)? >= before {
+            if self.cast_is_current()
+                && self.sequence_value(actor, rule.config.remaining)? >= before
+            {
                 return Err(format!("combo action {} consumed no segment", child.id));
             }
             segment.index += 1;
@@ -252,7 +255,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
         let child = self.action_table(actor).get(index);
         self.apply_effects(actor, (&rule.config.ultimate).into(), &child.effects)?;
-        if !self.units[actor].alive() {
+        if !self.cast_is_current() || !self.units[actor].alive() {
             return Ok(());
         }
 
@@ -278,7 +281,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
     fn advance_combo(&mut self, segment: Segment, rule: BoundCombo<'a>) -> Result<(), String> {
         let actor = segment.actor;
         let skill = self.action_table(actor).get(segment.action);
-        if self.units[actor].alive()
+        if self.cast_is_current()
+            && self.units[actor].alive()
             && self
                 .bound_target()
                 .is_some_and(|i| self.is_primary_enemy(actor, i))
@@ -299,7 +303,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .charge_sequence(segment.action)
             .ok_or("missing sequence rule")?;
         let skill = table.get(segment.action);
-        if self.units[actor].alive() && self.has_selectable_enemy(actor) {
+        if self.cast_is_current() && self.units[actor].alive() && self.has_selectable_enemy(actor) {
             if self.sequence_value(actor, rule.config.remaining)? > 0. {
                 self.segment = Some(segment);
                 return Ok(());
@@ -308,7 +312,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.apply_sequence_action(actor, rule, rule.release)?;
             }
         }
-        self.apply_attack_effects(actor, (&skill.id).into(), &rule.config.finish)?;
+        if self.cast_is_current() {
+            self.apply_attack_effects(actor, (&skill.id).into(), &rule.config.finish)?;
+        }
         self.finish_action(actor, skill, None)
     }
 }

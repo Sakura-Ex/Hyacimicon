@@ -56,9 +56,11 @@ pub enum BattleEvent {
     NormalTurnStartEnd,
     /// 自然回合收尾时分派。
     TurnEnd,
-    /// 施放开始时分派。普通动作在此之前扣费，随后通知适用的消耗，再派发 [`Self::BeforeSkillUse`]。
+    /// 施放开始。普通动作先扣清费用并完成耗尽标记的移除响应，再派发本事件。
+    /// 随后按本次付款记录通知消耗，并派发 [`Self::BeforeSkillUse`]。
     ActionStart,
-    /// 对敌普攻或战技已确定目标，原动作尚未开始。监听器可用 `Effect::CopyAction` 请求先执行一次副本。
+    /// 对敌动作已经选定目标，原动作尚未付款。可用 [`Effect::CopyAction`] 请求先施放一次副本。
+    /// 窗口和副本返回时分别复查原施放者、费用与主目标。施放者复活时取消尚未开始的动作。
     BeforeActionCopy,
     /// 临时形态退出，原队员返回并完成资源回写后，以原持有者为事件主体分派。
     FormExit,
@@ -100,7 +102,8 @@ pub enum BattleEvent {
     /// 同一施放跨段、跨攻击实例去重，包含弹射候选和等待转阶段的目标。
     /// 已退场目标、召唤物代行和监听器派生的攻击不计。来源是施放者，目标是原敌人实例。
     ActionTargetResolved,
-    /// 完整动作效果及收益结算后分派。
+    /// 本次施放完成。分段选人、蓄力和连击共享一次动作结束通知，独立副本另计一次。
+    /// 施放者在开始响应中复活时，保留本次扣款和结束通知，跳过尚未开始的技能及其收益。
     ActionEnd,
     /// 纯效果成功入队。主体是施放者，动作名是能力 ID。重复申请被合并时不再通知。
     /// 已绑定的主目标随事件传递，按名单选人的请求到出队时才确定目标。
@@ -174,7 +177,8 @@ pub enum BattleEvent {
     SkillPointsGained,
     /// 战技点恢复请求按执行者分派，ResourceAmount 包括因上限截断的部分。
     SkillPointsRestored,
-    /// 消耗战技点，主体是执行者，金额取实付点数的绝对值。
+    /// 消耗战技点。主体为执行者，通常报告实付点数。准备输入可按 [`Effect::PrepareSkill`] 的选项报告标价。
+    /// 回合累计始终取实扣值。
     SkillPointsSpent,
     /// 我方共享笑点增加。全场监听，单位提供时 EventSource 指向提供者。
     PunchlinesGained,

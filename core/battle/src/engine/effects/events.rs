@@ -300,18 +300,31 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Option<UnitId>,
         change: EventResult,
     ) -> Result<(), String> {
-        let source = Some(source);
-        self.dispatch_event(
-            event,
-            source,
-            Some(action),
-            None,
-            EventContext {
-                source,
-                target,
-                change,
+        let context = EventContext {
+            source: Some(source),
+            target,
+            change,
+        };
+        // 结束通知仍属于原动作。新生命可以观察事件，显式借用来源时沿用最初的生命和部署。
+        let notification = match source {
+            Source::Unit(id) => self.caster_action(id),
+            Source::Axis(_) => None,
+        }
+        .map_or_else(
+            || Notification::from(context),
+            |active| {
+                context
+                    .with_bindings(EventBindings {
+                        source: Some(combat::HitSource::effect(Participants::event(
+                            active.executor,
+                            source,
+                        ))),
+                        target: target.map(|id| self.damage_life(id)),
+                    })
+                    .into()
             },
-        )
+        );
+        self.dispatch_event(event, Some(source), Some(action), None, notification)
     }
 
     /// 状态、资源和阶段变化以接收者为事件主体，保留实际来源。

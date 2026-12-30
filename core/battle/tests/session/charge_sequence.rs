@@ -107,6 +107,42 @@ fn locked_combo() -> Scenario {
 }
 
 #[test]
+fn revival_during_a_child_closes_the_sequence_without_a_new_choice_or_finisher() {
+    for mut s in [sequence(2.), locked_combo()] {
+        s.allies[0].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+        // 子动作在扣段数前换命。已执行的 7 点伤害有效，新生命不承担旧动作的进度检查。
+        for child in &mut s.allies[0].actions[2..] {
+            child.effects = vec![
+                damage(7., Target::AllEnemies),
+                Effect::ConsumeHp {
+                    target: Target::SelfUnit,
+                    cost: HpCost::Max { ratio: 1. },
+                    minimum_hp: 0.,
+                },
+            ];
+        }
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        choose(&mut session, DecisionPoint::Insert, 1).unwrap();
+        choose(&mut session, DecisionPoint::SegmentTarget, 2).unwrap();
+        assert!(matches!(
+            session.advance().unwrap(),
+            BattleStep::Finished(_)
+        ));
+        for result in [session.into_result().unwrap(), simulate(&s, 42).unwrap()] {
+            assert_eq!(result.actions, 1);
+            close(state(&result, UnitId(0)).energy, 0.);
+            close(state(&result, UnitId(0)).hp, 500.);
+            close(state(&result, UnitId(1)).hp, 993.);
+        }
+    }
+}
+
+#[test]
 fn combo_locks_the_chosen_enemy_once_for_the_whole_sequence() {
     let mut s = locked_combo();
     s.waves[0].push(unit(UnitId(2), 1.));

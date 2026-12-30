@@ -217,12 +217,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let active = self.current_action?;
         if self.event_depth != 0
             || self.in_target_response()
-            || (active.actor != actor && !self.is_linked_actor(actor))
+            || (active.actor() != actor && !self.is_linked_actor(actor))
             || action.action() != Some(active.definition.id.as_str())
         {
             return None;
         }
-        Some((active.actor, active.source.slot()?))
+        Some((active.actor(), active.source.slot()?))
     }
 
     /// 重新点名按原动作的阵列、权限和嘲讽选敌，命中时仍由实际出手者检查可达性。

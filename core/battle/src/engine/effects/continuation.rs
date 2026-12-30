@@ -107,9 +107,18 @@ impl Response {
 impl<F: DamageFormula> State<'_, F> {
     /// 在付款、复制、开始响应等可重入步骤之前记录原执行者。
     pub(in crate::engine) fn execution_actor(&self, actor: UnitId) -> ExecutionActor {
+        self.cast_executor(actor, self.current_summon)
+    }
+
+    /// 动作授权持有召唤部署，直到开始响应返回后才将部署交给技能脚本。
+    pub(in crate::engine) fn cast_executor(
+        &self,
+        actor: UnitId,
+        summon: Option<timeline::SummonCast>,
+    ) -> ExecutionActor {
         ExecutionActor {
             life: self.damage_life(actor),
-            summon: self.current_summon,
+            summon,
         }
     }
 

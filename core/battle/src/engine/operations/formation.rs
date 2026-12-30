@@ -228,7 +228,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let Some(active) = self.current_action else {
             return Ok(false);
         };
-        let caster = active.actor;
+        let caster = active.actor();
         if self.event.source.and_then(Source::unit) != Some(caster)
             || self.units[caster].ally != self.units[recipient].ally
         {

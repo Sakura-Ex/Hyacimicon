@@ -106,11 +106,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn character_cast(&mut self, actor: UnitId, action: &Action) -> Result<(), String> {
-        if self.current_summon.is_none() {
+        if self.current_summon.is_none() && self.cast_is_current() {
             let origin = (&action.id).into();
             self.performer_event(actor, origin, Cast(action.kind))?;
-            self.unit_event(Some(origin), Cast(action.kind), Some(actor))?;
-            if !self.companions.is_empty() {
+            if self.cast_is_current() {
+                self.unit_event(Some(origin), Cast(action.kind), Some(actor))?;
+            }
+            if self.cast_is_current() && !self.companions.is_empty() {
                 Links::dispatch(self, LinkEvent::Cast(actor, action))?;
             }
         }
@@ -123,13 +125,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &Action,
         unit: bool,
     ) -> Result<(), String> {
-        if unit && action.kind == ActionKind::Ultimate {
+        if unit && action.kind == ActionKind::Ultimate && self.cast_is_current() {
             self.enter_form(actor, &action.id)?;
         }
+        if !self.cast_is_current() {
+            self.companions.after_action();
+            return Ok(());
+        }
         Links::dispatch(self, LinkEvent::End(actor, action, unit))?;
-        if unit {
+        if unit && self.cast_is_current() {
             self.performer_event(actor, (&action.id).into(), ActionEnd(action.kind))?;
-            if !self.rules().currency_wars.is_empty() {
+            if self.cast_is_current() && !self.rules().currency_wars.is_empty() {
                 self.try_currency_wars_combo(actor, action)?;
             }
         }

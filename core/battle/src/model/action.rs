@@ -608,7 +608,8 @@ pub enum Effect {
     },
     /// 重放当前施放者的终结技。无法重放时改为请求额外回合。
     ReplayUltimateOrExtraTurn,
-    /// 在 `BeforeActionCopy` 窗口请求复制当前动作。多个请求合并为一次，副本不再开启复制窗口。
+    /// 在 [`BattleEvent::BeforeActionCopy`] 窗口请求复制当前动作。多个请求合并为一次。
+    /// 副本独立占用动作次数并结算效果，免除原动作费用。副本结束后，原施放者仍具备资格时才为原动作付款。
     CopyAction,
     /// 按自身或存活队友中最高的好活当赏结算欢愉附加伤害。
     ElationAdditionalDamage {

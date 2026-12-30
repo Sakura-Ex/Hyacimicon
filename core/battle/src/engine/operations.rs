@@ -93,6 +93,8 @@ enum CopyState {
 /// 复制窗口结束后的施放结果。仅在首次施放失效时保留窗口绑定的主目标。
 pub(super) enum CastStart {
     Started,
+    /// 已经占用动作额度并完成收尾。原执行者在施放开始的响应中被替换。
+    Interrupted,
     CopyOnly,
     OutOfBudget,
     Invalidated(Option<UnitId>),
@@ -131,7 +133,7 @@ impl CastSource {
 pub(super) struct ActiveAction<'a> {
     pub(super) spent_sp: bool,
     copy: CopyState,
-    actor: UnitId,
+    pub(super) executor: effects::ExecutionActor,
     source: CastSource,
     profile: profiles::ActionProfile,
     pub(super) event_name: Option<EventNameId>,
@@ -141,6 +143,10 @@ pub(super) struct ActiveAction<'a> {
 }
 
 impl ActiveAction<'_> {
+    fn actor(self) -> UnitId {
+        self.executor.id()
+    }
+
     pub(super) fn is_copy(&self) -> bool {
         self.copy == CopyState::Copied
     }
@@ -159,13 +165,13 @@ impl<F: DamageFormula> State<'_, F> {
         self.current_action.is_some_and(|a| {
             a.source
                 .slot()
-                .is_some_and(|id| self.assist_rule(a.actor, id).is_some())
+                .is_some_and(|id| self.assist_rule(a.actor(), id).is_some())
         })
     }
 
     pub(super) fn in_extra_turn(&self, actor: UnitId) -> bool {
         self.current_action
-            .is_some_and(|a| a.actor == actor && a.mode == CastMode::ExtraTurn)
+            .is_some_and(|a| a.actor() == actor && a.mode == CastMode::ExtraTurn)
     }
 }
 
@@ -279,7 +285,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn action_caster(&self) -> Option<UnitId> {
-        self.current_action.map(|a| a.actor)
+        self.current_action.map(|a| a.actor())
+    }
+
+    /// 复制窗口、付款、技能主体和选段共享最初的执行者。已倒下的原生命仍可完成亡语。
+    pub(super) fn cast_is_current(&self) -> bool {
+        self.current_action
+            .is_none_or(|active| active.executor.same_instance(self))
     }
 
     /// 技能监听保留主人作为单位来源，按施放时的动作查询实际召唤轴。
@@ -290,14 +302,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 只返回该施放者的动作，联合攻击借用面板时仍以原施放者为准。
     pub(super) fn caster_action(&self, actor: UnitId) -> Option<&ActiveAction<'a>> {
-        self.current_action.as_ref().filter(|a| a.actor == actor)
+        self.current_action.as_ref().filter(|a| a.actor() == actor)
     }
 
     /// 传统召唤物借用主人索引派发事件，直到动作结束都要区分实际执行者。
     pub(super) fn acting_unit(&self) -> Option<UnitId> {
         self.current_action
             .filter(|a| !matches!(a.source, CastSource::Summon(_)))
-            .map(|a| a.actor)
+            .map(|a| a.actor())
     }
 
     /// 使用当前动作的原始定义排队，监听者可以与施放者不同。
@@ -306,8 +318,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .current_action
             .filter(|a| a.kind == ActionKind::Ultimate)
             .ok_or("replay requires an ultimate")?;
-        let actor = active.actor;
-        if !self.units[actor].alive() || self.pending.has_pending_replay(actor) {
+        let actor = active.actor();
+        if !active.executor.living(self) || self.pending.has_pending_replay(actor) {
             return Ok(());
         }
         let index = active
@@ -405,7 +417,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         target: Target,
     ) -> Result<(), String> {
         if self.current_action.is_some_and(|a| {
-            a.mode.is_extra_skill() && (a.actor == actor || target == Target::ContextTarget)
+            a.mode.is_extra_skill() && (a.actor() == actor || target == Target::ContextTarget)
         }) {
             return Ok(());
         }
@@ -478,7 +490,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(());
         }
         let Some(ActiveAction {
-            actor: caster,
+            executor,
             copy: CopyState::Copied,
             mode: CastMode::ExtraSkill { copy_can_repeat },
             source: CastSource::Slot(slot),
@@ -490,7 +502,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         };
         let slot = *slot;
         let unit = &self.units[actor];
-        if *caster != actor
+        if executor.id() != actor
             || self.current_summon.is_some()
             || !*copy_can_repeat
             || !unit.alive()
@@ -531,7 +543,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Ok(());
             }
             // 紧急触发的召唤物效果也可能由主人以追击执行。
-            if active.actor != actor {
+            if active.actor() != actor {
                 return Err("area skill requires the caster's own action".into());
             }
         }
@@ -620,7 +632,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.attack.depth() == 0
                     && self.units[i].ally != self.units[actor].ally
                     && self.current_action.is_some_and(|active| {
-                        self.attack.owner() == Some(active.actor) || self.attack.linked()
+                        self.attack.owner() == Some(active.actor()) || self.attack.linked()
                     })
             }),
         };
@@ -1165,6 +1177,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         preparation: action::Preparation,
     ) -> Result<(), String> {
         let action = self.action_table(actor).get(id);
+        let executor = self.execution_actor(actor);
         let (target, _) = self.bind_opening(actor, id, primary)?;
         self.record_resolution(Some(actor), &action.id)?;
         self.turns.record_preparation(action);
@@ -1179,7 +1192,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 f64::from(receipt.points)
             );
             receipt.notify(state, true, preparation.count_free_sp)?;
-            state.apply_effects(actor, (&action.id).into(), &action.effects[1..])
+            if executor.same_instance(state) {
+                state.apply_effects(actor, (&action.id).into(), &action.effects[1..])?;
+            }
+            Ok(())
         })
     }
 
@@ -1259,7 +1275,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let offset = next.unwrap_or(skill.effects.len());
             let (prefix, following) = skill.effects[from..].split_at(offset - from);
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following, input.take())?;
-            if following.is_empty() {
+            if following.is_empty() || !self.cast_is_current() {
                 return self.finish_action(actor, skill, None);
             }
             let effect = &skill.effects[offset];
@@ -1327,15 +1343,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         id: ActionId,
         locked: Option<UnitId>,
     ) -> Result<bool, String> {
-        let actor = active.actor;
+        let actor = active.actor();
         let action = active.definition;
         self.commit_primary(PrimaryChoice(None));
         self.current_action = None;
-        if !self.can_use_slot(
-            BoundOperation { actor, action: id },
-            action,
-            Admission::Recast(active.payment_mode()),
-        ) {
+        if !active.executor.living(self)
+            || !self.can_use_slot(
+                BoundOperation { actor, action: id },
+                action,
+                Admission::Recast(active.payment_mode()),
+            )
+        {
             return Ok(false);
         }
         // 当前动作决定默认选敌、效果目标和随机重选所在的阵列。
@@ -1371,7 +1389,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let active = ActiveAction {
             spent_sp: false,
             copy: CopyState::Original,
-            actor,
+            executor: self.cast_executor(actor, source.summon_cast()),
             source,
             profile,
             event_name,
@@ -1420,9 +1438,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if first.is_copy() {
                 locked = self.bound_target();
-                self.start_cast(first, locked, std::mem::take(&mut opening))?;
-                self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
-                self.finish_action(actor, action, None)?;
+                let start = self.start_cast(first, locked, std::mem::take(&mut opening))?;
+                if matches!(start, CastStart::Started) {
+                    self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
+                    self.finish_action(actor, action, None)?;
+                }
                 // 原动作施放时由 start_cast 重置续选。若原动作失效，保留副本给本回合的续选。
                 if !matches!(mode, CastMode::Normal | CastMode::ExtraTurn) {
                     self.turns.clear_reselection();
@@ -1436,8 +1456,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 trace_target = self.bound_target();
             }
         }
-        self.start_cast(active, trace_target, opening)?;
-        Ok(CastStart::Started)
+        self.start_cast(active, trace_target, opening)
     }
 
     fn start_cast(
@@ -1445,12 +1464,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         active: ActiveAction<'a>,
         _primary_target: Option<UnitId>,
         opening: CastOpening<'a>,
-    ) -> Result<(), String> {
-        let ActiveAction {
-            actor,
-            definition: action,
-            ..
-        } = active;
+    ) -> Result<CastStart, String> {
+        let actor = active.actor();
+        let action = active.definition;
         let mode = active.payment_mode();
         self.turns.clear_reselection();
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
@@ -1478,7 +1494,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             TraceData::Action(actor, action.kind),
         );
         self.current_summon = active.source.summon_cast();
-        self.character_cast(actor, action)
+        self.character_cast(actor, action)?;
+        if active.executor.same_instance(self) {
+            return Ok(CastStart::Started);
+        }
+        // 开始事件与扣款已经提交。沿用同一个完成出口，跳过尚未开始的技能主体。
+        self.finish_action(actor, action, active.source.summon())?;
+        Ok(CastStart::Interrupted)
     }
 
     fn finish_action(
@@ -1491,7 +1513,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.finish_action_attack(actor, origin)?;
         self.resolve_action_targets(actor, origin)?;
         self.current_summon = None;
-        if self.units[actor].alive() {
+        if self.cast_is_current() && self.units[actor].alive() {
             let source = resources::ResourceOrigin::Action;
             self.change_points(
                 actor,
@@ -1500,7 +1522,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 TargetSide::Friendly,
                 source,
             )?;
-            if action.energy_gain != 0.0 && self.units[actor].alive() {
+            if action.energy_gain != 0.0 && self.cast_is_current() && self.units[actor].alive() {
                 self.change_energy(actor, actor, origin, action.energy_gain, source)?;
             }
         }

@@ -70,6 +70,32 @@ fn stepped(s: &Scenario, choices: &[usize], point: DecisionPoint) -> BattleResul
 }
 
 #[test]
+fn a_preparation_loses_its_unstarted_script_and_reselection_on_revival_during_payment() {
+    let mut s = setup();
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+    s.mechanics.triggers.clear();
+    s.mechanics.register_trigger(Trigger::new(
+        USER,
+        BattleEvent::SkillPointsSpent,
+        vec![Effect::ConsumeHp {
+            target: Target::SelfUnit,
+            cost: HpCost::Max { ratio: 1. },
+            minimum_hp: 0.,
+        }],
+    ));
+    let result = stepped(&s, &[0], DecisionPoint::NormalTurn);
+    assert_eq!(result.ally_skill_points, 1);
+    assert_eq!(result.actions, 0);
+    close(state(&result, USER).hp, 500.);
+    close(state(&result, USER).energy, 0.);
+}
+
+#[test]
 fn two_inputs_and_a_basic_take_one_action_and_two_points() {
     for extra in [false, true] {
         let mut s = setup();

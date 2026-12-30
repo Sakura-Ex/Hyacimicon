@@ -34,6 +34,102 @@ fn scene_with(window: Vec<Effect>) -> Scenario {
         .register_trigger(Trigger::new(ACTOR, BattleEvent::BeforeActionCopy, window));
     s
 }
+fn replace_caster() -> Effect {
+    Effect::ConsumeHp {
+        target: Target::SelfUnit,
+        cost: HpCost::Max { ratio: 1. },
+        minimum_hp: 0.,
+    }
+}
+
+fn caster_with_revival(window: Vec<Effect>) -> Scenario {
+    let mut s = scene_with(window);
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.75,
+        av_penalty: 0.,
+    });
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+    s
+}
+
+#[test]
+fn copy_window_cannot_hand_the_unpaid_action_to_the_revived_caster() {
+    for request in [false, true] {
+        let mut window = Vec::new();
+        if request {
+            window.push(Effect::CopyAction);
+        }
+        window.push(replace_caster());
+        let r = simulate(&caster_with_revival(window), 42).unwrap();
+        close(state(&r, ACTOR).hp, 750.);
+        assert_eq!(r.actions, 0);
+        assert_eq!(r.ally_skill_points, 1);
+        close(state(&r, FIRST).hp, 1000.);
+    }
+}
+
+#[test]
+fn paid_cast_keeps_its_cost_but_cannot_hit_or_reward_the_revived_caster() {
+    for event in [
+        BattleEvent::ActionStart,
+        BattleEvent::SkillPointsSpent,
+        BattleEvent::BeforeSkillUse,
+    ] {
+        let mut s = caster_with_revival(vec![]);
+        s.mechanics
+            .register_trigger(Trigger::new(ACTOR, event, vec![replace_caster()]));
+        let r = simulate(&s, 42).unwrap();
+        close(state(&r, ACTOR).hp, 750.);
+        assert_eq!(r.actions, 1);
+        assert_eq!(r.ally_skill_points, 0);
+        close(state(&r, FIRST).hp, 1000.);
+        close(state(&r, ACTOR).energy, 0.);
+    }
+}
+
+#[test]
+fn a_completed_copy_cannot_charge_the_new_life_for_its_original() {
+    let mut s = caster_with_revival(vec![Effect::CopyAction]);
+    s.allies[0].actions[0].effects.push(replace_caster());
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, ACTOR).hp, 750.);
+    assert_eq!(r.actions, 1);
+    assert_eq!(r.ally_skill_points, 1);
+    close(state(&r, FIRST).hp, 993.);
+    close(state(&r, ACTOR).energy, 0.);
+}
+
+#[test]
+fn a_committed_turn_segment_stops_at_the_next_choice_when_the_caster_changes_life() {
+    let mut s = caster_with_revival(vec![]);
+    s.allies[0].actions[0].effects = vec![
+        damage(10., Target::AbilityTarget),
+        replace_caster(),
+        Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        },
+        damage(20., Target::AbilityTarget),
+    ];
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    while let battle_core::engine::BattleStep::Decision(d) = session.advance().unwrap() {
+        let id = d.id;
+        let op = match d.point {
+            battle_core::decision::DecisionPoint::Insert => None,
+            battle_core::decision::DecisionPoint::NormalTurn => Some(d.legal[0].clone()),
+            other => panic!("unexpected decision {other:?}"),
+        };
+        session.submit(id, op).unwrap();
+    }
+    for r in [session.into_result().unwrap(), simulate(&s, 42).unwrap()] {
+        assert_eq!(r.actions, 1);
+        assert_eq!(r.ally_skill_points, 0);
+        close(state(&r, ACTOR).hp, 750.);
+        close(state(&r, ACTOR).energy, 0.);
+        close(state(&r, FIRST).hp + state(&r, SECOND).hp, 1990.);
+    }
+}
+
 #[test]
 fn requests_coalesce_and_only_original_pays() {
     let r = simulate(&scene(), 42).unwrap();
