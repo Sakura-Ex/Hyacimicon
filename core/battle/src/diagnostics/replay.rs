@@ -8,7 +8,7 @@ use super::{
 use crate::{
     decision::{Decision, DecisionPoint, Observation},
     engine::{BattleSession, BattleStep, RecordedDraw},
-    model::{EventId, UnitId},
+    model::{ActionKind, EventId, UnitId},
 };
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 /// `schema_version` 填 `1`。`steps` 按 [`BattleSession::new`] 实际开放的窗口排列，包括敌方选招、
 /// 分段选择和空插入窗口。每步的 `point` 对应 [`DecisionPoint`]。在 `choice` 中用 `kind: "action"`、
 /// 执行者实例号 `actor` 和动作名 `action` 选招，可用 `target` 点名。插入窗口用 `kind: "skip"` 放弃。
-/// 记录操作时用 [`BattleSession::legal_operation_names`] 将候选位置转换为实例号和动作名。
+/// 回放在当前窗口的合法操作中按执行者和动作名查找。同名技能可加 `action_kind`，
+/// 例如 `{"kind":"action","actor":0,"action":"shared","action_kind":"skill"}`。
+/// 写明类别时严格匹配，仍有多个候选时返回错误。用 [`BattleSession::legal_operation_identity`]
+/// 记录这三个字段。
 ///
 /// 省略 `random_outcomes` 时按种子抽取。提供数组时启用严格回放，空数组表示全程没有需要记录的随机判定。
 /// 开场记录省略 `step`，其后填从零开始的步骤下标，涵盖提交至下一次决策或终局之间的抽取。
@@ -72,6 +75,13 @@ enum Choice {
         actor: UnitId,
         /// 该单位的技能 ID。
         action: String,
+        /// 需要区分当前窗口的同名技能时提供。显式指定后只接受同类别的操作。
+        #[serde(
+            default,
+            deserialize_with = "provided",
+            skip_serializing_if = "Option::is_none"
+        )]
+        action_kind: Option<ActionKind>,
         /// 手选敌方或友方主目标的战斗实例。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<UnitId>,
@@ -145,6 +155,9 @@ struct NamedOperation {
     actor: UnitId,
     /// 技能 ID。
     action: String,
+    /// 本步按类别提交时一并列出各候选的类别。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action_kind: Option<ActionKind>,
     /// 分段选人时，记录本次提交前可手选的目标 ID。
     #[serde(skip_serializing_if = "Option::is_none")]
     primary_targets: Option<Vec<UnitId>>,
@@ -357,12 +370,20 @@ impl Choice {
         index: usize,
         decision: &Decision,
     ) -> Result<Vec<NamedOperation>, String> {
+        let typed = matches!(
+            self,
+            Self::Action {
+                action_kind: Some(_),
+                ..
+            }
+        );
         let mut legal = Vec::with_capacity(decision.legal.len());
         for op in &decision.legal {
-            let (actor, action) = session.operation_names(op);
+            let (actor, action, kind) = session.legal_operation_identity(decision.id, op)?;
             legal.push(NamedOperation {
                 actor,
                 action: action.into(),
+                action_kind: typed.then_some(kind),
                 primary_targets: if decision.point == DecisionPoint::SegmentTarget {
                     Some(session.legal_primary_targets(decision.id, op)?)
                 } else {
@@ -374,6 +395,7 @@ impl Choice {
         let Self::Action {
             actor,
             action,
+            action_kind,
             target,
         } = self
         else {
@@ -381,16 +403,20 @@ impl Choice {
             session.submit(decision.id, None)?;
             return Ok(legal);
         };
-        let mut matching = decision
-            .legal
-            .iter()
-            .zip(&legal)
-            .filter(|(_, name)| &name.actor == actor && &name.action == action);
+        let mut matching = decision.legal.iter().zip(&legal).filter(|(_, name)| {
+            &name.actor == actor
+                && &name.action == action
+                && (action_kind.is_none() || &name.action_kind == action_kind)
+        });
+        let label = || match action_kind {
+            Some(kind) => format!("{actor}/{action:?} ({kind:?})"),
+            None => format!("{actor}/{action:?}"),
+        };
         let (selected, _) = matching
             .next()
-            .ok_or_else(|| format!("illegal operation {actor}/{action:?}"))?;
+            .ok_or_else(|| format!("illegal operation {}", label()))?;
         if matching.next().is_some() {
-            return Err(format!("ambiguous operation {actor}/{action:?}"));
+            return Err(format!("ambiguous operation {}", label()));
         }
         let operation = selected.clone();
         session.set_random_step(index);

@@ -1,6 +1,7 @@
 mod batch;
 mod cli;
 mod inert_listeners;
+mod input_binding;
 mod linked_counter;
 mod menu_forks;
 mod recorded_random;

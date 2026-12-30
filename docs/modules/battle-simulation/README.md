@@ -64,6 +64,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 手动回放按 [`BattleSession::new`](../../../core/battle/src/engine/session.rs) 开放的决策顺序编写 [`ReplayScript`](../../../core/battle/src/diagnostics/replay.rs)。`schema_version` 填 `1`。`steps` 包括敌方选招、分段选择和空插入窗口的跳过操作。用 `legal_operation_names(decision_id, &op)` 取得执行者实例号和动作名，手动指定的 `target` 填当前目标的实例号。
 
+同一决策有多个同名操作时，调用 `legal_operation_identity(decision_id, &op)` 取得执行者实例号、动作名和动作类别。例如 `{"kind":"action","actor":0,"action":"shared","action_kind":"skill"}` 选择 0 号单位的同名战技。`action_kind` 可省略。填写时，候选表和已提交操作都会记录类别。回放只在当前合法操作中匹配，缺少匹配项或有多个匹配项时报告步骤和决策编号。见[同名动作的提交与回放](../../../core/battle/tests/diagnostics/input_binding.rs)。
+
 省略 `random_outcomes` 时按种子抽取。提供数组时按顺序严格匹配随机判定，空数组表示全程无需记录抽取。开场记录省略 `step`，后续记录填从零开始的步骤下标，覆盖本次提交到下一决策或终局。漏记、多记或判定不匹配都会报错。见[反击场景](../../../core/battle/examples/linked-counter.json)及其[开场、分步和终局检查](../../../core/battle/examples/linked-counter-operations.json)。
 
 ## 规则与执行

@@ -374,11 +374,6 @@ impl<'input> BattleSession<'input> {
         dispatch!(&self.inner, check_random_interval(terminal))
     }
 
-    /// 从当前合法操作读取单位和动作标识，供诊断脚本比对。
-    pub(crate) fn operation_names(&self, op: &Operation) -> (UnitId, &str) {
-        dispatch!(&self.inner, operation_names(op))
-    }
-
     /// 读取当前波次编号，首波为 1。
     pub(crate) fn replay_wave(&self) -> usize {
         dispatch!(&self.inner, replay_wave())
@@ -468,9 +463,36 @@ impl BattleSession<'_> {
         dispatch!(&mut self.inner, submit_choice(decision_id, choice, None))
     }
 
-    /// 在等待提交时查询公开施放者实例号和当前技能标识，供外部策略标注候选。
+    /// 从当前决策中的合法操作读取执行者实例号、动作名和技能类别。
     ///
-    /// 传入同一决策的编号与合法操作。过期或非法输入保留原决策，调用者可重新查询。
+    /// 记录[回放脚本](crate::diagnostics::replay::ReplayScript)时，把返回值依次写入
+    /// `actor`、`action` 和 `action_kind`。同名普攻与战技可用类别区分。
+    /// 传入过期决策或菜单外的操作时返回错误，等待中的决策保持不变。
+    ///
+    /// ```
+    /// use battle_core::{diagnostics::ScenarioFile, engine::{BattleSession, BattleStep}, model::*};
+    /// # let file = ScenarioFile::from_slice(include_bytes!(concat!(
+    /// #     env!("CARGO_MANIFEST_DIR"), "/examples/duel.json"
+    /// # )))?;
+    /// let mut session = BattleSession::new_player(&file.battle, 42)?;
+    /// let BattleStep::Decision(d) = session.advance()? else { panic!("应出现选招窗口") };
+    /// let (id, op) = (d.id, d.legal[0].clone());
+    /// let (actor, action, kind) = session.legal_operation_identity(id, &op)?;
+    /// assert_eq!((actor, action, kind), (UnitId(0), "basic", ActionKind::Basic));
+    /// session.submit(id, Some(op))?;
+    /// # Ok::<(), String>(())
+    /// ```
+    #[cfg(feature = "diagnostics")]
+    pub fn legal_operation_identity(
+        &self,
+        decision_id: u64,
+        op: &Operation,
+    ) -> Result<(UnitId, &str, ActionKind), String> {
+        dispatch!(&self.inner, legal_operation_identity(decision_id, op))
+    }
+
+    /// 读取当前决策中的执行者实例号和动作名。需要区分同名技能时用 [Self::legal_operation_identity]。
+    /// 过期或非法输入保留原决策，调用者可重新查询。转化或换表后请使用新决策。
     /// 转化或换表后请使用新决策查询。
     #[cfg(feature = "diagnostics")]
     pub fn legal_operation_names(
@@ -478,7 +500,8 @@ impl BattleSession<'_> {
         decision_id: u64,
         op: &Operation,
     ) -> Result<(UnitId, &str), String> {
-        dispatch!(&self.inner, legal_operation_names(decision_id, op))
+        self.legal_operation_identity(decision_id, op)
+            .map(|(actor, name, _)| (actor, name))
     }
 
     /// 按在场顺序返回当前操作可指定的主目标实例号。
@@ -684,11 +707,6 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             .map_or(Ok(()), |recorded| recorded.check_remaining(terminal))
     }
 
-    fn operation_names(&self, op: &Operation) -> (UnitId, &str) {
-        let (actor, action) = self.state.insert_definition(op);
-        (self.state.public_ids.unit(actor), &action.id)
-    }
-
     fn replay_wave(&self) -> usize {
         self.state.wave + 1
     }
@@ -724,13 +742,19 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         Ok(&self.state.events)
     }
 
-    fn legal_operation_names(&self, id: u64, op: &Operation) -> Result<(UnitId, &str), String> {
+    fn legal_operation_identity(
+        &self,
+        id: u64,
+        op: &Operation,
+    ) -> Result<(UnitId, &str, ActionKind), String> {
         // 连续登记可直接生成下一组操作，调用方通过 advance 取得决策后才可查询名称。
         if matches!(self.phase, Phase::Options(..)) {
             return Err("battle is not awaiting a decision".into());
         }
-        self.phase.checked_options(id, &self.buffers, Some(op))?;
-        Ok(self.operation_names(op))
+        let checked = self.phase.checked_options(id, &self.buffers, Some(op))?;
+        let op = checked.choice.ok_or("missing operation")?;
+        let (actor, action) = self.state.insert_definition(op.operation());
+        Ok((self.state.public_ids.unit(actor), &action.id, action.kind))
     }
 
     fn record_axis(&mut self, kind: &str, axis: usize, amount: Option<f64>) {
