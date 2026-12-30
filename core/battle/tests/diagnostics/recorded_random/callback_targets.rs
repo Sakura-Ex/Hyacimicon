@@ -821,3 +821,56 @@ fn grouped_preview_rechecks_enemy_landings_after_the_first_start_response() {
     assert_eq!(report["units"][1]["energy"], 0.);
     assert_eq!(report["units"][2]["energy"], 6.);
 }
+
+#[test]
+fn preview_uses_the_segment_decision_after_start_even_if_the_target_returns_at_end() {
+    let pick = Effect::SelectNextEnemy {
+        target: Target::EnemyRandomUniform,
+    };
+    let mut s = input(vec![
+        pick.clone(),
+        strike(2., Target::SelfUnit, true),
+        damage(10., Target::AbilityTarget),
+    ]);
+    let hide = common::restrict_turn(
+        &mut s,
+        "hidden",
+        Permission::PrimaryTarget,
+        Target::SelfUnit,
+        None,
+    );
+    s.mechanics
+        .register_trigger(Trigger::new(UnitId(2), pick.on_start(), vec![hide]));
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        pick.on_end(),
+        vec![Effect::RemoveModifier {
+            id: "cw/status/hidden".into(),
+            target: Target::EnemyAuraRecipients,
+            from_any_source: true,
+        }],
+    ));
+    observe_targets(&mut s);
+    observe_critical_previews(&mut s);
+    for manual in [true, false] {
+        // 指定的 2 已失效。省略点名时只剩 1 可选，两条路径都无需抽取选敌结果。
+        let mut choice = json!({"kind":"action", "actor":0, "action":"strike"});
+        let mut rolls = vec![crit(Some(2), "strike", UnitId(0), false)];
+        let mut expected = vec![(UnitId(0), 2., false)];
+        if manual {
+            choice["target"] = json!(2);
+        } else {
+            rolls.insert(0, crit(Some(2), "strike", UnitId(1), false));
+            expected.insert(0, (UnitId(1), 1., false));
+            expected.push((UnitId(1), 10., false));
+        }
+        let mut script = normal_script(Some(UnitId(2)), rolls);
+        script["steps"].as_array_mut().unwrap().push(json!({
+            "point":"segment_target", "choice":choice
+        }));
+        let report = run(&s, script, 42).unwrap();
+        assert_eq!(damage_events(&report), expected);
+        assert_eq!(report["units"][1]["energy"], if manual { 0. } else { 6. });
+        assert_eq!(report["units"][2]["energy"], 0.);
+    }
+}

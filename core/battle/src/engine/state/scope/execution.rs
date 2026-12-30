@@ -78,6 +78,27 @@ pub(in crate::engine::state) struct Execution {
     stack: Vec<Frame>,
 }
 
+/// 只能在列表登记后交给节点执行器。没有预告监听者时，列表按相同顺序执行。
+pub(in crate::engine) struct ScriptCursor<'e> {
+    effects: &'e [Effect],
+    address: Option<usize>,
+}
+
+impl<'e> ScriptCursor<'e> {
+    pub(in crate::engine) fn effects(&self) -> &'e [Effect] {
+        self.effects
+    }
+
+    pub(in crate::engine) fn enter<F>(&self, state: &mut State<'_, F>, remaining: usize) {
+        if let Some(address) = self.address {
+            let Frame::List { next, .. } = &mut state.execution.stack[address] else {
+                unreachable!("run_script owns the list at its entry address")
+            };
+            *next = remaining;
+        }
+    }
+}
+
 impl<F> State<'_, F> {
     pub(in crate::engine) fn bound_target(&self) -> Option<UnitId> {
         self.execution.active.primary
@@ -230,7 +251,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         effects: &[Effect],
-        mut script: Script<'_>,
+        script: Script<'_>,
     ) -> Result<(), String> {
         let independent = matches!(script, Script::Instance);
         let track = self.attack.snapshot().is_none()
@@ -256,27 +277,11 @@ impl<F: DamageFormula> State<'_, F> {
                 },
             });
         }
-        let mut run = |state: &mut Self| {
-            if matches!(script, Script::Instance | Script::Combo) {
-                state.ensure_attack(actor, action)?;
-            }
-            let opened = matches!(script, Script::Combo) && state.begin_segment();
-            state.for_each_active(actor, script.nodes(effects), |state, node| {
-                if track {
-                    let Frame::List { next, .. } = &mut state.execution.stack[address] else {
-                        unreachable!("run_script owns the list at its entry address")
-                    };
-                    *next = node.remaining_from();
-                }
-                node.execute(state, actor, action)
-            })?;
-            match script {
-                Script::Instance => state.finish_attack(actor, action),
-                Script::Combo => state.end_segment(actor, action, opened),
-                _ => Ok(()),
-            }
+        let cursor = ScriptCursor {
+            effects,
+            address: track.then_some(address),
         };
-        let result = run(self);
+        let result = script.execute(self, actor, action, cursor);
         self.execution.stack.truncate(address);
         result
     }

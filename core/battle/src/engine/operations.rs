@@ -183,25 +183,27 @@ pub(super) struct SegmentInput {
     submitted: Option<UnitId>,
 }
 
-pub(super) enum SelectionInput {
-    Script,
-    Checked(Option<UnitId>),
-    Automatic(ActionId, AutoSegmentTarget),
+/// 开始响应后决定的落点。失效的指定对象仍是一项决定，不能改走脚本默认选择。
+pub(super) struct SegmentDecision(Option<UnitId>);
+
+impl SegmentDecision {
+    pub(super) fn target(self) -> Option<UnitId> {
+        self.0
+    }
 }
 
 impl SegmentInput {
     pub(super) fn resolve<F: DamageFormula>(
         self,
-        state: &State<'_, F>,
+        state: &mut State<'_, F>,
         actor: UnitId,
         effect: &Effect,
-    ) -> SelectionInput {
+    ) -> Result<Option<SegmentDecision>, String> {
         if let Some(target) = self.submitted {
-            // 指定目标失效时不能转交给其他人，空结果仍须交给该节点处理。
             let valid = state
                 .segment_window(actor, self.slot, effect)
                 .contains(target);
-            return SelectionInput::Checked(valid.then_some(target));
+            return Ok(Some(SegmentDecision(valid.then_some(target))));
         }
         if matches!(effect, Effect::SelectNextEnemy { .. }) {
             if let Some(mode) = state
@@ -209,10 +211,12 @@ impl SegmentInput {
                 .automatic
                 .and_then(|r| r.segment_target)
             {
-                return SelectionInput::Automatic(self.slot, mode);
+                let target =
+                    state.select_primary(actor, self.slot, PrimaryBinding::Segment(mode))?;
+                return Ok(Some(SegmentDecision(target)));
             }
         }
-        SelectionInput::Script
+        Ok(None)
     }
 }
 

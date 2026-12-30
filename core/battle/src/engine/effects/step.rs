@@ -17,7 +17,7 @@ pub(in crate::engine) enum Script<'s> {
     },
 }
 
-pub(in crate::engine) struct Node<'e> {
+struct Node<'e> {
     index: usize,
     work: Work<'e>,
 }
@@ -29,7 +29,30 @@ enum Work<'e> {
 }
 
 impl<'s> Script<'s> {
-    pub(in crate::engine) fn nodes<'e>(
+    /// 执行器先登记返回位置，再交出一次性游标。独立攻击从列表起点预告。
+    pub(in crate::engine) fn execute<F: DamageFormula>(
+        mut self,
+        state: &mut State<'_, F>,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        cursor: state::ScriptCursor<'_>,
+    ) -> Result<(), String> {
+        if matches!(self, Self::Instance | Self::Combo) {
+            state.ensure_attack(actor, action)?;
+        }
+        let opened = matches!(self, Self::Combo) && state.begin_segment();
+        state.for_each_active(actor, self.nodes(cursor.effects()), |state, node| {
+            cursor.enter(state, node.remaining_from());
+            node.execute(state, actor, action)
+        })?;
+        match self {
+            Self::Instance => state.finish_attack(actor, action),
+            Self::Combo => state.end_segment(actor, action, opened),
+            _ => Ok(()),
+        }
+    }
+
+    fn nodes<'e>(
         &mut self,
         effects: &'e [Effect],
     ) -> impl Iterator<Item = Node<'e>> + use<'_, 'e, 's> {
@@ -57,7 +80,7 @@ impl<'s> Script<'s> {
 
 impl Node<'_> {
     /// 直接开攻击的节点仍待命中。其他节点由已进入的子列表描述剩余工作。
-    pub(in crate::engine) fn remaining_from(&self) -> usize {
+    fn remaining_from(&self) -> usize {
         self.index
             + match self.work {
                 Work::Joint(_) => 2,
@@ -67,7 +90,7 @@ impl Node<'_> {
             }
     }
 
-    pub(in crate::engine) fn execute<F: DamageFormula>(
+    fn execute<F: DamageFormula>(
         self,
         state: &mut State<'_, F>,
         actor: UnitId,
@@ -130,7 +153,7 @@ impl ScriptEvent {
 pub(super) struct Entered<'e> {
     effect: &'e Effect,
     order: timeline::AdvanceOrder,
-    input: SelectionInput,
+    input: Option<SegmentDecision>,
 }
 
 impl<'e> Entered<'e> {
@@ -138,7 +161,9 @@ impl<'e> Entered<'e> {
         self.effect
     }
 
-    pub(super) fn into_parts(self) -> (&'e Effect, timeline::AdvanceOrder, SelectionInput) {
+    pub(super) fn into_parts(
+        self,
+    ) -> (&'e Effect, timeline::AdvanceOrder, Option<SegmentDecision>) {
         (self.effect, self.order, self.input)
     }
 }
@@ -174,9 +199,10 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let order = self.advance_order(effect);
         self.script_step(actor, action, effect, |state| {
-            let input = input.map_or(SelectionInput::Script, |decision| {
-                decision.resolve(state, actor, effect)
-            });
+            let input = match input {
+                Some(choice) => choice.resolve(state, actor, effect)?,
+                None => None,
+            };
             let entered = Entered {
                 effect,
                 order,

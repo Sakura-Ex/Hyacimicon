@@ -44,7 +44,7 @@ pub(in crate::engine) struct TargetContext {
 
 mod execution;
 pub(super) use execution::Execution;
-pub(in crate::engine) use execution::ResponseTargets;
+pub(in crate::engine) use execution::{ResponseTargets, ScriptCursor};
 
 impl<F: DamageFormula> State<'_, F> {
     /// 同一事件内嵌套的效果列表共用入口，保留监听器自己声明的别名。

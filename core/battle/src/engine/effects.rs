@@ -36,7 +36,7 @@ mod weakness;
 
 use super::combat::{DamageRoll, DamageSequence, DotTrigger};
 use super::operations::{
-    BounceTargets, SegmentInput, SelectionInput, TargetPlan, TargetValidity, Targets,
+    BounceTargets, SegmentDecision, SegmentInput, TargetPlan, TargetValidity, Targets,
 };
 use super::resolution_batch::ResolutionBatch;
 use super::*;
@@ -1401,8 +1401,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             ChoosePartyMember { ref effects } => {
-                let selected = if let SelectionInput::Checked(target) = input {
-                    target
+                let selected = if let Some(decision) = input {
+                    decision.target()
                 } else {
                     let side = if self.units[actor].ally {
                         TargetSide::Friendly
@@ -1430,8 +1430,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 manual,
                 ref effects,
             } => {
-                let selected = if let SelectionInput::Checked(target) = input {
-                    target
+                let selected = if let Some(decision) = input {
+                    decision.target()
                 } else {
                     self.scored_enemy(actor, action, key, manual)?
                 };

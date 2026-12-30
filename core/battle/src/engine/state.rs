@@ -13,7 +13,7 @@ pub(super) use instance::{BreakRef, DotRef, LifeRef, LifeVersion, ModifierRef};
 mod insert_priorities;
 mod memosprites;
 mod scope;
-pub(super) use scope::{DamageContext, ResponseTargets, TargetContext};
+pub(super) use scope::{DamageContext, ResponseTargets, ScriptCursor, TargetContext};
 pub(super) use timeline::{Ability, PendingQueue};
 mod status_links;
 mod vitals;
