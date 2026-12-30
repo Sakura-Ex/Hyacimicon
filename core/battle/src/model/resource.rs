@@ -149,7 +149,8 @@ pub enum ResourceChangeField {
 impl ResourceChangeField {
     /// 读取当前结算结果。可以直接参与下一笔计算，也可以用变量保存到后续动作。
     ///
-    /// 满能量时再申请 8 点，记录当笔未能入账的 8 点。
+    /// 从 94 点能量申请增加 14 点，上限为 100。结果回调再扣掉 30 点后，
+    /// 外层回执仍是入账后 100 点、溢出 8 点，实际余额为 70 点。
     ///
     /// ```
     /// use battle_core::{engine::simulate, expression::Expression, model::*};
@@ -173,20 +174,35 @@ impl ResourceChangeField {
     /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
     /// #     allies: vec![unit(battle_core::model::UnitId(0), 100.)], waves: vec![vec![unit(battle_core::model::UnitId(1), 50.)]],
     /// # };
-    /// scene.allies[0].initial_energy = 100.;
+    /// scene.allies[0].initial_energy = 94.;
     /// scene.max_actions = 1;
+    /// let energy = Resource::Target { target: Target::SelfUnit, kind: UnitResource::Energy };
     /// scene.allies[0].actions[0].effects = vec![Effect::ChangeResource {
-    ///     resource: Resource::Target { target: Target::SelfUnit, kind: UnitResource::Energy },
+    ///     resource: energy.clone(),
     ///     operation: ResourceOperation::Add,
-    ///     amount: Expression::Constant { value: 8. },
-    ///     on_result: vec![Effect::SetDynamicValue {
-    ///         target: Target::ContextTarget, key: "excess".into(),
-    ///         value: ResourceChangeField::Overflow.read(),
-    ///     }],
+    ///     amount: Expression::Constant { value: 14. },
+    ///     on_result: vec![
+    ///         Effect::ChangeResource {
+    ///             resource: energy,
+    ///             operation: ResourceOperation::Subtract,
+    ///             amount: Expression::Constant { value: 30. },
+    ///             on_result: vec![],
+    ///         },
+    ///         Effect::SetDynamicValue {
+    ///             target: Target::ContextTarget, key: "credited".into(),
+    ///             value: ResourceChangeField::After.read(),
+    ///         },
+    ///         Effect::SetDynamicValue {
+    ///             target: Target::ContextTarget, key: "excess".into(),
+    ///             value: ResourceChangeField::Overflow.read(),
+    ///         },
+    ///     ],
     /// }];
     /// let result = simulate(&scene, 7).unwrap();
     /// let hero = result.units.iter().find(|u| u.id == UnitId(0)).unwrap();
-    /// assert_eq!((hero.energy, hero.dynamic_values[&"excess".into()]), (100., 8.));
+    /// assert_eq!(hero.dynamic_values[&"credited".into()], 100.);
+    /// assert_eq!(hero.dynamic_values[&"excess".into()], 8.);
+    /// assert_eq!(hero.energy, 70.);
     /// ```
     pub fn read(self) -> Expression {
         Expression::ResourceChange { field: self }

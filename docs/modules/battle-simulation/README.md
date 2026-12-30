@@ -596,6 +596,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 `Effect::FormulaDamage` 复用元素攻击的来源属性、倍率和固定值表达式。`FinalFormulaType` 选择基础量求值后的计算方式，`AttackType` 保留事件分类。默认公式沿用普通元素伤害。ByBaseDamage 跳过伤害乘区。ByPureDamage 保留目标防御、抗性、易伤、减伤和韧性，跳过常规输出加成和暴击。两者沿用直接命中的阻挡、分摊、护盾与事件流程。已有 TraitDamage 按 ByBaseDamage 结算羁绊基础量，保留 Pursued 分类。击破及超击破的专属计算路径保持原样。
 
+`FormulaDamage` 的 `attack_type` 为 `Dot`、`final_formula` 为 `Default` 且 `can_crit` 为 `false` 时，按 `InstantDot` 的时点结算。需要主动发起攻击并记录持续伤害落点时使用 `DotAttack`。两者都保留持续伤害类别。见[攻击预告与分摊测试](../../../core/battle/tests/combat/attack_share.rs)。
+
 当记录值和实际伤害来源属于不同单位时，使用 `Effect::DerivedDamage`。监听者计算基础量，指定来源提供战斗属性、普通公式面板和伤害归属。它与直接攻击共用三种公式，保留原攻击的目标名单和段号，派发带附伤标记的伤害结算。合成回归覆盖监听者与来源分离、目标抗性、输出加成和事件次数。
 
 规则依据为 4.8 dde48a738 的 AttackData、固定数值伤害奇物和货币战争基础伤害规则。ByPureDamage 的乘区组合暂按击破类配置推断，需实测核对。参见[三种公式的对照测试](../../../core/battle/tests/effects/final_formula.rs)。
@@ -715,6 +717,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 动作的隐式攻击在首次直接命中确认后可用 `AttackFinish` 手动收组。首击前的标记保留自动收组，已有命中后连续标记可以结束空组。正在收尾的组跳过重入标记。后续直接命中确认或登记新的组末超击破时，重新开启一组。各组共用攻击编号、命中序号和去重目标。
 
 手动收组后，[动作脚本](../../../core/battle/src/engine/effects/attack.rs)在返回顶层时检查剩余效果，包括下一决策点之后的声明。若余下任务均可独立执行，先派发 `AttackCompleted` 再处理尾段。条件、循环、选区和资源结果分支中仍可能追加命中时，等相应节点返回。能力挂载与卸下、评分选敌、配置了压轴奖励的笑点收入也保留当前攻击。检查声明时不求值、不抽取随机数。见[跨组与奖励测试](../../../core/battle/tests/timeline/attack_instances.rs)。
+
+例如 `AttackFinish` 后仅剩一次即时持续伤害时，先完成当前攻击，再结算持续伤害。后续还有 `DotAttack` 时，保留攻击并记录下一组命中。见[预告与实际命中](effects.md#预告与实际命中)及[分段施放测试](../../../core/battle/tests/session/segmented_turn.rs)。
 
 `AttackInstance` 和 `LinkedAttackInstance` 各自在子列表正常返回时收组并完成攻击，内部的 `AttackFinish` 跳过收组。监听器发起的普通直接伤害另记命中名单，可由标记收组。需要完整攻击事件时使用显式实例。当前执行者没有对应攻击帧时，`AttackFinish` 按当前目标派发不带攻击快照的 `AfterAttack`。见[联合攻击](#联合攻击与受击累计)和[跨动作测试](../../../core/battle/tests/operation_completion.rs)。
 

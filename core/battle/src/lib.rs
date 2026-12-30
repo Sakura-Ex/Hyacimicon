@@ -62,6 +62,17 @@
 //! | 召唤和继承 | [model::TraditionalSummon] 配置召唤物，[model::MemospriteInheritance] 指定忆灵继承属性，[model::Effect::SummonEnemy] 让敌方增援入场 |
 //! | 单独核对公式 | [math::damage]、[math::heal]、[math::shield] 分别计算伤害、治疗量和盾量 |
 //!
+//! # 何时读取结算结果
+//!
+//! - **余额与面板**。一批写入先结清资源上限、共享生命、速度和属性峰值，再发送变化通知。
+//!   [本笔结果](model::ResourceChangeField)保留入账时的数值。回调里又扣了能量时，
+//!   用 [model::Resource::read] 读取最新余额。
+//! - **命中与施放**。用 [model::Effect::AtHitEnd] 等待本击及其分摊完成。
+//!   [model::BattleEvent::AfterAttack] 按组派发，[model::BattleEvent::AttackCompleted] 覆盖整次攻击。
+//!   分段选人和连击沿用同一次施放，在最后一段返回并结清动作收益后派发 [model::BattleEvent::ActionEnd]。
+//! - **后续行动**。调用 [engine::BattleSession::advance] 继续推进。引擎在回合开场和调度时处理转阶段、
+//!   亡语和后续请求，再给出合法操作或战果。分段选人时提交的目标用于继续当前动作。
+//!
 //! # 怎样复现批次中的一场失败
 //!
 //! [batch::BatchRequest] 指定场数和主种子。并行时用 `workers` 指定线程数上限，至少为 1，包含调用线程。查看 [batch::BatchResult] 时先核对 `completed`、`incomplete` 和 `unstarted`。胜率分母是已完成场数。没有完成场次时 `win_rate` 为 `None`。

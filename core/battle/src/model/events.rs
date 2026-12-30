@@ -19,6 +19,9 @@ use super::*;
 /// [`Self::BeforeAttackHit`] 预告选中的目标，[`Self::DamageResolved`] 报告已结算的伤害。
 /// 分组收尾用 [`Self::AfterAttack`]，整次攻击收尾用 [`Self::AttackCompleted`]。
 /// 要按一次施放统计预告过的不同敌人，用 [`Self::ActionTargetResolved`]。
+///
+/// 同一通知的监听器沿用派发时的来源、目标和事件读数。嵌套事件返回后恢复外层读数。
+/// 查询余额、生命和属性时读取当前战场，包含前序响应已经提交的变化。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
@@ -212,7 +215,8 @@ pub enum BattleEvent {
     MemospriteExit,
     /// 首轮或后续轮次装载完额度后分派。
     CycleStart,
-    /// 额外回合取得行动权后、重新选招前。终结技插入不计。
+    /// 额外回合取得行动权、登记本层额度后分派。开场响应结清后，按更新的资源与权限重新选招。
+    /// 插入终结技沿用自己的施放时点。
     ExtraTurnStart,
     /// 额外回合完成选招或因无招可用而结束。插入终结技已结算，下一额外回合尚未开始。
     ExtraTurnEnd,

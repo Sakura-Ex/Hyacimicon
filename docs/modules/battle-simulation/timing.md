@@ -17,6 +17,8 @@
 
 [角色施放](../../../core/battle/src/engine/operations.rs)先绑定主目标、[结清费用](effects.md#施放费用与实付记录)，再依次派发 `ActionStart`、适用的消耗通知和 `BeforeSkillUse`。角色施放回调和动作脚本随后执行。收尾时先完成所属攻击，按施放去重派发 `ActionTargetResolved`，再结算存活者的战技点与能量收益、角色结束回调和 `ActionEnd`。动作和自然回合的次数额度在各自的开始响应前打开，结束响应后关闭。
 
+[分段施放](../../../core/battle/src/engine/operations/completion.rs)在每段返回时决定等待下一次输入或完成动作。已经进入的技能列表按各效果的规则执行到返回点。进入新段和发放每笔动作收益前都要复查原施放者。续段沿用本次费用、命中记录和行动次数。等待输入时复制会话，两条分支各自从断点继续。见[蓄力与续段](../../../core/battle/tests/session/charge_sequence.rs)和[动作复制](../../../core/battle/tests/effects/action_copy.rs)。
+
 [排期事件](../../../core/battle/src/engine/independent.rs)和[星槎](../../../core/battle/src/engine/currency_wars/starskiff.rs)以各自的轴为动作主体，省去角色付款和选招。排期事件先消费当前排期，回调可以安排下一次。阿哈时刻共用一次行动预算，各参演者仍有自己的施放时点。
 
 [脚本执行器](../../../core/battle/src/engine/effects/step.rs)按每次实际进入的节点计算执行次数。开始和结束通知共用进入时的执行者、事件来源、效果类别和目标。目标依次取当前接收者、外层事件目标、已绑定主目标。一个多段伤害节点只有一对起止，转入监听器自己的攻击帧也沿用原节点。
@@ -58,7 +60,7 @@
 3. 确认最终生命上限为正、变速后的行动轴能正常排期，再复查有序追击资格。前后都合格的目标保留排队位置。状态移除涉及满血回能时，按此时的面板确定资格。
 4. 按写入顺序发布适用的通知。回调内的写入另起一批，结清后再继续外层。剩余通知沿用原写入的前后值，直接查询余额或属性则得到最新值。
 
-例如一次状态替换失去 500 点固定生命上限，同时速度回升跨过 `MaxHpRatioAboveSpeed` 门槛，又提供 500 点上限。两项合计保持原上限，当前生命也保持不变。[速度与生命上限](../../../core/battle/src/engine/state/limits.rs)循环改变门槛，或峰值持续增长、振荡而无法稳定时，模拟在发布通知前报错。见[多级转化与峰值测试](../../../core/battle/tests/effects/attributes/health/settlement.rs)。
+例如一次状态替换失去 500 点固定生命上限，同时速度回升跨过 `MaxHpRatioAboveSpeed` 门槛，又提供 500 点上限。两项合计保持原上限，当前生命也保持不变。[速度与生命上限](../../../core/battle/src/engine/state/limits.rs)循环改变门槛，或峰值持续增长、振荡而无法稳定时，模拟在发布通知前报错。每批允许的[峰值更新](../../../core/battle/src/engine/state/commit.rs)轮数为已登记的峰值项数加 32。见[多级转化与峰值测试](../../../core/battle/tests/effects/attributes/health/settlement.rs)。
 
 `TeamMaxHpConversion` 使用参战队员各自未计入队伍转化的上限总和。转化量加入持有者的固定值区，再应用 `MaxHpMultiplier`。重复同步使用同一计算规则。见[生命上限与速度回归](../../../core/battle/tests/effects/attributes/health.rs)。
 

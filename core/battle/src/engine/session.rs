@@ -397,6 +397,9 @@ impl<'input> BattleSession<'input> {
 
 impl BattleSession<'_> {
     /// 推进到决策或结果。等待中的决策重复读取时保持状态不变。
+    ///
+    /// 回合开场和动作收尾后先结算转阶段与亡语。需要继续行动时，按当前场上状态处理补位、
+    /// 插入和选招。分段选人保留当前施放的费用与攻击记录，提交后从该段继续。
     pub fn advance(&mut self) -> Result<BattleStep<'_>, String> {
         self.advance_cancellable(&mut || false)
     }

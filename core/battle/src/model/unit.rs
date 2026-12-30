@@ -160,13 +160,15 @@ pub enum StatusLinkDirection {
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
 pub enum StatusLinkMode {
-    /// 跟随原状态计时、移除和忆灵退场。
+    /// 跟随原状态计时、移除和忆灵退场。原件刷新被拒收时，镜像保留已有层数和属性，寿命跟随原件。
     Shared,
-    /// 每次传递后独立计时和移除。
+    /// 传递成功后独立计时和移除。拒收下一次刷新时，已有副本继续按自己的剩余寿命计时。
     Copy,
 }
 
 /// 入场时传递已有状态，后续在原状态施加或刷新成功时传递。
+/// 轮到每个接收者时复查原件、在场状态和接收资格。传递期间成功重施同一原件时，
+/// 新的传递接手尚未处理的同一接收者，独立叠层各自传递。
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]
