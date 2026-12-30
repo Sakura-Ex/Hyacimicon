@@ -314,7 +314,7 @@ mod tests {
         let mut live = state.clone();
         live.commit_advances(batch.order.clone());
         assert_eq!(live.ready_slots().collect::<Vec<_>>(), [earlier, later]);
-        state.units[other].hp = 0.;
+        state.units[other].fixture_hp(0.);
         state.target_context.target = Some(other);
         state
             .finish_advance_batch(actor, "basic".into(), batch)

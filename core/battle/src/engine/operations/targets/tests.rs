@@ -99,7 +99,7 @@ fn first_read_is_shared_by_filters_values_and_effects_but_not_by_event_queries()
             .next(),
         Some(chosen)
     );
-    state.units[chosen].hp = 0.;
+    state.units[chosen].fixture_hp(0.);
     assert_eq!(
         state
             .targets(ACTOR, ACTION, Target::AbilityTarget)
@@ -193,14 +193,14 @@ fn empty_first_read_consumes_the_opening_even_when_an_enemy_returns() {
     let scene = scene(1, 1);
     let mut state = controlled_opening(&scene);
     let start = state.targets.get_word_pos();
-    state.units[1].hp = 0.;
+    state.units[1].fixture_hp(0.);
     state
         .with_target_scope(ACTOR, state.target_scope(None, 1), |state| {
             assert_eq!(state.effect_values(ACTOR, ACTION).ability_target()?, None);
             Ok(())
         })
         .unwrap();
-    state.units[1].hp = 10.;
+    state.units[1].fixture_hp(10.);
     assert_eq!(
         state
             .targets(ACTOR, ACTION, Target::AbilityTarget)
@@ -224,7 +224,7 @@ fn queued_reselection_and_frozen_bounce_treat_the_same_dead_binding_differently(
             .unwrap(),
         Some(first)
     );
-    state.units[first].hp = 0.;
+    state.units[first].fixture_hp(0.);
     assert!(!state.retains_primary(ACTOR, BASIC, first));
     let mut bounce = BounceTargets::new(
         BounceSelection::BoundFirst,
@@ -334,7 +334,7 @@ fn single_respects_the_bound_side_and_never_borrows_the_first_candidate() {
         assert_eq!(ids.as_slice(), &[bound]);
         assert_eq!(frame.primary, Some(bound));
         assert!(frame.from_primary);
-        state.units[bound].hp = 0.;
+        state.units[bound].fixture_hp(0.);
         assert_eq!(
             state
                 .select_group(ACTOR, ACTION, expected)

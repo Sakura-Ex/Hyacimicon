@@ -733,7 +733,7 @@ mod tests {
         }
         assert_eq!(state.performer_attribute(enemy, Attribute::Elation, 0.), 0.);
         assert_eq!(state.elation_multiplier(enemy, 0.), 1.25);
-        state.units[owner.index()].hp = 0.;
+        state.units[owner.index()].fixture_hp(0.);
         assert_eq!(state.performer_attribute(ally, Attribute::Elation, 0.), 0.);
         assert_eq!(state.elation_multiplier(ally, 0.), 1.);
         assert!(state.performer_applies(owner, owner, Scope::Personal));

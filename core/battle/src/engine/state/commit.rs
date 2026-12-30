@@ -25,13 +25,6 @@ impl<F: DamageFormula> State<'_, F> {
         self.sync_attribute_peaks(&panel)?;
         self.refresh_ordered(panel)
     }
-
-    /// 同步本次写入的生命池和按比例继承的忆灵。独立退场只改变部位自身。
-    pub(in crate::engine) fn settle_hp_change(&mut self, target: UnitId) -> Result<(), String> {
-        self.sync_shared_hp(target);
-        self.sync_sprite_hp(target);
-        self.settle_live_panel()
-    }
 }
 
 /// 一笔写入期间独占战斗状态。业务代码只能调用写入方法，提交前无法派发事件。

@@ -147,7 +147,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 恢复时撤销该实例的归零记录，包括监听器暂停的外层范围。再次致死时按新顺序登记。
-    pub(super) fn clear_pending_death(&mut self, target: UnitId) {
+    pub(in crate::engine) fn clear_pending_death(&mut self, target: UnitId) {
         if !std::mem::take(&mut self.units[target].pending_zero) {
             return;
         }

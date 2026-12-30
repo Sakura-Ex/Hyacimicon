@@ -84,12 +84,12 @@ impl HpInheritance {
         } else {
             fraction * sprite.health.max_hp
         };
-        sprite.hp = hp.min(sprite.health.recoverable_hp_cap);
+        sprite.balances.hp = hp.min(sprite.health.recoverable_hp_cap);
     }
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    pub(in crate::engine) fn sync_sprite_hp(&mut self, owner: UnitId) {
+    pub(super) fn sync_sprite_hp(&mut self, owner: UnitId) {
         for link in &self.hp_inheritance {
             if link.owner == owner {
                 link.sync_ratio(&mut self.units);
@@ -313,15 +313,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     if maximum <= 0. {
                         return Err(format!("nonpositive inherited max HP for {id}"));
                     }
-                    unit.hp = if initial == 0. {
+                    unit.balances.hp = if initial == 0. {
                         maximum
                     } else {
                         (unit.hp / initial) * maximum
                     };
                     unit.hp_basis = maximum;
-                    unit.health.initial_max_hp = maximum;
-                    unit.health.max_hp = maximum;
-                    unit.health.recoverable_hp_cap = maximum;
+                    unit.balances.health.initial_max_hp = maximum;
+                    unit.balances.health.max_hp = maximum;
+                    unit.balances.health.recoverable_hp_cap = maximum;
                     if rule.mode == InheritanceMode::Dynamic {
                         hp_ratio = Some(rule.ratio);
                     }
@@ -348,7 +348,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.modifiers.set_inheritance(values);
         }
         if let Some(ratio) = fraction {
-            unit.hp = unit.health.max_hp * ratio;
+            unit.balances.hp = unit.health.max_hp * ratio;
         }
         let actor = self.enter_unit(unit);
         if let Some(ratio) = hp_ratio {

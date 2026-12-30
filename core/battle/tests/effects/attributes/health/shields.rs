@@ -153,6 +153,105 @@ fn shield_only_hits_refresh_the_panel_before_hit_and_break_callbacks() {
     }
 }
 
+fn shield_source_scene() -> (Scenario, UnitId) {
+    let mut s = shield_scene();
+    let id = UnitId(2);
+    let position = |slot| BattlePosition::Line {
+        row: BattleRow::Front,
+        slot,
+    };
+    s.mechanics.ally_positions = vec![position(0)];
+    s.mechanics.memosprites.push(Memosprite {
+        owner: HERO,
+        unit: unit(id, 10.),
+        position: position(1),
+        dismiss_on_owner_death: true,
+        currency_wars: None,
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        id,
+        BattleEvent::MemospriteEnter,
+        vec![Effect::TeamShield {
+            key: 1,
+            amount: num(100.),
+        }],
+    ));
+    (s, id)
+}
+
+#[test]
+fn dismissed_shield_source_updates_survivors_before_exit() {
+    let (mut s, id) = shield_source_scene();
+    observe(&mut s, BattleEvent::MemospriteExit, "exit");
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        BattleEvent::BattleStart,
+        vec![
+            Effect::SummonMemosprite { id },
+            save("covered", E::MaxHp),
+            Effect::DismissMemosprite { id },
+        ],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, HERO);
+    assert_eq!(u.dynamic_values[&"covered".into()], 1500.);
+    assert_eq!((u.shield, u.speed, u.max_hp), (0., 100., 1000.));
+    assert_eq!(u.dynamic_values[&"exit".into()], 1000.);
+}
+
+#[test]
+fn dismissing_a_shield_source_reschedules_the_next_turn_without_listeners() {
+    let (mut s, id) = shield_source_scene();
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        BattleEvent::BattleStart,
+        vec![
+            Effect::SummonMemosprite { id },
+            Effect::DismissMemosprite { id },
+        ],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, HERO);
+    close(r.elapsed_av, 100.);
+    assert_eq!((u.shield, u.speed, u.max_hp), (0., 100., 1000.));
+}
+
+#[test]
+fn guard_payment_consumes_old_shields_once_and_preserves_the_nested_grant() {
+    let mut s = shield_scene();
+    s.allies[0].initial_hp = 1000.;
+    s.mechanics.ally_positions = vec![BattlePosition::Line {
+        row: BattleRow::Front,
+        slot: 0,
+    }];
+    s.mechanics
+        .dynamic_values
+        .insert(HERO, [("meter".into(), 4.), ("used".into(), 0.)].into());
+    s.mechanics.front_lethal_guards.insert(
+        HERO,
+        FrontLethalGuard {
+            resource: "meter".into(),
+            used: "used".into(),
+            cost: 4.,
+            after_payment: vec![save("paid", E::MaxHp)],
+        },
+    );
+    s.mechanics
+        .register_trigger(Trigger::on_dynamic_value_change(
+            HERO,
+            "used",
+            vec![save("before_grant", E::MaxHp), layer(75., 3)],
+        ));
+    observe(&mut s, BattleEvent::ShieldBroken, "broken");
+    s.allies[0].actions = vec![action("guard", vec![layer(100., 2), damage(1100., OWN)])];
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, HERO);
+    let v = &u.dynamic_values;
+    assert_eq!(v[&"before_grant".into()], 1000.);
+    assert_eq!((v[&"paid".into()], v[&"broken".into()]), (1500., 1500.));
+    assert_eq!((u.hp, u.shield, u.accumulated_hp_loss), (1., 75., 999.));
+}
+
 #[test]
 fn losing_the_team_shield_source_refreshes_surviving_allies() {
     let mut s = shield_scene();

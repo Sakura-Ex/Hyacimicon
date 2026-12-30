@@ -35,7 +35,10 @@ pub(super) struct Absorption {
 }
 
 impl Absorption {
-    fn resolve<'a>(amount: f64, books: impl IntoIterator<Item = &'a mut ShieldBook>) -> Self {
+    pub(super) fn resolve<'a>(
+        amount: f64,
+        books: impl IntoIterator<Item = &'a mut ShieldBook>,
+    ) -> Self {
         let mut hit = Self {
             absorbed: 0.,
             remaining: amount,
@@ -65,6 +68,15 @@ impl Absorption {
 }
 
 impl ShieldBook {
+    pub(super) fn start_cooldown(&mut self, entry: (UnitId, u32, u16)) {
+        self.control_cooldowns.push(entry);
+    }
+
+    pub(super) fn remove_sources(&mut self, remove: impl Fn(UnitId) -> bool) {
+        self.layers
+            .retain(|layer| !layer.source.is_some_and(&remove));
+    }
+
     pub fn total(&self) -> f64 {
         self.layers.iter().fold(self.opening, |n, s| n + s.amount)
     }
@@ -85,7 +97,12 @@ impl ShieldBook {
     }
 
     /// 写入完整盾层，返回本次实际增加的部分供事件使用。
-    fn grant(&mut self, mut layer: Layer, mut cap: f64, mode: ShieldMode) -> Result<Layer, String> {
+    pub(super) fn grant(
+        &mut self,
+        mut layer: Layer,
+        mut cap: f64,
+        mode: ShieldMode,
+    ) -> Result<Layer, String> {
         let total = self.total();
         let old = self
             .layers
@@ -149,7 +166,7 @@ impl ShieldBook {
         }
     }
 
-    fn tick(&mut self) -> Entries<Layer> {
+    pub(super) fn tick(&mut self) -> Entries<Layer> {
         let tick = |turns: &mut u16| {
             *turns -= 1;
             *turns != 0
@@ -173,23 +190,9 @@ impl<F: DamageFormula> State<'_, F> {
     pub(super) fn shield_total(&self, unit: &state::CombatUnit<'_>) -> f64 {
         let mut total = unit.shields.total();
         if unit.alive() {
-            total += self.team_shields[usize::from(unit.ally)].total();
+            total += self.team_shields(unit.ally).total();
         }
         total
-    }
-
-    pub(super) fn clear_team_shields(&mut self, source: UnitId) {
-        let side = usize::from(self.units[source].ally);
-        self.team_shields[side].layers.retain(|s| {
-            s.source
-                .is_none_or(|id| id != source && self.units[id].hp_owner != Some(source))
-        });
-    }
-
-    pub(super) fn absorb_shields(&mut self, recipient: UnitId, amount: f64) -> Absorption {
-        let unit = &mut self.units[recipient];
-        let team = &mut self.team_shields[usize::from(unit.ally)];
-        Absorption::resolve(amount, [team, &mut unit.shields])
     }
 
     pub(super) fn grant_team_shield(
@@ -207,17 +210,13 @@ impl<F: DamageFormula> State<'_, F> {
         if amount == 0. || !unit.alive() {
             return Ok(());
         }
-        let side = usize::from(unit.ally);
         let layer = Layer {
             source: Some(actor),
             key: Some(key),
             amount,
             turns: 0,
         };
-        let actual = self.team_shields[side].grant(layer, f64::MAX, ShieldMode::Replace)?;
-        for &id in self.field.side(unit.ally) {
-            finite(self.shield_total(&self.units[id]), "total shield")?;
-        }
+        let actual = self.write_values(|write| write.grant_team_shield(actor, layer))?;
         self.notify_shield_grant(action, actor, actor, actual)
     }
 
@@ -228,8 +227,6 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: UnitId,
         gained: Layer,
     ) -> Result<(), String> {
-        // 整层替换也可能降低盾量。按写入后的余额更新面板，再判断是否有净增量。
-        self.settle_live_panel()?;
         let amount = gained.amount;
         trace!(self, "shield", _actor, recipient, action.label(), amount);
         if amount > 0.0 {
@@ -244,7 +241,8 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> impl Iterator<Item = (UnitId, u32, ShieldBonuses)> + '_ {
         let rules = &self.rules().shield_bonuses;
         let unit = &self.units[recipient];
-        let shared = self.team_shields[usize::from(unit.ally)]
+        let shared = self
+            .team_shields(unit.ally)
             .keyed_layers()
             .filter(move |&(source, key)| unit.alive() && !unit.shields.has(source, key));
         unit.shields
@@ -281,8 +279,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .then_some((source, key, bonus.control_cooldown))
             });
         let Some(cooldown) = ready else { return false };
-        let book = &mut self.units[recipient].shields;
-        book.control_cooldowns.push(cooldown);
+        self.consume_immunity(recipient, cooldown);
         true
     }
 
@@ -324,18 +321,14 @@ impl<F: DamageFormula> State<'_, F> {
             if state.convert_support(recipient, action, layer.amount)? {
                 return Ok(());
             }
-            let own = &mut state.units[recipient].shields;
-            let actual = own.grant(layer, cap, mode)?;
-            finite(state.shield_total(&state.units[recipient]), "total shield")?;
+            let actual =
+                state.write_values(|write| write.grant_shield(recipient, layer, cap, mode))?;
             state.notify_shield_grant(action, actor, recipient, actual)
         })
     }
 
     pub(super) fn tick_shields(&mut self, actor: UnitId) -> Result<(), String> {
-        let layers = self.units[actor].shields.tick();
-        if !layers.as_slice().is_empty() {
-            self.settle_live_panel()?;
-        }
+        let layers = self.write_values(|write| Ok(write.tick_shields(actor)))?;
         for &expired in &layers {
             trace!(self, "shield_expired", actor, actor, None, expired.amount);
             self.shield_event(BattleEvent::ShieldExpired, actor, expired, None)?;

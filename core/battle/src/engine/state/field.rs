@@ -242,14 +242,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         for &id in members {
             if id != owner {
-                self.units[id].hp_owner = Some(owner);
+                self.units[id].balances.hp_owner = Some(owner);
             }
         }
-        self.settle_hp_change(owner)
+        self.sync_shared_hp(owner);
+        self.settle_live_panel()
     }
 
     /// 部位保存同一时点的读数，供原有生命表达式、选敌与战斗观测读取。
-    pub(in crate::engine) fn sync_shared_hp(&mut self, id: UnitId) {
+    pub(super) fn sync_shared_hp(&mut self, id: UnitId) {
         if self.units[id].ally {
             return;
         }
@@ -260,11 +261,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for &member in self.field.side(false) {
             let u = &mut self.units[member];
             if u.hp_owner == Some(id) {
-                u.hp = hp;
+                u.balances.hp = hp;
                 u.hp_basis = max;
-                u.health.initial_max_hp = max;
-                u.health.max_hp = max;
-                u.health.recoverable_hp_cap = cap;
+                u.balances.health.initial_max_hp = max;
+                u.balances.health.max_hp = max;
+                u.balances.health.recoverable_hp_cap = cap;
             }
         }
     }
@@ -467,11 +468,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             unit.natural_weakness_source = owner.natural_weakness_source;
         }
         if rules.shared_hp_reserves.contains(&spec.id) {
-            unit.hp_owner = Some(self.hp_recipient(actor));
+            unit.balances.hp_owner = Some(self.hp_recipient(actor));
         } else if inherit.hp {
             unit.hp_basis = owner.health.max_hp;
-            unit.health.initial_max_hp = owner.health.max_hp;
-            unit.hp = owner.hp;
+            unit.balances.health.initial_max_hp = owner.health.max_hp;
+            unit.balances.hp = owner.hp;
             unit.refresh_hp_limits()?;
         }
         unit.initialize_occupation(self.occupation)?;
@@ -550,9 +551,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
                 unit.phase = phase.checked_add(1).ok_or("enemy phase number overflow")?;
                 unit.hp_basis = next.max_hp;
-                unit.health.initial_max_hp = next.max_hp;
+                unit.balances.health.initial_max_hp = next.max_hp;
 
-                unit.occupied_hp = self
+                unit.balances.occupied_hp = self
                     .occupation
                     .filter(|rule| !rule.excluded.contains(&id))
                     .map_or(0., |rule| unit.retained_occupation(rule));
@@ -574,7 +575,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
                 unit.toughness_basis = next.toughness.or(unit.toughness_basis);
                 unit.refresh_hp_limits()?;
-                unit.hp = unit.health.recoverable_hp_cap.min(unit.health.max_hp);
+                unit.balances.hp = unit.health.recoverable_hp_cap.min(unit.health.max_hp);
 
                 unit.exo = Default::default();
                 unit.secret_weakness = None;
@@ -676,7 +677,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let value = self.inheritance_snapshot(*source, stat)?;
             self.units[actor].modifiers.freeze_inheritance(stat, value);
         }
-        self.units[actor].hp = 0.;
+        self.units[actor].balances.hp = 0.;
         self.remove_ally(actor)?;
         trace!(self, "memosprite_exit", actor, None);
         Ok(())
@@ -694,7 +695,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.field.axes.retain(|&i| Some(i) != unit.axis);
         self.timeline.remove_departed_axes(self.field.axes());
         // 先离场，等失效镜像对历史面板的影响结清后，再停止跟踪该实例的速度。
-        if unit.form_owner.is_none() && self.has_status_links() {
+        if unit.form_owner.is_none() {
             self.unbind_status_links(actor)?;
         }
         self.speed_targets.retain(|&i| i != actor);
@@ -796,7 +797,7 @@ mod tests {
         s.mechanics.roster_only.insert(1);
         let mut state = State::new(State::prepare(&s, StandardDamage).unwrap(), 1, false);
         for hp in [0., 1.] {
-            state.units[0].hp = hp;
+            state.units[0].balances.hp = hp;
             let expected = if hp > 0. { vec![UnitId(0)] } else { vec![] };
             assert_eq!(state.living_participants().collect::<Vec<_>>(), expected);
             assert_eq!(state.living_allies().collect::<Vec<_>>(), expected);
@@ -874,7 +875,7 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(state.ready_slots().collect::<Vec<_>>(), [3, 4]);
-        state.units[2].hp = 0.;
+        state.units[2].fixture_hp(0.);
         state.retire_enemies();
         assert_eq!(state.ready_slots().collect::<Vec<_>>(), [4]);
         assert_eq!(state.spawn_enemy(enemy, 0).unwrap(), UnitId(3));

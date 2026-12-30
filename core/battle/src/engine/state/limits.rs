@@ -4,10 +4,10 @@ use crate::engine::resolution_batch::BatchEntries;
 
 impl CombatUnit<'_> {
     /// 占据与其他回复限制分别计算，取较低的可回复上限。
-    pub(in crate::engine) fn apply_occupation_cap(&mut self) {
+    pub(super) fn apply_occupation_cap(&mut self) {
         let cap = self.health.max_hp * (1. - self.occupied_hp);
-        self.health.recoverable_hp_cap = self.health.recoverable_hp_cap.min(cap);
-        self.hp = ValueChange::assign(
+        self.balances.health.recoverable_hp_cap = self.health.recoverable_hp_cap.min(cap);
+        self.balances.hp = ValueChange::assign(
             self.hp,
             self.hp,
             Some(self.health.recoverable_hp_cap),
@@ -60,10 +60,10 @@ impl CombatUnit<'_> {
         self.refresh_toughness_limit()?;
         let initial = self.health.initial_max_hp;
         let reduction = self.modifiers.delta(Property::RecoverableHpReduction)?;
-        self.health.max_hp = maximum;
-        self.health.recoverable_hp_cap =
+        self.balances.health.max_hp = maximum;
+        self.balances.health.recoverable_hp_cap =
             finite(maximum - initial * reduction, "recoverable HP cap")?.max(1.0);
-        self.hp = before;
+        self.balances.hp = before;
         self.apply_occupation_cap();
         Ok(true)
     }

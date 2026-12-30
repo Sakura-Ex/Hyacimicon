@@ -276,17 +276,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .is_some_and(|targets| !targets.iter().any(|&(i, _)| i == recipient))
             && self.attack.owner.is_some_and(|owner| owner != recipient);
         if first_in_group {
-            // 前次尝试可能在登记命中前取消。重试时按本次受击前的盾层取快照。
-            self.attack.hit_shields.retain(|&(i, _, _)| i != recipient);
-            self.attack.hit_shields.extend(
-                self.units[recipient]
-                    .shields
-                    .keyed_layers()
-                    .chain(
-                        self.team_shields[usize::from(self.units[recipient].ally)].keyed_layers(),
-                    )
-                    .map(|(source, key)| (recipient, source, key)),
-            );
+            self.capture_hit_shields(recipient);
         }
         if first_in_group
             && self.listeners.observes(BattleEvent::BeforeGroupHit)
@@ -880,13 +870,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     pub(in crate::engine) fn settle_hp_loss(
         &mut self,
         target: UnitId,
+        change: resources::ValueChange,
         context: EventContext,
         action: EffectOrigin<'_>,
-        broken: &[shield::Layer],
     ) -> Result<(), String> {
         let target = self.hp_recipient(target);
-        let zero = self.prepare_loss(target, context)?;
-        self.finish_prepared_loss(target, context, action, broken, zero)
+        let zero = self.write_values(|write| write.consume_hp(target, change))?;
+        self.finish_prepared_loss(target, context, action, &[], zero)
     }
 
     /// 实扣已登记。代偿期间可能触发其他损血，返回后沿用原生命池和归零判定。
@@ -910,29 +900,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.finish_loss(target, context, action)?;
         }
         Ok(())
-    }
-
-    /// 紧接每次实际扣血登记。一个目标在同段内可能收到多份伤害。
-    pub(in crate::engine) fn prepare_loss(
-        &mut self,
-        target: UnitId,
-        context: EventContext,
-    ) -> Result<bool, String> {
-        let loss = context.value(EventValue::HpLoss, None)?;
-        if loss > 0.0 {
-            let unit = &mut self.units[target];
-            unit.health.accumulated_hp_loss = finite(
-                unit.health.accumulated_hp_loss + loss,
-                "accumulated HP loss",
-            )?;
-        }
-        let zero = loss > 0.0 && self.units[target].hp == 0.0;
-        if zero {
-            self.units[target].pending_zero = true;
-        }
-        // 扣盾、扣血、累计损失和濒死标记在同一次命中内一起生效。
-        self.settle_hp_change(target)?;
-        Ok(zero)
     }
 
     pub(in crate::engine) fn notify_loss(
@@ -1095,8 +1062,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let hp = finite(unit.health.max_hp * r.hp_fraction, "revival hp")?
             .min(unit.health.recoverable_hp_cap);
         let recovered_from_zero = unit.hp == 0. && hp > 0.;
-        unit.hp = hp;
-        self.sync_restored_hp(target)?;
+        self.commit_recovery(target, hp)?;
         trace!(
             self,
             "revive",
@@ -1117,8 +1083,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.units[actor].alive() {
             return Ok(());
         }
-        self.units[actor].hp = 0.;
-        self.settle_hp_change(actor)?;
+        self.write_values(|write| {
+            write.defeat(actor);
+            Ok(())
+        })?;
         let context = EventContext {
             target: Some(actor),
             ..Default::default()
@@ -1151,9 +1119,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if notify_death {
             self.with_death_record(&mut record, |state| notify(state, BattleEvent::Death))?;
         }
-        self.units[target].shields = Default::default();
-        self.clear_team_shields(target);
-        self.settle_live_panel()?;
+        self.write_values(|write| {
+            write.clear_shields(target);
+            Ok(())
+        })?;
         if self.units[target].revivals_left > 0 && !self.units[target].alive() {
             if !self.notify_independent_death(target, action)? {
                 self.restore_reviving_unit(target, action)?;
@@ -1164,7 +1133,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.dismiss_summons(target);
             }
             // 部位独自退场后，后续回调中的主体生命变化也不能写回该历史实例。
-            self.units[target].hp_owner = None;
+            self.write_values(|write| {
+                write.detach(target);
+                Ok(())
+            })?;
             self.queue_reporter_photo(target)?;
             self.with_death_record(&mut record, |state| {
                 if !state.units[target].ally {

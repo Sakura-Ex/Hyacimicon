@@ -1,7 +1,6 @@
 //! 逐命中计算属性、暴击和伤害，再分派命中与死亡事件。
 use super::{DamagePreview, DamageRoll, DamageSequence, DamageSource};
 use crate::engine::resolution_batch::{BatchEntries, Duplicate};
-use crate::engine::resources::{ChangeReason, ValueChange};
 use crate::engine::*;
 use crate::model::AttackShareRecipient;
 mod dots;
@@ -1332,32 +1331,9 @@ impl<F: DamageFormula> State<'_, F> {
         if amount > 0. && !self.rules().banger_guards.is_empty() {
             amount = self.apply_banger_guards(victim, action, amount)?;
         }
-        let shield::Absorption {
-            absorbed,
-            remaining: incoming,
-            broken,
-        } = self.absorb_shields(victim, amount);
-        let pool = self.hp_recipient(victim);
-        let unit = &self.units[pool];
-        let floor = unit
-            .modifiers
-            .damage_hp_floor(unit.health.max_hp)
-            .max(f64::from(hit.nonlethal))
-            .min(unit.hp);
-        // 先判定是否可能归零。大额生命减去一点保底后，浮点结果可能与原值相同。
-        let lethal = floor == 0. && incoming >= unit.hp && unit.alive();
-        let guard = if lethal {
-            self.lethal_guard(pool, incoming)
-        } else {
-            None
-        };
-        let protected =
-            guard.is_some() || (lethal && self.protected_allies.contains(&(pool, None)));
-        let paid = lethal && !protected && self.pay_front_guard(pool, action)?;
-        // 标记、余额和后置效果均已结清。新生命不承接旧命中的扣血或事件。
-        if paid && !bound(self) {
+        let Some(impact) = self.plan_impact(victim, amount, hit.nonlethal, action, bound)? else {
             return Ok(None);
-        }
+        };
         // 分摊段的回调可能取消原命中，等到原命中实际结算再登记和公开弱点。
         if let Some(ty) = hit.attack_type.filter(|_| !shared) {
             self.attack.insert_hit |= counts_as_hit
@@ -1372,19 +1348,16 @@ impl<F: DamageFormula> State<'_, F> {
         if let Attack(credit) = origin {
             settlement.confirm(self, credit, life, hit.amount);
         }
-        let target = &mut self.units[pool];
-        let hp_loss = if protected || paid {
-            // 代偿、资源保命或同一行动内已免死时保留一点生命。
-            let before = target.hp;
-            target.hp = before.min(1.);
-            before - target.hp
-        } else {
-            let loss = ValueChange::debit_to(target.hp, incoming, floor, ChangeReason::Damage);
-            target.hp = loss.after;
-            -loss.actual
-        };
-        // 同段余下的分摊份额不会再次触发致命伤害。
-        let died = hp_loss > 0. && target.hp == 0.0;
+        let state::Debit {
+            pool,
+            guard,
+            loss: hp_loss,
+            zero,
+            occupied: _occupied,
+            shields: shield::Absorption {
+                absorbed, broken, ..
+            },
+        } = impact.commit(self, actor)?;
         // 数值、联动和攻击累计按出手单位结算。事件保留独立召唤轴，供监听与回放使用。
         let source = hit.event_source.unwrap_or(actor);
         #[cfg(feature = "diagnostics")]
@@ -1406,10 +1379,9 @@ impl<F: DamageFormula> State<'_, F> {
         ] {
             trace!(self, event, source, target, action.label(), value);
         }
-        if let Some(rule) = self.occupation {
-            if hp_loss > 0. && !self.units[victim].ally && !rule.excluded.contains(&victim) {
-                self.occupy_from_damage(actor, victim, hp_loss, rule.loss_ratio);
-            }
+        #[cfg(feature = "diagnostics")]
+        if let Some(occupied) = _occupied {
+            trace!(self, "occupied_hp_ratio", actor, victim, None, occupied);
         }
         let (target_total, joint) = self.record_damage_totals(actor, life, kind, amount)?;
         self.mark_reporter_hit(actor, victim, action)?;
@@ -1433,13 +1405,12 @@ impl<F: DamageFormula> State<'_, F> {
             amount,
             absorbed,
             hp_loss,
-            lethal: died,
+            lethal: zero,
             critical: hit.critical,
             lucky: hit.lucky_multiplier.is_some(),
             attack_type: hit.attack_type,
         };
         let context = EventContext::for_unit(source, victim, EventResult::Damage(report));
-        let zero = self.prepare_loss(pool, context)?;
         if let Some((guard, cost)) = guard {
             self.pay_guard_cost(guard, action, cost)?;
         }
@@ -1502,33 +1473,5 @@ impl<F: DamageFormula> State<'_, F> {
         };
 
         Ok((target_total, joint))
-    }
-
-    /// 护盾与溢出均不计入损血。此处同时覆盖普通、追加、真实、持续和击破伤害。
-    fn occupy_from_damage(&mut self, source: Source, victim: UnitId, loss: f64, ratio: f64) {
-        let Some(actor) = source.unit() else { return };
-        // 传统召唤物直接使用主人。独立战斗事件没有角色归属，忆灵按主人检查。
-        let actual = if self.is_participating_character(actor) {
-            &self.units[actor]
-        } else if let Some(owner) = self.declared_memosprite_owner(actor) {
-            &self.units[owner]
-        } else {
-            return;
-        };
-        if !actual.alive() && !actual.pending_zero {
-            return;
-        }
-        let target = &mut self.units[victim];
-        // 每次占据量都小于等于刚损失的生命，因此不会再造成一次伤害或触发递归。
-        target.occupied_hp = (target.occupied_hp + loss / target.health.max_hp * ratio).min(1.);
-        target.apply_occupation_cap();
-        trace!(
-            self,
-            "occupied_hp_ratio",
-            source,
-            victim,
-            None,
-            self.units[victim].occupied_hp
-        );
     }
 }

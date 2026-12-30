@@ -698,7 +698,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             ExtraSkill => self.current_action.is_some_and(|a| a.mode.is_extra_skill()),
             HasShield { target, key } => self.any_status_target(actor, target, |state, unit| {
                 unit.shields.has(actor, *key)
-                    || (unit.alive() && state.team_shields[usize::from(unit.ally)].has(actor, *key))
+                    || (unit.alive() && state.team_shields(unit.ally).has(actor, *key))
             })?,
             AttackedWithShield { key } => {
                 matches!(self.event.change, EventResult::Received(_, _))

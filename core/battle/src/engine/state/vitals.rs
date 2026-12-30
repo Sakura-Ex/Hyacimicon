@@ -1,0 +1,302 @@
+//! 生命池、护盾和损血的写权限。只有扣费重入时，护盾会随费用先于生命提交。
+
+use super::*;
+use crate::entries::Entries;
+use shield::{Absorption, Layer, ShieldBook};
+
+/// 一次命中的预扣。未出现保命付款时，旧盾和生命一起提交。
+/// 有付款时先交出已消耗的盾，回调中新授的护盾属于下一次命中。
+#[must_use]
+pub(in crate::engine) struct Impact {
+    victim: UnitId,
+    pool: UnitId,
+    guard: Option<(combat::DamageLife, f64)>,
+    floor: Option<f64>,
+    team: Option<ShieldBook>,
+    personal: Option<ShieldBook>,
+    hit: Absorption,
+}
+
+impl Impact {
+    pub(in crate::engine) fn stage_shields<F: DamageFormula>(
+        &mut self,
+        write: &mut Writes<'_, '_, F>,
+    ) {
+        let unit = &mut write.state.units[self.victim];
+        if let Some(book) = self.team.take() {
+            write.state.team_shields[usize::from(unit.ally)] = book;
+        }
+        if let Some(book) = self.personal.take() {
+            unit.balances.shields = book;
+        }
+    }
+
+    /// 费用和命中资格已确认。快照随实际扣除返回，后续代偿不会重算原损失。
+    pub(in crate::engine) fn commit<F: DamageFormula>(
+        mut self,
+        state: &mut State<'_, F>,
+        source: Source,
+    ) -> Result<Debit, String> {
+        state.write_values(|write| {
+            self.stage_shields(write);
+            let pool = self.pool;
+            let before = write.state.units[pool].hp;
+            let (after, loss) = if let Some(floor) = self.floor {
+                let change =
+                    ValueChange::debit_to(before, self.hit.remaining, floor, ChangeReason::Damage);
+                (change.after, -change.actual)
+            } else {
+                // 大数减去保底一点可能舍入回原值，直接保存保底生命。
+                let after = before.min(1.);
+                (after, before - after)
+            };
+            let zero = write.loss(pool, after, loss)?;
+            let occupied = write.occupy(source, self.victim, loss);
+            Ok(Debit {
+                pool,
+                guard: self.guard,
+                shields: self.hit,
+                loss,
+                zero,
+                occupied,
+            })
+        })
+    }
+}
+
+/// 同段其余分摊和回调使用本次实扣，后续生命变化不改写结果。
+pub(in crate::engine) struct Debit {
+    pub(in crate::engine) pool: UnitId,
+    pub(in crate::engine) guard: Option<(combat::DamageLife, f64)>,
+    pub(in crate::engine) shields: Absorption,
+    pub(in crate::engine) loss: f64,
+    pub(in crate::engine) zero: bool,
+    pub(in crate::engine) occupied: Option<f64>,
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 护盾快照只借用只读账本。重试时丢弃上次未登记命中的预读。
+    pub(in crate::engine) fn capture_hit_shields(&mut self, recipient: UnitId) {
+        let unit = &self.units[recipient];
+        let team = &self.team_shields[usize::from(unit.ally)];
+        self.attack.hit_shields.retain(|&(i, _, _)| i != recipient);
+        self.attack.hit_shields.extend(
+            unit.shields
+                .keyed_layers()
+                .chain(team.keyed_layers())
+                .map(|(source, key)| (recipient, source, key)),
+        );
+    }
+
+    pub(in crate::engine) fn team_shields(&self, ally: bool) -> &ShieldBook {
+        &self.team_shields[usize::from(ally)]
+    }
+
+    /// 以扣盾后的余量判定致死与代偿，保命回调换命后取消余下的生命扣除。
+    pub(in crate::engine) fn plan_impact(
+        &mut self,
+        victim: UnitId,
+        amount: f64,
+        nonlethal: bool,
+        action: EffectOrigin<'_>,
+        bound: impl FnOnce(&Self) -> bool,
+    ) -> Result<Option<Impact>, String> {
+        let unit = &self.units[victim];
+        let copy = |book: &ShieldBook| (amount > 0. && book.total() > 0.).then(|| book.clone());
+        let mut team = copy(self.team_shields(unit.ally));
+        let mut personal = copy(&unit.shields);
+        let hit = Absorption::resolve(amount, team.iter_mut().chain(&mut personal));
+        let pool = self.hp_recipient(victim);
+        let unit = &self.units[pool];
+        let floor = unit
+            .modifiers
+            .damage_hp_floor(unit.health.max_hp)
+            .max(f64::from(nonlethal))
+            .min(unit.hp);
+        let lethal = floor == 0. && hit.remaining >= unit.hp && unit.alive();
+        let guard = if lethal {
+            self.lethal_guard(pool, hit.remaining)
+        } else {
+            None
+        };
+        let protected =
+            guard.is_some() || (lethal && self.protected_allies.contains(&(pool, None)));
+        let mut impact = Impact {
+            victim,
+            pool,
+            team,
+            personal,
+            hit,
+            guard,
+            floor: Some(floor),
+        };
+        let paid = lethal && !protected && self.pay_front_guard(pool, action, &mut impact)?;
+        if paid && !bound(self) {
+            return Ok(None);
+        }
+        if protected || paid {
+            impact.floor = None;
+        }
+        Ok(Some(impact))
+    }
+
+    /// 仅冷却计时。可用次数不参与盾量和面板计算。
+    pub(in crate::engine) fn consume_immunity(
+        &mut self,
+        recipient: UnitId,
+        cooldown: (UnitId, u32, u16),
+    ) {
+        self.units[recipient]
+            .balances
+            .shields
+            .start_cooldown(cooldown);
+    }
+
+    /// 退场时与字段解绑、状态链接的注销在同一批内提交。
+    pub(super) fn clear_team_shields(&mut self, source: UnitId) {
+        let side = usize::from(self.units[source].ally);
+        self.team_shields[side]
+            .remove_sources(|id| id == source || self.units[id].hp_owner == Some(source));
+    }
+
+    /// 复活取消待判死，再按生命池的当前归属同步血量。部位独自复活也读主体。
+    pub(in crate::engine) fn commit_recovery(
+        &mut self,
+        target: UnitId,
+        hp: f64,
+    ) -> Result<(), String> {
+        self.write_values(|write| {
+            write.state.units[target].balances.hp = hp;
+            write.state.clear_pending_death(target);
+            write.propagate(write.state.hp_recipient(target));
+            Ok(())
+        })
+    }
+}
+
+impl<F: DamageFormula> Writes<'_, '_, F> {
+    fn propagate(&mut self, target: UnitId) {
+        self.state.sync_shared_hp(target);
+        self.state.sync_sprite_hp(target);
+    }
+
+    /// 生命变化、累计损失和归零资格一起生效。
+    fn loss(&mut self, pool: UnitId, after: f64, loss: f64) -> Result<bool, String> {
+        let unit = &mut self.state.units[pool];
+        unit.balances.hp = after;
+        if loss > 0. {
+            unit.balances.health.accumulated_hp_loss = finite(
+                unit.health.accumulated_hp_loss + loss,
+                "accumulated HP loss",
+            )?;
+        }
+        let zero = loss > 0. && after == 0.;
+        unit.pending_zero |= zero;
+        self.propagate(pool);
+        Ok(zero)
+    }
+
+    pub(in crate::engine) fn consume_hp(
+        &mut self,
+        pool: UnitId,
+        change: ValueChange,
+    ) -> Result<bool, String> {
+        self.loss(pool, change.after, -change.actual)
+    }
+
+    pub(in crate::engine) fn reset_loss(&mut self, actor: UnitId) {
+        self.state.units[actor].balances.health.accumulated_hp_loss = 0.;
+    }
+
+    /// 静默击败针对当前实例。部位可单独死亡，主体失去生命才同步给部位。
+    pub(in crate::engine) fn defeat(&mut self, actor: UnitId) {
+        self.state.units[actor].balances.hp = 0.;
+        self.propagate(actor);
+    }
+
+    pub(in crate::engine) fn detach(&mut self, target: UnitId) {
+        self.state.units[target].balances.hp_owner = None;
+    }
+
+    /// 仅本次实扣计入占据。传统召唤物使用主人，忆灵按主人检查。
+    fn occupy(&mut self, source: Source, victim: UnitId, loss: f64) -> Option<f64> {
+        let state = &mut self.state;
+        let rule = state.occupation?;
+        if loss <= 0. || state.units[victim].ally || rule.excluded.contains(&victim) {
+            return None;
+        }
+        let actor = source.unit()?;
+        let owner = if state.is_participating_character(actor) {
+            actor
+        } else {
+            state.declared_memosprite_owner(actor)?
+        };
+        if !state.units[owner].alive() && !state.units[owner].pending_zero {
+            return None;
+        }
+        let target = &mut state.units[victim];
+        target.balances.occupied_hp =
+            (target.occupied_hp + loss / target.health.max_hp * rule.loss_ratio).min(1.);
+        target.apply_occupation_cap();
+        Some(target.occupied_hp)
+    }
+
+    pub(super) fn opening_shield(&mut self, target: UnitId, shield: f64) {
+        self.state.units[target].balances.shields.opening = shield;
+    }
+
+    pub(in crate::engine) fn grant_shield(
+        &mut self,
+        recipient: UnitId,
+        layer: Layer,
+        cap: f64,
+        mode: ShieldMode,
+    ) -> Result<Layer, String> {
+        let actual = self.state.units[recipient]
+            .balances
+            .shields
+            .grant(layer, cap, mode)?;
+        finite(
+            self.state.shield_total(&self.state.units[recipient]),
+            "total shield",
+        )?;
+        Ok(actual)
+    }
+
+    pub(in crate::engine) fn grant_team_shield(
+        &mut self,
+        actor: UnitId,
+        layer: Layer,
+    ) -> Result<Layer, String> {
+        let ally = self.state.units[actor].ally;
+        let actual = self.state.team_shields[usize::from(ally)].grant(
+            layer,
+            f64::MAX,
+            ShieldMode::Replace,
+        )?;
+        for &id in self.state.field.side(ally) {
+            finite(
+                self.state.shield_total(&self.state.units[id]),
+                "total shield",
+            )?;
+        }
+        Ok(actual)
+    }
+
+    pub(in crate::engine) fn tick_shields(&mut self, actor: UnitId) -> Entries<Layer> {
+        self.state.units[actor].balances.shields.tick()
+    }
+
+    pub(in crate::engine) fn clear_shields(&mut self, target: UnitId) {
+        self.state.units[target].balances.shields = Default::default();
+        self.state.clear_team_shields(target);
+    }
+}
+
+#[cfg(test)]
+impl CombatUnit<'_> {
+    /// 为选人及监听测试装载指定的初始生命，跳过事件与死亡流程。
+    pub(in crate::engine) fn fixture_hp(&mut self, value: f64) {
+        self.balances.hp = value;
+    }
+}

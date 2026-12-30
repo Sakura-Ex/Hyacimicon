@@ -47,14 +47,6 @@ impl<F: DamageFormula> State<'_, F> {
         self.dispatch_event(event, Some(recipient.into()), Some(action), None, context)
     }
 
-    /// 先撤销濒死判定，再同步生命和速度。恢复生命可能重新激活队伍加速，
-    /// 也会改变按当前生命转化的速度。更新时保留已经前进的距离。
-    pub(super) fn sync_restored_hp(&mut self, recipient: UnitId) -> Result<(), String> {
-        self.clear_pending_death(recipient);
-        // 部位独自复活时重新读取主体的生命。
-        self.settle_hp_change(self.hp_recipient(recipient))
-    }
-
     pub(super) fn set_hp_fraction(
         &mut self,
         actor: UnitId,
@@ -137,6 +129,7 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         recipient: UnitId,
         action: EffectOrigin<'_>,
+        impact: &mut state::Impact,
     ) -> Result<bool, String> {
         let rules = &self.rules().front_lethal_guards;
         if rules.is_empty()
@@ -168,6 +161,7 @@ impl<F: DamageFormula> State<'_, F> {
                 [(&rule.used, 1.), (&rule.resource, balance - rule.cost)],
             )?;
             self.write_values(|write| {
+                impact.stage_shields(write);
                 fields.stage(write);
                 Ok(())
             })?;
@@ -258,7 +252,7 @@ impl<F: DamageFormula> State<'_, F> {
         requested: f64,
         mut minimum_hp: f64,
     ) -> Result<(), String> {
-        let unit = &mut self.units[recipient];
+        let unit = &self.units[recipient];
         if requested >= unit.hp && self.protected_allies.contains(&(recipient, None)) {
             minimum_hp = minimum_hp.max(1.);
         }
@@ -266,7 +260,6 @@ impl<F: DamageFormula> State<'_, F> {
         if change.actual == 0.0 {
             return Ok(());
         }
-        unit.hp = change.after;
         trace!(
             self,
             "hp_consumed",
@@ -276,7 +269,7 @@ impl<F: DamageFormula> State<'_, F> {
             -change.actual
         );
         let context = EventContext::for_unit(actor, recipient, EventResult::Consumption { change });
-        self.settle_hp_loss(recipient, context, action, &[])
+        self.settle_hp_loss(recipient, change, context, action)
     }
 
     /// 保命提高事件目标的生命下限，跳过治疗加成和治疗事件。
@@ -313,8 +306,7 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: UnitId,
         change: ValueChange,
     ) -> Result<(), String> {
-        self.units[recipient].hp = change.after;
-        self.sync_restored_hp(recipient)?;
+        self.commit_recovery(recipient, change.after)?;
         trace!(
             self,
             "restore_hp",
@@ -346,7 +338,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let id = state.rule_id(i);
                 return Err(format!("expected memosprite HP target {id:?}"));
             }
-            let unit = &mut state.units[i];
+            let unit = &state.units[i];
             let change = ValueChange::assign(
                 unit.hp,
                 points,
@@ -354,8 +346,7 @@ impl<F: DamageFormula> State<'_, F> {
                 ChangeReason::SetHp,
             );
             if change.after != change.before {
-                unit.hp = change.after;
-                state.sync_restored_hp(i)?;
+                state.commit_recovery(i, change.after)?;
                 state.notify_hp_change(i, Some(actor.into()), action, false)?;
             }
             Ok(())
@@ -381,7 +372,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let id = state.rule_id(i);
                 return Err(format!("unexpected HP supply target {id:?}"));
             }
-            let unit = &mut state.units[i];
+            let unit = &state.units[i];
             let change = ValueChange::replenish(
                 unit.hp,
                 points,
@@ -683,16 +674,15 @@ impl<F: DamageFormula> State<'_, F> {
         if self.convert_support(recipient, action, raw)? {
             return Ok(());
         }
-        let unit = &mut self.units[recipient];
+        let unit = &self.units[recipient];
         let change = ValueChange::replenish(
             unit.hp,
             raw,
             unit.health.recoverable_hp_cap,
             ChangeReason::Healing,
         );
-        unit.hp = change.after;
         if change.actual > 0. {
-            self.sync_restored_hp(recipient)?;
+            self.commit_recovery(recipient, change.after)?;
         }
         trace!(
             self,

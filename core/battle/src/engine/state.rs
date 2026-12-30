@@ -16,6 +16,7 @@ mod scope;
 pub(super) use scheduler::{Ability, PendingQueue};
 pub(super) use scope::{DamageContext, TargetContext};
 mod status_links;
+mod vitals;
 use super::modifier_index::ModifierIndex;
 use super::resources::{ChangeReason, ValueChange};
 use super::*;
@@ -27,6 +28,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
 };
+pub(super) use vitals::{Debit, Impact};
 
 // 仅为声明了替换动作的阶段分配表。下标与 enemy_phases 中的顺序一致，分支共享绑定结果。
 type PhaseActions<'a> = Arc<BTreeMap<(UnitId, usize), ActionTable<'a>>>;
@@ -474,6 +476,12 @@ pub(super) struct ExoToughness {
 /// 运行中由状态提交层独占写入。业务模块可直接读取字段，无法得到可变余额。
 #[derive(Clone)]
 pub(super) struct Balances<'a> {
+    /// 当前生命、上限、累计损失与生命池归属均随这次入场保存。
+    pub(super) hp: f64,
+    pub(super) health: crate::expression::HealthValues,
+    pub(super) hp_owner: Option<UnitId>,
+    pub(super) occupied_hp: f64,
+    pub(super) shields: shield::ShieldBook,
     pub(super) energy: f64,
     pub(super) ultimate_resource: Option<UltimateBalance<'a>>,
     pub(super) dynamic_values: dynamic::DynamicValues,
@@ -509,17 +517,10 @@ pub(super) struct CombatUnit<'a> {
     pub(super) exo: ExoToughness,
     /// 是否属于我方。
     pub(super) ally: bool,
-    /// 当前生命值。
-    pub(super) hp: f64,
-    pub(super) health: crate::expression::HealthValues,
     /// 含最新继承值的生命上限，退场后保留最后一次同步的数值。
-    pub(super) hp_owner: Option<UnitId>,
     hp_basis: f64,
     base_hp: Option<f64>,
     converted_hp: f64,
-    /// 当前阶段已占据的生命上限比例，按运行实例保存。
-    pub(super) occupied_hp: f64,
-    pub(super) shields: shield::ShieldBook,
     balances: Balances<'a>,
     /// 单位当前韧性或按单位关联的初始韧性。
     pub(super) toughness: f64,
@@ -721,7 +722,6 @@ impl<'a> CombatUnit<'a> {
         let max_toughness = mechanics.max_toughness.get(&id).copied();
         Self {
             form_owner: None,
-            hp_owner: None,
             base_hp: mechanics.base_hp.get(&spec.rule_id).copied(),
             hp_basis: spec.stats.max_hp,
             converted_hp: 0.,
@@ -730,13 +730,6 @@ impl<'a> CombatUnit<'a> {
             natural_weakness_source: id,
             secret_weakness: None,
             max_toughness,
-            occupied_hp: 0.,
-            health: crate::expression::HealthValues {
-                initial_max_hp: spec.stats.max_hp,
-                max_hp: spec.stats.max_hp,
-                recoverable_hp_cap: spec.stats.max_hp,
-                accumulated_hp_loss: 0.0,
-            },
             unmodified_speed: spec.stats.speed,
             axis: None,
             position: Some(position),
@@ -749,9 +742,17 @@ impl<'a> CombatUnit<'a> {
             },
             exo: ExoToughness::default(),
             ally,
-            hp,
-            shields: Default::default(),
             balances: Balances {
+                hp,
+                hp_owner: None,
+                occupied_hp: 0.,
+                shields: Default::default(),
+                health: crate::expression::HealthValues {
+                    initial_max_hp: spec.stats.max_hp,
+                    max_hp: spec.stats.max_hp,
+                    recoverable_hp_cap: spec.stats.max_hp,
+                    accumulated_hp_loss: 0.0,
+                },
                 energy,
                 ultimate_resource: None,
                 dynamic_values: dynamic::DynamicValues::for_owner(mechanics, spec.rule_id),
@@ -775,7 +776,7 @@ impl<'a> CombatUnit<'a> {
         if let Some(rule) =
             rule.filter(|r| !r.excluded.contains(&self.spec.rule_id) && r.minimum > 0.)
         {
-            self.occupied_hp = rule.minimum;
+            self.balances.occupied_hp = rule.minimum;
             self.refresh_hp_limits()?;
         }
         Ok(())
@@ -1005,7 +1006,7 @@ pub(super) struct State<'a, F> {
     pub(super) recorded_random: Option<super::recorded_rng::RecordedRandom>,
     /// 按预分配编号索引的单位表。死亡和退场实例保留，编号不复用。
     pub(super) units: Vec<CombatUnit<'a>>,
-    pub(super) team_shields: [shield::ShieldBook; 2],
+    team_shields: [shield::ShieldBook; 2],
     /// 已入场且对策略公开的单位，按入场顺序排列。隐藏开场事件不在其中。
     pub(super) public_order: Vec<UnitId>,
     pub(super) public_ids: PublicIds,
@@ -1652,7 +1653,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if self.convert_support(index, "opening_shield".into(), shield)? {
                 continue;
             }
-            self.units[index].shields.opening = shield;
+            self.write_values(|write| {
+                write.opening_shield(index, shield);
+                Ok(())
+            })?;
             trace!(self, "opening_shield", index, index, None, shield);
         }
         let loss = f64::from(mechanics.opening_enemy_hp_loss_percent) / 100.0;
@@ -1661,7 +1665,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         for index in allies..first_wave_end {
             let index = UnitId(index);
-            let unit = &mut self.units[index];
+            let unit = &self.units[index];
             if !unit.alive() {
                 continue;
             }
@@ -1670,7 +1674,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 unit.health.max_hp * loss,
                 ChangeReason::OpeningLoss,
             );
-            unit.hp = change.after;
             let amount = -change.actual;
             trace!(self, "opening_hp_loss", index, index, None, amount);
             let context = EventContext {
@@ -1678,7 +1681,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 change: EventResult::DirectLoss(amount),
                 ..Default::default()
             };
-            self.settle_hp_loss(index, context, "opening_hp_loss".into(), &[])?;
+            self.settle_hp_loss(index, change, context, "opening_hp_loss".into())?;
         }
         Ok(())
     }

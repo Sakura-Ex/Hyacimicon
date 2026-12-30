@@ -414,11 +414,9 @@ mod battle {
                 record("excess", EventValue::Overhealing),
             ],
         ));
+        scene.allies[0].initial_hp = LARGE;
+        scene.allies[0].stats.max_hp = LARGE + 4.;
         let mut state = start(&scene);
-        let unit = &mut state.units[OWNER];
-        unit.hp = LARGE;
-        unit.health.max_hp = LARGE + 4.;
-        unit.health.recoverable_hp_cap = LARGE + 4.;
         state
             .apply_effects(
                 OWNER,

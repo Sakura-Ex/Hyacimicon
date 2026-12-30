@@ -1784,9 +1784,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.damage_hits(actor, action, base, roll, sequence)?;
             }
             ResetHpLoss { target } => {
-                for recipient in self.targets(actor, action, target)? {
-                    self.units[recipient].health.accumulated_hp_loss = 0.0;
-                }
+                let recipients = self.targets(actor, action, target)?;
+                self.write_values(|write| {
+                    for recipient in recipients {
+                        write.reset_loss(recipient);
+                    }
+                    Ok(())
+                })?;
             }
             PreventFormDeath { heal_ratio } => {
                 if !(0. < heal_ratio && heal_ratio <= 1.) {
