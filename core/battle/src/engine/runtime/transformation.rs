@@ -169,7 +169,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.formula.register_form(entity, actor)?;
         self.use_form_clock(entity);
         self.prepare_speed(entity, false)?;
-        self.settle_live_panel()?;
+        self.write_values(|writes| writes.limit_inherited_fields(entity))?;
         self.transfer_controlled_summons(actor, entity);
         self.form = Some(Form {
             owner: actor,
@@ -199,15 +199,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         speed.min(rule.speed_cap) + bonus * rule.speed_bonus_ratio
     }
 
-    /// 扣减与续期先检查字段占用，写入成功后再更新回合调度用的计数。
+    /// 扣减和续期共用同一笔时钟写入，回调读取的两个计数一致。
     fn set_form_remaining(&mut self, remaining: u8) -> Result<&mut Form<'a>, String> {
-        let form = self.form.as_ref().ok_or("missing form countdown")?;
-        let entity = form.entity;
-        let key = &form.rule.remaining_resource;
-        self.write_dynamic_value(entity, entity, key, f64::from(remaining))?;
-        let form = self.form.as_mut().ok_or("missing form countdown")?;
-        form.remaining = remaining;
-        Ok(form)
+        self.write_values(|writes| writes.form_countdown(remaining))?;
+        self.form
+            .as_mut()
+            .ok_or_else(|| "missing form countdown".into())
     }
 
     pub(in crate::engine) fn begin_form_turn(&mut self) -> Result<UnitId, String> {

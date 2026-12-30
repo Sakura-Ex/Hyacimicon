@@ -215,6 +215,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 支付时要保留字段下限。例如助战次数为 2、下限为 1 时，可付 1 次。仅剩最低余额时，选招列表移除需要扣次的助战，前台守护跳过无法足额支付的持有者，战技点补回停止扣储备。付款的全部标记和余额在第一次回调前一起提交。见[助战资格](../../../core/battle/tests/session/assist.rs)和[守护付款](../../../core/battle/tests/effects/event_context/prevention.rs)。
 
+[变身实体](../../../core/battle/tests/session/extra_turn.rs)继承变量后，在入场效果前按实体自己的声明限幅。归队时保留实体快照，交还的值遵循原主规则。同批归还动态上限和余额时，先更新上限，再处理依赖它的余额。参演者一次回调中同时更新多个计数器也按此顺序提交。以上静默写入都跳过变量通知和奖励。变身剩余回合由调度器更新，通用效果可读这个字段，尝试修改会返回错误。
+
 ### 声明装配变量
 
 [`variables!`](../../../core/battle/src/variables.rs) 把初值和名称集中声明，装配时用 `bind` 取得字段句柄。安装上下文通过 `VariableRegistrar` 检查名称冲突，为每个持有者分别分配 `VariableId`。同一持有者的不同来源共用编号空间，两个持有者可以分别使用 0 号槽。多字段绑定中途失败时由外层装配事务回滚。

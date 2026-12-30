@@ -21,6 +21,7 @@ pub(in crate::engine) enum ChangeReason {
     Ultimate,
     Assign,
     Restore,
+    FormClock,
     Healing,
     Supply,
     SetHp,

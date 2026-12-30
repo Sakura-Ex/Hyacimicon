@@ -935,6 +935,106 @@ fn single_turn_form() -> Scenario {
 }
 
 #[test]
+fn a_form_uses_its_own_limits_before_the_first_effect() {
+    let mut s = single_turn_form();
+    let owner = UnitId(0);
+    let entity = UnitId(2);
+    for (id, initial) in [(owner, 9.), (entity, 0.)] {
+        s.mechanics
+            .dynamic_values
+            .entry(id)
+            .or_default()
+            .insert("charge".into(), initial);
+    }
+    s.mechanics
+        .resource_limits
+        .entry(entity)
+        .or_default()
+        .insert(
+            "charge".into(),
+            ResourceLimit {
+                domain: ResourceDomain::Integer,
+                minimum: 0.,
+                maximum: ResourceMaximum::Fixed(4.),
+            },
+        );
+    let rule = s.mechanics.transformations.get_mut(&owner).unwrap();
+    rule.enter_effects.push(Effect::SetDynamicValue {
+        key: "seen".into(),
+        target: Target::SelfUnit,
+        value: Resource::Target {
+            target: Target::SelfUnit,
+            kind: UnitResource::Variable {
+                key: "charge".into(),
+            },
+        }
+        .read(ResourceField::Amount),
+    });
+    for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+        assert_eq!(state(&result, entity).dynamic_values[&"seen".into()], 4.);
+        assert_eq!(state(&result, owner).dynamic_values[&"charge".into()], 9.);
+    }
+}
+
+#[test]
+fn return_applies_the_new_ceiling_before_the_balance_in_both_orders() {
+    for keys in [["charge", "cap"], ["cap", "charge"]] {
+        let mut s = single_turn_form();
+        let owner = UnitId(0);
+        s.mechanics
+            .dynamic_values
+            .insert(owner, [("cap".into(), 3.), ("charge".into(), 3.)].into());
+        s.mechanics
+            .resource_limits
+            .entry(owner)
+            .or_default()
+            .insert(
+                "charge".into(),
+                ResourceLimit {
+                    domain: ResourceDomain::Integer,
+                    minimum: 0.,
+                    maximum: ResourceMaximum::Variable("cap".into()),
+                },
+            );
+        let rule = s.mechanics.transformations.get_mut(&owner).unwrap();
+        rule.returned_values = keys.into_iter().map(Into::into).collect();
+        for (key, value) in [("charge", 9.), ("cap", 10.)] {
+            rule.enter_effects.push(Effect::ChangeResource {
+                resource: Resource::Target {
+                    target: Target::SelfUnit,
+                    kind: UnitResource::Variable { key: key.into() },
+                },
+                operation: ResourceOperation::Set,
+                amount: Expression::Constant { value },
+                on_result: vec![],
+            });
+        }
+        for result in [simulate(&s, 42).unwrap(), stepped(&s)] {
+            let values = &state(&result, owner).dynamic_values;
+            assert_eq!((values[&"charge".into()], values[&"cap".into()]), (9., 10.));
+        }
+    }
+}
+
+#[test]
+fn resource_effect_cannot_write_the_form_clock() {
+    let mut s = single_turn_form();
+    let rule = s.mechanics.transformations.get_mut(&UnitId(0)).unwrap();
+    rule.enter_effects.push(Effect::ChangeResource {
+        resource: Resource::Target {
+            target: Target::SelfUnit,
+            kind: UnitResource::Variable {
+                key: "remaining".into(),
+            },
+        },
+        operation: ResourceOperation::Set,
+        amount: Expression::Constant { value: 4. },
+        on_result: vec![],
+    });
+    assert!(simulate(&s, 42).unwrap_err().contains("form countdown"));
+}
+
+#[test]
 fn returning_form_clamps_only_the_owners_balance_and_keeps_the_entity_snapshot() {
     for (earned, expected) in [(12., 8.), (3., 3.), (-1., 0.)] {
         let mut s = single_turn_form();

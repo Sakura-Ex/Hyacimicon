@@ -89,6 +89,47 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
             .write(timer.slot, amount);
     }
 
+    /// 变身继承前身的最新值，入场效果之前按新实体的声明收紧余额。
+    pub(in crate::engine) fn limit_inherited_fields(
+        &mut self,
+        entity: UnitId,
+    ) -> Result<(), String> {
+        let rules = self.state.rules();
+        let Some(limits) = rules.resource_limits.get(&self.state.rule_id(entity)) else {
+            return Ok(());
+        };
+        let values = &self.state.units[entity].dynamic_values;
+        let mut fields = Vec::with_capacity(limits.len());
+        for key in limits.keys() {
+            let amount = *values.get(key).ok_or("missing inherited resource")?;
+            fields.push((key, amount));
+        }
+        self.restore_fields(entity, entity, fields)
+    }
+
+    /// 剩余回合属于变身时钟。先验证字段所有权，同笔更新调度计数与公开读数。
+    pub(in crate::engine) fn form_countdown(&mut self, remaining: u8) -> Result<(), String> {
+        let form = self.state.form.as_ref().ok_or("missing form countdown")?;
+        let entity = form.entity;
+        let field = self.state.units[entity]
+            .dynamic_values
+            .field(&form.rule.remaining_resource)
+            .ok_or("missing form countdown field")?;
+        self.assign_field(
+            entity,
+            entity,
+            field,
+            f64::from(remaining),
+            ChangeReason::FormClock,
+        )?;
+        self.state
+            .form
+            .as_mut()
+            .ok_or("missing form countdown")?
+            .remaining = remaining;
+        Ok(())
+    }
+
     /// 归还值只参与限幅和面板结算。变身实体保留退场快照。
     pub(in crate::engine) fn return_fields(
         &mut self,
@@ -96,11 +137,30 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
         recipient: UnitId,
         keys: &[ValueKey],
     ) -> Result<(), String> {
+        let mut fields = Vec::with_capacity(keys.len());
         for key in keys {
             let amount = *self.state.units[actor]
                 .dynamic_values
                 .get(key)
                 .ok_or_else(|| format!("missing returned variable {key:?}"))?;
+            fields.push((key, amount));
+        }
+        self.restore_fields(actor, recipient, fields)
+    }
+
+    /// 先收集整批最终值。上限优先，同一层保留声明顺序，静默写入沿用一般字段的限幅。
+    fn restore_fields(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        mut fields: Vec<(&ValueKey, f64)>,
+    ) -> Result<(), String> {
+        let rules = self.state.rules();
+        let owner = self.state.rule_id(recipient);
+        if rules.resource_limits.contains_key(&owner) {
+            fields.sort_by_key(|(key, _)| rules.resource_depth(owner, key));
+        }
+        for (key, amount) in fields {
             self.restore_dynamic_value(actor, recipient, key, amount)?;
         }
         Ok(())
@@ -181,21 +241,16 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
         if previous.keys() != counters.keys() {
             return Err("changed performer counter layout".into());
         }
-        for (index, _) in counters.keys().iter().enumerate() {
+        let mut fields = Vec::new();
+        for (index, key) in counters.keys().iter().enumerate() {
             let id =
                 ResourceId::new(u8::try_from(index).map_err(|_| "too many performer counters")?);
             let value = finite(counters[id], "performer counter")?;
-            if self.state.units[owner].dynamic_values[id] != value {
-                self.assign_field(
-                    owner,
-                    owner,
-                    ValueField::Counter(id),
-                    value,
-                    ChangeReason::Restore,
-                )?;
+            if previous[id] != value {
+                fields.push((key, value));
             }
         }
-        Ok(())
+        self.restore_fields(owner, owner, fields)
     }
 
     /// 先核对整条上限依赖链，再一次提交。首个通知即可观察最终余额。
@@ -207,7 +262,8 @@ impl<'a, F: DamageFormula> state::Writes<'_, 'a, F> {
         change: ValueChange,
     ) -> Result<(), String> {
         if let ValueField::Slot(slot) = field {
-            self.state.check_variable_slot(recipient, slot)?;
+            self.state
+                .check_variable_slot(recipient, slot, change.reason)?;
         }
         let dependents = self
             .state
@@ -266,7 +322,7 @@ impl<F: DamageFormula> State<'_, F> {
             finite(amount, "payment field")?;
             let change = if let Some(field) = self.units[recipient].dynamic_values.field(key) {
                 if let ValueField::Slot(slot) = field {
-                    self.check_variable_slot(recipient, slot)?;
+                    self.check_variable_slot(recipient, slot, ChangeReason::Payment)?;
                 }
                 let change =
                     self.field_assignment(recipient, field, amount, ChangeReason::Assign)?;
@@ -298,15 +354,29 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
-    pub(in crate::engine) fn check_variable_slot(
+    fn check_variable_slot(
         &self,
         recipient: UnitId,
         slot: ValueSlot,
+        reason: ChangeReason,
     ) -> Result<(), String> {
         if self.timer_owns_slot(recipient, slot) {
             return Err(format!("use SetTimer to change active timer {slot:?}"));
         }
+        if reason != ChangeReason::FormClock && self.form_owns_slot(recipient, slot) {
+            return Err("cannot change active form countdown".into());
+        }
         Ok(())
+    }
+
+    fn form_owns_slot(&self, owner: UnitId, slot: ValueSlot) -> bool {
+        self.form.as_ref().is_some_and(|form| {
+            form.entity == owner
+                && self.units[owner]
+                    .dynamic_values
+                    .slot(&form.rule.remaining_resource)
+                    == Some(slot)
+        })
     }
 
     pub(in crate::engine) fn write_dynamic_value(
@@ -472,6 +542,9 @@ impl<F: DamageFormula> State<'_, F> {
         if self.timer_owns_slot(owner, slot) {
             return Err(format!("use SetTimer to clear active timer {key:?}"));
         }
+        if self.form_owns_slot(owner, slot) {
+            return Err("cannot clear active form countdown".into());
+        }
         self.write_values(|write| {
             write.state.units[owner]
                 .balances
@@ -494,6 +567,45 @@ mod value_tests {
         ))
         .unwrap()
         .battle
+    }
+
+    #[test]
+    fn counter_flush_uses_the_new_ceiling_even_when_the_balance_is_registered_first() {
+        let owner = UnitId(0);
+        let mut scene = duel();
+        scene
+            .mechanics
+            .dynamic_values
+            .insert(owner, [("charge".into(), 3.), ("cap".into(), 3.)].into());
+        scene
+            .mechanics
+            .resource_limits
+            .entry(owner)
+            .or_default()
+            .insert(
+                "charge".into(),
+                ResourceLimit {
+                    domain: ResourceDomain::Integer,
+                    minimum: 0.,
+                    maximum: ResourceMaximum::Variable("cap".into()),
+                },
+            );
+        let mut state = State::new(State::prepare(&scene, StandardDamage).unwrap(), 1, false);
+        let mut counters = Counters::new(&["charge", "cap"]);
+        state.units[owner]
+            .balances
+            .dynamic_values
+            .bind(owner, counters.clone())
+            .unwrap();
+        for (desired, cap, actual) in [(9., 10., 9.), (9., 4., 4.)] {
+            counters[ResourceId::new(0)] = desired;
+            counters[ResourceId::new(1)] = cap;
+            state
+                .write_values(|writes| writes.performer_counters(owner, &counters))
+                .unwrap();
+            assert_eq!(state.value(owner, &"charge".into()), Some(actual));
+            assert_eq!(state.value(owner, &"cap".into()), Some(cap));
+        }
     }
 
     #[test]

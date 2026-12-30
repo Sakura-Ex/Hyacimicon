@@ -116,6 +116,26 @@ impl Range {
 }
 
 impl Mechanics {
+    /// 一项余额至多有一个上限来源。来源在批量归还时先写入，环在建场时拒绝。
+    pub(in crate::engine) fn resource_depth(&self, owner: UnitId, key: &ValueKey) -> Option<usize> {
+        let Some(limits) = self.resource_limits.get(&owner) else {
+            return Some(0);
+        };
+        let mut depth = 0;
+        let mut current = key;
+        while let Some(limit) = limits.get(current) {
+            let ResourceMaximum::Variable(parent) = &limit.maximum else {
+                break;
+            };
+            depth += 1;
+            if depth > limits.len() || parent == key {
+                return None;
+            }
+            current = parent;
+        }
+        Some(depth)
+    }
+
     pub(in crate::engine) fn validate_resource_limits(&self) -> Result<(), String> {
         for (&owner, limits) in &self.resource_limits {
             for (key, limit) in limits {
@@ -128,22 +148,19 @@ impl Mechanics {
                             .filter(|_| !key.is_empty())
                             .ok_or_else(|| format!("missing resource field {key:?}"))
                     };
+                    if self
+                        .transformations
+                        .values()
+                        .any(|form| form.entity_id == owner && form.remaining_resource == *key)
+                    {
+                        return Err("form countdown cannot be a bounded resource".into());
+                    }
                     let initial = amount(key)?;
                     let ceiling = match &limit.maximum {
                         ResourceMaximum::Fixed(_) => None,
                         ResourceMaximum::Variable(cap) => {
-                            let mut parent = cap;
-                            let mut remaining = limits.len();
-                            while let Some(rule) = limits.get(parent) {
-                                if remaining == 0 || parent == key {
-                                    return Err("cyclic resource maximum".into());
-                                }
-                                remaining -= 1;
-                                let ResourceMaximum::Variable(next) = &rule.maximum else {
-                                    break;
-                                };
-                                parent = next;
-                            }
+                            self.resource_depth(owner, key)
+                                .ok_or("cyclic resource maximum")?;
                             Some(amount(cap)?)
                         }
                     };
