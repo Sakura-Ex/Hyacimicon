@@ -190,9 +190,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             IndependentStep::PhaseExpired(i) => self.expire_phase(i),
             IndependentStep::Scheduled(index, actor) => {
-                if !self.units[actor].alive() {
-                    return Ok(());
-                }
                 let event = &self.rules().scheduled_events[index];
                 self.run_axis_action(turn.axis(), &event.id, |state, _, action| {
                     state.apply_effects(actor, action, &event.effects)

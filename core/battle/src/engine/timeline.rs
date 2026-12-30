@@ -10,7 +10,7 @@ mod summons;
 pub(super) mod timer;
 mod turns;
 
-pub(super) use frames::TurnStack;
+pub(super) use frames::{TurnSelection, TurnStack};
 pub(super) use movement::ShiftTiming;
 pub(super) use order::AdvanceOrder;
 pub(super) use scheduler::{Ability, PendingQueue, ScheduledRequest};

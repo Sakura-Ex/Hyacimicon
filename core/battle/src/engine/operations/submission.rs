@@ -490,17 +490,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         cast: timeline::SummonCast,
     ) -> Result<(), String> {
-        let Some((owner, action)) = self.resolve_summon(cast) else {
+        let Some((owner, action)) = self.eligible_summon(cast)? else {
             return Ok(());
         };
-        if self.units[owner]
-            .modifiers
-            .delta(Property::SummonRequiresUncontrolledOwner)?
-            > 0.
-            && !self.can_rescue(owner)
-        {
-            return Ok(());
-        }
         self.execute_external(
             owner,
             action,

@@ -21,6 +21,20 @@ impl IndependentTurn {
     pub(in crate::engine) fn current<F>(self, state: &State<'_, F>) -> bool {
         self.due.resolve(state).is_some()
     }
+
+    /// 施放前登记和消费排期共用来源检查。阶段到期只触发切换，没有独立施放。
+    pub(in crate::engine) fn has_cast<F>(self, state: &State<'_, F>) -> bool {
+        self.current(state)
+            && match state.independents.get(self.id) {
+                IndependentAction::Scheduled(_, _, source) => {
+                    source.is_some_and(|actor| state.units[actor].alive())
+                }
+                IndependentAction::Starskiff(_) | IndependentAction::Moment => true,
+                IndependentAction::SharedPhase(..) | IndependentAction::RevivalCountdown(_) => {
+                    false
+                }
+            }
+    }
 }
 
 /// 一次性排期在返回动作前消费。循环排期保留到最后一段动作结束。
@@ -93,12 +107,16 @@ impl<F: DamageFormula> State<'_, F> {
         let Some(axis) = turn.due.resolve(self) else {
             return Ok(None);
         };
+        let has_cast = turn.has_cast(self);
         Ok(Some(match self.independents.get_mut(turn.id) {
             IndependentAction::Scheduled(i, _, source) => {
                 let actor = source.take().ok_or("event has no source")?;
                 self.axes[axis].invalidate_ready_position()?;
                 self.timeline.forget_ready(axis);
                 self.axes[axis].dormant = true;
+                if !has_cast {
+                    return Ok(None);
+                }
                 IndependentStep::Scheduled(*i, actor)
             }
             IndependentAction::SharedPhase(i, _) => {

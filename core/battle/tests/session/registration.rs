@@ -432,6 +432,35 @@ fn summon_scene(immediate: bool, permission: InputPermission) -> Scenario {
 }
 
 #[test]
+fn a_blocked_summon_cannot_offer_registration_before_casting() {
+    for permission in [InputPermission::Open, InputPermission::Exclusive] {
+        let mut s = summon_scene(true, permission);
+        let blocked = timed_status(
+            &mut s,
+            "blocked",
+            StatusKind::Control,
+            1,
+            &[battle_core::modifiers::Property::SummonRequiresUncontrolledOwner],
+            None,
+            Target::SelfUnit,
+        )
+        .unwrap();
+        s.mechanics.register_trigger(Trigger::new(
+            UnitId(2),
+            BattleEvent::BattleStart,
+            vec![blocked],
+        ));
+        let mut player = BattleSession::new_player(&s, 42).unwrap();
+        leave_insert(&mut player);
+        let BattleStep::Finished(r) = player.advance().unwrap() else {
+            panic!("blocked summon reopened registration")
+        };
+        assert_eq!(r.actions, 0);
+        close(state(r, UnitId(1)).energy, 100.);
+    }
+}
+
+#[test]
 fn summon_registration_uses_the_owner_and_cast_before_queueing() {
     use InputPermission::{Exclusive, HideCustom, Open};
     let only = |id| HideCustom {

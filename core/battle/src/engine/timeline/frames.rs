@@ -9,17 +9,45 @@ struct TurnData<'a> {
     tier: u8,
     // 本次动作申请续选，动作结束后才转为等待恢复的选招点。
     reselect: bool,
-    resume: Option<Selection>,
+    selection: Selection,
 }
 
-#[derive(Clone, Copy)]
-struct Selection {
-    assist: bool,
+/// 开场结算后才绑定本层生命。被插入打断仍是原选招，施放后显式续选才参与插队仲裁。
+#[derive(Clone, Copy, Default)]
+enum Selection {
+    #[default]
+    Unbound,
+    Bound(TurnSelection),
+    Waiting(TurnSelection),
+}
+
+impl Selection {
+    fn waiting(self) -> bool {
+        matches!(self, Self::Waiting(_))
+    }
+}
+
+/// 从当前层取得的一次选招资格。施放和分段期间保留最初交出选招权的生命。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) struct TurnSelection {
+    life: combat::DamageLife,
+    point: DecisionPoint,
+}
+
+impl TurnSelection {
+    pub(in crate::engine) fn actor(self) -> UnitId {
+        self.life.victim
+    }
+
+    pub(in crate::engine) fn point(self) -> DecisionPoint {
+        self.point
+    }
 }
 
 #[derive(Clone)]
 struct ExtraTurn<'a> {
     owner: UnitId,
+    assist: bool,
     data: TurnData<'a>,
     credit: Option<elation::TurnCredit>,
     closing: bool,
@@ -99,37 +127,37 @@ impl<'a> TurnStack<'a> {
         self.current_mut().reselect = false;
     }
 
-    pub(in crate::engine) fn save_selection(&mut self, assist: bool) {
-        self.current_mut().resume = Some(Selection { assist });
+    pub(in crate::engine) fn assist_turn(&self) -> bool {
+        self.extra.last().is_some_and(|turn| turn.assist)
     }
 
-    pub(in crate::engine) fn finish_cast(&mut self, assist: bool) -> bool {
+    pub(in crate::engine) fn save_selection(&mut self, turn: TurnSelection) {
+        self.current_mut().selection = Selection::Waiting(turn);
+    }
+
+    pub(in crate::engine) fn finish_cast(&mut self, turn: TurnSelection) -> bool {
         let again = std::mem::take(&mut self.current_mut().reselect);
         if again {
-            self.save_selection(assist);
+            self.save_selection(turn);
         }
         again
     }
 
     /// 被打断的外层仍影响插队优先级。实际续选只能从当前层取出。
     pub(in crate::engine) fn has_continuation(&self) -> bool {
-        self.base.resume.is_some() || self.extra.iter().any(|turn| turn.data.resume.is_some())
+        self.base.selection.waiting() || self.extra.iter().any(|turn| turn.data.selection.waiting())
     }
 
-    pub(in crate::engine) fn continuation(&self) -> Option<(DecisionPoint, UnitId, bool)> {
-        let resume = self.current().resume?;
-        let point = if self.extra.is_empty() {
-            DecisionPoint::NormalTurn
-        } else {
-            DecisionPoint::ExtraTurn
+    pub(in crate::engine) fn resuming(&self) -> bool {
+        self.current().selection.waiting()
+    }
+
+    pub(in crate::engine) fn take_continuation(&mut self) -> Option<DecisionPoint> {
+        let Selection::Waiting(turn) = self.current().selection else {
+            return None;
         };
-        Some((point, self.actor()?, resume.assist))
-    }
-
-    pub(in crate::engine) fn take_continuation(&mut self) -> Option<(DecisionPoint, UnitId, bool)> {
-        let continuation = self.continuation()?;
-        self.current_mut().resume = None;
-        Some(continuation)
+        self.current_mut().selection = Selection::Bound(turn);
+        Some(turn.point())
     }
 
     pub(in crate::engine) fn selection_owner(&self) -> Option<UnitId> {
@@ -140,7 +168,7 @@ impl<'a> TurnStack<'a> {
             return Some(turn.owner);
         }
         self.natural
-            .filter(|turn| turn.selecting() || self.base.resume.is_some())
+            .filter(|turn| turn.selecting() || self.base.selection.waiting())
             .map(NaturalTurn::actor)
     }
 
@@ -161,7 +189,7 @@ impl<'a> TurnStack<'a> {
 
     pub(in crate::engine) fn interrupt(&mut self) {
         self.extra.clear();
-        self.base.resume = None;
+        self.base.selection = Selection::Unbound;
     }
 
     pub(in crate::engine) fn current_credit(&mut self) -> Option<&mut Option<elation::TurnCredit>> {
@@ -187,6 +215,39 @@ impl<'a> TurnStack<'a> {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 开场周期效果和转阶段结清后才绑定首次选招的生命。预选动作另查原动作表。
+    /// 插入后恢复选招和施放后的续选均复查原生命与共享生命池，普通回合还核对部署。
+    pub(in crate::engine) fn turn_selection(&mut self) -> Option<TurnSelection> {
+        if !self.can_start_action() || self.turns.closing() {
+            return None;
+        }
+        let (point, actor) = if let Some(extra) = self.turns.extra.last() {
+            (DecisionPoint::ExtraTurn, extra.owner)
+        } else {
+            let turn = self.turns.natural?;
+            if !turn.current(self) {
+                return None;
+            }
+            (DecisionPoint::NormalTurn, turn.actor())
+        };
+        if !self.can_act(actor) {
+            return None;
+        }
+        match self.turns.current().selection {
+            Selection::Bound(turn) | Selection::Waiting(turn) => {
+                turn.life.same_life(self).then_some(turn)
+            }
+            Selection::Unbound => {
+                let turn = TurnSelection {
+                    life: self.damage_life(actor),
+                    point,
+                };
+                self.turns.current_mut().selection = Selection::Bound(turn);
+                Some(turn)
+            }
+        }
+    }
+
     pub(in crate::engine) fn open_extra_turn(
         &mut self,
         actor: UnitId,
@@ -194,6 +255,7 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         self.turns.extra.push(ExtraTurn {
             owner: actor,
+            assist: policy == state::TargetPolicy::AssistTurn,
             data: TurnData::default(),
             credit: None,
             closing: false,

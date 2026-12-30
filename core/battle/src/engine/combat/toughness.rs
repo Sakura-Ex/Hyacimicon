@@ -150,23 +150,25 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
-    /// 回合开始阶段结束后才恢复。退出通知中的转阶段、复活或重新击破会中止旧回合的回填。
-    pub(in crate::engine) fn recover_toughness(&mut self, actor: UnitId) -> Result<(), String> {
+    /// 回合开始阶段结束后才恢复。只要派发过退出或恢复通知，调用者就要重新结算战场。
+    pub(in crate::engine) fn recover_toughness(&mut self, actor: UnitId) -> Result<bool, String> {
         let unit = &self.units[actor];
         if unit.ally
             || !unit.toughness_broken
             || !self.rules().toughness_recovery.contains(&unit.spec.rule_id)
             || unit.team_toughness_locked()?
         {
-            return Ok(());
+            return Ok(false);
         }
         let life = self.damage_life(actor);
         self.exit_break_state(actor)?;
+        // 退出通知中的转阶段、复活或重新击破会中止旧回合的回填。
         if !life.is_current(self) || self.units[actor].toughness_broken {
-            return Ok(());
+            return Ok(true);
         }
         self.reset_toughness_bars(actor)?;
         let max = self.units[actor].gauge_limit()?;
-        self.restore_toughness(actor, max)
+        self.restore_toughness(actor, max)?;
+        Ok(true)
     }
 }

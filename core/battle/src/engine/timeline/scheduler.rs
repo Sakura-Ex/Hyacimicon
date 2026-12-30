@@ -58,6 +58,8 @@ pub(in crate::engine) struct PendingQueue {
     active_effect: Option<(UnitId, ActionId)>,
     /// 开始通知期间单独保留原目标。嵌套监听可以临时切换选人上下文。
     starting_target: Option<UnitId>,
+    // 续射入队后会写资源。回调可能立即撤销该请求，不能靠队列长度推断是否执行过。
+    queued_resume: bool,
     turns: VecDeque<(InsertActionPriority, Pending)>,
     abilities: VecDeque<(InsertAbilityPriority, Ability)>,
 }
@@ -326,6 +328,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .or(default)
         });
         if let Some(priority) = turn {
+            self.pending.queued_resume |= request.target_policy == TargetPolicy::ResumeTurn;
             PendingQueue::push(&mut self.pending.turns, priority, request);
         } else {
             let priority = match selection.and_then(|s| s.ability) {
@@ -342,6 +345,12 @@ impl<F: DamageFormula> State<'_, F> {
                 Ability::Unit(request),
             );
         }
+    }
+
+    /// 续射登记成功时交回战场结算。没有新登记时不重复补控或抽取目标。
+    pub(in crate::engine) fn queue_resumptions(&mut self) -> Result<bool, String> {
+        self.resume_unit_actions()?;
+        Ok(std::mem::take(&mut self.pending.queued_resume))
     }
 
     /// 优先额外回合及排在它之前的终结技共用队列，返回本次实际轮到的请求。
@@ -374,7 +383,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 锁定期间保留敌方主动回合。队首普通额外回合须等自然回合收尾。
     fn ordinary_request(&self) -> Option<ReadyRequest> {
-        let continuing = self.turns.has_continuation();
+        // 等待收尾时按完整队列判定队首。外层续选的插队规则要等当前层弹出后才恢复。
+        let continuing = !self.turns.closing() && self.turns.has_continuation();
         let selecting = self
             .turns
             .natural_turn()

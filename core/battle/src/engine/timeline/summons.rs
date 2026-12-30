@@ -118,6 +118,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Some((cast.owner(self)?, self.summons[cast.id().0].action))
     }
 
+    /// 开放登记和正式出手都按当前部署的主人检查控制限制。
+    pub(in crate::engine) fn eligible_summon(
+        &self,
+        cast: SummonCast,
+    ) -> Result<Option<(UnitId, &'a Action)>, String> {
+        let Some((owner, action)) = self.resolve_summon(cast) else {
+            return Ok(None);
+        };
+        if self.units[owner]
+            .modifiers
+            .delta(Property::SummonRequiresUncontrolledOwner)?
+            > 0.
+            && !self.can_rescue(owner)
+        {
+            return Ok(None);
+        }
+        Ok(Some((owner, action)))
+    }
+
     pub(in crate::engine) fn dismiss_acting_summon(&mut self) -> Result<(), String> {
         let cast = self.current_summon.ok_or("dismiss requires a summon")?;
         if cast.natural.is_some() {
@@ -179,6 +198,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(in crate::engine) fn resume_summon(&mut self, actor: UnitId) -> Result<(), String> {
+        // 旧部署撤下后不能替新部署申请续动。主人的新命令仍查找唯一在场的常驻召唤物。
+        if self
+            .current_summon
+            .is_some_and(|cast| cast.owner(self) != Some(actor))
+        {
+            return Ok(());
+        }
         let mut active = self.summons.iter().enumerate().filter(|(_, summon)| {
             let axis = &self.axes[summon.axis];
             axis.unit() == actor

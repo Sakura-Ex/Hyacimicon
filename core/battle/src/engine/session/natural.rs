@@ -16,7 +16,7 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             }
             None => return Ok(()),
         };
-        let actor = turn.actor();
+        self.phase = Phase::Boundary(InsertWindow::Open);
         #[cfg(feature = "diagnostics")]
         self.record_axis(
             "normal_turn_start",
@@ -24,42 +24,31 @@ impl<F: DamageFormula> SessionCore<'_, F> {
             Some(self.state.axes[turn.axis()].remaining()),
         );
         let frozen = self.state.open_natural_effects(turn)?;
-
-        if !self.settle_turn_start(actor, cancel)?
-            || !turn.current(&self.state)
-            || frozen
-            || !self.state.can_act(actor)
-        {
+        let TurnStart::Select(selection) = self.settle_turn_start(cancel)? else {
+            return Ok(());
+        };
+        if frozen {
             return Ok(());
         }
         if let Some(cast) = turn.summon_cast() {
             return self.start_action(ResumeAction::Summon(cast), automatic);
         }
-        self.state.recover_toughness(actor)?;
+        // 退出击破也可以触发监听。两次通知都结束后才进入选招，期间仍使用开场后的生命。
+        if self.state.recover_toughness(selection.actor())?
+            && !matches!(self.settle_turn_start(cancel)?, TurnStart::Select(_))
+        {
+            return Ok(());
+        }
         self.state.turns.select_natural_action();
         self.phase = Phase::AfterInsert(InsertWindow::Open);
         Ok(())
     }
 
-    /// 插入动作可能改变存活单位、资源和队列。恢复选招时保留已完成的开始阶段。
-    pub(super) fn resume_natural_selection(&mut self) -> bool {
-        let Some(turn) = self
-            .state
-            .turns
-            .natural_turn()
-            .filter(|turn| turn.selecting())
-        else {
-            return false;
-        };
-        if turn.current(&self.state) && self.state.can_act(turn.actor()) {
-            return true;
-        }
-        self.state.turns.resolve_natural_turn();
-        false
-    }
-
     /// 分派普通回合结束事件并重置距离、应用下次提前。
     pub(super) fn end_normal_turn(&mut self) -> Result<(), String> {
+        if self.state.cycle_av() > 0. {
+            self.phase = Phase::Boundary(InsertWindow::Observe);
+        }
         let _turn = self.state.finish_natural_turn()?;
         #[cfg(feature = "diagnostics")]
         self.record_axis(

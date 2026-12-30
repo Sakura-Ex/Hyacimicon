@@ -1069,6 +1069,22 @@ fn withdrawing_cancels_only_commands_for_that_deployment() {
 }
 
 #[test]
+fn a_withdrawn_cast_cannot_resume_the_replacement() {
+    let mut s = opening_summon();
+    s.max_actions = 3;
+    s.mechanics.controlled_summons.insert("summon".into(), true);
+    s.mechanics.traditional_summons[0].action.effects.extend([
+        control(false, false),
+        control(true, false),
+        Effect::ResumeSummon,
+    ]);
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 2);
+    close(state(&r, UnitId(1)).hp, 960.);
+    close(summon(&r).remaining_distance, 8800.);
+}
+
+#[test]
 fn the_old_cast_cannot_move_or_request_an_action_for_the_replacement() {
     let mut s = opening_summon();
     s.mechanics.controlled_summons.insert("summon".into(), true);

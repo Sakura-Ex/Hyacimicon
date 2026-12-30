@@ -10,40 +10,65 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         actor: UnitId,
         policy: TargetPolicy,
         preselected: bool,
-    ) -> Result<(), String> {
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<TurnStart, String> {
         if !preselected {
             self.state
                 .record_insert_start(actor, RequestKind::ExtraTurn, false);
         }
-        self.state.open_extra_turn(actor, policy)
+        self.state.open_extra_turn(actor, policy)?;
+        self.settle_turn_start(cancel)
     }
 
-    pub(super) fn start_form_turn(&mut self, automatic: bool) -> Result<(), String> {
+    pub(super) fn start_form_turn(
+        &mut self,
+        automatic: bool,
+        cancel: &mut impl FnMut() -> bool,
+    ) -> Result<(), String> {
         let actor = self.state.begin_form_turn()?;
-        self.open_extra_turn(actor, TargetPolicy::Normal, false)?;
-        // 回合开始触发的反击先出队，行动后再恢复选招或收尾。
-        if !self.state.can_start_action()
-            || self.state.request_window().ready()
-            || !self.state.death_rattles.is_empty()
-            || !self.state.pending_phases.is_empty()
-            || self.state.refill_queue()?
-        {
-            return Ok(());
+        match self.open_extra_turn(actor, TargetPolicy::Normal, false, cancel)? {
+            TurnStart::Finished => Ok(()),
+            TurnStart::Close => self.resume_form_turn(None, automatic),
+            // 变身开场的反击先行。等待期间保留变身时钟和本层首次选招的生命。
+            TurnStart::Select(_) if self.state.request_window().ready() => Ok(()),
+            TurnStart::Select(turn) => self.resume_form_turn(Some(turn), automatic),
         }
-        self.resume_form_turn(automatic)
     }
 
-    pub(super) fn resume_form_turn(&mut self, automatic: bool) -> Result<(), String> {
+    pub(super) fn resume_form_turn(
+        &mut self,
+        selection: Option<TurnSelection>,
+        automatic: bool,
+    ) -> Result<(), String> {
         let form = self.state.form.as_mut().ok_or("missing form turn")?;
         form.schedule.end_selection();
-        let actor = form.entity;
-        if form.remaining == 0 || form.lethal {
-            self.state.finish_form()?;
-        } else if self.state.can_execute_request(actor) {
-            return self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic);
+        if let Some(turn) = selection {
+            if form.remaining == 0 || form.lethal {
+                self.state.finish_form()?;
+            } else {
+                return self.select_extra_turn(turn, automatic);
+            }
         }
-        self.close_extra_turn()?;
-        Ok(())
+        self.close_extra_turn()
+    }
+
+    /// 交还助战和暂时无招可用的额外回合保留本层选招，终结技可以先补回资源。
+    /// 续选时直接进入选招或收尾，避免放弃补点后再次申请同一窗口。
+    fn select_extra_turn(&mut self, turn: TurnSelection, automatic: bool) -> Result<(), String> {
+        let actor = turn.actor();
+        if self.state.turns.assist_turn()
+            || (!self.state.mutual_controlled(actor)
+                && self
+                    .state
+                    .turn_actions(actor, turn.point())
+                    .next()
+                    .is_none()
+                && self.has_pending_insert(automatic))
+        {
+            self.state.turns.save_selection(turn);
+            return Ok(());
+        }
+        self.decide_or_pause(Some(turn), automatic)
     }
 
     /// 已出队的请求失效后允许监听清理准备状态。保留原动作名，避免开始监听换表后误认新技能。
@@ -73,18 +98,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         policy: TargetPolicy,
         selected: Option<&PlannedAction<'input>>,
         cancel: &mut impl FnMut() -> bool,
-    ) -> Result<bool, String> {
-        self.phase = Phase::Boundary(InsertWindow::Open);
-        self.open_extra_turn(actor, policy, selected.is_some())?;
-        let active = self.settle_turn_start(actor, cancel)?;
-        if matches!(self.phase, Phase::Finished(..)) {
-            return Ok(false);
-        }
-        if active
-            && self.state.can_execute_request(actor)
-            && selected.is_none_or(|plan| self.state.can_resume(plan))
-        {
-            return Ok(true);
+    ) -> Result<Option<TurnSelection>, String> {
+        match self.open_extra_turn(actor, policy, selected.is_some(), cancel)? {
+            TurnStart::Finished => return Ok(None),
+            TurnStart::Select(turn) if selected.is_none_or(|plan| self.state.can_resume(plan)) => {
+                return Ok(Some(turn));
+            }
+            TurnStart::Select(_) | TurnStart::Close => {}
         }
         if selected.is_some() {
             // 作废时记录未付款的余额。
@@ -100,7 +120,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             )?;
         }
         self.close_extra_turn()?;
-        Ok(false)
+        Ok(None)
     }
 
     /// 入队后战场可能改变，按执行时的权限、目标和可用资源结算。
@@ -146,20 +166,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             if kind != RequestKind::ExtraTurn {
                 return Err("request has no preselected action".into());
             }
-            if !self.begin_extra_turn(actor, policy, None, cancel)? {
+            let Some(turn) = self.begin_extra_turn(actor, policy, None, cancel)? else {
                 return Ok(());
-            }
-            if policy == TargetPolicy::AssistTurn {
-                // 沿用续选窗口，终结技可以先插入，恢复时不重复触发回合开始。
-                self.state.turns.save_selection(true);
-                return Ok(());
-            }
-            self.assist_turn = false;
-            return self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic);
+            };
+            return self.select_extra_turn(turn, automatic);
         };
         if let Some(summon) = request.summon {
             debug_assert_eq!(action, ActionId(0));
-            self.phase = Phase::Boundary(InsertWindow::Open);
             return self.start_action(ResumeAction::Summon(summon.inserted()), automatic);
         }
         let Some(plan) = self.state.plan_request(&request)? else {
@@ -167,14 +180,14 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             return self.abort_insert_action(actor, Some(skill), request.primary_target);
         };
         if kind == RequestKind::ExtraTurn {
-            if !self.begin_extra_turn(actor, policy, Some(&plan), cancel)? {
+            let Some(turn) = self.begin_extra_turn(actor, policy, Some(&plan), cancel)? else {
                 return Ok(());
-            }
+            };
+            self.selecting = Some(turn);
         } else if !self.state.can_resume(&plan) {
             // 已作废的请求直接执行取消或复放策略，不打开新的登记窗口。
             return self.deliver_action(plan);
         }
-        self.phase = Phase::Boundary(InsertWindow::Open);
         self.start_action(ResumeAction::Planned(plan), automatic)
     }
 
@@ -193,9 +206,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         let skill = plan.definition();
         let primary = plan.target();
         let extra = plan.extra_request();
-        if extra {
-            self.assist_turn = false;
-        }
         match self.state.deliver(plan)? {
             Delivery::Cast {
                 start,
@@ -245,7 +255,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
 
     pub(super) fn end_inserted_turn(&mut self, _actor: UnitId) {
         trace!(self.state, "extra_turn_end", _actor, None);
-        self.phase = Phase::Boundary(InsertWindow::Open);
+        if !matches!(self.phase, Phase::Boundary(_)) {
+            self.phase = Phase::Boundary(InsertWindow::Open);
+        }
     }
 
     /// 按入队顺序处理亡语，再检查全灭、补位和后续行动。
