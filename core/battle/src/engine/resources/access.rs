@@ -1,7 +1,7 @@
 //! 模型中的定位在求值时绑定。余额只从实际持有者读取，不缓存场景初值。
 use super::*;
 use crate::engine::{
-    operations::{TargetPlan, TargetValidity, ValueContext},
+    operations::{TargetPlan, TargetValidity, Targets, ValueContext},
     state::ValueField,
 };
 use crate::expression::Expression;
@@ -342,34 +342,47 @@ impl<F: DamageFormula> State<'_, F> {
             state.dynamic_scopes.resource = previous;
             result
         };
-        match resource {
+        // 直接沿用当前接收者时，金额和结果列表共享外层的序号、中心和人数。
+        let (targets, mut frame) = match resource {
             Resource::Unit { unit, .. } => {
                 self.require_resource_owner(*unit)?;
-                if !self.units[*unit].alive() {
-                    return Ok(());
-                }
+                (
+                    Targets::one(*unit),
+                    self.target_scope(self.bound_target(), 1),
+                )
+            }
+            Resource::Target {
+                target: Target::ContextTarget,
+                ..
+            } => {
+                return self.for_each_effect_target(
+                    actor,
+                    action,
+                    Target::ContextTarget,
+                    |state, id| execute(state, Some(id)),
+                );
+            }
+            Resource::Target {
+                target: Target::SelfUnit,
+                kind: UnitResource::Energy,
+            } if self.away_during_form(actor) => {
+                // 暂离的原主仍可直接给自己回能。
                 let frame = self.target_scope(self.bound_target(), 1);
-                self.with_target_scope(*unit, frame, |state| execute(state, Some(*unit)))
+                return self.with_target_scope(actor, frame, |state| execute(state, Some(actor)));
             }
-            Resource::Target { target, kind } => {
-                let mut index = 0;
-                let mut run = |state: &mut Self, id| {
-                    if *target == Target::ContextTarget {
-                        return execute(state, Some(id));
-                    }
-                    index += 1;
-                    let frame = state.selected_frame(*target, state.bound_target(), index);
-                    state.with_target_scope(id, frame, |state| execute(state, Some(id)))
-                };
-                if *target == Target::SelfUnit
-                    && *kind == UnitResource::Energy
-                    && self.away_during_form(actor)
-                {
-                    return run(self, actor);
-                }
-                self.for_each_effect_target(actor, action, *target, run)
+            Resource::Target { target, .. } => {
+                TargetPlan::effect(*target, TargetValidity::Living)?.select(self, actor, action)?
             }
-            Resource::SkillPoints { .. } | Resource::Punchlines => execute(self, None),
-        }
+            Resource::SkillPoints { .. } | Resource::Punchlines => return execute(self, None),
+        };
+        frame.from_primary |= resource.target() == Some(Target::AbilityTarget);
+        // 入选位置和人数固定在首笔写入前。上一人的回调可能令搭档或下一名接收者失效。
+        self.for_each_active(actor, targets.occurrences(frame), |state, occurrence| {
+            let target = occurrence.target;
+            if TargetValidity::Living.accepts(state, target) {
+                occurrence.apply(state, |state| execute(state, Some(target)))?;
+            }
+            Ok(())
+        })
     }
 }

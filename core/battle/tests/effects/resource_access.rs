@@ -918,3 +918,47 @@ fn typed_ultimate_and_variable_alias_apply_the_tightest_bound() {
     assert_eq!(value(&result, HERO, "low"), 1.);
     assert_eq!(state(&result, HERO).ultimate_resource, Some(1.));
 }
+
+#[test]
+fn resource_results_skip_defeated_recipients_without_renumbering() {
+    let index = E::TargetContext {
+        field: battle_core::expression::TargetContextField::TargetIndex,
+    };
+    let mut s = scene(vec![write(
+        on(Target::AllEnemies, UnitResource::Energy),
+        Set,
+        index.clone(),
+        vec![
+            Effect::SetDynamicValue {
+                key: "count".into(),
+                target: Target::ContextTarget,
+                value: E::TargetContext {
+                    field: battle_core::expression::TargetContextField::SelectionCount,
+                },
+            },
+            Effect::Conditional {
+                condition: Condition::Compare {
+                    left: index,
+                    comparison: Comparison::Equal,
+                    right: fixed(1.),
+                },
+                then_effects: vec![Effect::FixedDamage {
+                    target: Target::EnemyLowestHp,
+                }],
+                else_effects: vec![],
+            },
+        ],
+    )]);
+    let mut middle = unit(UnitId(3), 1.);
+    middle.initial_hp = 1.;
+    s.waves[0].extend([middle, unit(UnitId(4), 1.)]);
+    let r = simulate(&s, 7).unwrap();
+    assert_eq!(value(&r, FOE, "count"), 3.);
+    assert_eq!(value(&r, UnitId(4), "count"), 3.);
+    let skipped = state(&r, UnitId(3));
+    assert_eq!((skipped.hp, skipped.energy), (0., 0.));
+    assert_eq!(
+        (state(&r, FOE).energy, state(&r, UnitId(4)).energy),
+        (1., 3.)
+    );
+}
