@@ -499,6 +499,7 @@ fn listener_hit_is_a_random_candidate_only_until_the_current_finish_returns() {
     close(state(&r, UnitId(2)).energy, 3.);
 }
 
+#[test]
 fn early_finish_does_not_hide_the_first_real_attack() {
     let mut s = scene(vec![
         Effect::AttackFinish,
