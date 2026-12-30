@@ -138,3 +138,59 @@ fn a_nested_selection_restores_the_controlled_center_after_its_first_read() {
         ]
     );
 }
+
+#[test]
+fn a_party_choice_preserves_the_first_controlled_draw_until_the_primary_is_read() {
+    let party = Effect::ChoosePartyMember {
+        effects: vec![Effect::Energy {
+            target: Target::ContextTarget,
+            amount: 5.,
+        }],
+    };
+    for choice in [
+        party.clone(),
+        Effect::Conditional {
+            condition: Condition::HasLivingEnemy,
+            then_effects: vec![party],
+            else_effects: vec![],
+        },
+    ] {
+        let s = controlled_strike(vec![
+            choice,
+            damage(1., Target::EnemyRandomUniform),
+            damage(10., Target::AbilityTarget),
+            damage(2., Target::AbilityTarget),
+        ]);
+        let report = run(&s, controlled_script(&[UnitId(1), UnitId(2)]), 42).unwrap();
+        assert_eq!(report["units"][0]["energy"], 5.);
+        assert_eq!(
+            damage_events(&report),
+            [
+                (UnitId(1), 1., false),
+                (UnitId(2), 10., false),
+                (UnitId(2), 2., false)
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_party_choice_shares_the_first_read_but_keeps_its_reselection_local() {
+    for read_inside in [false, true] {
+        let mut effects = vec![];
+        if read_inside {
+            effects.push(damage(1., Target::AbilityTarget));
+        }
+        effects.extend([select(), damage(2., Target::AbilityTarget)]);
+        let s = controlled_strike(vec![
+            Effect::ChoosePartyMember { effects },
+            damage(4., Target::AbilityTarget),
+        ]);
+        let report = run(&s, controlled_script(&[UnitId(2)]), 42).unwrap();
+        let mut expected = vec![(UnitId(1), 2., false), (UnitId(2), 4., false)];
+        if read_inside {
+            expected.insert(0, (UnitId(2), 1., false));
+        }
+        assert_eq!(damage_events(&report), expected);
+    }
+}

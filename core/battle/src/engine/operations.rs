@@ -1554,9 +1554,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
             let effect = &skill.effects[offset];
             if turn {
-                // 选人点即使因无人可选而跳过，也已离开受控首段。
-                self.controlled_opening = state::ControlledOpening::Closed;
                 if let Effect::SelectNextEnemy { target } = *effect {
+                    // 重选即使无人可选也结束首段。选队员只临时绑定接收者。
+                    self.controlled_opening = state::ControlledOpening::Closed;
                     TargetPlan::enemy(target, true)?;
                 }
                 if !self.units[actor].alive() {
@@ -1918,6 +1918,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             action.id.as_str()
         );
         self.bound_target = None;
+        self.controlled_opening = state::ControlledOpening::Closed;
         self.resisted_controls.clear();
         self.protected_allies.clear();
         self.current_action = None;

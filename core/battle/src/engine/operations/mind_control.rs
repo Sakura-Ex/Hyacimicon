@@ -348,13 +348,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.marked_enemy(actor, id).is_none() {
             return Ok(());
         }
+        // 选队员会暂停动作，首读资格随动作保留到重选敌人或动作收尾。
         self.controlled_opening = state::ControlledOpening::Pending;
-        let result = self.act_turn(actor, id, mode, None);
-        self.controlled_opening = state::ControlledOpening::Closed;
-        result
+        self.act_turn(actor, id, mode, None)
     }
 
-    /// 嵌套分支里的选人点结束首段。攻击开始前先绑定已经确定的落点。
+    /// 嵌套分支里实际执行的重选结束首段。攻击开始前先绑定已经确定的落点。
     pub(in crate::engine) fn bind_controlled_opening(
         &mut self,
         actor: UnitId,
@@ -362,7 +361,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         effect: &Effect,
     ) -> Result<(), String> {
         let node = effect.semantics();
-        if matches!(node, EffectSemantics::TurnSelection(_)) && self.action_caster() == Some(actor)
+        if matches!(node, EffectSemantics::TurnSelection(None))
+            && self.action_caster() == Some(actor)
         {
             self.controlled_opening = state::ControlledOpening::Closed;
         } else if node.uses_primary_now() {
