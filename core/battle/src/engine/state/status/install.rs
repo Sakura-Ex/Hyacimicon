@@ -192,11 +192,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(None);
         }
         let mut batch = StatusBatch::replacing(recipient, displaced);
-        let old = from
+        // 统一同步这笔安装改动的状态槽。已接收的同源镜像跟随原件时钟，
+        // 换源或换组员时撤下失效镜像。新层数和属性仍由接收判定决定。
+        let old_member = displaced
+            .filter(|old| old.key != key)
+            .map(|old| (recipient, old.key));
+        let changed = from
             .map(|holder| (holder, key))
             .into_iter()
-            .chain(displaced.map(|m| (recipient, m.key)));
-        for (holder, id) in old {
+            .chain(old_member)
+            .chain([(recipient, key)]);
+        for (holder, id) in changed {
             if self.modifier_index[id]
                 .definition
                 .is_some_and(ModifierDefinition::tracks_hp)
@@ -204,15 +210,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 batch.hp.record_once(holder);
             }
             self.update_shared_links(holder, id, &[], &mut batch.hp);
-        }
-        if let Some(definition) = self.modifier_index[key].definition {
-            if definition.tracks_hp() {
-                batch.hp.record_once(recipient);
-            }
-            // 全局叠层可沿用槽位并换源，拒收新来源的镜像也要先撤下旧来源。
-            if definition.stack_mode == StackMode::AddGlobal {
-                self.update_shared_links(recipient, key, &[], &mut batch.hp);
-            }
         }
         self.transfer_status_links(reference, links, &mut batch)?;
         batch.finish(self)
