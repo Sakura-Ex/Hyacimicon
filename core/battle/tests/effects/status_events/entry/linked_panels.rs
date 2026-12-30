@@ -510,6 +510,101 @@ fn pending_mirror_keeps_the_speed_inherited_before_the_owner_replacement() {
 }
 
 #[test]
+fn nested_global_refresh_releases_the_panel_of_an_accepted_mirror() {
+    let mut s = global_control_scene(OWNER);
+    s.mechanics
+        .modifier_definitions
+        .get_mut(CONTROL)
+        .unwrap()
+        .properties
+        .push(PropertyChange {
+            property: Property::Bonus(Attribute::Attack),
+            value: Expression::Constant { value: 1. },
+        });
+    let recast = s.waves[0][0].actions[0].effects.clone();
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(SPRITE.into()),
+        uses: 1,
+        ..Trigger::new(ENEMY, ModifierKey::new(GUARD).on_remove(), recast)
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(SPRITE.into()),
+        uses: 1,
+        ..Trigger::new(
+            SHARED,
+            ModifierKey::new(GUARD).on_remove(),
+            vec![
+                read_panel("attack", Expression::attribute(Attribute::Attack)),
+                read_panel("limit", Expression::MaxHp),
+                Effect::SetHpFraction {
+                    target: Target::SelfUnit,
+                    fraction: 1.,
+                },
+            ],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, SHARED);
+    assert_control_source(&r, SHARED, ENEMY);
+    assert_eq!(u.dynamic_values[&"attack".into()], 12.);
+    assert_eq!(
+        (u.dynamic_values[&"limit".into()], u.hp, u.max_hp),
+        (1002., 1002., 1002.)
+    );
+}
+
+#[test]
+fn reentrant_receipt_switches_basic_and_total_speed_at_the_same_time_as_hp() {
+    for reenter in [false, true] {
+        let mut s = global_control_scene(OWNER);
+        let base = s
+            .mechanics
+            .memosprites
+            .iter()
+            .find(|m| m.unit.id == SHARED)
+            .unwrap()
+            .unit
+            .stats
+            .speed;
+        s.mechanics
+            .modifier_definitions
+            .get_mut(CONTROL)
+            .unwrap()
+            .properties
+            .push(PropertyChange {
+                property: Property::Bonus(Attribute::Speed),
+                value: Expression::Constant { value: 1. },
+            });
+        if reenter {
+            let recast = s.waves[0][0].actions[0].effects.clone();
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(SPRITE.into()),
+                uses: 1,
+                ..Trigger::new(ENEMY, ModifierKey::new(GUARD).on_remove(), recast)
+            });
+        }
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(SPRITE.into()),
+            uses: 1,
+            ..Trigger::new(
+                SHARED,
+                ModifierKey::new(GUARD).on_remove(),
+                observe_and_fill(vec![]),
+            )
+        });
+        let r = simulate(&s, 1).unwrap();
+        let stacks = if reenter { 2. } else { 1. };
+        assert_observed_panel(&r, base + stacks, base + stacks, 1000. + stacks);
+        let u = state(&r, SHARED);
+        assert_eq!(
+            (u.speed, u.max_hp, u.hp),
+            (base + 2., 1002., 1000. + stacks)
+        );
+        assert_control_source(&r, SHARED, ENEMY);
+    }
+}
+
+#[test]
 fn reapplying_the_original_from_a_copy_callback_supersedes_the_outer_transfer() {
     let mut s = mixed_speed_links(true, -15.);
     on_copy_replaced(&mut s, OWNER, vec![own_control(1.)]);

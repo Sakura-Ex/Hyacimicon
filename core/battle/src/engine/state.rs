@@ -1066,7 +1066,7 @@ pub(super) struct State<'a, F> {
     pub(super) modifier_index: ModifierIndex<'a>,
     status_links: Vec<status_links::ActiveLink<'a>>,
     /// 免控和独立副本回调期间尚待判定的状态链接。
-    pending_mirrors: Vec<Option<status_links::PendingMirror>>,
+    pending_mirrors: status_links::MirrorQueue,
     /// 触发后保护同一行动内的持有者，按控制来源区分嵌套攻击。
     pub(super) resisted_controls: Vec<(UnitId, UnitId)>,
     /// 本行动受保护的单位。首次免死取走治疗比例，余下各段保留生命下限。
@@ -1567,7 +1567,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             hp_inheritance: Vec::new(),
             modifier_index: opening.modifier_index,
             status_links: Vec::new(),
-            pending_mirrors: Vec::new(),
+            pending_mirrors: Default::default(),
             effect_steps: 0,
             resisted_controls: Vec::new(),
             protected_allies: Vec::new(),

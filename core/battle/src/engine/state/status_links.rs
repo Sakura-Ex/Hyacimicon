@@ -23,6 +23,8 @@ struct Recipient<'a> {
     link: ActiveLink<'a>,
     // 写入原件前的基本区速度。总速度仍保存在行动轴上。
     basic_speed: Option<f64>,
+    // 仅已撤镜的同一接收者、同一原件槽可以交接。换源前先定位外层传递。
+    takeover: Option<DeliveryId>,
 }
 
 #[derive(Clone, Copy)]
@@ -32,19 +34,74 @@ pub(in crate::engine) struct PendingMirror {
     pub(in crate::engine) basic_speed: f64,
 }
 
+/// 槽号在本层传递结束前不复用。重入接手会终结旧槽，外层返回后跳过它。
+#[derive(Clone, Copy)]
+struct DeliveryId(usize);
+
+#[derive(Clone, Copy)]
+enum Decision {
+    Accepted,
+    Rejected,
+    Cancelled,
+    Superseded,
+}
+
+#[derive(Clone, Copy)]
+struct Delivery {
+    panel: PendingMirror,
+    decision: Option<Decision>,
+}
+
+/// 只有已撤镜且仍待决定的接收者保留旧读数。每一层只收回自己追加的槽。
+#[derive(Clone, Default)]
+pub(super) struct MirrorQueue(Vec<Delivery>);
+
+impl MirrorQueue {
+    fn waiting(&self) -> impl DoubleEndedIterator<Item = (DeliveryId, &PendingMirror)> {
+        self.0.iter().enumerate().filter_map(|(index, entry)| {
+            entry
+                .decision
+                .is_none()
+                .then_some((DeliveryId(index), &entry.panel))
+        })
+    }
+
+    fn open(&mut self, panel: PendingMirror) -> DeliveryId {
+        let id = DeliveryId(self.0.len());
+        self.0.push(Delivery {
+            panel,
+            decision: None,
+        });
+        id
+    }
+
+    fn finish(&mut self, id: Option<DeliveryId>, decision: Decision, hp: &mut Vec<UnitId>) {
+        let Some(DeliveryId(index)) = id else { return };
+        let entry = &mut self.0[index];
+        if entry.decision.is_none() {
+            entry.decision = Some(decision);
+            hp.record_once(entry.panel.target);
+        }
+    }
+}
+
 impl PendingMirror {
-    // 同源保护已拒收整组控制。退场或重入换掉原件时，旧传递也随之取消。
-    fn waiting<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
-        state.units[self.target].position.is_some()
-            && self.original.get(state).is_some_and(|m| {
-                let control = state.modifier_index[m.state.id]
-                    .status
-                    .is_some_and(|rule| rule.kind == StatusKind::Control);
-                !control
-                    || !state
-                        .resisted_controls
-                        .contains(&(m.state.source, self.target))
-            })
+    fn interruption<F: DamageFormula>(self, state: &State<'_, F>) -> Option<Decision> {
+        let Some(m) = self
+            .original
+            .get(state)
+            .filter(|_| state.units[self.target].position.is_some())
+        else {
+            return Some(Decision::Cancelled);
+        };
+        let control = state.modifier_index[m.state.id]
+            .status
+            .is_some_and(|rule| rule.kind == StatusKind::Control);
+        (control
+            && state
+                .resisted_controls
+                .contains(&(m.state.source, self.target)))
+        .then_some(Decision::Rejected)
     }
 }
 
@@ -58,23 +115,33 @@ impl<'a> ActiveLink<'a> {
 
     // 同组换件或全局换源会撤下旧共享镜像。嵌套重施时，旧镜像可能已在外层撤下，
     // 只有替换同一原件的传递才接手它的面板。
-    fn replaces_mirror<F: DamageFormula>(self, state: &State<'a, F>, source: UnitId) -> bool {
+    fn replacement<F: DamageFormula>(
+        self,
+        state: &State<'a, F>,
+        source: UnitId,
+    ) -> (bool, Option<DeliveryId>) {
         let (holder, target) = self.endpoints();
         let mode = self.definition.stack_mode;
         let same_slot = |m: &ModifierInstance<'_>| match mode {
             StackMode::ReplaceGroup(_) => m.definition.stack_mode == mode,
             _ => mode.global() && m.state.id == self.key,
         };
-        state.units[target]
+        let withdrawn = state.units[target]
             .modifiers
             .instances
             .iter()
-            .any(|m| m.shared() && !m.is_from(self.key, source) && same_slot(m))
-            || state.pending_mirrors.iter().flatten().any(|pending| {
-                pending.target == target
+            .any(|m| m.shared() && !m.is_from(self.key, source) && same_slot(m));
+        let takeover = state
+            .pending_mirrors
+            .waiting()
+            .rev()
+            .find_map(|(id, pending)| {
+                (pending.target == target
                     && pending.original.id().holder == holder
-                    && pending.original.get(state).is_some_and(same_slot)
-            })
+                    && pending.original.get(state).is_some_and(same_slot))
+                .then_some(id)
+            });
+        (withdrawn, takeover)
     }
 
     /// 初始友方的下标始终小于忆灵下标。
@@ -96,7 +163,7 @@ impl<'a> ActiveLink<'a> {
         state: &mut State<'a, F>,
         applied: Option<ModifierRef>,
         batch: &mut StatusBatch,
-        remaining: &[Recipient<'a>],
+        delivery: Option<DeliveryId>,
     ) -> Result<(), String> {
         // 原持有者已通过施加判定。接收方按当前免疫决定是否接收，不重复抽取概率。
         let (from, target) = self.endpoints();
@@ -129,16 +196,23 @@ impl<'a> ActiveLink<'a> {
                     target,
                     rule.kind,
                     |s, guard, holders| {
-                        s.with_pending_mirrors(reference, remaining, batch, |s, batch| {
-                            s.remove_protection(guard.source, guard.id, holders, batch)
-                        })
+                        // 先释放当前接收者，再允许保护移除和回能回调重入。
+                        s.pending_mirrors
+                            .finish(delivery, Decision::Rejected, &mut batch.hp);
+                        s.remove_protection(guard.source, guard.id, holders, batch)
                     },
                 )?;
                 if outcome.blocked() {
+                    state
+                        .pending_mirrors
+                        .finish(delivery, Decision::Rejected, &mut batch.hp);
                     continue;
                 }
             }
             let displaced = state.units[target].modifiers.receive(self.rule, &instance);
+            state
+                .pending_mirrors
+                .finish(delivery, Decision::Accepted, &mut batch.hp);
             if self.definition.tracks_speed() {
                 state.prepare_speed(target, self.definition.uses_base_speed())?;
             }
@@ -149,10 +223,8 @@ impl<'a> ActiveLink<'a> {
                 old.energy > 0 || state.listeners.observes(BattleEvent::ModifierRemoved)
             }) {
                 // 只有回能或移除事件会打断本批传递，此时先固定原件和副本的资格。
-                state.with_pending_mirrors(reference, remaining, batch, |s, batch| {
-                    s.sync_status_batch(batch)?;
-                    s.finish_replacement(target, displaced)
-                })?;
+                state.sync_status_batch(batch)?;
+                state.finish_replacement(target, displaced)?;
             }
         }
         Ok(())
@@ -174,47 +246,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
         !self.status_links.is_empty()
     }
 
-    // 只有已撤下旧共享镜像的接收者需要保留面板。独立副本和首次接收者仍可实时变化。
-    fn with_pending_mirrors(
-        &mut self,
-        original: ModifierRef,
-        remaining: &[Recipient<'a>],
-        batch: &mut StatusBatch,
-        settle: impl FnOnce(&mut Self, &mut StatusBatch) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let start = self.pending_mirrors.len();
-        for &Recipient { link, basic_speed } in remaining {
-            if let Some(basic_speed) = basic_speed {
-                self.pending_mirrors.push(Some(PendingMirror {
-                    original,
-                    target: link.endpoints().1,
-                    basic_speed,
-                }));
-            }
-        }
-        let result = settle(self, batch);
-        for pending in self.pending_mirrors.drain(start..).flatten() {
-            batch.hp.record_once(pending.target);
-        }
-        result
-    }
-
     pub(in crate::engine) fn pending_mirror(&self, target: UnitId) -> Option<&PendingMirror> {
         self.pending_mirrors
-            .iter()
+            .waiting()
             .rev()
-            .flatten()
-            .find(|p| p.target == target)
+            .find_map(|(_, p)| (p.target == target).then_some(p))
     }
 
-    // 撤镜后再取消传递时，移除路径已找不到旧镜像。把接收者交给当前批次，
-    // 留空的位置等外层回调返回时一起收回，保持嵌套批次的起点不变。
+    /// 撤销原件、整组拒收和退场都可能先于轮到该接收者。当前提交立刻结清它。
     pub(super) fn collect_cancelled_mirrors(&mut self, hp: &mut Vec<UnitId>) {
-        for i in 0..self.pending_mirrors.len() {
-            if let Some(pending) = self.pending_mirrors[i] {
-                if !pending.waiting(self) {
-                    self.pending_mirrors[i] = None;
-                    hp.record_once(pending.target);
+        for index in 0..self.pending_mirrors.0.len() {
+            let entry = self.pending_mirrors.0[index];
+            if entry.decision.is_none() {
+                if let Some(decision) = entry.panel.interruption(self) {
+                    self.pending_mirrors
+                        .finish(Some(DeliveryId(index)), decision, hp);
                 }
             }
         }
@@ -276,7 +322,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if rule.direction != StatusLinkDirection::OwnerToSprite {
                 continue;
             }
-            link.transfer(self, None, &mut batch, &[])?;
+            link.transfer(self, None, &mut batch, None)?;
             if self.units[sprite].position.is_none() {
                 break;
             }
@@ -322,10 +368,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if link.key != id || from != holder {
                 continue;
             }
-            // 只有后续接收者在撤镜与接收之间可能遇到前一项的回调。
-            let replacing = !links.0.as_slice().is_empty() && link.replaces_mirror(self, source);
+            let (withdrawn, takeover) = link.replacement(self, source);
+            // 第一个接收者会立即决定，只有后续接收者可能跨越回调。
+            let replacing = !links.0.as_slice().is_empty() && (withdrawn || takeover.is_some());
             links.0.push(Recipient {
                 link,
+                takeover,
                 basic_speed: replacing.then(|| self.basic_speed(target)).transpose()?,
             });
         }
@@ -339,13 +387,37 @@ impl<'a, F: DamageFormula> State<'a, F> {
         links: StatusLinks<'a>,
         batch: &mut StatusBatch,
     ) -> Result<(), String> {
-        let mut pending = links.0.as_slice();
-        while let Some((next, remaining)) = pending.split_first() {
-            next.link
-                .transfer(self, Some(reference), batch, remaining)?;
-            pending = remaining;
+        let start = self.pending_mirrors.0.len();
+        let mut transfers: Entries<_> = Entries::Empty;
+        for &Recipient {
+            link,
+            basic_speed,
+            takeover,
+        } in &links.0
+        {
+            self.pending_mirrors
+                .finish(takeover, Decision::Superseded, &mut batch.hp);
+            let delivery = basic_speed.map(|basic_speed| {
+                self.pending_mirrors.open(PendingMirror {
+                    original: reference,
+                    target: link.endpoints().1,
+                    basic_speed,
+                })
+            });
+            transfers.push((link, delivery));
         }
-        Ok(())
+        let result = transfers.iter().try_for_each(|&(link, delivery)| {
+            if delivery.is_some_and(|id| self.pending_mirrors.0[id.0].decision.is_some()) {
+                return Ok(());
+            }
+            link.transfer(self, Some(reference), batch, delivery)?;
+            // 未找到原件或接收者时也交还旧面板。已完成的槽保持第一次决定。
+            self.pending_mirrors
+                .finish(delivery, Decision::Cancelled, &mut batch.hp);
+            Ok(())
+        });
+        self.pending_mirrors.0.truncate(start);
+        result
     }
 
     /// 共享实例跟随原件移除和计时。收集受影响的持有者，等本批完成后一起刷新。
