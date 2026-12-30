@@ -59,7 +59,7 @@ impl<F: DamageFormula> AttackContext for ActionContext<'_, '_, F> {
         self.state.banger(self.owner)
     }
     fn skill_points(&self) -> f64 {
-        f64::from(self.state.sp[0])
+        f64::from(self.state.skill_points()[0])
     }
     fn multiplier(&self, points: f64) -> f64 {
         self.state.elation_multiplier(self.owner, points)

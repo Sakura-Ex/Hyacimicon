@@ -98,15 +98,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     /// 归队交还最终值，保留退场实例的快照，避免重复触发资源变化事件。
     fn return_form_values(&mut self, form: &Form<'_>) -> Result<(), String> {
-        for key in &form.rule.returned_values {
-            let value = *self.units[form.entity]
-                .dynamic_values
-                .get(key)
-                .ok_or_else(|| format!("missing returned variable {key:?}"))?;
-            self.restore_dynamic_value(form.entity, form.owner, key, value)?;
-        }
-        // 多个归还值可能共同决定速度。中间值不参与生命截断和有序选人。
-        self.settle_live_panel()
+        self.write_values(|write| {
+            write.return_fields(form.entity, form.owner, &form.rule.returned_values)
+        })
     }
 
     pub(super) fn enter_form(&mut self, actor: UnitId, action: &str) -> Result<(), String> {
@@ -156,8 +150,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.rules(),
         );
         unit.form_owner = Some(actor);
-        unit.dynamic_values
-            .inherit_form(&owner.dynamic_values, rule);
+        unit.load_form(owner, rule);
         unit.modifiers = owner.modifiers.clone();
         unit.modifiers
             .instances

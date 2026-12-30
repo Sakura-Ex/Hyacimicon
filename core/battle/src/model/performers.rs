@@ -110,6 +110,8 @@ pub trait Values {
 /// 升格和「好活当赏」归持有者，笑点和阿哈时刻的速度由全队共享。
 /// 增加「好活当赏」、笑点或时刻速度时，传入的增量须为有限非负数。
 pub trait Context: Values {
+    /// 当前回调的可写副本，后续读取立即可见。发放奖励、施加团队效果或返回前，
+    /// 引擎统一提交改动，保留静默写入约定。重入返回后从最新计数继续。
     fn counters_mut(&mut self) -> &mut Counters;
     fn own(&self) -> bool;
     fn front(&self) -> bool;

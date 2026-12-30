@@ -162,12 +162,15 @@ impl<F: DamageFormula> State<'_, F> {
             if used != 0. || balance < rule.cost {
                 continue;
             }
-            self.prepare_payment_fields(
+            let fields = self.prepare_payment_fields(
                 id,
                 id,
                 [(&rule.used, 1.), (&rule.resource, balance - rule.cost)],
-            )?
-            .commit(self)?;
+            )?;
+            self.write_values(|write| {
+                fields.stage(write);
+                Ok(())
+            })?;
             // 付款者沿用当前攻击编号，按自己的效果决定伤害类别、元素与来源。
             self.with_source_scope(SourceScope::Unit(None), |state| {
                 state.with_damage_context(Default::default(), |state| {

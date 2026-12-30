@@ -6,6 +6,7 @@ use super::ResourceId;
 use crate::model::performers::Counters;
 use crate::model::{Mechanics, UnitId};
 use crate::variables::{ValueKey, VariableId, VariableLayout};
+pub(in crate::engine) use mutation::{PaymentFields, TimerSlot};
 use std::{collections::BTreeMap, ops::Index, sync::Arc};
 
 type ValueMap = BTreeMap<ValueKey, f64>;
@@ -67,7 +68,7 @@ impl DynamicValues {
     }
 
     /// 仅供普通字段使用。参演者计数器在建场时转交给 Counters。
-    pub(in crate::engine) fn reserve(&mut self, key: &ValueKey) -> ValueSlot {
+    pub(super) fn reserve(&mut self, key: &ValueKey) -> ValueSlot {
         if let Some(slot) = self.slot(key) {
             return slot;
         }
@@ -110,11 +111,7 @@ impl DynamicValues {
 
     /// 先在待绑定的计数器中填入初值，全部校验成功后再移走原值。
     /// 初值缺失、键重复或与私有槽冲突时，持有者的状态保持原样。
-    pub(in crate::engine) fn bind(
-        &mut self,
-        owner: UnitId,
-        mut state: Counters,
-    ) -> Result<(), String> {
+    pub(super) fn bind(&mut self, owner: UnitId, mut state: Counters) -> Result<(), String> {
         let keys = state.keys();
         if let Some(previous) = &self.bound {
             if previous.keys() != keys {
@@ -173,11 +170,7 @@ impl DynamicValues {
         }
     }
     /// 新实体首次装载继承值时尚未绑定任何资源或计时条。
-    pub(in crate::engine) fn inherit_form(
-        &mut self,
-        owner: &Self,
-        rule: &crate::model::Transformation,
-    ) {
+    pub(super) fn inherit_form(&mut self, owner: &Self, rule: &crate::model::Transformation) {
         let mut inherited = ValueMap::new();
         owner.snapshot(&mut inherited);
         for (key, value) in inherited {
@@ -193,11 +186,6 @@ impl DynamicValues {
     fn clear_slot(&mut self, slot: ValueSlot) {
         self.slots[slot.0] = None;
     }
-    /// 计时条推进与变速只同步已绑定槽的剩余行动值。
-    pub(in crate::engine) fn sync_timer(&mut self, slot: ValueSlot, remaining: f64) {
-        self.write(slot, remaining);
-    }
-
     /// 快照复用已有条目，字段被清除后同步移除旧值。分支间只共享字段索引。
     pub(super) fn snapshot(&self, out: &mut ValueMap) {
         let mut count = 0;

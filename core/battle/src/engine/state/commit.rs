@@ -33,3 +33,77 @@ impl<F: DamageFormula> State<'_, F> {
         self.settle_live_panel()
     }
 }
+
+/// 一笔写入期间独占战斗状态。业务代码只能调用写入方法，提交前无法派发事件。
+pub(in crate::engine) struct Writes<'s, 'a, F> {
+    pub(super) state: &'s mut State<'a, F>,
+    fields: crate::entries::Entries<(UnitId, UnitId, ValueField, ValueChange), 3>,
+}
+
+impl<F: DamageFormula> Writes<'_, '_, F> {
+    pub(super) fn record_field(
+        &mut self,
+        actor: UnitId,
+        recipient: UnitId,
+        field: ValueField,
+        change: ValueChange,
+    ) {
+        self.fields.push((actor, recipient, field, change));
+    }
+
+    /// 先按同组最高额度替换上限，再按新上限裁剪余额。
+    pub(super) fn set_capacity(&mut self, side: usize, capacity: u8) -> Result<(), String> {
+        let balance =
+            ValueChange::points(self.state.sp[side], 0., capacity, ChangeReason::Capacity)?;
+        self.state.capacity[side] = capacity;
+        self.points(side, balance);
+        Ok(())
+    }
+
+    pub(in crate::engine) fn points(&mut self, side: usize, change: ValueChange<u8>) {
+        self.state.sp[side] = change.after;
+    }
+
+    pub(in crate::engine) fn energy(&mut self, recipient: UnitId, change: ValueChange) {
+        self.state.units[recipient].balances.energy = change.after;
+    }
+
+    pub(in crate::engine) fn spend_energy(
+        &mut self,
+        actor: UnitId,
+        action: &Action,
+    ) -> Option<(&'static str, ValueChange)> {
+        let unit = &mut self.state.units[actor];
+        match (action.kind, &mut unit.balances.ultimate_resource) {
+            (ActionKind::Ultimate, Some(balance)) => balance
+                .spend()
+                .map(|change| ("ultimate_resource_cost", change)),
+            _ => {
+                let change = ValueChange::payment(unit.energy, action.energy_cost);
+                self.energy(actor, change);
+                Some(("energy_cost", change))
+            }
+        }
+    }
+}
+
+impl<'a, F: DamageFormula> State<'a, F> {
+    /// 一笔写入先落下全部数值，在最终面板上观察资格，最后按声明顺序发布字段快照。
+    /// 回调重入会独立提交。失败沿用原有错误传播约定，已经写入的值保留。
+    pub(in crate::engine) fn write_values<T>(
+        &mut self,
+        write: impl FnOnce(&mut Writes<'_, 'a, F>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut batch = Writes {
+            state: self,
+            fields: Default::default(),
+        };
+        let value = write(&mut batch)?;
+        let fields = batch.fields;
+        self.settle_live_panel()?;
+        for &(actor, recipient, field, change) in &fields {
+            self.notify_field(actor, recipient, field, change)?;
+        }
+        Ok(value)
+    }
+}

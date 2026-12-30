@@ -28,6 +28,10 @@
 
 前排保命和[助战](../../../core/battle/tests/session/assist/payment.rs)先写完整笔费用和标记，再结算面板，按字段声明顺序通知。回调内再次写入时先结清嵌套变化。余下通知沿用原付款的前后值，直接读取的面板和余额包含嵌套变化。`after_payment` 和 `ActionStart` 使用当时的面板。[变身归队](../../../core/battle/tests/session/extra_turn/returned_values.rs)时，全部变量交还后统一更新面板。
 
+[数值提交](../../../core/battle/src/engine/state/commit.rs)独占可写余额。普通能量、专属余额、战技点和上限、变量、计数器及计时槽都通过这个入口写入。初始装载直接填充私有存储。运行中先写完本批所有字段，统一结算面板，再按顺序发布通知。变身归还和参演者手写计数器静默生效，参演回调在发奖、施加团队效果和返回前交还本批修改，重入后沿用最新余额。
+
+[纯计时条](../../../core/battle/src/engine/timeline/timer.rs)持有经校验的槽位。设置、取消、变速和推进都会更新面板，保留计时条自己的到期事件。推进时同刻的全部剩余值一起提交，避免逐条更新暂时降低生命上限。战技点上限调整按原组别计算并同步裁剪余额。见[计时与上限回归](../../../core/battle/tests/effects/attributes/health.rs)。
+
 ## 护盾变化后的面板与通知
 
 [个人盾和队伍盾](../../../core/battle/src/engine/shield.rs)按写入后的盾量更新实时速度与生命上限，净增加时派发 `ShieldGained`。替换成较小的盾也会更新面板。同批到期的盾层一起移除，再按原顺序派发 `ShieldExpired`。持有者死亡清理个人盾和本人的队伍盾后，按剩余盾量更新面板。命中按本次扣盾扣血后的面板结算，伤害被全额吸收时，命中和破盾回调也能读到新的上限。见[护盾与速度回归](../../../core/battle/tests/effects/attributes/health/shields.rs)。

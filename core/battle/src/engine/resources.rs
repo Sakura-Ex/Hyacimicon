@@ -7,7 +7,7 @@ pub(super) use change::{ChangeReason, ValueChange};
 
 use super::*;
 use crate::variables::ValueKey;
-use state::{BalanceStorage, UltimateBalance};
+use state::UltimateBalance;
 use ResourceOrigin::FixedEffect;
 
 /// 动作自带收益已有动作回放，显式效果单独记录。
@@ -175,7 +175,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         };
         finite(amount, "energy change")?;
-        let unit = &mut self.units[recipient];
+        let unit = &self.units[recipient];
         let change = if unit.spec.max_energy == 0. && unit.ultimate_resource.is_some() {
             ValueChange::conversion_only(unit.energy, amount, origin)
         } else {
@@ -190,8 +190,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if matches!(change.reason, ChangeReason::ConversionOnly(_)) {
             return self.notify_energy(actor, recipient, action, event);
         }
-        unit.energy = change.after;
-        self.settle_live_panel()?;
+        self.write_values(|write| {
+            write.energy(recipient, change);
+            Ok(())
+        })?;
         #[cfg(feature = "diagnostics")]
         if origin != ResourceOrigin::Action {
             trace!(
@@ -255,25 +257,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         recipient: UnitId,
         _action: EffectOrigin<'_>,
-        mut balance: UltimateBalance<'a>,
+        balance: UltimateBalance<'a>,
         change: ValueChange,
     ) -> Result<(), String> {
-        match balance.storage {
-            BalanceStorage::Field(field) => self.commit_field(actor, recipient, field, change),
-            BalanceStorage::Direct(_) => {
-                balance.storage = BalanceStorage::Direct(change.after);
-                self.units[recipient].ultimate_resource = Some(balance);
-                trace!(
-                    self,
-                    "ultimate_resource",
-                    actor,
-                    recipient,
-                    _action.label(),
-                    change.actual
-                );
-                Ok(())
-            }
+        self.write_values(|write| {
+            write.ultimate(actor, recipient, balance, change);
+            Ok(())
+        })?;
+        #[cfg(feature = "diagnostics")]
+        if matches!(balance.storage, state::BalanceStorage::Direct(_)) {
+            trace!(
+                self,
+                "ultimate_resource",
+                actor,
+                recipient,
+                _action.label(),
+                change.actual
+            );
         }
+        Ok(())
     }
 
     /// 专属资源按表达式给定的点数直接增减，不参与普通回能倍率和能量事件。
@@ -323,7 +325,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 储备存入和补回用同一次试算确定缺口，回调可以改变后续余额。
     fn point_recovery(&self, side: usize, amount: u8) -> Result<ValueChange<u8>, String> {
         ValueChange::points(
-            self.sp[side],
+            self.skill_points()[side],
             f64::from(amount),
             self.sp_max(side),
             ChangeReason::Recovery,
@@ -362,7 +364,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let refill = self.point_recovery(side, self.reserved_points(actor, reserve)?)?;
         for _ in refill.before..refill.after {
             let saved = self.reserved_points(actor, reserve)?;
-            if saved == 0 || self.sp[side] >= self.sp_max(side) {
+            if saved == 0 || self.skill_points()[side] >= self.sp_max(side) {
                 break;
             }
             self.write_dynamic_value(actor, actor, reserve, f64::from(saved - 1))?;
@@ -385,7 +387,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             TargetSide::Opposing => self.side(actor) ^ 1,
         };
         let change = ValueChange::points(
-            self.sp[side],
+            self.skill_points()[side],
             points,
             self.sp_max(side),
             ChangeReason::SkillPoints(origin),
@@ -404,7 +406,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if change.requested == 0. {
             return Ok(());
         }
-        self.sp[side] = change.after;
+        self.write_values(|write| {
+            write.points(side, change);
+            Ok(())
+        })?;
         #[cfg(feature = "diagnostics")]
         if change.reason != ChangeReason::SkillPoints(ResourceOrigin::Action) {
             trace!(

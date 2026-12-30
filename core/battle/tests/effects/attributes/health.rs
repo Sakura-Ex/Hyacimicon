@@ -138,6 +138,143 @@ fn speed_threshold(s: &mut Scenario, target: Target) -> Effect {
     )
 }
 
+#[test]
+fn timer_and_point_capacity_settle_before_the_following_effect() {
+    use battle_core::expression::FieldValue;
+    for observe in [false, true] {
+        let mut s = setup();
+        let actor = UnitId(0);
+        let timer = |remaining| Effect::SetTimer {
+            key: "timer".into(),
+            speed: 100.,
+            remaining_av: num(remaining),
+        };
+        let cap = |amount| Effect::SkillPointCapacity {
+            group: 1,
+            amount: num(amount),
+        };
+        let speed = apply(
+            &mut s,
+            "pace",
+            Property::conversion(Speed),
+            E::Add {
+                left: Box::new(E::Variable {
+                    key: "timer".into(),
+                }),
+                right: Box::new(times(
+                    E::Field {
+                        field: FieldValue::SkillPointCap,
+                    },
+                    10.,
+                )),
+            },
+        );
+        let threshold = speed_threshold(&mut s, Target::SelfUnit);
+        if observe {
+            for effect in [timer(100.), cap(1.)] {
+                s.mechanics.register_trigger(Trigger::new(
+                    actor,
+                    effect.on_end(),
+                    vec![Effect::Energy {
+                        amount: 0.,
+                        target: Target::SelfUnit,
+                    }],
+                ));
+            }
+        }
+        s.mechanics.register_trigger(Trigger::new(
+            actor,
+            BattleEvent::DynamicValueChanged,
+            vec![Effect::Energy {
+                amount: 10.,
+                target: Target::SelfUnit,
+            }],
+        ));
+        s.allies[0].actions = vec![action(
+            "measure",
+            vec![
+                save("timer", num(0.)),
+                speed,
+                threshold,
+                timer(100.),
+                save("set", E::MaxHp),
+                timer(0.),
+                save("cancel", E::MaxHp),
+                cap(1.),
+                save("raised", E::MaxHp),
+                cap(0.),
+                save("lowered", E::MaxHp),
+            ],
+        )];
+        let r = simulate(&s, 1).unwrap();
+        let u = state(&r, actor);
+        let read = |key: &str| u.dynamic_values[&key.into()];
+        assert_eq!((read("set"), read("cancel")), (1500., 1000.));
+        assert_eq!((read("raised"), read("lowered")), (1500., 1000.));
+        assert_eq!((u.speed, u.max_hp, u.energy), (150., 1000., 0.));
+    }
+}
+
+#[test]
+fn timer_rate_and_simultaneous_ticks_preserve_the_final_panel() {
+    let mut s = setup();
+    let actor = UnitId(0);
+    let timer = |key: &str, remaining| Effect::SetTimer {
+        key: key.into(),
+        speed: 100.,
+        remaining_av: num(remaining),
+    };
+    let read = |key: &str| E::Variable { key: key.into() };
+    // 两条计时槽之差恒为 60。单独先扣第一条会造成虚假的门槛跌落和截血。
+    let speed = apply(
+        &mut s,
+        "pace",
+        Property::conversion(Speed),
+        E::Subtract {
+            left: Box::new(read("a")),
+            right: Box::new(read("b")),
+        },
+    );
+    let threshold = speed_threshold(&mut s, Target::SelfUnit);
+    s.mechanics.register_trigger(Trigger::new(
+        actor,
+        BattleEvent::BattleStart,
+        vec![
+            timer("a", 40.),
+            timer("b", 20.),
+            speed,
+            threshold,
+            save("slow", E::MaxHp),
+            Effect::SetTimerSpeed {
+                key: "a".into(),
+                speed: num(50.),
+            },
+            save("fast", E::MaxHp),
+            fill(),
+        ],
+    ));
+    s.mechanics.register_trigger(Trigger::new(
+        actor,
+        BattleEvent::TimerExpired,
+        vec![
+            save("at_expiry", E::MaxHp),
+            save(
+                "kept",
+                E::TargetHealth {
+                    target: Target::SelfUnit,
+                    field: battle_core::expression::TargetHealthField::Hp,
+                },
+            ),
+        ],
+    ));
+    let r = simulate(&s, 1).unwrap();
+    let values = &state(&r, actor).dynamic_values;
+    assert_eq!(values[&"slow".into()], 1000.);
+    assert_eq!(values[&"fast".into()], 1500.);
+    assert_eq!(values[&"at_expiry".into()], 1500.);
+    assert_eq!(values[&"kept".into()], 1500.);
+}
+
 fn bonus_with_refund(s: &mut Scenario, target: Target) -> Effect {
     let bonus = apply_to(s, "hp", Property::MaxHpFlat, num(500.), target);
     s.mechanics

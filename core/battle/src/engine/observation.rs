@@ -68,8 +68,8 @@ impl<F: DamageFormula> State<'_, F> {
             enemy_timeline_suspension: self.enemy_timeline_suspension,
             cycle_suspension: self.cycle_suspension,
             remaining_av: self.timeline.remaining_total(cycle_remaining_av),
-            ally_skill_points: self.sp[0],
-            enemy_skill_points: self.sp[1],
+            ally_skill_points: self.skill_points()[0],
+            enemy_skill_points: self.skill_points()[1],
             axis: self.visible_axes(axis),
             units: self.unit_snapshots(units)?,
             #[cfg(feature = "diagnostics")]

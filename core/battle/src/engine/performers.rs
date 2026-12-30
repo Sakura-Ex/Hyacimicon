@@ -229,19 +229,7 @@ pub(super) fn bind<'a>(
                 Rule::Attack(h) => personal.special = Some(h),
             }
         }
-        if let Some(state) = registration.counters {
-            unit.dynamic_values.bind(id, state)?;
-        }
-        // 计数器绑定成功后，按场景数字键解析一次。后续付款和观测直接使用资源编号。
-        if let Some(balance) = &mut unit.ultimate_resource {
-            if let Some(key) = rules
-                .resources
-                .get(&id)
-                .and_then(|r| r.dynamic_key.as_ref())
-            {
-                balance.storage = state::BalanceStorage::Field(unit.dynamic_values.writable(key));
-            }
-        }
+        unit.bind_counters(id, registration.counters, rules)?;
         for rule in unit.value_rules.iter().filter(|rule| rule.ultimate_balance) {
             if unit
                 .field_balance(state::ValueField::Counter(rule.id))
@@ -272,21 +260,36 @@ struct Dispatch<'s, 'a, F> {
     owner: UnitId,
     actor: UnitId,
     action: EffectOrigin<'s>,
+    pending: Option<Counters>,
 }
 
 impl<F> Values for Dispatch<'_, '_, F> {
     fn counters(&self) -> Option<&Counters> {
-        self.state.units[self.owner].counters()
+        self.pending
+            .as_ref()
+            .or_else(|| self.state.units[self.owner].counters())
+    }
+}
+
+impl<F: DamageFormula> Dispatch<'_, '_, F> {
+    /// 交给可重入动作前先移走本次副本，返回后从新余额继续。
+    fn flush(&mut self) -> Result<(), String> {
+        if let Some(counters) = self.pending.take() {
+            self.state
+                .write_values(|write| write.performer_counters(self.owner, &counters))?;
+        }
+        Ok(())
     }
 }
 
 impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
     fn counters_mut(&mut self) -> &mut Counters {
-        self.state.units[self.owner]
-            .dynamic_values
-            .bound
-            .as_mut()
-            .expect("bound performer")
+        self.pending.get_or_insert_with(|| {
+            self.state.units[self.owner]
+                .counters()
+                .expect("bound performer")
+                .clone()
+        })
     }
     fn own(&self) -> bool {
         self.actor == self.owner
@@ -304,16 +307,20 @@ impl<F: DamageFormula> Context for Dispatch<'_, '_, F> {
         self.state.rules().extended_manifold()
     }
     fn gain_banger(&mut self, amount: f64) -> Result<(), String> {
+        self.flush()?;
         self.state.gain_banger(self.owner, amount)
     }
     fn boost_moment_speed(&mut self, amount: f64) -> Result<(), String> {
+        self.flush()?;
         self.state.boost_moment_speed(amount)
     }
     fn gain_punchlines(&mut self, amount: f64) -> Result<(), String> {
+        self.flush()?;
         self.state
             .gain_punchlines(Some(self.owner), self.action, amount)
     }
     fn add_team_modifier(&mut self) -> Result<(), String> {
+        self.flush()?;
         let rules = self.state.listeners.performers.personal(self.owner);
         let effect = rules.modifier.ok_or("undeclared performer modifier")?;
         self.state
@@ -398,16 +405,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
             if !self.units[owner].alive() || (E::OWNER_ONLY && owner != actor) {
                 continue;
             }
-            handler.handle(
-                &mut Dispatch {
-                    state: self,
-                    owner,
-                    actor,
-                    action,
-                },
-                action.action(),
-                event,
-            )?;
+            let mut dispatch = Dispatch {
+                state: self,
+                owner,
+                actor,
+                action,
+                pending: None,
+            };
+            handler.handle(&mut dispatch, action.action(), event)?;
+            dispatch.flush()?;
         }
         Ok(())
     }
@@ -459,6 +465,73 @@ impl<'a, F: DamageFormula> State<'a, F> {
 mod tests {
     use super::*;
     use crate::model::performers::{AttackContext, SkillAttack};
+
+    #[test]
+    fn performer_flushes_before_reward_and_resumes_from_the_nested_balance() -> Result<(), String> {
+        use crate::expression::Expression;
+        use crate::model::performers::ResourceId;
+        const COUNT: ResourceId = ResourceId::new(0);
+        struct Award;
+        impl OnAction<Cast> for Award {
+            fn handle(
+                &self,
+                ctx: &mut dyn Context,
+                _: Option<&str>,
+                _: Cast,
+            ) -> Result<(), String> {
+                ctx.counters_mut()[COUNT] += 1.;
+                assert_eq!(ctx.value(COUNT), 2.);
+                ctx.gain_punchlines(1.)?;
+                assert_eq!(ctx.value(COUNT), 7.);
+                ctx.counters_mut()[COUNT] += 1.;
+                Ok(())
+            }
+        }
+        let owner = UnitId(0);
+        let mut scene = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        scene
+            .mechanics
+            .dynamic_values
+            .insert(owner, [("count".into(), 1.)].into());
+        let set = |key: &str, value| Effect::SetDynamicValue {
+            key: key.into(),
+            target: Target::SelfUnit,
+            value,
+        };
+        scene.mechanics.register_trigger(Trigger::new(
+            owner,
+            BattleEvent::PunchlinesGained,
+            vec![
+                set(
+                    "before",
+                    Expression::Variable {
+                        key: "count".into(),
+                    },
+                ),
+                set("count", Expression::Constant { value: 7. }),
+            ],
+        ));
+        let mut state = State::new(State::prepare(&scene, StandardDamage)?, 1, false);
+        state.units[owner].bind_counters(
+            owner,
+            Some(Counters::new(&["count"])),
+            &scene.mechanics,
+        )?;
+        let mut index = Index::default();
+        index.cast.push((owner, &Award));
+        state.listeners.performers = std::sync::Arc::new(index);
+        state.performer_event(owner, "award".into(), Cast(scene.allies[0].actions[0].kind))?;
+        assert_eq!(
+            state.units[owner].dynamic_values.get(&"before".into()),
+            Some(&2.)
+        );
+        assert_eq!(state.units[owner].value(COUNT), 8.);
+        Ok(())
+    }
 
     struct ToughnessAttack;
 

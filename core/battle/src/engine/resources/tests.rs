@@ -238,7 +238,7 @@ mod battle {
             vec![record("energy", EventValue::RequestedEnergy)],
         ));
         let mut state = start(&scene);
-        let initial_points = state.sp;
+        let initial_points = state.skill_points();
         for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let action = "invalid".into();
             assert_eq!(
@@ -254,7 +254,7 @@ mod battle {
                 "skill point change must be an integer"
             );
             assert_eq!(state.units[OWNER].energy, 0.);
-            assert_eq!(state.sp, initial_points);
+            assert_eq!(state.skill_points(), initial_points);
             assert_eq!(value(&state, "energy"), None);
         }
     }
@@ -293,7 +293,10 @@ mod battle {
             assert!(state
                 .pay_assist(OWNER, OWNER, &action, &rule, CastMode::Normal)
                 .is_err());
-            assert_eq!((state.sp[0], state.units[OWNER].energy), (points, energy));
+            assert_eq!(
+                (state.skill_points()[0], state.units[OWNER].energy),
+                (points, energy)
+            );
             assert_eq!(value(&state, "charges"), Some(1.));
             assert_eq!(value(&state, "self"), Some(0.));
             assert_eq!(
@@ -311,7 +314,7 @@ mod battle {
         let mut state = start(&scene);
         let action = &scene.allies[0].actions[0];
         assert_eq!(state.pay(OWNER, action, CastMode::Normal).unwrap(), 1);
-        assert_eq!(state.sp[0], 7);
+        assert_eq!(state.skill_points()[0], 7);
 
         let reserve = ValueKey::from("reserve");
         let origin = "recover".into();
@@ -319,15 +322,15 @@ mod battle {
             .recover_skill_points(OWNER, origin, 1, &reserve, 3)
             .unwrap_err();
         assert_eq!(error, "skill points exceed maximum");
-        assert_eq!(state.sp[0], 7);
+        assert_eq!(state.skill_points()[0], 7);
         state
             .change_points(OWNER, origin, 0., TargetSide::Friendly, FixedEffect)
             .unwrap();
-        assert_eq!(state.sp[0], 7);
+        assert_eq!(state.skill_points()[0], 7);
         state
             .change_points(OWNER, origin, -1., TargetSide::Friendly, FixedEffect)
             .unwrap();
-        assert_eq!(state.sp[0], 5);
+        assert_eq!(state.skill_points()[0], 5);
     }
 
     #[test]
@@ -356,20 +359,20 @@ mod battle {
             BattleEvent::SkillPointsRestored,
             vec![record("restored", EventValue::ResourceAmount)],
         ));
+        scene.ally_skill_points.initial = scene.ally_skill_points.maximum - 1;
         let mut state = start(&scene);
         let cap = state.sp_max(0);
-        state.sp[0] = cap - 1;
         state
             .recover_skill_points(OWNER, "recover".into(), 4, &reserve, 5)
             .unwrap();
-        assert_eq!(state.sp[0], cap - 2);
+        assert_eq!(state.skill_points()[0], cap - 2);
         assert_eq!(value(&state, "gain"), Some(1.));
         assert_eq!(value(&state, "restored"), Some(4.));
         assert_eq!(value(&state, "reserve"), Some(3.));
         state
             .refill_skill_points(OWNER, "refill".into(), &reserve)
             .unwrap();
-        assert_eq!(state.sp[0], cap);
+        assert_eq!(state.skill_points()[0], cap);
         assert_eq!(value(&state, "restored"), Some(1.));
         assert_eq!(value(&state, "reserve"), Some(1.));
     }
@@ -389,13 +392,13 @@ mod battle {
                 amount: Expression::Constant { value: -1. },
             }],
         ));
+        scene.ally_skill_points.initial = scene.ally_skill_points.maximum - 1;
         let mut state = start(&scene);
         let cap = state.sp_max(0);
-        state.sp[0] = cap - 1;
         state
             .refill_skill_points(OWNER, "refill".into(), &reserve)
             .unwrap();
-        assert_eq!(state.sp[0], cap - 1);
+        assert_eq!(state.skill_points()[0], cap - 1);
         assert_eq!(value(&state, "reserve"), Some(2.));
     }
 

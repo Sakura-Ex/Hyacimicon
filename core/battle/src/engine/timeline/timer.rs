@@ -16,7 +16,7 @@ pub(in crate::engine) struct Timer {
     /// 附带动作时执行一次并开放插入。纯计时条由到期监听负责收尾。
     action: Option<Arc<Effect>>,
     /// 纯计时条独占剩余行动值槽，附带动作的计时条不占用字段。
-    remaining_slot: Option<state::ValueSlot>,
+    remaining_slot: Option<state::TimerSlot>,
 }
 
 impl Axis {
@@ -49,7 +49,10 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn timer_owns_slot(&self, owner: UnitId, slot: state::ValueSlot) -> bool {
         self.timers.iter().any(|timer| {
             let axis = &self.axes[timer.axis];
-            !axis.dormant && timer.remaining_slot == Some(slot) && axis.timer_owner() == owner
+            !axis.dormant
+                && timer
+                    .remaining_slot
+                    .is_some_and(|timer| timer.belongs_to(owner, slot))
         })
     }
 
@@ -79,11 +82,13 @@ impl<F: DamageFormula> State<'_, F> {
         let slot = timer
             .remaining_slot
             .ok_or_else(|| format!("missing timer value {key:?}"))?;
-        self.units[owner].dynamic_values.sync_timer(slot, remaining);
         timer.speed = speed;
         timer.deadline = deadline;
         axis.remaining = remaining;
-        Ok(())
+        self.write_values(|write| {
+            write.advance_timer(slot, remaining);
+            Ok(())
+        })
     }
 
     /// 同一实例的同名计时条复用轴位。零值直接取消，取消不派发到期事件。
@@ -108,15 +113,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("timer requires a name, positive speed and finite non-negative AV".into());
         }
         let remaining_slot = if action.is_none() {
-            let unit = &mut self.units[owner];
-            if unit.dynamic_values.resolve(key).is_some() {
-                return Err(format!("timer conflicts with resource {key:?}"));
-            }
-            let slot = unit.dynamic_values.reserve(key);
-            if unit.slot_balance(slot).is_some() {
-                return Err(format!("timer conflicts with resource {key:?}"));
-            }
-            Some(slot)
+            Some(self.timer_slot(owner, key)?)
         } else {
             None
         };
@@ -150,7 +147,10 @@ impl<F: DamageFormula> State<'_, F> {
             });
         }
         if let Some(slot) = remaining_slot {
-            self.store_slot(owner, owner, slot, remaining_av);
+            self.write_values(|write| {
+                write.start_timer(slot, remaining_av);
+                Ok(())
+            })?;
         }
         Ok(())
     }
@@ -162,6 +162,7 @@ impl<F: DamageFormula> State<'_, F> {
     /// `locked` 记录刚经过的区间是否暂停敌方行动，解锁点仍按推进前的状态结算。
     pub(super) fn settle_timers(&mut self, locked: bool) -> Result<Option<Next>, String> {
         let mut due = false;
+        let mut updates = Vec::new();
         for timer in &mut self.timers {
             let axis = &mut self.axes[timer.axis];
             if axis.dormant {
@@ -175,13 +176,18 @@ impl<F: DamageFormula> State<'_, F> {
             if axis.remaining > 0. {
                 axis.remaining = (timer.deadline - self.timeline.now).max(0.);
             }
-            let owner = axis.timer_owner();
             if let Some(slot) = timer.remaining_slot {
-                self.units[owner]
-                    .dynamic_values
-                    .sync_timer(slot, axis.remaining);
+                updates.push((slot, axis.remaining));
             }
             due |= axis.remaining == 0.;
+        }
+        if !updates.is_empty() {
+            self.write_values(|write| {
+                for (slot, remaining) in updates {
+                    write.advance_timer(slot, remaining);
+                }
+                Ok(())
+            })?;
         }
         if !due {
             return Ok(None);

@@ -1,8 +1,8 @@
 //! 战斗拥有的可变状态、运行时实例和开场初始化。
 mod commit;
-pub(super) use commit::SettledPanel;
+pub(super) use commit::{SettledPanel, Writes};
 mod dynamic;
-pub(super) use dynamic::ValueSlot;
+pub(super) use dynamic::{PaymentFields, TimerSlot, ValueSlot};
 mod field;
 mod identity;
 pub(super) mod instance;
@@ -426,7 +426,7 @@ impl<'a> UltimateBalance<'a> {
     }
 
     /// 仅在通过门槛检查后调用一次。无费用的终结技由角色效果决定何时清算。
-    pub(super) fn spend(&mut self) -> Option<ValueChange> {
+    fn spend(&mut self) -> Option<ValueChange> {
         let BalanceStorage::Direct(amount) = &mut self.storage else {
             return None;
         };
@@ -471,6 +471,22 @@ pub(super) struct ExoToughness {
     pub(super) remaining: u16,
 }
 
+/// 运行中由状态提交层独占写入。业务模块可直接读取字段，无法得到可变余额。
+#[derive(Clone)]
+pub(super) struct Balances<'a> {
+    pub(super) energy: f64,
+    pub(super) ultimate_resource: Option<UltimateBalance<'a>>,
+    pub(super) dynamic_values: dynamic::DynamicValues,
+}
+
+// 只向外提供共享借用。初始装载和运行期提交在 state 内直接使用私有字段。
+impl<'a> std::ops::Deref for CombatUnit<'a> {
+    type Target = Balances<'a>;
+    fn deref(&self) -> &Self::Target {
+        &self.balances
+    }
+}
+
 /// 每个入场实例独立维护击破与资源，主行动条可为空。
 #[derive(Clone)]
 pub(super) struct CombatUnit<'a> {
@@ -504,13 +520,9 @@ pub(super) struct CombatUnit<'a> {
     /// 当前阶段已占据的生命上限比例，按运行实例保存。
     pub(super) occupied_hp: f64,
     pub(super) shields: shield::ShieldBook,
-    /// 当前能量。
-    pub(super) energy: f64,
-    pub(super) ultimate_resource: Option<UltimateBalance<'a>>,
+    balances: Balances<'a>,
     /// 单位当前韧性或按单位关联的初始韧性。
     pub(super) toughness: f64,
-    /// 单位持久变量表或按单位关联的初始变量。
-    pub(super) dynamic_values: dynamic::DynamicValues,
     /// 只绑定到实际持有者，写入与伤害缓存共用同一组规则。
     pub(super) value_rules: &'static [DynamicValueRule],
     pub(super) amplification: Option<&'a dyn crate::model::performers::registration::Amplification>,
@@ -568,13 +580,43 @@ impl<'a> CombatUnit<'a> {
 
     /// 初始布阵和动态入场时，解析终结技形态及额外容量的修饰编号。
     fn bind_resource_modifiers(&mut self, index: &ModifierIndex<'_>, mechanics: &Mechanics) {
-        if let Some(balance) = &mut self.ultimate_resource {
+        if let Some(balance) = &mut self.balances.ultimate_resource {
             balance.form_modifier = balance.form.and_then(|form| index.resolve(&form.modifier));
             balance.overflow = mechanics
                 .resource_overflow
                 .get(&self.spec.rule_id)
                 .map(|(name, maximum)| (index.known(name), *maximum));
         }
+    }
+
+    /// 初始计数器绑定会改变字段地址，专属资源在此处重绑一次。
+    pub(super) fn bind_counters(
+        &mut self,
+        id: UnitId,
+        counters: Option<crate::model::performers::Counters>,
+        rules: &Mechanics,
+    ) -> Result<(), String> {
+        let values = &mut self.balances;
+        if let Some(counters) = counters {
+            values.dynamic_values.bind(id, counters)?;
+        }
+        if let Some(balance) = &mut values.ultimate_resource {
+            if let Some(key) = rules
+                .resources
+                .get(&id)
+                .and_then(|r| r.dynamic_key.as_ref())
+            {
+                balance.storage = BalanceStorage::Field(values.dynamic_values.writable(key));
+            }
+        }
+        Ok(())
+    }
+
+    /// 只在创建变身实体时复制初值，归队通过批量提交交还。
+    pub(super) fn load_form(&mut self, owner: &Self, rule: &crate::model::Transformation) {
+        self.balances
+            .dynamic_values
+            .inherit_form(&owner.dynamic_values, rule);
     }
 
     /// 按所属类型的初始配置建立独立运行状态。
@@ -609,7 +651,7 @@ impl<'a> CombatUnit<'a> {
             unit.initial_energy,
             mechanics,
         );
-        instance.ultimate_resource =
+        instance.balances.ultimate_resource =
             mechanics
                 .resources
                 .get(&unit.id)
@@ -618,7 +660,7 @@ impl<'a> CombatUnit<'a> {
                         .dynamic_key
                         .as_ref()
                         .map_or(BalanceStorage::Direct(rule.initial), |key| {
-                            BalanceStorage::Field(instance.dynamic_values.writable(key))
+                            BalanceStorage::Field(instance.balances.dynamic_values.writable(key))
                         }),
                     rule,
                     form: mechanics.resource_forms.get(&unit.id),
@@ -709,10 +751,12 @@ impl<'a> CombatUnit<'a> {
             ally,
             hp,
             shields: Default::default(),
-            energy,
-            ultimate_resource: None,
+            balances: Balances {
+                energy,
+                ultimate_resource: None,
+                dynamic_values: dynamic::DynamicValues::for_owner(mechanics, spec.rule_id),
+            },
             toughness,
-            dynamic_values: dynamic::DynamicValues::for_owner(mechanics, spec.rule_id),
             value_rules: &[],
             amplification: None,
             borrowed: None,
@@ -1088,7 +1132,7 @@ pub(super) struct State<'a, F> {
     /// 当前敌方波次的内部索引。
     pub(super) wave: usize,
     /// 双方当前战技点，零索引为我方。
-    pub(super) sp: [u8; 2],
+    sp: [u8; 2],
     capacity_bonus: [Vec<(u32, UnitId, u8)>; 2],
     capacity: [u8; 2],
     pub(super) player_control: bool,
@@ -2003,7 +2047,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         for (snapshot, &id) in snapshots.iter_mut().zip(&self.public_order) {
             let unit = &mut self.units[id];
-            snapshot.dynamic_values = std::mem::take(&mut unit.dynamic_values).into_map();
+            snapshot.dynamic_values = std::mem::take(&mut unit.balances.dynamic_values).into_map();
             snapshot.modifiers = std::mem::take(&mut unit.modifiers.instances)
                 .into_iter()
                 .map(|modifier| {
@@ -2019,6 +2063,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     /// 返回执行者所属资源侧的索引，零为我方。
     pub(super) fn side(&self, actor: UnitId) -> usize {
         usize::from(!self.units[actor].ally)
+    }
+
+    pub(super) fn skill_points(&self) -> [u8; 2] {
+        self.sp
     }
 
     /// 按资源侧索引读取当前上限。撤销额度时同步压低已持有的余额。
@@ -2054,9 +2102,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if amount > 0 {
             entries.push((group, actor, amount));
         }
-        self.capacity[side] = cap;
-        self.sp[side] = ValueChange::points(self.sp[side], 0., cap, ChangeReason::Capacity)?.after;
-        Ok(())
+        self.write_values(|write| write.set_capacity(side, cap))
     }
 
     /// 选招和出队共用同一余额检查。专属终结技在建场时已排除双重能量费用。

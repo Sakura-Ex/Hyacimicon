@@ -268,7 +268,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &Action,
         mode: CastMode,
     ) -> Result<u8, String> {
-        self.pay_with_markers(actor, action, mode, |_| Ok(()))
+        self.pay_with_markers(actor, action, mode, None)
     }
 
     /// 校验共享点数和能量后一次扣清。标记和次数在首次通知前写入，实付事件留到动作开始。
@@ -277,14 +277,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: &Action,
         mode: CastMode,
-        markers: impl FnOnce(&mut Self) -> Result<(), String>,
+        markers: Option<state::PaymentFields<'_>>,
     ) -> Result<u8, String> {
         if action.energy_cost > self.units[actor].energy {
             return Err("insufficient energy".into());
         }
         let (spent, substitute) = self.sp_payment(actor, action, mode);
         let side = self.side(actor);
-        let points = resources::ValueChange::point_payment(self.sp[side], spent)?;
+        let points = resources::ValueChange::point_payment(self.skill_points()[side], spent)?;
         let mut exhausted = None;
         if let Some(index) = substitute {
             let book = &mut self.units[actor].modifiers;
@@ -307,21 +307,24 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 f64::from(action.sp_cost - spent)
             );
         }
-        self.sp[side] = points.after;
-        let unit = &mut self.units[actor];
-        let debit = match (action.kind, &mut unit.ultimate_resource) {
-            (ActionKind::Ultimate, Some(balance)) => balance
-                .spend()
-                .map(|change| ("ultimate_resource_cost", change)),
-            _ => {
-                let change = resources::ValueChange::payment(unit.energy, action.energy_cost);
-                unit.energy = change.after;
-                Some(("energy_cost", change))
+        #[cfg(feature = "diagnostics")]
+        let assist = markers.as_ref().map(|fields| fields.actor);
+        if exhausted.is_some() && exhausted == self.modifier_index.promotion {
+            self.sync_banger_caps();
+        }
+        let debit = self.write_values(|write| {
+            write.points(side, points);
+            let debit = write.spend_energy(actor, action);
+            if let Some(fields) = markers {
+                fields.stage(write);
             }
-        };
-        markers(self)?;
+            Ok(debit)
+        })?;
+        #[cfg(feature = "diagnostics")]
+        if let Some(user) = assist.filter(|_| !mode.is_extra_skill()) {
+            trace!(self, "assist", user, actor, action.id.as_str());
+        }
         if let Some((_event, change)) = debit {
-            self.settle_live_panel()?;
             trace!(
                 self,
                 _event,
@@ -333,9 +336,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 费用已结清。移除回调可以回能或重施标记，按新状态继续行动。
         if let Some(key) = exhausted {
-            if self.modifier_index.promotion == Some(key) {
-                self.sync_banger_caps();
-            }
             trace!(
                 self,
                 "modifier_removed",

@@ -97,7 +97,7 @@ impl<F: DamageFormula> State<'_, F> {
         let unit = &self.units[actor];
         let action = unit.spec.actions.get(id);
         let selection = self.selection(actor, id);
-        let sp = self.sp[self.side(actor)];
+        let sp = self.skill_points()[self.side(actor)];
         let auto = selection.automatic;
         let rules = self.rules();
         if auto
@@ -188,7 +188,7 @@ impl<F: DamageFormula> State<'_, F> {
         let BoundOperation { actor, action } = *op;
         let selection = self.selection(actor, action);
         let automatic = selection.automatic;
-        let points = usize::from(self.sp[self.side(actor)]);
+        let points = usize::from(self.skill_points()[self.side(actor)]);
         let sp_bonus = |scores: &[f64]| scores[points.min(scores.len() - 1)];
         let available_basic = |attack: &str| {
             let table = self.action_table(actor);

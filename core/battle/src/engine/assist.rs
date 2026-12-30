@@ -96,13 +96,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             None
         };
         let fields = self.prepare_payment_fields(user, owner, marks.into_iter().chain(charge))?;
-        let paid = self.pay_with_markers(owner, action, mode, |state| {
-            fields.commit(state)?;
-            if !mode.is_extra_skill() {
-                trace!(state, "assist", user, owner, rule.action.as_str());
-            }
-            Ok(())
-        })?;
+        let paid = self.pay_with_markers(owner, action, mode, Some(fields))?;
         Ok((index.is_some(), paid))
     }
 

@@ -51,8 +51,8 @@ impl<F: DamageFormula> State<'_, F> {
             penalty_av: summary.penalty_av,
             actions: summary.actions,
             waves_cleared: summary.waves_cleared,
-            ally_skill_points: self.sp[0],
-            enemy_skill_points: self.sp[1],
+            ally_skill_points: self.skill_points()[0],
+            enemy_skill_points: self.skill_points()[1],
             units: self.take_unit_snapshots(units)?,
             #[cfg(feature = "diagnostics")]
             // 分段记录留在会话中，终局仍可读取最后一段。
