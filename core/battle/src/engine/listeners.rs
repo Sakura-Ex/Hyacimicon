@@ -284,8 +284,9 @@ impl<'a, F> Registry<'a, F> {
                 return Err(format!("unknown persistent listener owner {actor:?}"));
             }
             let actions = &units[actor].spec.actions;
-            let bind = |name: &str, kind, label: &str| {
-                State::<F>::request_action_index(actions, actor, name, kind, label)
+            let bind = |name: &str, kind: RequestKind, label: &str| {
+                State::<F>::request_action_index(actions, actor, name, kind.action_kinds(), label)
+                    .map(|id| (kind, id))
             };
             let mut ordered = None;
             let (kind, action) = match &rule.response {
@@ -311,18 +312,24 @@ impl<'a, F> Registry<'a, F> {
                     continue;
                 }
                 PersistentResponse::FollowUp { action }
-                | PersistentResponse::AllyFollowUp { action } => (
-                    RequestKind::FollowUp,
-                    bind(action, ActionKind::FollowUp, "persistent follow-up")?,
-                ),
+                | PersistentResponse::AllyFollowUp { action } => {
+                    bind(action, RequestKind::FollowUp, "persistent follow-up")?
+                }
                 PersistentResponse::ExtraTurnSkill { action } => (
                     RequestKind::ExtraTurn,
-                    bind(action, ActionKind::Skill, "persistent extra-turn skill")?,
+                    State::<F>::request_action_index(
+                        actions,
+                        actor,
+                        action,
+                        &[ActionKind::Skill],
+                        "persistent extra-turn skill",
+                    )?,
                 ),
-                PersistentResponse::FreeUltimate { action } => (
+                PersistentResponse::FreeUltimate { action } => bind(
+                    action,
                     RequestKind::FreeUltimate,
-                    bind(action, ActionKind::Ultimate, "persistent free ultimate")?,
-                ),
+                    "persistent free ultimate",
+                )?,
                 PersistentResponse::InsertEffects { action } => (
                     RequestKind::InsertEffects,
                     State::<F>::insert_effect_index(actions, action)?,
@@ -339,9 +346,12 @@ impl<'a, F> Registry<'a, F> {
                         RequestKind::InsertEffects => {
                             State::<F>::insert_effect_index(actions, action)?
                         }
-                        RequestKind::FollowUp => {
-                            bind(action, ActionKind::FollowUp, "ordered follow-up")?
-                        }
+                        RequestKind::FollowUp => State::<F>::follow_up_index(
+                            actions,
+                            actor,
+                            action,
+                            "ordered follow-up",
+                        )?,
                         _ => {
                             return Err(
                                 "ordered listeners require inserted effects or follow-up".into()

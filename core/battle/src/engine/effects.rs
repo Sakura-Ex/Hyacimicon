@@ -2270,17 +2270,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         let summon = self
                             .summon_source(target)
                             .map(timeline::SummonCast::request);
-                        let selected = id
-                            .as_ref()
-                            .map(|id| {
-                                match summon {
-                                    Some(i) => (&self.summons[i.id().0].action.id == id)
-                                        .then_some(ActionId(0)),
-                                    None => self.action_table(recipient).find(id, |_| true),
+                        let selected = match (id.as_deref(), summon) {
+                            (None, _) => None,
+                            (Some(name), Some(axis)) => {
+                                // 传统召唤轴只持有自己的追击，槽位与主人的动作表独立。
+                                if self.summons[axis.id().0].action.id != name {
+                                    return Err(format!("unknown requested action {name}"));
                                 }
-                                .ok_or_else(|| format!("unknown requested action {id}"))
-                            })
-                            .transpose()?;
+                                Some(ActionId(0))
+                            }
+                            (Some(name), None) => {
+                                Some(self.action_table(recipient).requested(name, kind)?)
+                            }
+                        };
                         self.enqueue(Pending {
                             summon,
                             actor: recipient,
@@ -2341,8 +2343,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 let selected = self
                     .action_table(actor)
-                    .find(id, |action| action.kind == ActionKind::FollowUp)
-                    .ok_or_else(|| format!("unknown counter follow-up {id:?}"))?;
+                    .requested(id, RequestKind::FollowUp)?;
                 if self
                     .primary_candidates(actor, selected)?
                     .any(|candidate| candidate == attacker)

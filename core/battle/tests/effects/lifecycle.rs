@@ -145,7 +145,7 @@ fn inserted_effects_finish_the_last_action_without_spending_another_action() {
             ],
         ),
         Action {
-            kind: ActionKind::InsertEffects,
+            kind: ActionKind::FollowUp,
             ..action("again", vec![damage(10., Target::AllEnemies)])
         },
         Action {

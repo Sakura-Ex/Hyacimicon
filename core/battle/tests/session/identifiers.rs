@@ -29,8 +29,12 @@ fn opening(actor: UnitId, effects: Vec<Effect>) -> Trigger {
 }
 
 fn request(name: &str) -> Effect {
+    named_request(RequestKind::FollowUp, name)
+}
+
+fn named_request(kind: RequestKind, name: &str) -> Effect {
     Effect::Request {
-        kind: RequestKind::FollowUp,
+        kind,
         action: Some(name.into()),
         target: Target::SelfUnit,
     }
@@ -214,11 +218,32 @@ fn missing_action_cannot_resolve_to_a_teammates_move_or_to_zero() {
 }
 
 #[test]
+fn one_request_binds_each_recipients_own_follow_up_slot() {
+    let mut first = unit(UnitId(0), 100.);
+    let mut second = unit(UnitId(1), 90.);
+    first.actions = vec![action(NAME, vec![]), follow(NAME, 11.)];
+    second.actions = vec![follow(NAME, 31.), action(NAME, vec![])];
+    let mut s = scenario(vec![first, second], vec![vec![unit(UnitId(2), 1.)]]);
+    s.max_actions = 2;
+    s.mechanics.triggers.push(opening(
+        UnitId(0),
+        vec![Effect::Request {
+            kind: RequestKind::FollowUp,
+            action: Some(NAME.into()),
+            target: Target::AllAllies,
+        }],
+    ));
+    let result = simulate(&s, 42).unwrap();
+    close(state(&result, UnitId(2)).hp, 958.);
+}
+
+#[test]
 fn a_phase_change_rebinds_names_and_dispatches_only_matching_listeners() {
     let mut hero = unit(UnitId(0), 110.);
     hero.actions = vec![action(NAME, vec![damage(1500., Target::AllEnemies)])];
     let mut boss = unit(UnitId(1), 5.);
-    boss.actions.push(follow(NAME, 200.));
+    boss.actions
+        .push(action(NAME, vec![damage(200., Target::AllEnemies)]));
     let mut s = scenario(vec![hero], vec![vec![boss]]);
     s.max_actions = 2;
     s.mechanics.enemy_phases.insert(
@@ -235,6 +260,8 @@ fn a_phase_change_rebinds_names_and_dispatches_only_matching_listeners() {
         subject: Some(UnitId(1).into()),
         ..opening(UnitId(1), vec![request(NAME)])
     });
+    s.mechanics
+        .set_insert_ability_priority(UnitId(1), NAME, InsertAbilityPriority::EnemyAttack);
     for (subject, name, amount) in [
         (UnitId(1), NAME, 7.),
         (UnitId(0), NAME, 3.),
@@ -258,6 +285,14 @@ fn a_phase_change_rebinds_names_and_dispatches_only_matching_listeners() {
     close(state(&result, UnitId(0)).hp, 969.);
     close(state(&result, UnitId(0)).energy, 10.);
     assert_eq!(state(&result, UnitId(1)).phase, 2);
+
+    // 后续阶段可以声明该追击的优先级，首阶段的同名普攻不能代为执行。
+    s.mechanics.triggers[0] = opening(UnitId(1), vec![request(NAME)]);
+    let error = simulate(&s, 42).unwrap_err();
+    assert!(
+        error.contains(NAME) && error.contains("FollowUp") && error.contains("Basic"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -800,4 +835,240 @@ fn a_custom_registrant_belongs_to_the_declared_lineup() {
             result.unwrap();
         }
     }
+}
+
+fn shared_name_scene(reverse: bool) -> Scenario {
+    let id = UnitId(0);
+    let mut owner = unit(id, 100.);
+    owner.initial_energy = 100.;
+    owner.actions = vec![
+        action(NAME, vec![damage(10., Target::AllEnemies)]),
+        Action {
+            kind: ActionKind::Ultimate,
+            energy_cost: 100.,
+            ..action(NAME, vec![damage(20., Target::AllEnemies)])
+        },
+        follow(NAME, 30.),
+    ];
+    if reverse {
+        owner.actions.reverse();
+    }
+    let mut s = scenario(vec![owner], vec![vec![unit(UnitId(1), 1.)]]);
+    s.max_actions = 1;
+    s.mechanics.trigger_only_ultimates.insert(id);
+    s
+}
+
+#[test]
+fn named_requests_use_the_matching_kind_in_either_definition_order() {
+    let id = UnitId(0);
+    for reverse in [false, true] {
+        for (kind, energy, hp) in [
+            (RequestKind::Ultimate, 0., 980.),
+            (RequestKind::FreeUltimate, 100., 980.),
+            (RequestKind::ExtraTurn, 100., 990.),
+            (RequestKind::FollowUp, 100., 970.),
+        ] {
+            let mut s = shared_name_scene(reverse);
+            if kind == RequestKind::Ultimate {
+                // 同名普攻和付费终结技，保留正常登记窗口。
+                s.allies[0]
+                    .actions
+                    .retain(|a| a.kind != ActionKind::FollowUp);
+                s.mechanics.trigger_only_ultimates.clear();
+            }
+            if kind != RequestKind::FollowUp {
+                s.mechanics.set_insert_action_priority(
+                    id,
+                    kind,
+                    NAME,
+                    InsertActionPriority::Normal,
+                );
+            }
+            s.mechanics
+                .triggers
+                .push(opening(id, vec![named_request(kind, NAME)]));
+            let r = simulate(&s, 42).unwrap();
+            assert_eq!(
+                (state(&r, id).energy, state(&r, UnitId(1)).hp),
+                (energy, hp),
+                "{kind:?}, reverse={reverse}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_extra_turn_uses_the_first_turn_action_and_keeps_its_own_priority() {
+    let id = UnitId(0);
+    for skill_first in [false, true] {
+        let mut s = shared_name_scene(true);
+        let actions = &mut s.allies[0].actions;
+        actions.push(Action {
+            kind: ActionKind::Skill,
+            ..action(NAME, vec![damage(40., Target::AllEnemies)])
+        });
+        if skill_first {
+            actions.swap(2, 3);
+        }
+        s.mechanics.set_insert_action_priority(
+            id,
+            RequestKind::Ultimate,
+            NAME,
+            InsertActionPriority::Chain,
+        );
+        s.mechanics.set_insert_action_priority(
+            id,
+            RequestKind::ExtraTurn,
+            NAME,
+            InsertActionPriority::Normal,
+        );
+        s.mechanics.triggers.push(opening(
+            id,
+            vec![
+                named_request(RequestKind::Ultimate, NAME),
+                named_request(RequestKind::ExtraTurn, NAME),
+            ],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(state(&r, id).energy, 100.);
+        assert_eq!(
+            state(&r, UnitId(1)).hp,
+            if skill_first { 960. } else { 990. }
+        );
+    }
+}
+
+#[test]
+fn a_name_of_the_wrong_kind_is_rejected_in_local_and_runtime_requests() {
+    let id = UnitId(0);
+    for (kind, wrong) in [
+        (RequestKind::Ultimate, ActionKind::Basic),
+        (RequestKind::FreeUltimate, ActionKind::Skill),
+        (RequestKind::ExtraTurn, ActionKind::FollowUp),
+        (RequestKind::FollowUp, ActionKind::Basic),
+        (RequestKind::FollowUp, ActionKind::InsertEffects),
+    ] {
+        let mut s = shared_name_scene(false);
+        s.allies[0].actions = vec![
+            idle(),
+            Action {
+                kind: wrong,
+                ..action(NAME, vec![])
+            },
+        ];
+        let effect = named_request(kind, NAME);
+        s.mechanics.triggers.push(opening(id, vec![effect.clone()]));
+        let runtime = simulate(&s, 42).unwrap_err();
+        s.mechanics.triggers.clear();
+        s.allies[0].actions[0].effects = vec![effect];
+        let local = BattleSession::new(&s, 42)
+            .err()
+            .expect("invalid self request");
+        for message in [local, runtime] {
+            assert!(
+                message.contains(NAME)
+                    && message.contains(&format!("{kind:?}"))
+                    && message.contains(&format!("{wrong:?}")),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn priority_requires_a_compatible_slot_even_if_the_name_exists() {
+    for (kind, wrong) in [
+        (RequestKind::Ultimate, ActionKind::Basic),
+        (RequestKind::FreeUltimate, ActionKind::Skill),
+        (RequestKind::ExtraTurn, ActionKind::Ultimate),
+        (RequestKind::ExtraSkill, ActionKind::FollowUp),
+        (RequestKind::FollowUp, ActionKind::FollowUp),
+    ] {
+        let mut s = shared_name_scene(false);
+        s.allies[0].actions = vec![Action {
+            kind: wrong,
+            ..action(NAME, vec![])
+        }];
+        s.mechanics
+            .set_insert_action_priority(UnitId(0), kind, NAME, InsertActionPriority::Normal);
+        let error = BattleSession::new(&s, 42).err().expect("invalid priority");
+        assert!(
+            error.contains("insert_action_priorities")
+                && error.contains(NAME)
+                && error.contains(&format!("{kind:?}")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn persistent_extra_turn_binds_a_skill_even_when_a_basic_matches_first() {
+    let mut s = shared_name_scene(false);
+    s.mechanics.persistent_listeners.push(PersistentListener {
+        owner: UnitId(0),
+        condition: Condition::HasLivingEnemy,
+        response: PersistentResponse::ExtraTurnSkill {
+            action: NAME.into(),
+        },
+    });
+    assert!(matches!(BattleSession::new(&s, 42), Err(e) if e.contains("extra-turn skill")));
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Skill,
+        ..action(NAME, vec![damage(40., Target::AllEnemies)])
+    });
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(state(&r, UnitId(1)).hp, 960.);
+}
+
+#[test]
+fn registered_ultimate_and_free_replay_keep_the_exact_slot() {
+    let mut s = shared_name_scene(false);
+    s.mechanics.trigger_only_ultimates.clear();
+    s.max_actions = 2;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        energy_cost: 100.,
+        ..action(
+            NAME,
+            vec![Effect::Conditional {
+                condition: Condition::IsFreeUltimate,
+                then_effects: vec![damage(7., Target::AllEnemies)],
+                else_effects: vec![
+                    damage(40., Target::AllEnemies),
+                    Effect::ReplayUltimateOrExtraTurn,
+                ],
+            }],
+        )
+    });
+    let mut session = BattleSession::new(&s, 42).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("missing ultimate registration");
+    };
+    let id = d.id;
+    let second = d.legal.iter().find(|op| op.action == 3).unwrap().clone();
+    session.submit(id, Some(second)).unwrap();
+    let r = session
+        .run_with_choices(&mut || false, &mut |_, _| None)
+        .unwrap();
+    assert_eq!((r.actions, state(&r, UnitId(0)).energy), (2, 0.));
+    close(state(&r, UnitId(1)).hp, 953.);
+}
+
+#[test]
+fn an_unaffordable_request_cannot_switch_to_another_matching_slot() {
+    let mut s = shared_name_scene(false);
+    s.max_av = 1.;
+    s.allies[0].initial_energy = 0.;
+    s.allies[0].actions.push(Action {
+        kind: ActionKind::Ultimate,
+        ..action(NAME, vec![damage(40., Target::AllEnemies)])
+    });
+    s.mechanics.triggers.push(opening(
+        UnitId(0),
+        vec![named_request(RequestKind::Ultimate, NAME)],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 0);
+    close(state(&r, UnitId(1)).hp, 1000.);
 }

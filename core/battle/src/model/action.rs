@@ -1838,14 +1838,18 @@ pub enum Effect {
     #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ContinueTurn,
     /// 登记后续终结技、额外回合、额外战技、追击或插入效果。
-    /// 按 [`RequestKind`] 选择队列，执行前复查资格。纯效果由本人执行，`target` 选择主目标，
-    /// 响应中用 [`Target::AbilityTarget`] 读取。申请示例见 [`Self::request_insert_effects`]。
+    /// 请求按 [`RequestKind`] 在执行者当前动作表中筛选同名动作。入队后保留选中的槽位，
+    /// 执行前复查权限、费用和目标。换表时撤销旧表的预选，未选招的额外回合使用新表。
+    /// 纯效果的申请示例见 [`Self::request_insert_effects`]。
     Request {
         /// 决定走回合队列还是能力队列的请求类别。
         kind: RequestKind,
-        /// 指定招式时填写执行者动作表中的标识。纯插入效果必须填写。
+        /// 填写动作标识。仅 [`RequestKind::ExtraTurn`] 可以填 `None`，在回合开始后选招。
+        /// 具名请求找不到相应种类时返回错误。动作效果中给本人预选的终结技、额外回合和追击
+        /// 在建场时检查名称和种类。额外战技、纯效果和由事件或选人决定执行者的请求在执行时检查。
         action: Option<String>,
-        /// 执行时用于选取接收者的规则。
+        /// 一般用于选择执行者。纯效果和额外战技由本人执行，前者用此字段选择一个主目标，
+        /// 后者用 [`Target::SelfUnit`] 或 [`Target::ContextTarget`] 指定选人方式。
         target: Target,
     },
     /// 本人施放对敌额外战技的副本时，再申请一次同一战技，优先攻击当前主目标。
@@ -2502,9 +2506,11 @@ pub enum ActionKind {
 }
 
 impl ActionKind {
+    pub(super) const TURN_ACTIONS: &'static [Self] = &[Self::Basic, Self::Skill];
+
     /// 普通回合与额外回合可直接选择的动作。
     pub(crate) fn is_turn_action(self) -> bool {
-        matches!(self, Self::Basic | Self::Skill)
+        Self::TURN_ACTIONS.contains(&self)
     }
 
     /// 普攻、战技和终结技共用主动施放的主目标限制。

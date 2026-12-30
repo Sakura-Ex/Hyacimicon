@@ -31,6 +31,7 @@ pub(super) use targets::{
 mod values;
 pub(super) use values::{HitValues, ValueContext};
 
+use super::action::RequestError;
 use super::observation::DecisionBuffers;
 use super::state::TargetPolicy;
 use super::*;
@@ -397,9 +398,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         id: &str,
     ) -> Result<ActionId, String> {
         match *actions.named(id) {
-            [] => Err("unknown inserted effect action".into()),
+            [] => Err(format!("unknown inserted effect action {id:?}")),
             [index] if actions.get(index).valid_insert_effects() => Ok(index),
-            _ => Err("inserted effects require a unique costless effect action".into()),
+            _ => Err(format!(
+                "inserted effects require a unique costless effect action {id:?}"
+            )),
         }
     }
 
@@ -449,11 +452,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let name = requested
                 .filter(|id| !id.trim().is_empty())
                 .ok_or("missing ally skill action")?;
-            match *actions.named(name) {
-                [] => return Err("unknown ally skill".into()),
-                [index]
-                    if actions.get(index).kind == ActionKind::Skill
-                        && actions.get(index).energy_cost == 0.
+            match actions.unique_request(name, RequestKind::ExtraSkill.action_kinds()) {
+                Err(RequestError::Unknown) => return Err(format!("unknown ally skill {name:?}")),
+                Ok(index)
+                    if actions.get(index).energy_cost == 0.
                         && self.targets_allies(actor, index)
                         && self.opening_window(actor, index).contains(primary) =>
                 {
@@ -490,7 +492,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let id = requested
                 .filter(|id| !id.is_empty())
                 .ok_or("extra_skill requires an action ID")?;
-            let index = self.unique_enemy_action(actor, id, ActionKind::Skill, "extra_skill")?;
+            let index =
+                self.unique_enemy_action(actor, id, RequestKind::ExtraSkill, "extra_skill")?;
             return self.enqueue_enemy_skill(actor, index, TargetPolicy::EnemyOrRandom);
         };
         if !self.units[actor].alive() {
@@ -574,7 +577,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             _ => return Err(invalid()),
         };
         let skill = actions.get(index);
-        if skill.kind != ActionKind::Skill
+        if !RequestKind::ExtraSkill.action_kinds().contains(&skill.kind)
             || skill.energy_cost != 0.
             || !matches!(
                 self.selection(actor, index).opening,
@@ -636,7 +639,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )
             }
         };
-        let index = self.unique_enemy_action(actor, id, ActionKind::FollowUp, label)?;
+        let index = self.unique_enemy_action(actor, id, RequestKind::FollowUp, label)?;
         if unique && self.pending.has_follow_up(actor, index) {
             return Ok(());
         }
@@ -691,7 +694,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             BattleRow::Front => "request_front_counter_on_ally_attacked",
             BattleRow::Back => "request_counter_on_ally_attacked",
         };
-        let index = self.unique_enemy_action(actor, id, ActionKind::FollowUp, request)?;
+        let index = self.unique_enemy_action(actor, id, RequestKind::FollowUp, request)?;
         self.enqueue_if_new(
             Pending {
                 target_policy: TargetPolicy::AllyCounter {
@@ -708,27 +711,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &self,
         actor: UnitId,
         id: &str,
-        kind: ActionKind,
+        kind: RequestKind,
         request: &str,
     ) -> Result<ActionId, String> {
-        let label = match kind {
-            ActionKind::Skill => "skill",
-            ActionKind::FollowUp => "follow-up",
-            _ => unreachable!("expected a skill or follow-up"),
-        };
         let actions = self.action_table(actor);
-        match *actions.named(id) {
-            [] => Err(format!("unknown {request} action {id:?}")),
-            [index]
-                if !id.is_empty()
-                    && actions.get(index).kind == kind
-                    && self.selection(actor, index).opening.accepts_enemy() =>
-            {
+        match actions.unique_request(id, kind.action_kinds()) {
+            Err(RequestError::Unknown) => Err(format!("unknown {request} action {id:?}")),
+            Ok(index) if !id.is_empty() && self.selection(actor, index).opening.accepts_enemy() => {
                 Ok(index)
             }
-            _ => Err(format!(
-                "{request} requires a unique enemy-targeted {label} {id:?}"
-            )),
+            _ => {
+                let label = match kind {
+                    RequestKind::ExtraSkill => "skill",
+                    RequestKind::FollowUp => "follow-up",
+                    _ => unreachable!("expected a skill or follow-up"),
+                };
+                Err(format!(
+                    "{request} requires a unique enemy-targeted {label} {id:?}"
+                ))
+            }
         }
     }
 
@@ -795,21 +796,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &str,
         label: &str,
     ) -> Result<ActionId, String> {
-        Self::request_action_index(actions, owner, action, ActionKind::FollowUp, label)
+        Self::request_action_index(
+            actions,
+            owner,
+            action,
+            RequestKind::FollowUp.action_kinds(),
+            label,
+        )
     }
 
-    /// 持续监听和即时请求共用同一动作下标，名称重复或类型不符时拒绝绑定。
+    /// 持续监听和即时请求共用同一动作下标。同类动作重名时拒绝绑定。
     /// 已绑定的请求保留执行者和 `ActionId`。接收者改变时，用接收者的动作表重新解析声明。
     pub(super) fn request_action_index(
         actions: &ActionTable<'_>,
         owner: UnitId,
         action: &str,
-        kind: ActionKind,
+        kinds: &[ActionKind],
         label: &str,
     ) -> Result<ActionId, String> {
-        match *actions.named(action) {
-            [] => Err(format!("unknown {label} {owner:?}/{action:?}")),
-            [index] if !action.is_empty() && actions.get(index).kind == kind => Ok(index),
+        match actions.unique_request(action, kinds) {
+            Err(RequestError::Unknown) => Err(format!("unknown {label} {owner:?}/{action:?}")),
+            Ok(index) if !action.is_empty() => Ok(index),
             _ => Err(format!("expected a unique {label} {owner:?}/{action:?}")),
         }
     }
@@ -828,13 +835,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actions: &ActionTable<'_>,
         id: &str,
     ) -> Result<ActionId, String> {
-        match *actions.named(id) {
-            [] => Err(format!("unknown death rattle follow-up {id:?}")),
-            [index] if actions.get(index).resource_free_as(ActionKind::FollowUp) => Ok(index),
-            [_] => Err(format!(
+        match actions.unique_request(id, RequestKind::FollowUp.action_kinds()) {
+            Err(RequestError::Unknown) => Err(format!("unknown death rattle follow-up {id:?}")),
+            Err(RequestError::Ambiguous) => Err(format!("ambiguous death rattle action {id:?}")),
+            Ok(index) if actions.get(index).resource_free_as(ActionKind::FollowUp) => Ok(index),
+            _ => Err(format!(
                 "death rattle action {id:?} must be a resource-free follow-up"
             )),
-            _ => Err(format!("ambiguous death rattle action {id:?}")),
         }
     }
 

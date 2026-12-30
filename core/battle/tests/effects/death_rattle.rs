@@ -74,6 +74,22 @@ fn duel(photo_damage: f64) -> Scenario {
 }
 
 #[test]
+fn death_rattle_requires_one_resource_free_follow_up_among_namesakes() {
+    let mut s = duel(20.);
+    s.waves[0][0].actions[0].id = "photo".into();
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(0)).hp, 980.);
+
+    let free = s.waves[0][0].actions[1].clone();
+    s.waves[0][0].actions[1].energy_cost = 1.;
+    let error = simulate(&s, 42).unwrap_err();
+    assert!(error.contains("resource-free follow-up"), "{error}");
+    s.waves[0][0].actions.push(free);
+    let error = simulate(&s, 42).unwrap_err();
+    assert!(error.contains("ambiguous death rattle"), "{error}");
+}
+
+#[test]
 #[cfg(feature = "diagnostics")]
 fn photo_follows_action_end_and_runs_before_refill_extra_turn_and_cycle_end() {
     let mut input = duel(200.0);

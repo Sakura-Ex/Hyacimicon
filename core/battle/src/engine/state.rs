@@ -720,7 +720,7 @@ pub(super) struct Pending {
     /// 本次请求的调度方式。
     pub(super) kind: RequestKind,
     pub(super) summon: Option<timeline::SummonRequest>,
-    /// 可选动作标识或该执行者动作列表中的索引。
+    /// 登记时选定的当前动作表槽位。未选招的额外回合留空，传统召唤轴使用自己的零号槽。
     pub(super) action: Option<ActionId>,
     /// 登记时的主目标实例，可能已经退场。
     pub(super) primary_target: Option<UnitId>,
@@ -1062,7 +1062,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
         }
         s.validate_enemy_phases()?;
-        insert_priorities::validate_priorities(s)?;
         let control = Self::prepare_control(s, &modifier_index)?;
         let companions = Bindings::links(&rules.characters, s)?;
         for unit in s.allies.iter().chain(s.waves.iter().flatten()) {
@@ -1236,7 +1235,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
             units.push(unit);
         }
         let listeners = listeners::Registry::new(s, &mut units, &modifier_index)?;
-        super::declarations::References::bind(s, declared, &mut modifier_index)?;
+        let mut phase_actions = BTreeMap::new();
+        for (&id, phases) in &rules.enemy_phases {
+            for (offset, phase) in phases.iter().enumerate() {
+                if let Some(actions) = phase.actions.as_deref() {
+                    validate_action_energy(id, actions)?;
+                    phase_actions.insert((id, offset + 2), ActionTable::new(actions));
+                }
+            }
+        }
+        insert_priorities::validate_priorities(rules, &units, &phase_actions)?;
+        let tables = units
+            .iter()
+            .map(|u| &u.spec.actions)
+            .chain(phase_actions.values());
+        super::declarations::References::bind(s, declared, &mut modifier_index, tables)?;
         let mut action_ids = 1u32..;
         let mut bind_actions = |id, table: &mut ActionTable<'a>| {
             table.bind(
@@ -1247,16 +1260,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 &mut action_ids,
             )
         };
-        let mut phase_actions = BTreeMap::new();
-        for (&id, phases) in &rules.enemy_phases {
-            for (offset, phase) in phases.iter().enumerate() {
-                if let Some(actions) = phase.actions.as_deref() {
-                    validate_action_energy(id, actions)?;
-                    let mut table = ActionTable::new(actions);
-                    bind_actions(id, &mut table)?;
-                    phase_actions.insert((id, offset + 2), table);
-                }
-            }
+        for (&(id, _), table) in &mut phase_actions {
+            bind_actions(id, table)?;
         }
         let element_profiles = Self::prepare_memosprites(s, &units[..s.allies.len()])?;
         let opening = rules.opening_battle_event.as_ref().map(|event| {

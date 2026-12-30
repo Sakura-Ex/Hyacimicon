@@ -1,4 +1,4 @@
-//! 建场时解析状态引用，校验本地追击名称，收集命中记录所需的声明。
+//! 建场时解析状态引用，校验本地请求的动作名和类别，收集命中记录所需的声明。
 use super::*;
 use crate::expression::Expression;
 use std::hash::{Hash, Hasher};
@@ -25,18 +25,22 @@ pub(super) struct References<'a, 'i> {
     declared: usize,
     invalid_resource: Option<String>,
     resource_depth: u32,
-    local: Vec<&'a str>,
+    local: Vec<(&'a str, RequestKind)>,
     modifiers: Vec<(&'a str, bool)>,
     implants: Vec<(&'a [String], u32, u32)>,
 }
 
 impl<'a, 'i> References<'a, 'i> {
     /// 同一次遍历收集需要的状态特性与声明，检查完动作引用后再统一绑定。
-    pub fn bind(
+    pub fn bind<'t>(
         s: &'a Scenario,
         declared: usize,
         index: &'i mut modifier_index::ModifierIndex<'a>,
-    ) -> Result<(), String> {
+        tables: impl Iterator<Item = &'t ActionTable<'a>>,
+    ) -> Result<(), String>
+    where
+        'a: 't,
+    {
         let mut refs = Self {
             declared,
             rules: &s.mechanics,
@@ -73,11 +77,8 @@ impl<'a, 'i> References<'a, 'i> {
                 refs.expression(&change.value);
             }
         }
-        for u in s.allies.iter().chain(s.waves.iter().flatten()) {
-            refs.actions(&u.actions)?;
-        }
-        for sprite in &m.memosprites {
-            refs.actions(&sprite.unit.actions)?;
+        for table in tables {
+            refs.actions(table)?;
         }
         for event in &m.scheduled_events {
             refs.effects(&event.effects);
@@ -100,14 +101,6 @@ impl<'a, 'i> References<'a, 'i> {
         }
         for a in &m.traditional_summons {
             refs.effects(&a.action.effects);
-        }
-        for actions in m
-            .enemy_phases
-            .values()
-            .flatten()
-            .filter_map(|p| p.actions.as_deref())
-        {
-            refs.actions(actions)?;
         }
         for t in m
             .triggers
@@ -133,7 +126,6 @@ impl<'a, 'i> References<'a, 'i> {
             }
         }
         for f in m.transformations.values() {
-            refs.actions(&f.entity_actions)?;
             refs.effects(&f.enter_effects);
             refs.effects(&f.end_effects);
             for c in f
@@ -169,15 +161,12 @@ impl<'a, 'i> References<'a, 'i> {
         refs.index.bind(&refs.modifiers, &refs.implants)
     }
 
-    fn actions(&mut self, actions: &'a [Action]) -> Result<(), String> {
-        self.local.clear();
-        for a in actions {
+    fn actions(&mut self, actions: &ActionTable<'a>) -> Result<(), String> {
+        for a in actions.iter() {
             self.effects(&a.effects);
         }
-        for name in self.local.drain(..) {
-            if !actions.iter().any(|a| a.id == name) {
-                return Err(format!("unknown requested action {name}"));
-            }
+        for (name, kind) in self.local.drain(..) {
+            actions.requested(name, kind)?;
         }
         Ok(())
     }
@@ -384,11 +373,16 @@ impl<'a, 'i> References<'a, 'i> {
                 _ => {}
             }
             match e {
+                // 纯效果和额外战技在各自的请求入口检查动作、上下文与目标。
                 Request {
                     action: Some(action),
                     target: Target::SelfUnit,
-                    kind: RequestKind::FollowUp,
-                } => self.local.push(action),
+                    kind:
+                        kind @ (RequestKind::FollowUp
+                        | RequestKind::Ultimate
+                        | RequestKind::FreeUltimate
+                        | RequestKind::ExtraTurn),
+                } => self.local.push((action, *kind)),
                 ImplantRandomWeakness {
                     modifiers,
                     missing_weight,

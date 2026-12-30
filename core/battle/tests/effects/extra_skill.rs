@@ -193,6 +193,67 @@ fn skips_unselectable_targets_and_spends_nothing_with_an_empty_pool() {
 }
 
 #[test]
+fn an_extra_skill_ignores_a_basic_with_the_same_name_in_either_order() {
+    for reverse in [false, true] {
+        let mut s = scene(0);
+        s.allies[0].actions[1].id = "skill".into();
+        if reverse {
+            s.allies[0].actions.reverse();
+        }
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!((r.actions, r.ally_skill_points), (2, 0));
+        close(state(&r, UnitId(0)).energy, 60.);
+        close(state(&r, UnitId(1)).hp, 983.);
+    }
+}
+
+#[test]
+fn an_ally_extra_skill_uses_the_casters_skill_and_the_selected_teammate() {
+    let owner = UnitId(0);
+    let mut hero = unit(owner, 100.);
+    hero.actions = vec![
+        action("aid", vec![damage(90., Target::AllEnemies)]),
+        Action {
+            kind: ActionKind::Skill,
+            sp_cost: 1,
+            ..action(
+                "aid",
+                vec![Effect::WithTargets {
+                    selection: TargetSelection {
+                        area: TargetArea::Primary,
+                        ..TargetSelection::new(TargetSide::Friendly)
+                    },
+                    effects: vec![Effect::Energy {
+                        target: Target::ContextTarget,
+                        amount: 7.,
+                    }],
+                }],
+            )
+        },
+    ];
+    let mut s = scenario(
+        vec![hero, unit(UnitId(1), 1.)],
+        vec![vec![unit(UnitId(2), 1.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.triggers.push(Trigger::new(
+        owner,
+        BattleEvent::BattleStart,
+        vec![Effect::WithTargets {
+            selection: TargetSelection {
+                exclude_self: true,
+                ..TargetSelection::new(TargetSide::Friendly)
+            },
+            effects: vec![request(Some("aid"), Target::ContextTarget)],
+        }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, owner).energy, 0.);
+    close(state(&r, UnitId(1)).energy, 7.);
+    close(state(&r, UnitId(2)).hp, 1000.);
+}
+
+#[test]
 fn rejects_missing_ambiguous_friendly_or_non_skill_requests() {
     for (id, target, message) in [
         (None, Target::SelfUnit, "requires an action ID"),

@@ -12,7 +12,9 @@ use std::{
 use super::operations::ActionProfile;
 use crate::entries::Entries;
 use crate::model::{ActionTargets, EnemyTargets, TargetSide};
-use crate::model::{InputPermission, Lifecycle, SkillAudience};
+use crate::model::{
+    InputPermission, InsertAbilityRule, InsertActionRule, Lifecycle, RequestKind, SkillAudience,
+};
 
 type Names<'a> = HashMap<&'a str, Entries<ActionId>>;
 
@@ -20,6 +22,34 @@ type Names<'a> = HashMap<&'a str, Entries<ActionId>>;
 /// 沿用切片的索引宽度，外部操作可无损往返。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ActionId(pub(super) usize);
+
+/// 专用请求各有自己的错误上下文，查找时保留失败原因。
+pub(super) enum RequestError {
+    Unknown,
+    WrongKind,
+    Ambiguous,
+}
+
+impl InsertActionRule {
+    /// 行动档位只能登记在可进入行动队列的请求上。每张表各自绑定匹配的槽位。
+    pub(super) fn matches_action(&self, action: &Action) -> bool {
+        self.action == action.id
+            && !matches!(
+                self.kind,
+                RequestKind::FollowUp | RequestKind::InsertEffects
+            )
+            && self.kind.action_kinds().contains(&action.kind)
+    }
+}
+
+impl InsertAbilityRule {
+    /// 带独立条件的能力只适用于纯效果。其余能力档位也供追击和额外战技使用。
+    pub(super) fn accepts(&self, kind: ActionKind) -> bool {
+        kind == ActionKind::InsertEffects
+            || (self.condition.is_none()
+                && matches!(kind, ActionKind::FollowUp | ActionKind::Skill))
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct BoundCombo<'a> {
@@ -196,10 +226,10 @@ impl<'a> ActionTable<'a> {
             });
         }
         if let Some(rule) = m.basic_enhancements.get(&owner) {
-            choices.enhancement = Some(
-                [&rule.enhance, &rule.cancel]
-                    .map(|id| self.find(id, |_| true).expect("强化与取消动作已经校验")),
-            );
+            choices.enhancement = Some([&rule.enhance, &rule.cancel].map(|id| {
+                self.find(id, |a| a.kind == ActionKind::Skill)
+                    .expect("强化与取消动作已经校验")
+            }));
         }
         if let Some(rule) = m.assist_skills.get(&owner) {
             choices.assist = self.find(&rule.action, |a| a.kind == ActionKind::Skill);
@@ -222,7 +252,7 @@ impl<'a> ActionTable<'a> {
         if let Some(form) = form {
             for (name, checks) in &form.actions {
                 let id = self
-                    .find(name, |_| true)
+                    .find(name, |a| a.kind.is_turn_action())
                     .ok_or_else(|| format!("unknown transformation skill {owner:?}/{name}"))?;
                 choices.priority.push((id, checks));
             }
@@ -378,11 +408,11 @@ impl<'a> ActionTable<'a> {
                 auto_target_lock,
                 form_checks: form.and_then(|r| r.required.get(id)).map(Vec::as_slice),
                 enhanced_form_basic: resource_form.is_some_and(|f| f.enhanced_basic == id),
-                ability: m.insert_ability(owner, id),
+                ability: m.insert_ability(owner, id).filter(|r| r.accepts(a.kind)),
                 priorities: priorities
                     .into_iter()
                     .flatten()
-                    .filter(|r| r.action == a.id)
+                    .filter(|r| r.matches_action(a))
                     .collect(),
                 request_only,
                 blast,
@@ -427,6 +457,49 @@ impl<'a> ActionTable<'a> {
                 .and_then(|m| m.get(name))
                 .map_or(&[], Entries::as_slice),
         }
+    }
+
+    /// 先按允许的类别缩小同名候选集。费用、权限和目标只检查最终选中的槽位。
+    fn matching<'t>(
+        &'t self,
+        named: &'t [ActionId],
+        kinds: &'t [ActionKind],
+    ) -> impl Iterator<Item = ActionId> + 't {
+        named
+            .iter()
+            .copied()
+            .filter(move |&id| kinds.contains(&self.get(id).kind))
+    }
+
+    /// 普通请求按声明顺序选定首个同名且种类匹配的动作。入队后沿用该槽位。
+    pub(super) fn requested(&self, name: &str, kind: RequestKind) -> Result<ActionId, String> {
+        let named = self.named(name);
+        let kinds = kind.action_kinds();
+        self.matching(named, kinds).next().ok_or_else(|| {
+            if named.is_empty() {
+                return format!("unknown requested action {name}");
+            }
+            let found: Vec<_> = named.iter().map(|&id| self.get(id).kind).collect();
+            format!("requested action {name:?} for {kind:?} requires {kinds:?}, found {found:?}")
+        })
+    }
+
+    /// 持续监听及指定目标的请求必须能确定唯一的同类动作。
+    pub(super) fn unique_request(
+        &self,
+        name: &str,
+        kinds: &[ActionKind],
+    ) -> Result<ActionId, RequestError> {
+        let named = self.named(name);
+        if named.is_empty() {
+            return Err(RequestError::Unknown);
+        }
+        let mut matches = self.matching(named, kinds);
+        let slot = matches.next().ok_or(RequestError::WrongKind)?;
+        if matches.next().is_some() {
+            return Err(RequestError::Ambiguous);
+        }
+        Ok(slot)
     }
 
     /// 从同名候选中选出首个满足条件的槽位。

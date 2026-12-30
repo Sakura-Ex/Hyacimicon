@@ -424,19 +424,38 @@ impl BattleEvent {
 /// 通过 [`Effect::Request`] 申请。终结技和额外回合按[插入行动](Mechanics::set_insert_action_priority)排队，
 /// 追击和纯效果按[插入能力](Mechanics::set_insert_ability_priority)排队。额外战技默认按能力排队，
 /// 登记 [`InsertActionRule`] 后按行动排队。入队时确定优先级，同级按入队顺序处理，出队时复查资格。
+///
+/// [`Effect::Request`] 按名称和下列类别一起匹配。普通终结技、免费终结技、预选额外回合和追击
+/// 取声明顺序中首个匹配项。额外战技在同名战技中要求唯一。纯效果名称须在整张表中唯一。
+/// 费用和权限在选定动作后检查，失效时保留原选择供中止事件使用。
 pub enum RequestKind {
-    /// 固定释放终结技，取得执行权后付费。插入终结技不触发额外回合开始事件。
+    /// 指定 [`ActionKind::Ultimate`]，取得执行权后付费。插入终结技跳过额外回合开始事件。
     Ultimate,
-    /// 通过施放权限检查后免费施放指定终结技。
+    /// 通过施放权限检查后免费施放指定的 [`ActionKind::Ultimate`]。
     FreeUltimate,
-    /// 额外回合，可预选动作或在取得执行权后选招。
+    /// 额外回合，可预选 [`ActionKind::Basic`] 或 [`ActionKind::Skill`]，也可在取得执行权后选招。
+    /// [`PersistentResponse::ExtraTurnSkill`] 限定为战技。
     ExtraTurn,
-    /// 在动作边界免战技点施放本人战技。对敌战技继承主目标，指定队友时用 [`Target::ContextTarget`] 绑定队友。
+    /// 在动作边界免战技点施放本人的 [`ActionKind::Skill`]。对敌战技继承主目标，指定队友时用 [`Target::ContextTarget`] 绑定队友。
     ExtraSkill,
-    /// 在行动边界执行指定动作的效果，不计行动次数，不派发施放和行动结束事件。
+    /// 在行动边界执行 [`Action::insert_effects`] 定义的零收支效果，不计行动次数，不派发施放和行动结束事件。
     InsertEffects,
-    /// 在完整动作边界调度的追击。要沿用队友攻击的主目标，见 [`Effect::RequestFollowUpOnAllyAttack`]。
+    /// 在完整动作边界调度 [`ActionKind::FollowUp`]。要沿用队友攻击的主目标，见 [`Effect::RequestFollowUpOnAllyAttack`]。
     FollowUp,
+}
+
+impl RequestKind {
+    /// 具名请求和优先级声明共用的候选类别。候选顺序由执行者的动作表决定。
+    pub(crate) fn action_kinds(self) -> &'static [ActionKind] {
+        use ActionKind::*;
+        match self {
+            Self::Ultimate | Self::FreeUltimate => &[Ultimate],
+            Self::ExtraTurn => ActionKind::TURN_ACTIONS,
+            Self::ExtraSkill => &[Skill],
+            Self::InsertEffects => &[InsertEffects],
+            Self::FollowUp => &[FollowUp],
+        }
+    }
 }
 
 /// 事件参与者和行动轴的身份。传统召唤物与独立轴有各自的名字，

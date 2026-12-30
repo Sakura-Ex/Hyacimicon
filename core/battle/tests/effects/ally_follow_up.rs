@@ -438,6 +438,15 @@ fn a_teammates_traditional_summon_leaves_the_listener_in_control_of_its_own_foll
 }
 
 #[test]
+fn targeted_follow_up_binds_the_only_matching_follow_up() {
+    let mut s = scene(vec![damage(10., Target::AbilityTarget)]);
+    s.allies[1].actions[0].id = "chase".into();
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(1)).energy, 30.);
+    close(state(&r, UnitId(2)).hp, 890.);
+}
+
+#[test]
 fn requires_a_unique_follow_up_with_an_opposing_primary_target() {
     let base = scene(vec![damage(10., Target::AbilityTarget)]);
     let mut friendly = base.clone();
