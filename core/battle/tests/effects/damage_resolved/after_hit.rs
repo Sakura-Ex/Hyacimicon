@@ -417,3 +417,72 @@ fn an_unattached_task_cannot_credit_the_attack_draining_the_queue() {
     close(actor.dynamic_values[&"outer".into()], 30.);
     close(actor.energy, 0.);
 }
+
+#[test]
+fn deferred_death_and_its_root_task_share_the_lethal_child_attack() {
+    use EventValue::*;
+    let first = UnitId(1);
+    let second = UnitId(2);
+    let mut s = scene(vec![Effect::WithDamageTag {
+        tag: 1,
+        effects: vec![damage(30., Target::EnemyLowestHp)],
+    }]);
+    s.waves[0][0].initial_hp = 100.;
+    s.waves[0].push(unit(second, 1.));
+    install_profiles(&mut s);
+    s.mechanics.triggers = vec![
+        listen(
+            BattleEvent::Hit,
+            vec![
+                on_tag(
+                    1,
+                    vec![Effect::DeferDeathSettlement {
+                        effects: vec![Effect::AttackInstance {
+                            effects: vec![tagged(2, 100.)],
+                        }],
+                    }],
+                ),
+                on_tag(
+                    3,
+                    vec![record("extra_id", AttackId), record("sum", AttackDamage)],
+                ),
+            ],
+        ),
+        Trigger {
+            subject: Some(first.into()),
+            ..listen(
+                BattleEvent::BeforeIncapacitation,
+                vec![
+                    record("lethal_id", AttackId),
+                    record("lethal_hit", HitIndex),
+                    record("settled", AttackDamage),
+                    later(
+                        true,
+                        vec![Effect::WithDamageTag {
+                            tag: 3,
+                            effects: vec![additional(5., true)],
+                        }],
+                    ),
+                ],
+            )
+        },
+        listen(
+            BattleEvent::AttackCompleted,
+            vec![record("parent", AttackDamage)],
+        ),
+    ];
+    let r = simulate(&s, 6).unwrap();
+    let values = &state(&r, UnitId(0)).dynamic_values;
+    for (key, expected) in [
+        ("lethal_id", 2.),
+        ("lethal_hit", 1.),
+        ("settled", 200.),
+        ("extra_id", 2.),
+        ("sum", 205.),
+        ("parent", 30.),
+    ] {
+        close(values[&key.into()], expected);
+    }
+    close(state(&r, first).hp, 0.);
+    close(state(&r, second).hp, 895.);
+}

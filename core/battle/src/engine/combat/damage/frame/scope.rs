@@ -223,15 +223,13 @@ impl Attacks {
 
 impl<F: DamageFormula> State<'_, F> {
     /// 保存当前命中的归属。直接效果和付款沿用出手帧，监听器按触发事件认领。
-    pub(in crate::engine) fn capture_attack(&mut self) -> AttackRef {
+    pub(in crate::engine) fn capture_attack(&mut self, event: EventContext) -> AttackRef {
         let frame = &self.attack;
         let attached = match frame.key() {
             None => false,
             Some(_) if frame.depth == self.event_depth => true,
-            Some(AttackKey::Unit(_, id)) => {
-                self.event.attack_snapshot().is_some_and(|a| a.id == id)
-            }
-            Some(AttackKey::Axis(axis)) => self.event.source == Some(Source::Axis(axis)),
+            Some(AttackKey::Unit(_, id)) => event.attack_snapshot().is_some_and(|a| a.id == id),
+            Some(AttackKey::Axis(axis)) => event.source == Some(Source::Axis(axis)),
         };
         if !attached {
             return AttackRef(None);

@@ -12,6 +12,7 @@ impl<F: DamageFormula> State<'_, F> {
         recipient: UnitId,
         action: EffectOrigin<'_>,
         context: EventContext,
+        life: combat::DamageLife,
     ) -> Result<(), String> {
         let event = BattleEvent::HpGuardCheck;
         if !self.listeners.observes(event) || !self.units[recipient].alive() {
@@ -19,7 +20,13 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let subject = Some(recipient.into());
         let reaction = Some(Reaction::HpGuardCheck);
-        self.dispatch_event(event, subject, Some(action), reaction, context)
+        self.dispatch_event(
+            event,
+            subject,
+            Some(action),
+            reaction,
+            context.for_life(life),
+        )
     }
 
     /// 通知本次生命变化。恢复标记取自写入生命的那一刻，嵌套治疗结束后仍指向本次变化。
@@ -30,6 +37,24 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         recovered_from_zero: bool,
     ) -> Result<(), String> {
+        self.notify_hp_change_in_life(
+            recipient,
+            source,
+            action,
+            recovered_from_zero,
+            self.damage_life(recipient),
+        )
+    }
+
+    /// 恢复期间的防护响应可能再次扣血。损血还要核对原受击部位及其生命池。
+    pub(super) fn notify_hp_change_in_life(
+        &mut self,
+        recipient: UnitId,
+        source: Option<Source>,
+        action: EffectOrigin<'_>,
+        recovered_from_zero: bool,
+        life: combat::DamageLife,
+    ) -> Result<(), String> {
         let mut context = EventContext {
             source,
             target: Some(recipient),
@@ -37,13 +62,19 @@ impl<F: DamageFormula> State<'_, F> {
         };
         if recovered_from_zero {
             context.change = EventResult::RecoveredFromZero;
-            self.notify_hp_guard(recipient, action, context)?;
+            self.notify_hp_guard(recipient, action, context, life)?;
         }
         let event = BattleEvent::HpChanged;
         if !self.listeners.observes(event) {
             return Ok(());
         }
-        self.dispatch_event(event, Some(recipient.into()), Some(action), None, context)
+        self.dispatch_event(
+            event,
+            Some(recipient.into()),
+            Some(action),
+            None,
+            context.for_life(life),
+        )
     }
 
     pub(super) fn set_hp_fraction(

@@ -298,7 +298,13 @@ impl<F: DamageFormula> State<'_, F> {
                 key: layer.key,
             },
         };
-        self.dispatch_event(event, Some(target.into()), action, None, context)
+        self.dispatch_event(
+            event,
+            Some(target.into()),
+            action,
+            None,
+            context.for_life(self.damage_life(target)),
+        )
     }
 
     pub(super) fn grant_shield(

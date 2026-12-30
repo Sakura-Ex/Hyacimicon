@@ -186,10 +186,17 @@ pub(in crate::engine) struct DamageReceipt {
 /// 扣血后补齐本击的累计，事件与死亡处理共用这份结果。
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct DamageReport {
+    life: DamageLife,
     receipt: DamageReceipt,
     pub(in crate::engine) attack: Option<state::AttackSnapshot>,
     pub(in crate::engine) target_total: f64,
     pub(in crate::engine) joint: bool,
+}
+
+impl DamageReport {
+    pub(in crate::engine) fn life(&self) -> DamageLife {
+        self.life
+    }
 }
 
 impl std::ops::Deref for DamageReport {
@@ -199,14 +206,34 @@ impl std::ops::Deref for DamageReport {
     }
 }
 
-/// 扣血和攻击记账已经完成。代偿或同段后续付款可在通知前改变生命归属。
-struct AppliedHit {
-    life: DamageLife,
-    pool: UnitId,
-    context: EventContext,
+/// 每次实扣只发出一份记录。分摊先补齐通知序号，随后与即时命中一样交给损血流程消费。
+#[must_use]
+pub(in crate::engine) struct AppliedHit {
+    report: DamageReport,
     broken: Vec<shield::Layer>,
-    zero: bool,
     scope: state::TargetContext,
+}
+
+impl AppliedHit {
+    pub(in crate::engine) fn scope(&self) -> state::TargetContext {
+        self.scope
+    }
+
+    pub(in crate::engine) fn broken(&self) -> &[shield::Layer] {
+        &self.broken
+    }
+
+    pub(in crate::engine) fn event(&self) -> EventContext {
+        EventContext::for_unit(
+            self.report.source,
+            self.report.life.victim,
+            EventResult::Damage(self.report),
+        )
+    }
+
+    pub(in crate::engine) fn report(&self) -> &DamageReport {
+        &self.report
+    }
 }
 
 impl state::CombatUnit<'_> {
@@ -225,13 +252,17 @@ pub(in crate::engine) struct DamageLife {
 }
 
 impl DamageLife {
+    pub(in crate::engine) fn pool(self) -> UnitId {
+        self.pool.id()
+    }
+
     /// 复查受击者和当前生命池主体的身份与版本。延后任务和分摊可各自判断执行资格。
     pub(in crate::engine) fn same_life<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
         self == state.damage_life(self.victim)
     }
 
     /// 同段中已经扣至零的份额仍在等待统一的救援和退场判定。
-    fn in_segment<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
+    pub(in crate::engine) fn in_segment<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
         self.same_life(state)
             && (state.units[self.victim].alive() || state.pending_target_on_field(self.victim))
     }
@@ -1019,27 +1050,21 @@ impl<F: DamageFormula> State<'_, F> {
             else {
                 return Ok(None);
             };
-            let report = applied.context.damage();
-            let amount = report.map(|hit| hit.amount);
-            if !applied.life.in_segment(state) {
-                return Ok(amount);
-            }
+            let amount = applied.report.amount;
+            let is_break = applied.report.break_damage;
             let notify = |s: &mut Self| {
-                s.finish_prepared_loss(
-                    applied.pool,
-                    applied.context,
-                    action,
-                    &applied.broken,
-                    applied.zero,
-                )
+                if let Some(hit) = s.notify_damage(action, applied)? {
+                    s.settle_deaths(action, [hit])?;
+                }
+                Ok(())
             };
             // 击破回调沿用当前元素，其余损血回调从独立的伤害上下文开始。
-            if report.is_some_and(|hit| hit.break_damage) {
+            if is_break {
                 notify(state)?;
             } else {
                 state.with_damage_context(Default::default(), notify)?;
             }
-            Ok(amount)
+            Ok(Some(amount))
         })
     }
 
@@ -1308,23 +1333,22 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let (target_total, joint) = self.record_damage_totals(actor, life, kind, amount)?;
         let report = DamageReport {
+            life,
             receipt,
             attack: self.damage_attack_snapshot(additional),
             target_total,
             joint,
         };
         self.mark_reporter_hit(actor, victim, action, report.attack_type)?;
-        let context = EventContext::for_unit(report.source, victim, EventResult::Damage(report));
+        debug_assert_eq!(life.pool(), pool);
+        let applied = AppliedHit {
+            report,
+            broken,
+            scope: self.target_context(),
+        };
         if let Some((guard, cost)) = guard {
             self.pay_guard_cost(guard, action, cost)?;
         }
-        Ok(Some(AppliedHit {
-            life,
-            pool,
-            context,
-            broken,
-            zero,
-            scope: self.target_context(),
-        }))
+        Ok(Some(applied))
     }
 }

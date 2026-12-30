@@ -409,7 +409,7 @@ let effect = fields.stacks.set(fields.limit.read());
 
 攻击者在 `AfterAttack` 或 `AttackCompleted` 监听器中追加直接命中时，`RetargetAttackRandom` 可在本次回调派发期间选取这些目标。正式命中名单、遍历、队友重选和限定分摊仍使用原攻击的命中记录。显式子攻击有自己的名单。见[收尾重选测试](../../../core/battle/tests/timeline/attack_instances.rs)。
 
-范围结束时先处理所有濒死救援，再逐个处理复活、登记转阶段或退场。搭档被控制或召回也会完成已登记的结算。同层嵌套沿用外层边界，独立监听另行处理。游戏内已确认搭档打完后统一结算死亡。模拟按致死命中记录攻击来源和当时的累计值。目标在范围内恢复生命时，撤销该实例的记录。再次归零时，按新的致死顺序登记。救援与归属时点仍待实测。见[延后死亡用例](../../../core/battle/tests/timeline/memosprites/joint_attack/deferred.rs)和[恢复后再次致死用例](../../../core/battle/tests/effects/damage_resolved/tags.rs)。
+范围结束时先处理所有濒死救援，再逐个处理复活、登记转阶段或退场。搭档被控制或召回也会完成已登记的结算。同层嵌套沿用外层边界，独立监听另行处理。游戏内已确认搭档打完后统一结算死亡。模拟保留致死命中的来源、目标、命中序号和当时的逐目标累计。延后救援、判死及其登记的[命中结束任务](../../../core/battle/tests/effects/damage_resolved/after_hit.rs)回到原攻击，`AttackDamage` 读取该攻击的最新累计。目标在范围内恢复生命时，撤销该实例的记录。再次归零时，按新的致死顺序登记。救援与归属时点仍待实测。见[延后死亡用例](../../../core/battle/tests/timeline/memosprites/joint_attack/deferred.rs)和[恢复后再次致死用例](../../../core/battle/tests/effects/damage_resolved/tags.rs)。
 
 受控普攻由搭档先出手时，先检查搭档的在场与行动资格。首次需要主目标时，按原施放者的动作槽和当前嘲讽选敌，再检查搭档能否攻击该目标。搭档无法行动或命中分支未触发时，保留下一次随机抽取。同段双方共用主目标，原目标死亡后取消依赖它的联动攻击。
 

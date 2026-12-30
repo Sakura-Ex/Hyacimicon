@@ -11,7 +11,34 @@ pub(in crate::engine) struct DeathRecord {
     marks: Entries<(ModifierId, Option<UnitId>)>,
 }
 
-type LethalHit = (UnitId, EventContext, state::TargetContext);
+/// 归零时保留受击部位及其生命池。延后判死还要回到这次命中的攻击帧。
+#[derive(Clone)]
+pub(in crate::engine) struct LethalHit {
+    life: combat::DamageLife,
+    context: EventContext,
+    scope: state::TargetContext,
+    deferred: Option<combat::AttackRef>,
+}
+
+impl LethalHit {
+    fn with_pending<F: DamageFormula>(
+        &self,
+        state: &mut State<'_, F>,
+        run: impl FnOnce(&mut State<'_, F>, UnitId, EventContext) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let pool = self.life.pool();
+        if !self.life.same_life(state) || !state.units[pool].pending_zero {
+            return Ok(());
+        }
+        state.with_target_context(self.scope, |state| {
+            let settle = |state: &mut State<'_, F>| run(state, pool, self.context);
+            match self.deferred {
+                Some(attack) => state.with_captured_attack(attack, settle),
+                None => settle(state),
+            }
+        })
+    }
+}
 
 #[derive(Clone)]
 pub(in crate::engine) struct DeferredDeaths {
@@ -100,48 +127,62 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return self.apply_effects(actor, action, effects);
         }
-        let parent = self.deferred_deaths.take().map(Box::new);
-        self.deferred_deaths = Some(DeferredDeaths {
-            depth: self.event_depth,
-            target_side: !self.units[actor].ally,
-            hits: Vec::new(),
-            parent,
-        });
-        let result = self.apply_effects(actor, action, effects);
-        let window = self
-            .deferred_deaths
-            .take()
-            .expect("death scope installed before running effects");
-        self.deferred_deaths = window.parent.map(|parent| *parent);
-        result?;
-        let hits = window.hits;
-        if hits.is_empty() {
-            return Ok(());
-        }
-        self.settle_deaths(action, hits.iter().copied())
+        self.with_retained_attacks(|state| {
+            let parent = state.deferred_deaths.take().map(Box::new);
+            state.deferred_deaths = Some(DeferredDeaths {
+                depth: state.event_depth,
+                target_side: !state.units[actor].ally,
+                hits: Vec::new(),
+                parent,
+            });
+            let result = state.apply_effects(actor, action, effects);
+            let window = state
+                .deferred_deaths
+                .take()
+                .expect("death scope installed before running effects");
+            state.deferred_deaths = window.parent.map(|parent| *parent);
+            result?;
+            if window.hits.is_empty() {
+                return Ok(());
+            }
+            state.settle_deaths(action, window.hits)
+        })
     }
 
-    /// 损血事件可以当场恢复生命。只登记仍待救援的伤害，保留首次归零的命中。
-    pub(in crate::engine) fn defer_death(
+    /// 损血响应可以当场救援。仍在等待判死时，原命中的来源和读数随生命池一起交给后续阶段。
+    pub(super) fn prepare_death(
         &mut self,
-        target: UnitId,
-        mut context: EventContext,
-    ) -> bool {
-        let scope = self.target_context();
-        let Some(window) = &mut self.deferred_deaths else {
-            return false;
-        };
-        let unit = &self.units[target];
-        if self.event_depth != window.depth
-            || unit.ally != window.target_side
-            || !unit.pending_zero
-            || context.damage().is_none()
-        {
-            return false;
+        life: combat::DamageLife,
+        context: EventContext,
+    ) -> Option<LethalHit> {
+        let pool = life.pool();
+        let unit = &self.units[pool];
+        if !unit.pending_zero || !life.same_life(self) {
+            return None;
         }
-        context.target = Some(target);
-        window.hits.push((target, context, scope));
-        true
+        let mut hit = LethalHit {
+            life,
+            context: EventContext {
+                target: Some(pool),
+                ..context
+            },
+            scope: self.target_context(),
+            deferred: None,
+        };
+        if context.damage().is_some()
+            && self.deferred_deaths.as_ref().is_some_and(|window| {
+                window.depth == self.event_depth && unit.ally == window.target_side
+            })
+        {
+            hit.deferred = Some(self.capture_attack(context));
+            self.deferred_deaths
+                .as_mut()
+                .expect("matched death scope")
+                .hits
+                .push(hit);
+            return None;
+        }
+        Some(hit)
     }
 
     /// 恢复时撤销该实例的归零记录，包括监听器暂停的外层范围。再次致死时按新顺序登记。
@@ -151,7 +192,7 @@ impl<F: DamageFormula> State<'_, F> {
         }
         let mut current = self.deferred_deaths.as_mut();
         while let Some(window) = current {
-            window.hits.retain(|&(id, ..)| id != target);
+            window.hits.retain(|hit| hit.life.pool() != target);
             current = window.parent.as_deref_mut();
         }
     }
@@ -164,7 +205,10 @@ impl<F: DamageFormula> State<'_, F> {
                 let pool = self.hp_recipient(id);
                 window.depth == self.event_depth
                     && self.pending_target_on_field(id)
-                    && window.hits.iter().any(|&(target, ..)| target == pool)
+                    && window
+                        .hits
+                        .iter()
+                        .any(|hit| hit.life.pool() == pool && hit.life.same_life(self))
             })
     }
 
@@ -172,17 +216,22 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn settle_deaths(
         &mut self,
         action: EffectOrigin<'_>,
-        hits: impl Iterator<Item = LethalHit> + Clone,
+        hits: impl AsRef<[LethalHit]>,
     ) -> Result<(), String> {
-        for (target, context, scope) in hits.clone() {
-            self.with_target_context(scope, |state| state.intercept_loss(target, context, action))?;
+        let hits = hits.as_ref();
+        for hit in hits {
+            hit.with_pending(self, |state, _, context| {
+                state.intercept_loss(hit.life, context, action)
+            })?;
         }
-        for (target, _, scope) in hits.clone() {
-            self.with_target_context(scope, |state| state.guard_loss(target, action))?;
+        for hit in hits {
+            hit.with_pending(self, |state, pool, _| state.guard_loss(pool, action))?;
         }
         self.finish_guard_window();
-        for (target, context, scope) in hits {
-            self.with_target_context(scope, |state| state.finish_loss(target, context, action))?;
+        for hit in hits {
+            hit.with_pending(self, |state, pool, context| {
+                state.finish_loss(pool, context, action)
+            })?;
         }
         Ok(())
     }

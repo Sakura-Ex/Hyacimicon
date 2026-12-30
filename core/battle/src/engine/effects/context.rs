@@ -167,7 +167,7 @@ impl<F: DamageFormula> State<'_, F> {
                 .and_then(|s| s.combatant(self))
                 .map(|i| self.damage_life(i)),
             target: self.event.target.map(|i| self.damage_life(i)),
-            attack: self.capture_attack(),
+            attack: self.capture_attack(self.event),
             event: self.event,
             depth: self.event_depth,
             targets: self.capture_response_targets(),

@@ -2,6 +2,30 @@
 use crate::engine::listeners::HookOwner;
 use crate::engine::*;
 
+/// 事件携带的读数可来自更早的生命。只有本次派发依赖的生命变化时才中止余下响应。
+pub(in crate::engine) struct Notification {
+    context: EventContext,
+    life: Option<combat::DamageLife>,
+}
+
+impl From<EventContext> for Notification {
+    fn from(context: EventContext) -> Self {
+        Self {
+            context,
+            life: None,
+        }
+    }
+}
+
+impl EventContext {
+    pub(in crate::engine) fn for_life(self, life: combat::DamageLife) -> Notification {
+        Notification {
+            context: self,
+            life: Some(life),
+        }
+    }
+}
+
 /// 收集响应时固定实例身份、效果和施加时的面板。嵌套回调可刷新或移除原实例。
 struct ModifierResponse<'a> {
     priority: i32,
@@ -346,15 +370,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         subject: Option<Source>,
         action: Option<EffectOrigin<'_>>,
         reaction: Option<Reaction>,
-        context: EventContext,
+        notification: impl Into<Notification>,
     ) -> Result<(), String> {
+        let notification = notification.into();
+        if notification.life.is_some_and(|life| !life.same_life(self)) {
+            return Ok(());
+        }
         self.settle_live_panel()?;
         if self.event_depth >= 64 {
             return Err("runtime event recursion exceeds 64".into());
         }
         self.limits.enter(event, subject);
         let result = if self.listeners.observes(event) {
-            self.dispatch_observed(event, subject, action, reaction, context)
+            self.dispatch_observed(event, subject, action, reaction, notification)
         } else {
             Ok(())
         };
@@ -369,10 +397,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         subject: Option<Source>,
         action: Option<EffectOrigin<'_>>,
         reaction: Option<Reaction>,
-        context: EventContext,
+        notification: Notification,
     ) -> Result<(), String> {
+        let Notification { context, life } = notification;
         self.with_event_context(context, self.event_depth + 1, reaction, |state| {
-            state.run_listeners(event, subject, action)?;
+            state.run_listeners(event, subject, action, life)?;
+            if life.is_some_and(|life| !life.same_life(state)) {
+                return Ok(());
+            }
             // 保命请求在本次事件的监听器执行完后兑现，旁观者也能收到濒死通知。
             if let Some(Reaction::Prevention {
                 recipient,
@@ -515,6 +547,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         event: BattleEvent,
         source: Option<Source>,
         action: Option<EffectOrigin<'_>>,
+        bound: Option<combat::DamageLife>,
     ) -> Result<(), String> {
         let subject = source.and_then(Source::unit);
         let subject_axis = match source {
@@ -570,6 +603,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         // 场景监听已在建场时排序。同档依次执行主体状态、目标状态和场景监听。
         let mut next = entry.first;
         loop {
+            // 同一次派发的前一项响应也可能复活受击部位或生命池主体。
+            if bound.is_some_and(|life| !life.same_life(self)) {
+                return Ok(());
+            }
             if event == BattleEvent::BeforeIncapacitation
                 && subject.is_some_and(|i| !self.units[i].pending_zero)
             {
@@ -744,119 +781,137 @@ impl<'a, F: DamageFormula> State<'a, F> {
         context: EventContext,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
-        let target = self.hp_recipient(target);
-        let zero = self.write_values(|write| write.consume_hp(target, change))?;
-        self.finish_prepared_loss(target, context, action, &[], zero)
-    }
-
-    /// 实扣已登记。代偿期间可能触发其他损血，返回后沿用原生命池和归零判定。
-    pub(in crate::engine) fn finish_prepared_loss(
-        &mut self,
-        target: UnitId,
-        context: EventContext,
-        action: EffectOrigin<'_>,
-        broken: &[shield::Layer],
-        zero: bool,
-    ) -> Result<(), String> {
-        self.notify_loss(target, context, action, broken, zero)?;
-        if zero && !self.defer_death(target, context) {
-            let context = EventContext {
-                target: Some(target),
-                ..context
-            };
-            self.intercept_loss(target, context, action)?;
-            self.guard_loss(target, action)?;
-            self.finish_guard_window();
-            self.finish_loss(target, context, action)?;
+        let life = self.damage_life(target);
+        let zero = self.write_values(|write| write.consume_hp(life.pool(), change))?;
+        if context.value(EventValue::HpLoss, None)? > 0. {
+            self.notify_hp_loss(life, context, action, zero)?;
+        }
+        if zero {
+            if let Some(hit) = self.prepare_death(life, context) {
+                self.settle_deaths(action, [hit])?;
+            }
         }
         Ok(())
     }
 
-    pub(in crate::engine) fn notify_loss(
+    /// 消费实扣记录。即时命中可立即判死，分摊段先收齐所有通知返回的归零记录。
+    pub(in crate::engine) fn notify_damage(
         &mut self,
-        target: UnitId,
-        context: EventContext,
         action: EffectOrigin<'_>,
-        broken: &[shield::Layer],
-        zero: bool,
-    ) -> Result<(), String> {
-        if context.value(EventValue::HpLoss, None)? > 0.0 {
-            use BattleEvent::{
-                AllyHpLost, AllyHpLostOncePerAttack, FrontCharacterHpLost, HpConsumed, HpLost,
-                UnitHpLost,
-            };
-            // 失去生命的单位可能代替原目标承伤。后续命中与破盾仍按原上下文结算。
-            let context = EventContext {
-                target: Some(target),
-                ..context
-            };
-            let notify = |state: &mut Self, event, reaction| {
-                state.dispatch_event(event, Some(target.into()), Some(action), reaction, context)
-            };
-            let observes_loss = self.listeners.observes(HpLost);
-            if self.units[target].ally
-                && self.listeners.observes(AllyHpLostOncePerAttack)
-                && self.attack.claim_hp_loss(context.attack_snapshot(), target)
-            {
-                notify(self, AllyHpLostOncePerAttack, None)?;
-            }
-            if !zero && self.units[target].ally && self.listeners.observes(AllyHpLost) {
-                notify(self, AllyHpLost, None)?;
-            }
-            let unit = &self.units[target];
-            if unit.alive()
-                && self.is_participating_character(target)
-                && unit.on_row(BattleRow::Front)
-                && self.listeners.observes(FrontCharacterHpLost)
-            {
-                notify(self, FrontCharacterHpLost, None)?;
-            }
-            let reaction = || Some(Reaction::HpLoss { recipient: target });
-            if observes_loss {
-                notify(self, HpLost, reaction())?;
-            }
-            if self.listeners.observes(UnitHpLost) {
-                notify(self, UnitHpLost, reaction())?;
-            }
-            self.notify_hp_guard(target, action, context)?;
-            self.notify_hp_change(target, context.source, action, false)?;
-            if matches!(context.change, EventResult::Consumption { .. }) {
-                notify(self, HpConsumed, None)?;
-            }
+        hit: combat::AppliedHit,
+    ) -> Result<Option<super::death::LethalHit>, String> {
+        let life = hit.report().life();
+        if !life.in_segment(self) {
+            return Ok(None);
         }
-        if let Some(report) = context.damage() {
+        self.with_target_context(hit.scope(), |state| {
+            let context = hit.event();
+            let report = hit.report();
+            if report.hp_loss > 0. {
+                state.notify_hp_loss(life, context, action, report.lethal)?;
+            }
+            // 受击部位和生命池任意一方换命，原实扣仍入账，后续通知到此为止。
             if report.counts_as_hit {
-                self.dispatch_event(
+                state.dispatch_event(
                     BattleEvent::Hit,
                     context.source,
                     Some(action),
                     None,
-                    context,
+                    context.for_life(life),
                 )?;
             }
-            // 击破等独立伤害也完成结算。复用扣盾扣血时的快照，避免命中监听器的嵌套攻击改写读数。
             let resolved = BattleEvent::DamageResolved;
-            if self.listeners.observes(resolved) {
-                self.dispatch_event(resolved, context.source, Some(action), None, context)?;
+            if state.listeners.observes(resolved) {
+                state.dispatch_event(
+                    resolved,
+                    context.source,
+                    Some(action),
+                    None,
+                    context.for_life(life),
+                )?;
             }
-        }
-        for &layer in broken {
-            self.shield_event(
-                BattleEvent::ShieldBroken,
-                context.target.unwrap_or(target),
-                layer,
+            for &layer in hit.broken() {
+                if !life.same_life(state) {
+                    return Ok(None);
+                }
+                state.shield_event(BattleEvent::ShieldBroken, life.victim, layer, Some(action))?;
+            }
+            Ok(if report.lethal {
+                state.prepare_death(life, context)
+            } else {
+                None
+            })
+        })
+    }
+
+    /// 主动耗血与命中共用损血通知。每次重入后都沿用实扣时的生命和生命池。
+    fn notify_hp_loss(
+        &mut self,
+        life: combat::DamageLife,
+        context: EventContext,
+        action: EffectOrigin<'_>,
+        zero: bool,
+    ) -> Result<(), String> {
+        let target = life.pool();
+        use BattleEvent::{
+            AllyHpLost, AllyHpLostOncePerAttack, FrontCharacterHpLost, HpConsumed, HpLost,
+            UnitHpLost,
+        };
+        // 失去生命的单位可能代替原目标承伤。后续命中与破盾仍按原上下文结算。
+        let context = EventContext {
+            target: Some(target),
+            ..context
+        };
+        let notify = |state: &mut Self, event, reaction| {
+            state.dispatch_event(
+                event,
+                Some(target.into()),
                 Some(action),
-            )?;
+                reaction,
+                context.for_life(life),
+            )
+        };
+        let observes_loss = self.listeners.observes(HpLost);
+        if self.units[target].ally
+            && self.listeners.observes(AllyHpLostOncePerAttack)
+            && self.attack.claim_hp_loss(context.attack_snapshot(), target)
+        {
+            notify(self, AllyHpLostOncePerAttack, None)?;
         }
+        if !zero && self.units[target].ally && self.listeners.observes(AllyHpLost) {
+            notify(self, AllyHpLost, None)?;
+        }
+        let unit = &self.units[target];
+        if unit.alive()
+            && self.is_participating_character(target)
+            && unit.on_row(BattleRow::Front)
+            && self.listeners.observes(FrontCharacterHpLost)
+        {
+            notify(self, FrontCharacterHpLost, None)?;
+        }
+        let reaction = || Some(Reaction::HpLoss { recipient: target });
+        if observes_loss {
+            notify(self, HpLost, reaction())?;
+        }
+        if self.listeners.observes(UnitHpLost) {
+            notify(self, UnitHpLost, reaction())?;
+        }
+        self.notify_hp_guard(target, action, context, life)?;
+        self.notify_hp_change_in_life(target, context.source, action, false, life)?;
+        if matches!(context.change, EventResult::Consumption { .. }) {
+            notify(self, HpConsumed, None)?;
+        }
+
         Ok(())
     }
 
-    pub(in crate::engine) fn intercept_loss(
+    pub(super) fn intercept_loss(
         &mut self,
-        target: UnitId,
+        life: combat::DamageLife,
         context: EventContext,
         action: EffectOrigin<'_>,
     ) -> Result<(), String> {
+        let target = life.pool();
         if self.units[target].pending_zero {
             self.dispatch_event(
                 BattleEvent::BeforeIncapacitation,
@@ -866,13 +921,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     recipient: target,
                     form_heal: None,
                 }),
-                context,
+                context.for_life(life),
             )?;
         }
         Ok(())
     }
 
-    pub(in crate::engine) fn guard_loss(
+    pub(super) fn guard_loss(
         &mut self,
         target: UnitId,
         action: EffectOrigin<'_>,
@@ -884,13 +939,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 没有所属动作的波次与场地伤害，共享免死只持续到本段所有人处理完。
-    pub(in crate::engine) fn finish_guard_window(&mut self) {
+    pub(super) fn finish_guard_window(&mut self) {
         if self.current_action.is_none() {
             self.protected_allies.clear();
         }
     }
 
-    pub(in crate::engine) fn finish_loss(
+    pub(super) fn finish_loss(
         &mut self,
         target: UnitId,
         context: EventContext,

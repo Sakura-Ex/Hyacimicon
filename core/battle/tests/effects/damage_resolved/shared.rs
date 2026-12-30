@@ -415,3 +415,116 @@ fn listener_hits_do_not_extend_the_parent_share_list() {
     close(state(&r, UnitId(0)).hp, 775.);
     close(state(&r, UnitId(1)).hp, 895.);
 }
+
+#[test]
+fn a_replacement_stops_the_remaining_notifications_without_undoing_the_debit() {
+    use BattleEvent::*;
+    let victim = UnitId(1);
+    let guard = UnitId(2);
+    for split in [false, true] {
+        for (event, expected) in [(HpLost, 0.), (Hit, 1.), (DamageResolved, 11.)] {
+            let mut s = scene(vec![damage(100., Target::EnemyLowestHp)]);
+            s.waves[0][0].initial_hp = 200.;
+            s.waves[0][0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+            if split {
+                s.waves[0].push(unit(guard, 1.));
+                share(&mut s, guard);
+            }
+            s.mechanics.register_trigger(Trigger::new(
+                victim,
+                BattleEvent::BattleStart,
+                vec![Effect::Shield {
+                    scale: Scale::Attack,
+                    ratio: 0.,
+                    flat: 10.,
+                    max_total: 10.,
+                    duration_turns: 1,
+                    target: Target::SelfUnit,
+                }],
+            ));
+            // 护卫先结算。这里只观察原命中的通知，HpLost 由损血者本人响应。
+            let original = |signal, effect| {
+                let subject = match signal {
+                    HpLost | ShieldBroken => victim,
+                    _ => UnitId(0),
+                };
+                let effects = if signal == DamageResolved {
+                    vec![Effect::Conditional {
+                        condition: Condition::EventFlag {
+                            flag: EventFlag::SharedDamage,
+                        },
+                        then_effects: vec![],
+                        else_effects: vec![effect],
+                    }]
+                } else {
+                    vec![effect]
+                };
+                Trigger {
+                    owner: if signal == HpLost { victim } else { UnitId(0) }.into(),
+                    uses: if signal == HpLost { 1 } else { 0 },
+                    subject: Some(subject.into()),
+                    ..listen(signal, effects)
+                }
+            };
+            for (signal, amount) in [(Hit, 1.), (DamageResolved, 10.), (ShieldBroken, 20.)] {
+                s.mechanics
+                    .register_trigger(original(signal, reward(amount)));
+            }
+            s.mechanics
+                .register_trigger(original(event, empty_target_hp()));
+            if event != HpLost {
+                s.mechanics.register_trigger(original(event, reward(30.)));
+            }
+            s.mechanics.register_trigger(listen(
+                AttackCompleted,
+                vec![
+                    record("sum", EventValue::AttackDamage),
+                    record("hits", EventValue::HitIndex),
+                ],
+            ));
+            let r = simulate(&s, 5).unwrap();
+            let hero = state(&r, UnitId(0));
+            close(hero.dynamic_values[&"hits".into()], 1.);
+            close(hero.dynamic_values[&"sum".into()], 100.);
+            close(state(&r, victim).hp, 500.);
+            assert_eq!(hero.energy, expected, "{event:?}, split={split}");
+            if split {
+                close(state(&r, guard).hp, 950.);
+            }
+        }
+    }
+}
+
+#[test]
+fn revival_reads_the_lethal_record_with_the_new_life_active() {
+    let victim = UnitId(1);
+    let mut s = scene(vec![damage(120., Target::AllEnemies)]);
+    s.waves[0][0].initial_hp = 50.;
+    s.waves[0][0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(victim.into()),
+        ..Trigger::new(
+            victim,
+            BattleEvent::Revive,
+            vec![
+                record("amount", EventValue::Damage),
+                record("actual", EventValue::HpLoss),
+                record("origin", EventValue::AttackId),
+            ],
+        )
+    });
+    let r = simulate(&s, 3).unwrap();
+    let revived = state(&r, victim);
+    close(revived.hp, 500.);
+    for (key, amount) in [("amount", 120.), ("actual", 50.), ("origin", 1.)] {
+        close(revived.dynamic_values[&key.into()], amount);
+    }
+}

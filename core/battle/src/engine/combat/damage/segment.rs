@@ -41,14 +41,7 @@ impl DamageBatch {
 impl AppliedHit {
     /// 份额的金额在本次扣血时确定。原命中完成付款后才取得这组份额的通知序号。
     fn share_notification(mut self, original: Option<state::AttackSnapshot>) -> Self {
-        if let (
-            Some(confirmed),
-            EventResult::Damage(DamageReport {
-                attack: Some(share),
-                ..
-            }),
-        ) = (original, &mut self.context.change)
-        {
+        if let (Some(confirmed), Some(share)) = (original, &mut self.report.attack) {
             share.hit_index = confirmed.hit_index;
             share.target_count = confirmed.target_count;
         }
@@ -210,7 +203,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let counts = if direct {
                     original
                         .as_ref()
-                        .and_then(|h| h.context.attack_snapshot())
+                        .and_then(|h| h.report.attack)
                         .or_else(|| state.attack_snapshot())
                 } else {
                     None
@@ -225,31 +218,15 @@ impl<F: DamageFormula> State<'_, F> {
             })?;
         }
 
-        self.damage_context = Default::default();
-        for hit in &mut applied {
-            // 付款回调可能改变先前已承伤者的生命。已扣的费用和命中记录仍然有效。
-            if !hit.life.in_segment(self) {
-                hit.zero = false;
-                continue;
-            }
-            self.with_target_context(hit.scope, |state| {
-                state.notify_loss(hit.pool, hit.context, action, &hit.broken, hit.zero)?;
-                // 损血通知保留受击部位，后续救援和退场统一指向生命池主体。
-                hit.context.target = Some(hit.pool);
-                if hit.zero
-                    && (!hit.life.same_life(state) || state.defer_death(hit.pool, hit.context))
-                {
-                    hit.zero = false;
+        self.with_damage_context(Default::default(), |state| {
+            let mut lethal = Vec::new();
+            for hit in applied {
+                if let Some(death) = state.notify_damage(action, hit)? {
+                    lethal.push(death);
                 }
-                Ok(())
-            })?;
-        }
-        // 同段已扣至零的目标仍可收到后续直接命中的 Hit，但只判一次濒死。
-        let lethal = applied
-            .iter()
-            .filter(|hit| hit.zero)
-            .map(|hit| (hit.pool, hit.context, hit.scope));
-        self.settle_deaths(action, lethal)
+            }
+            state.settle_deaths(action, lethal)
+        })
     }
 }
 
