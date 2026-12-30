@@ -1496,7 +1496,7 @@ pub enum Effect {
         /// 执行时用于选取接收者的规则。
         target: Target,
     },
-    /// 每段重新选人，逐目标读取来源属性、倍率和固定加值。
+    /// 与 [`Self::Damage`] 共用每段选定的名单和命中检查，逐目标读取来源属性、倍率和固定加值。
     /// 使用 [`Target::ContextTarget`] 时沿用外层名单的序号与人数。
     DynamicDamage {
         scale: Scale,
@@ -1506,7 +1506,7 @@ pub enum Effect {
         can_crit: bool,
         target: Target,
     },
-    /// 每段确定一次元素，再按各个目标计算该段伤害。
+    /// 每段确定一次元素，再按 [`Self::DynamicDamage`] 的选人和求值规则结算。
     DynamicElementalDamage {
         scale: Scale,
         ratio: Expression,
@@ -1517,7 +1517,8 @@ pub enum Effect {
         can_crit: bool,
         target: Target,
     },
-    /// 各段共用初始基础量，每段按 `target` 选择受击者。按攻击力计算时，
+    /// 各段共用初始基础量，每段按 `target` 选择受击者。
+    /// 选定后新增的禁选在下次选人时生效，同段逐人检查能否继续命中。按攻击力计算时，
     /// [`crate::modifiers::Property::HitAttackAddedRatio`] 的变化仍在命中前回调结束后逐击计入。
     /// 倍率和固定值也要逐目标读取时，用 [`Self::DynamicDamage`]。
     Damage {

@@ -101,6 +101,30 @@ pub(in crate::engine) struct DamageBase {
     initial_bonus: f64,
 }
 
+/// 基础量的取值时机与选区独立。动态表达式在本段名单中逐人求值。
+#[derive(Clone, Copy)]
+pub(in crate::engine) enum DamageAmount<'a> {
+    Fixed(DamageBase),
+    Dynamic {
+        scale: Scale,
+        ratio: &'a crate::expression::Expression,
+        flat: &'a crate::expression::Expression,
+        first_hit: usize,
+    },
+}
+
+impl From<DamageBase> for DamageAmount<'_> {
+    fn from(base: DamageBase) -> Self {
+        Self::Fixed(base)
+    }
+}
+
+impl From<f64> for DamageAmount<'_> {
+    fn from(amount: f64) -> Self {
+        Self::Fixed(amount.into())
+    }
+}
+
 impl From<f64> for DamageBase {
     fn from(amount: f64) -> Self {
         Self {
@@ -152,6 +176,29 @@ impl<F: DamageFormula> State<'_, F> {
             base.amount + white * (bonus - base.initial_bonus) * base.attack_ratio,
             "base damage at hit",
         )
+    }
+}
+
+/// 一段伤害共用的出手者、命中规则和护卫候选。
+struct DamageStrike {
+    source: DamageSource,
+    roll: DamageRoll,
+    target: Target,
+    guard: Option<UnitId>,
+    additional: bool,
+    counts_as_hit: bool,
+    nonlethal: bool,
+    factor: f64,
+}
+
+impl DamageRoll {
+    /// 是否采用常规公式，以及是否读取暴击率。
+    fn properties(self) -> (bool, bool) {
+        match self {
+            DamageRoll::Normal { can_crit } => (true, can_crit),
+            DamageRoll::Critical(_) => (true, true),
+            DamageRoll::Base | DamageRoll::Pure => (false, false),
+        }
     }
 }
 
@@ -430,21 +477,19 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 按实际攻击者登记命中，按面板持有者读取伤害属性。
-    pub(in crate::engine) fn damage_hits(
+    pub(in crate::engine) fn damage_hits<'v>(
         &mut self,
         source: DamageSource,
         action: EffectOrigin<'_>,
-        base: impl Into<DamageBase>,
+        base: impl Into<DamageAmount<'v>>,
         roll: DamageRoll,
         mut sequence: DamageSequence<'_>,
     ) -> Result<(), String> {
         let base = base.into();
-        let (standard, can_crit) = match roll {
-            DamageRoll::Normal { can_crit } => (true, can_crit),
-            DamageRoll::Critical(_) => (true, true),
-            DamageRoll::Base | DamageRoll::Pure => (false, false),
-        };
-        if !standard && (!base.amount.is_finite() || base.amount < 0.) {
+        let (standard, _) = roll.properties();
+        if !standard
+            && matches!(base, DamageAmount::Fixed(value) if !value.amount.is_finite() || value.amount < 0.)
+        {
             return Err("invalid formula damage".into());
         }
         let nonlethal = matches!(sequence, DamageSequence::Nonlethal(_));
@@ -456,17 +501,16 @@ impl<F: DamageFormula> State<'_, F> {
             DamageSequence::Nonlethal(target) => (target, 1, false),
             DamageSequence::Attack(target, hits) => (target, hits, false),
             DamageSequence::Additional { target, .. } => (target, 1, true),
-            DamageSequence::Dynamic(_) => (Target::ContextTarget, 1, false),
             DamageSequence::LinkedAdditional(_) => (Target::ContextTarget, 1, true),
         };
 
-        let (actor, panel) = (source.actor(), source.panel());
+        let actor = source.actor();
         let factor = if standard && self.units[actor].ally && !self.is_opening_event(actor) {
             self.rules().ally_damage_factor
         } else {
             1.0
         };
-        for _ in 0..hits {
+        for offset in 0..hits {
             // 公式伤害先选人，再在逐目标回调前复查联动出手者。
             if standard && !self.can_resume_effects(actor) {
                 break;
@@ -477,6 +521,8 @@ impl<F: DamageFormula> State<'_, F> {
                 self.begin_segment(action)
             };
             let mut victims = self.impact_targets(actor, action, target)?;
+            let primary = self.bound_target();
+            let count = victims.selection_count();
             let guard = if additional {
                 None
             } else {
@@ -485,193 +531,241 @@ impl<F: DamageFormula> State<'_, F> {
             };
             let mut local = DamageBatch::default();
             let batch = match &mut sequence {
-                DamageSequence::Dynamic(batch) | DamageSequence::LinkedAdditional(batch) => {
-                    &mut **batch
-                }
+                DamageSequence::LinkedAdditional(batch) => &mut **batch,
                 _ => {
                     local = self.damage_batch(victims.as_mut_slice());
                     &mut local
                 }
             };
-            for victim in victims {
+            let strike = DamageStrike {
+                source,
+                roll,
+                target,
+                guard,
+                additional,
+                counts_as_hit,
+                nonlethal,
+                factor,
+            };
+            for (index, victim) in victims.enumerate() {
                 self.recheck_damage_batch(batch);
                 if !self.can_resume_effects(actor) || !source.available(self) {
                     break;
                 }
-                // An earlier recipient's callbacks can remove a later AoE target.
+                // 本段已完成选人。先前回调可能让后续目标退场，新增禁选在下次选人时生效。
                 if !self.can_hit(victim) {
                     continue;
                 }
-                check_nonnegative(factor, "ally_damage_factor must be finite and non-negative")?;
-                let pending = if additional {
-                    None
-                } else {
-                    let Some(hit) =
-                        self.reserve_attack_hit(source, victim, action, guard, batch)?
-                    else {
-                        continue;
-                    };
-                    Some(hit)
+                let mut resolve = |state: &mut Self, value| {
+                    state.resolve_damage_hit(action, &strike, victim, value, batch)
                 };
-                let attack_type = self.hit_attack_type(actor);
-                let binding = pending
-                    .as_ref()
-                    .map_or_else(|| HitSource::effect(source), PendingHit::binding);
-                let preview = match &pending {
-                    None => DamagePreview::Additional(attack_type, binding),
-                    Some(_) if attack_type == AttackType::Dot => DamagePreview::Periodic(binding),
-                    Some(hit) => DamagePreview::Attack(attack_type, hit, batch),
-                };
-                if !self.before_damage_roll(victim, action, preview)? {
-                    continue;
-                }
-                if !self.can_resume_effects(actor) || !source.available(self) {
-                    break;
-                }
-                let ty = self.classify_hit(actor.into(), attack_type);
-                let mut origin = match pending {
-                    Some(hit) => self.direct_origin(hit, target, ty),
-                    None => DamageOrigin::additional(binding, ty, counts_as_hit),
-                };
-                if !standard {
-                    let amount = self.base_at_hit(actor, base)?;
-                    if amount < 0. {
-                        return Err("invalid formula damage".into());
+                match base {
+                    DamageAmount::Fixed(value) => resolve(self, value)?,
+                    DamageAmount::Dynamic {
+                        scale,
+                        ratio,
+                        flat,
+                        first_hit,
+                    } => {
+                        // 绑定表达式的接收者，保留显式 ContextTarget 的外层序号与分母。
+                        let mut frame = self.selected_frame(target, primary, index + 1);
+                        frame.selection_count = frame.selection_count.or(count);
+                        frame.hit_index = Some(first_hit + usize::from(offset));
+                        self.with_target_scope(victim, frame, |state| {
+                            let (ratio, flat) = state
+                                .effect_values(actor, action)
+                                .damage_coefficients(actor, ratio, flat)?;
+                            let value = state.scaled_damage_base(actor, scale, ratio, flat)?;
+                            resolve(state, value)
+                        })?;
                     }
-                    let compute = |state: &Self, victim| {
-                        if matches!(roll, DamageRoll::Base) {
-                            return Ok(amount);
-                        }
-                        let mut attacker = state.units[actor].spec.stats.clone();
-                        attacker.defense_reduction = 0.;
-                        attacker.defense_ignore = 0.;
-                        attacker.resistance_penetration = 0.;
-                        attacker.independent_multiplier = 1.;
-                        let (mut input, retention) = state.hit_input(
-                            None,
-                            victim,
-                            amount,
-                            &attacker,
-                            state.damage_context.element,
-                        )?;
-                        input.damage_bonus = 0.;
-                        math::damage_with_retention(&input, false, retention)
-                    };
-                    let hit = DamageResult {
-                        nonlethal,
-                        ..DamageResult::from(compute(self, victim)?)
-                    };
-                    let plan = self.plan_hit(victim, hit, origin);
-                    self.split_hit(batch, action, plan, |state, target, _| {
-                        compute(state, target)
-                    })?;
-                    continue;
                 }
-                let element = self.damage_context.element;
-                let mut attacker = match self.modifier_snapshot.as_deref() {
-                    // 欢愉伤害按本击元素取穿透，借用者可缺省该元素的普通增伤。
-                    _ if source.has_explicit_panel() && attack_type == AttackType::Elation => {
-                        self.attack_panel(panel, element)?
-                    }
-                    _ if panel != actor => self.attack_stats(panel, element)?,
-                    Some((e, stats)) if additional && Some(*e) == element => stats.clone(),
-                    _ => self.attack_stats(actor, element)?,
-                };
-                let victim_id = self.rule_id(victim);
-                if !self.units[victim].ally && self.elite_or_boss(victim_id) {
-                    attacker.damage_bonus += self.units[panel]
-                        .modifiers
-                        .delta(Property::DamageBonusAgainstElite)?;
-                }
-                // 联合攻击会切换攻击帧的来源，动作类别仍归原施放者。
-                let direct = !additional && self.event_depth == 0;
-                if let (Some(credit), Some(id)) =
-                    (origin.credit_mut(), action.action().filter(|_| direct))
-                {
-                    credit.companion = self.companions.before_hit(
-                        actor,
-                        id,
-                        || self.axes[self.primary(actor)].speed,
-                        &mut attacker.damage_bonus,
-                    );
-                }
-                let rule = hit::HitRuleInput {
-                    kind: HitKind::Attack(attack_type),
-                    action: self
-                        .caster_action(actor)
-                        .filter(|_| direct && self.attack.owner() == Some(actor))
-                        .map(|a| a.kind),
-                    alias: ty.regarded_as,
-                    element,
-                    base_break_effect: 0.,
-                };
-                self.apply_attack_bonuses(source, victim, rule, can_crit, &mut attacker)?;
-                if let DamageRoll::Critical(damage) = roll {
-                    attacker.crit_rate = 1.;
-                    attacker.crit_damage = damage;
-                }
-                let base = self.base_at_hit(panel, base)?;
-                let base = if additional
-                    || matches!(attack_type, AttackType::Dot | AttackType::TrueDamage)
-                {
-                    base
-                } else {
-                    base + self.units[victim]
-                        .modifiers
-                        .source_delta(Property::HitBaseFromSource, actor)
-                };
-                let received_follow_up = ty.is_follow_up();
-                let recipient_context = |state: &Self,
-                                         target: UnitId,
-                                         crit_rate|
-                 -> Result<_, String> {
-                    let (mut input, retention) =
-                        state.hit_input(Some(source), target, base, &attacker, element)?;
-                    let recipient = &state.units[target].modifiers;
-                    if attack_type == AttackType::Elation {
-                        input.vulnerability += recipient.delta(Property::ElationVulnerability)?;
-                    }
-                    if received_follow_up {
-                        input.vulnerability += recipient.delta(Property::InsertVulnerability)?;
-                        input.crit_damage += recipient.delta(Property::InsertCritDamageTaken)?;
-                    }
-                    if rule.is(AttackType::Ultimate) {
-                        input.vulnerability += recipient.delta(Property::UltimateVulnerability)?;
-                    }
-                    Ok(HitContext {
-                        source,
-                        victim: target,
-                        action,
-                        kind: rule.kind,
-                        direct_action: rule.action,
-                        input,
-                        retention,
-                        factor,
-                        crit_rate,
-                    })
-                };
-                let primary =
-                    recipient_context(self, victim, can_crit.then_some(attacker.crit_rate))?;
-                let result = DamageResult {
-                    nonlethal,
-                    ..self.calculate_damage(primary)?
-                };
-                let plan = self.plan_hit(victim, result, origin);
-                self.split_hit(batch, action, plan, |state, target, hit| {
-                    let mut shared = recipient_context(state, target, None)?;
-                    // 同一命中共用暴击和幸运判定，各承伤者单独结算防御与减伤。
-                    let crit = if hit.critical {
-                        1. + shared.input.crit_damage
-                    } else {
-                        1.
-                    };
-                    shared.factor = factor * crit * hit.lucky_multiplier.unwrap_or(1.);
-                    Ok(state.calculate_damage(shared)?.amount)
-                })?;
             }
             self.finish_damage_batch(action, local)?;
             self.end_segment(segment, None)?;
         }
+        Ok(())
+    }
+
+    /// 名单已选定。预览和实扣继续核对本击绑定的生命与来源。
+    fn resolve_damage_hit(
+        &mut self,
+        action: EffectOrigin<'_>,
+        strike: &DamageStrike,
+        victim: UnitId,
+        base: DamageBase,
+        batch: &mut DamageBatch,
+    ) -> Result<(), String> {
+        let DamageStrike {
+            source,
+            roll,
+            target,
+            guard,
+            additional,
+            counts_as_hit,
+            nonlethal,
+            factor,
+        } = *strike;
+        let (actor, panel) = (source.actor(), source.panel());
+        let (standard, can_crit) = roll.properties();
+        check_nonnegative(factor, "ally_damage_factor must be finite and non-negative")?;
+        let pending = if additional {
+            None
+        } else {
+            let Some(hit) = self.reserve_attack_hit(source, victim, action, guard, batch)? else {
+                return Ok(());
+            };
+            Some(hit)
+        };
+        let attack_type = self.hit_attack_type(actor);
+        let binding = pending
+            .as_ref()
+            .map_or_else(|| HitSource::effect(source), PendingHit::binding);
+        let preview = match &pending {
+            None => DamagePreview::Additional(attack_type, binding),
+            Some(_) if attack_type == AttackType::Dot => DamagePreview::Periodic(binding),
+            Some(hit) => DamagePreview::Attack(attack_type, hit, batch),
+        };
+        if !self.before_damage_roll(victim, action, preview)? {
+            return Ok(());
+        }
+        if !self.can_resume_effects(actor) || !source.available(self) {
+            return Ok(());
+        }
+        let ty = self.classify_hit(actor.into(), attack_type);
+        let mut origin = match pending {
+            Some(hit) => self.direct_origin(hit, target, ty),
+            None => DamageOrigin::additional(binding, ty, counts_as_hit),
+        };
+        if !standard {
+            let amount = self.base_at_hit(actor, base)?;
+            if amount < 0. {
+                return Err("invalid formula damage".into());
+            }
+            let compute = |state: &Self, victim| {
+                if matches!(roll, DamageRoll::Base) {
+                    return Ok(amount);
+                }
+                let mut attacker = state.units[actor].spec.stats.clone();
+                attacker.defense_reduction = 0.;
+                attacker.defense_ignore = 0.;
+                attacker.resistance_penetration = 0.;
+                attacker.independent_multiplier = 1.;
+                let (mut input, retention) = state.hit_input(
+                    None,
+                    victim,
+                    amount,
+                    &attacker,
+                    state.damage_context.element,
+                )?;
+                input.damage_bonus = 0.;
+                math::damage_with_retention(&input, false, retention)
+            };
+            let hit = DamageResult {
+                nonlethal,
+                ..DamageResult::from(compute(self, victim)?)
+            };
+            let plan = self.plan_hit(victim, hit, origin);
+            self.split_hit(batch, action, plan, |state, target, _| {
+                compute(state, target)
+            })?;
+            return Ok(());
+        }
+        let element = self.damage_context.element;
+        let mut attacker = match self.modifier_snapshot.as_deref() {
+            // 欢愉伤害按本击元素取穿透，借用者可缺省该元素的普通增伤。
+            _ if source.has_explicit_panel() && attack_type == AttackType::Elation => {
+                self.attack_panel(panel, element)?
+            }
+            _ if panel != actor => self.attack_stats(panel, element)?,
+            Some((e, stats)) if additional && Some(*e) == element => stats.clone(),
+            _ => self.attack_stats(actor, element)?,
+        };
+        let victim_id = self.rule_id(victim);
+        if !self.units[victim].ally && self.elite_or_boss(victim_id) {
+            attacker.damage_bonus += self.units[panel]
+                .modifiers
+                .delta(Property::DamageBonusAgainstElite)?;
+        }
+        // 联合攻击会切换攻击帧的来源，动作类别仍归原施放者。
+        let direct = !additional && self.event_depth == 0;
+        if let (Some(credit), Some(id)) = (origin.credit_mut(), action.action().filter(|_| direct))
+        {
+            credit.companion = self.companions.before_hit(
+                actor,
+                id,
+                || self.axes[self.primary(actor)].speed,
+                &mut attacker.damage_bonus,
+            );
+        }
+        let rule = hit::HitRuleInput {
+            kind: HitKind::Attack(attack_type),
+            action: self
+                .caster_action(actor)
+                .filter(|_| direct && self.attack.owner() == Some(actor))
+                .map(|a| a.kind),
+            alias: ty.regarded_as,
+            element,
+            base_break_effect: 0.,
+        };
+        self.apply_attack_bonuses(source, victim, rule, can_crit, &mut attacker)?;
+        if let DamageRoll::Critical(damage) = roll {
+            attacker.crit_rate = 1.;
+            attacker.crit_damage = damage;
+        }
+        let base = self.base_at_hit(panel, base)?;
+        let base = if additional || matches!(attack_type, AttackType::Dot | AttackType::TrueDamage)
+        {
+            base
+        } else {
+            base + self.units[victim]
+                .modifiers
+                .source_delta(Property::HitBaseFromSource, actor)
+        };
+        let received_follow_up = ty.is_follow_up();
+        let recipient_context = |state: &Self, target: UnitId, crit_rate| -> Result<_, String> {
+            let (mut input, retention) =
+                state.hit_input(Some(source), target, base, &attacker, element)?;
+            let recipient = &state.units[target].modifiers;
+            if attack_type == AttackType::Elation {
+                input.vulnerability += recipient.delta(Property::ElationVulnerability)?;
+            }
+            if received_follow_up {
+                input.vulnerability += recipient.delta(Property::InsertVulnerability)?;
+                input.crit_damage += recipient.delta(Property::InsertCritDamageTaken)?;
+            }
+            if rule.is(AttackType::Ultimate) {
+                input.vulnerability += recipient.delta(Property::UltimateVulnerability)?;
+            }
+            Ok(HitContext {
+                source,
+                victim: target,
+                action,
+                kind: rule.kind,
+                direct_action: rule.action,
+                input,
+                retention,
+                factor,
+                crit_rate,
+            })
+        };
+        let primary = recipient_context(self, victim, can_crit.then_some(attacker.crit_rate))?;
+        let result = DamageResult {
+            nonlethal,
+            ..self.calculate_damage(primary)?
+        };
+        let plan = self.plan_hit(victim, result, origin);
+        self.split_hit(batch, action, plan, |state, target, hit| {
+            let mut shared = recipient_context(state, target, None)?;
+            // 同一命中共用暴击和幸运判定，各承伤者单独结算防御与减伤。
+            let crit = if hit.critical {
+                1. + shared.input.crit_damage
+            } else {
+                1.
+            };
+            shared.factor = factor * crit * hit.lucky_multiplier.unwrap_or(1.);
+            Ok(state.calculate_damage(shared)?.amount)
+        })?;
         Ok(())
     }
 

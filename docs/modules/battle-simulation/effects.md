@@ -78,6 +78,10 @@
 
 ### 预告与实际命中
 
+`Damage`、`DynamicDamage` 和 `DynamicElementalDamage` 每段按声明的选区选人一次。选人前的预告回调可以改变名单。名单确定后，逐人检查出手者和接收者能否继续结算。动态表达式绑定当前接收者时沿用这份名单。显式写出 `ContextTarget` 的子效果在执行时按外层选区的来源检查落点。
+
+例如两段 `AllEnemies` 打两名敌人，首人结算后回调给全体敌人施加 `Permission::Target`，第一段仍命中第二人，第二段重选时无人可选。若仅限制 `Permission::PrimaryTarget`，两段都命中两人。这是引擎沿用的[合成用例约定](../../../core/battle/tests/effects/primary_target.rs)，实机时序待核对。
+
 显式攻击从 `AttackInstance` 的首项开始预告。隐式攻击在首次开启攻击帧时，从当前效果沿已进入的分支查看本段剩余效果。已经完成的重选使用新中心。例如先重选、再伤害自身、最后攻击主目标时，`BeforeAttackHit` 在自身伤害前通知新中心。尚未执行的分支只要可能重选，依赖该中心的命中就等实际选定后再通知。跨过下一次选人决策的落点留给后续分段。
 
 [效果分类](../../../core/battle/src/model/action/semantics.rs)同时决定当前节点能否开启攻击、是否预告直击以及上一组能否收尾。普通直击与借用面板的直击按声明预告。`DotAttack` 开启攻击并在执行时记录落点。用默认公式且关闭暴击的 `FormulaDamage` 指定 `AttackType::Dot` 时，按即时持续伤害独立结算，跳过直击预告。

@@ -1258,33 +1258,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if hits != 0 && !self.begin_effect_attack(actor, action)? {
                     return Ok(());
                 }
+                let base = |first_hit| combat::DamageAmount::Dynamic {
+                    scale,
+                    ratio,
+                    flat,
+                    first_hit,
+                };
+                let roll = DamageRoll::Normal { can_crit };
+                let Some((element, kind)) = elemental else {
+                    return self.damage_hits(
+                        self.unit_participants(actor),
+                        action,
+                        base(1),
+                        roll,
+                        DamageSequence::Attack(target, hits),
+                    );
+                };
+                // 元素逐段确定，段末通知在恢复外层元素后派发。
                 self.for_each_active(actor, 1..=usize::from(hits), |state, hit| {
                     let segment = state.begin_segment(action);
-                    let run = |state: &mut Self| {
-                        state.hit_targets::<true>(actor, action, target, hit, |state, batch| {
-                            let (ratio, flat) = state
-                                .effect_values(actor, action)
-                                .damage_coefficients(actor, ratio, flat)?;
-                            let base = state.scaled_damage_base(actor, scale, ratio, flat)?;
-                            state.damage_hits(
-                                state.unit_participants(actor),
-                                action,
-                                base,
-                                DamageRoll::Normal { can_crit },
-                                DamageSequence::Dynamic(batch),
-                            )
-                        })
-                    };
-                    if let Some((element, kind)) = elemental {
-                        let element = state.resolve_hit_element(
-                            state.unit_participants(actor),
+                    let source = state.unit_participants(actor);
+                    let element = state.resolve_hit_element(source, action, element)?;
+                    state.with_damage_element(actor, action, element, kind, |state| {
+                        state.damage_hits(
+                            source,
                             action,
-                            element,
-                        )?;
-                        state.with_damage_element(actor, action, element, kind, run)?;
-                    } else {
-                        run(state)?;
-                    }
+                            base(hit),
+                            roll,
+                            DamageSequence::Attack(target, 1),
+                        )
+                    })?;
                     state.end_segment(segment, None)
                 })?;
             }

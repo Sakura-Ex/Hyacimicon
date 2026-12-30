@@ -7,8 +7,8 @@ pub(super) use damage::DamageReceipt;
 
 use super::{AttackType, FinalFormulaType, Target};
 pub(super) use damage::{
-    AppliedHit, AttackEnd, AttackRef, Attacks, Charge, DamageBatch, DamageReport, DotTick,
-    DotTrigger, HitSource, IndependentDamage, PendingHit, Receipt,
+    AppliedHit, AttackEnd, AttackRef, Attacks, Charge, DamageAmount, DamageBatch, DamageReport,
+    DotTick, DotTrigger, HitSource, IndependentDamage, PendingHit, Receipt,
 };
 
 /// 主动持续伤害和普通攻击预览下一击，附伤、周期结算和击破保留当前序号。
@@ -23,7 +23,7 @@ pub(super) enum DamagePreview<'a> {
 // 战斗公式和逐击条件共用效果在选人前绑定的参与者。
 pub(super) use super::effects::Participants as DamageSource;
 
-/// 动态段与收尾附伤已经选好单个目标，交给外层批次统一结算。
+/// 收尾附伤已经选好单个目标，交给外层批次统一结算。
 pub(super) enum DamageSequence<'b> {
     Attack(Target, u8),
     /// 仅本段命中不致死，后续与嵌套命中独立处理。
@@ -32,7 +32,6 @@ pub(super) enum DamageSequence<'b> {
         target: Target,
         counts_as_hit: bool,
     },
-    Dynamic(&'b mut DamageBatch),
     LinkedAdditional(&'b mut DamageBatch),
 }
 

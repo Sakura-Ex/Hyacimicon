@@ -249,7 +249,7 @@ impl<F: DamageFormula> State<'_, F> {
 }
 
 impl<F: DamageFormula> operations::ValueContext<'_, '_, F> {
-    pub(super) fn damage_coefficients(
+    pub(in crate::engine) fn damage_coefficients(
         &mut self,
         actor: UnitId,
         ratio: &Expression,

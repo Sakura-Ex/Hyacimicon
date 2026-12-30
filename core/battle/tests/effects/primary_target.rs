@@ -1,7 +1,9 @@
 use crate::common::{action, close, damage, idle, restrict_turn, scenario, state, unit};
 use battle_core::{
     decision::{DecisionPoint, Operation},
+    elements::{DamageElement, Element, ElementProfile},
     engine::{simulate, BattleSession, BattleStep},
+    expression::Expression,
     model::*,
 };
 
@@ -411,4 +413,90 @@ fn area_and_random_hits_remain_available_when_the_only_enemy_cannot_be_primary()
         let result = finish(session);
         close(state(&result, UnitId(1)).hp, 975.);
     }
+}
+
+#[test]
+fn area_damage_keeps_selected_enemies_until_the_next_segment() -> Result<(), String> {
+    use BattleEvent::{AttackStart, BeforeAttackHit, DamageResolved, Hit};
+    let actor = UnitId(0);
+    let target = Target::AllEnemies;
+    for (event, permission, expected_hits) in [
+        (DamageResolved, None, 4),
+        (DamageResolved, Some(Permission::PrimaryTarget), 4),
+        (DamageResolved, Some(Permission::Target), 2),
+        (Hit, Some(Permission::Target), 2),
+        (BeforeAttackHit, Some(Permission::Target), 0),
+        (AttackStart, Some(Permission::Target), 0),
+    ] {
+        for effect in [
+            Effect::Damage {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 25.,
+                hits: 2,
+                can_crit: false,
+                target,
+            },
+            Effect::DynamicDamage {
+                scale: Scale::Attack,
+                ratio: Expression::Constant { value: 0. },
+                flat: Expression::Constant { value: 25. },
+                hits: 2,
+                can_crit: false,
+                target,
+            },
+            Effect::DynamicElementalDamage {
+                scale: Scale::Attack,
+                ratio: Expression::Constant { value: 0. },
+                flat: Expression::Constant { value: 25. },
+                hits: 2,
+                can_crit: false,
+                target,
+                element: DamageElement::Fixed {
+                    element: Element::Fire,
+                },
+                attack_type: AttackType::Direct,
+            },
+        ] {
+            let mut s = scene(2);
+            for id in [actor, UnitId(1), UnitId(2)] {
+                s.mechanics.element_profiles.insert(
+                    id,
+                    ElementProfile {
+                        damage_bonus: [(Element::Fire, 0.)].into(),
+                        resistance: [(Element::Fire, 0.)].into(),
+                    },
+                );
+            }
+            s.allies[0].actions = vec![action("area", vec![effect])];
+            if let Some(permission) = permission {
+                let lock = restrict_turn(&mut s, LOCK, permission, target, None);
+                s.mechanics.register_trigger(Trigger {
+                    uses: 1,
+                    ..Trigger::new(actor, event, vec![lock])
+                });
+            }
+            s.mechanics.register_trigger(Trigger::new(
+                actor,
+                Hit,
+                vec![Effect::Energy {
+                    amount: 1.,
+                    target: Target::SelfUnit,
+                }],
+            ));
+            let result = simulate(&s, 42)?;
+            let hp = 1000. - 25. * f64::from(expected_hits / 2);
+            assert_eq!(
+                (
+                    state(&result, UnitId(1)).hp,
+                    state(&result, UnitId(2)).hp,
+                    state(&result, actor).energy
+                ),
+                (hp, hp, f64::from(expected_hits)),
+                "{event:?} {permission:?} {:?}",
+                s.allies[0].actions[0].effects
+            );
+        }
+    }
+    Ok(())
 }
