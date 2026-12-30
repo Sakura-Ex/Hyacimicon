@@ -1,5 +1,7 @@
 //! 合法操作、操作权与动作入口的资源结算。
+mod completion;
 mod eligibility;
+use completion::CastProgress;
 
 /// 只有动作授权与选人模块能提交主目标。未选中也是本次选择的正式结果。
 pub(super) struct PrimaryChoice(Option<UnitId>);
@@ -93,8 +95,6 @@ enum CopyState {
 /// 复制窗口结束后的施放结果。仅在首次施放失效时保留窗口绑定的主目标。
 pub(super) enum CastStart {
     Started,
-    /// 已经占用动作额度并完成收尾。原执行者在施放开始的响应中被替换。
-    Interrupted,
     CopyOnly,
     OutOfBudget,
     Invalidated(Option<UnitId>),
@@ -1147,24 +1147,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     fn try_execute_action(&mut self, cast: AuthorizedCast<'a>) -> Result<CastStart, String> {
-        let (actor, action, source, mode, primary_target) = (
-            cast.actor,
-            cast.definition,
-            cast.source,
-            cast.mode,
-            cast.primary,
-        );
-        let start = self.try_begin_action(cast)?;
-        if !matches!(start, CastStart::Started) {
-            return Ok(start);
-        }
-        match mode {
-            CastMode::Controlled(_) if primary_target == Some(actor) => {}
-            CastMode::Controlled(owner) => self.apply_controlled_attack(actor, owner, action)?,
-            _ => self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?,
-        }
-        self.finish_action(actor, action, source.summon())?;
-        Ok(start)
+        let (actor, action, mode, target) = (cast.actor, cast.definition, cast.mode, cast.primary);
+        self.run_cast(cast, |state| {
+            match mode {
+                CastMode::Controlled(_) if target == Some(actor) => {}
+                CastMode::Controlled(owner) => {
+                    state.apply_controlled_attack(actor, owner, action)?
+                }
+                _ => state.apply_attack_effects(actor, (&action.id).into(), &action.effects)?,
+            }
+            Ok(CastProgress::Complete)
+        })
     }
 
     /// 按本次输入的目标付费并执行效果，原回合继续持有选招权。
@@ -1213,10 +1206,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         } else {
             DecisionPoint::NormalTurn
         };
-        let start = self.try_begin_action(cast)?;
-        if !matches!(start, CastStart::Started) {
-            return Ok(start);
-        }
         let segment = Segment {
             actor,
             action,
@@ -1224,12 +1213,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             index: if breath.is_some() { 1 } else { 2 },
             turn: Some(point),
         };
-        if breath.is_some() {
-            self.advance_breath(segment, action)?;
-        } else {
-            self.advance_segments(segment, None)?;
-        }
-        Ok(start)
+        self.run_cast(cast, |state| {
+            if breath.is_some() {
+                state.advance_breath(segment, action)
+            } else {
+                state.advance_segments(segment, None)
+            }
+        })
     }
 
     pub(super) fn choosing_party_member(&self) -> bool {
@@ -1246,13 +1236,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn resume_segment(&mut self, target: Option<UnitId>) -> Result<(), String> {
-        let mut segment = self.segment.take().ok_or("missing target segment")?;
-        let input = SegmentInput {
-            slot: segment.action,
-            submitted: target,
-        };
-        segment.index += 1;
-        self.advance_segments(segment, Some(input))
+        self.resume_cast(|state, mut segment| {
+            let input = SegmentInput {
+                slot: segment.action,
+                submitted: target,
+            };
+            segment.index += 1;
+            state.advance_segments(segment, Some(input))
+        })
     }
 
     /// 一次遍历包括已提交的选人节点及其后缀。下一决策点只参与攻击收尾判定。
@@ -1260,7 +1251,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         mut segment: Segment,
         mut input: Option<SegmentInput>,
-    ) -> Result<(), String> {
+    ) -> Result<CastProgress, String> {
         let actor = segment.actor;
         let skill = self.action_table(actor).get(segment.action);
         let turn = segment.turn.is_some();
@@ -1276,7 +1267,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let (prefix, following) = skill.effects[from..].split_at(offset - from);
             self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following, input.take())?;
             if following.is_empty() || !self.cast_is_current() {
-                return self.finish_action(actor, skill, None);
+                return Ok(CastProgress::Complete);
             }
             let effect = &skill.effects[offset];
             if turn {
@@ -1287,7 +1278,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 if !self.units[actor].alive() {
                     self.apply_attack_effects(actor, (&skill.id).into(), following)?;
-                    return self.finish_action(actor, skill, None);
+                    return Ok(CastProgress::Complete);
                 }
             }
             if self.units[actor].alive()
@@ -1298,8 +1289,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .is_some()
             {
                 segment.offset = offset;
-                self.segment = Some(segment);
-                return Ok(());
+                return Ok(CastProgress::Waiting(segment));
             }
             // 只跳过当前选择。后续效果可能解除禁选或让其他目标入场。
             if matches!(effect, Effect::SelectNextEnemy { .. }) {
@@ -1438,11 +1428,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if first.is_copy() {
                 locked = self.bound_target();
-                let start = self.start_cast(first, locked, std::mem::take(&mut opening))?;
-                if matches!(start, CastStart::Started) {
-                    self.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
-                    self.finish_action(actor, action, None)?;
-                }
+                self.start_cast(first, locked, std::mem::take(&mut opening))?;
+                self.run_cast_part(actor, action, None, |state| {
+                    state.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
+                    Ok(CastProgress::Complete)
+                })?;
                 // 原动作施放时由 start_cast 重置续选。若原动作失效，保留副本给本回合的续选。
                 if !matches!(mode, CastMode::Normal | CastMode::ExtraTurn) {
                     self.turns.clear_reselection();
@@ -1456,7 +1446,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 trace_target = self.bound_target();
             }
         }
-        self.start_cast(active, trace_target, opening)
+        self.start_cast(active, trace_target, opening)?;
+        Ok(CastStart::Started)
     }
 
     fn start_cast(
@@ -1464,7 +1455,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         active: ActiveAction<'a>,
         _primary_target: Option<UnitId>,
         opening: CastOpening<'a>,
-    ) -> Result<CastStart, String> {
+    ) -> Result<(), String> {
         let actor = active.actor();
         let action = active.definition;
         let mode = active.payment_mode();
@@ -1494,56 +1485,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             TraceData::Action(actor, action.kind),
         );
         self.current_summon = active.source.summon_cast();
-        self.character_cast(actor, action)?;
-        if active.executor.same_instance(self) {
-            return Ok(CastStart::Started);
-        }
-        // 开始事件与扣款已经提交。沿用同一个完成出口，跳过尚未开始的技能主体。
-        self.finish_action(actor, action, active.source.summon())?;
-        Ok(CastStart::Interrupted)
-    }
-
-    fn finish_action(
-        &mut self,
-        actor: UnitId,
-        action: &'a Action,
-        summon: Option<SummonId>,
-    ) -> Result<(), String> {
-        let origin = action.lifecycle_name().into();
-        self.finish_action_attack(actor, origin)?;
-        self.resolve_action_targets(actor, origin)?;
-        self.current_summon = None;
-        if self.cast_is_current() && self.units[actor].alive() {
-            let source = resources::ResourceOrigin::Action;
-            self.change_points(
-                actor,
-                origin,
-                f64::from(action.sp_gain),
-                TargetSide::Friendly,
-                source,
-            )?;
-            if action.energy_gain != 0.0 && self.cast_is_current() && self.units[actor].alive() {
-                self.change_energy(actor, actor, origin, action.energy_gain, source)?;
-            }
-        }
-        self.character_end(actor, action, summon.is_none())?;
-        self.close_action_events(actor.into(), origin)?;
-        trace!(
-            self,
-            "action_end",
-            self.execution_source(actor, summon),
-            None,
-            action.id.as_str()
-        );
-        self.release_action_targets();
-        self.resisted_controls.clear();
-        self.protected_allies.clear();
-        self.current_action = None;
-        self.attack.clear_action();
-        // 欢愉时刻先记录下一位施放者，再把转阶段交给战场边界。
-        if self.independents.moment_damage.is_some() {
-            return Ok(());
-        }
-        self.settle_enemy_phases()
+        self.character_cast(actor, action)
     }
 }

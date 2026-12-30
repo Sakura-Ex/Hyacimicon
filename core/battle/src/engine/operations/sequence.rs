@@ -134,22 +134,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         mut segment: Segment,
         selected: ActionId,
-    ) -> Result<(), String> {
+    ) -> Result<CastProgress, String> {
         let actor = segment.actor;
         let table = self.action_table(actor);
         let skill = table.get(segment.action);
         let child = table.get(selected);
         self.apply_combo_segment(actor, (&skill.id).into(), &child.effects)?;
-        if selected == segment.action
-            && self.cast_is_current()
-            && self.units[actor].alive()
-            && self.has_selectable_enemy(actor)
-        {
+        if selected == segment.action && self.has_selectable_enemy(actor) {
             segment.index += 1;
-            self.segment = Some(segment);
-            return Ok(());
+            return Ok(CastProgress::Waiting(segment));
         }
-        self.finish_action(actor, skill, None)
+        Ok(CastProgress::Complete)
     }
 
     pub(in crate::engine) fn choosing_sequence(&self) -> bool {
@@ -194,31 +189,36 @@ impl<'a, F: DamageFormula> State<'a, F> {
             index: 1,
             turn: None,
         };
-        let start = self.try_begin_action(cast)?;
-        if matches!(start, CastStart::Started) {
+        self.run_cast(cast, |state| {
             if let Some(rule) = combo {
-                rule.run_part(self, actor, &skill.effects, Script::Sequence)?;
-                self.advance_combo(segment, rule)?;
+                rule.run_part(state, actor, &skill.effects, Script::Sequence)?;
+                state.advance_combo(segment, rule)
             } else if sequence {
-                self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
-                self.advance_sequence(segment)?;
+                state.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
+                state.advance_sequence(segment)
             } else {
-                self.advance_segments(segment, None)?;
+                state.advance_segments(segment, None)
             }
-        }
-        Ok(start)
+        })
     }
 
     pub(in crate::engine) fn resume_sequence(
         &mut self,
         choice: Option<ActionId>,
     ) -> Result<(), String> {
-        let mut segment = self.segment.ok_or("missing sequence")?;
+        let segment = self.segment.ok_or("missing sequence")?;
         let id = self
             .sequence_options(segment)?
             .ok_or("missing sequence rule")?
             .select(choice)?;
-        self.segment = None;
+        self.resume_cast(|state, segment| state.advance_child(segment, id))
+    }
+
+    fn advance_child(
+        &mut self,
+        mut segment: Segment,
+        id: ActionId,
+    ) -> Result<CastProgress, String> {
         let actor = segment.actor;
         let table = self.action_table(actor);
         if table.breath_sequence(segment.action).is_some() {
@@ -255,7 +255,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
         let child = self.action_table(actor).get(index);
         self.apply_effects(actor, (&rule.config.ultimate).into(), &child.effects)?;
-        if !self.cast_is_current() || !self.units[actor].alive() {
+        if !self.cast_owner_alive(actor) {
             return Ok(());
         }
 
@@ -278,35 +278,35 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     /// 主目标退场时保留原绑定，不把剩余攻击移给下一位敌人。
-    fn advance_combo(&mut self, segment: Segment, rule: BoundCombo<'a>) -> Result<(), String> {
+    fn advance_combo(
+        &mut self,
+        segment: Segment,
+        rule: BoundCombo<'a>,
+    ) -> Result<CastProgress, String> {
         let actor = segment.actor;
-        let skill = self.action_table(actor).get(segment.action);
-        if self.cast_is_current()
-            && self.units[actor].alive()
+        if self.cast_owner_alive(actor)
             && self
                 .bound_target()
                 .is_some_and(|i| self.is_primary_enemy(actor, i))
         {
             if self.sequence_value(actor, rule.config.remaining)? > 0. {
-                self.segment = Some(segment);
-                return Ok(());
+                return Ok(CastProgress::Waiting(segment));
             }
             rule.run_part(self, actor, &rule.config.finish, Script::Combo)?;
         }
-        self.finish_action(actor, skill, None)
+        Ok(CastProgress::Complete)
     }
 
-    fn advance_sequence(&mut self, segment: Segment) -> Result<(), String> {
+    fn advance_sequence(&mut self, segment: Segment) -> Result<CastProgress, String> {
         let actor = segment.actor;
         let table = self.action_table(actor);
         let rule = table
             .charge_sequence(segment.action)
             .ok_or("missing sequence rule")?;
         let skill = table.get(segment.action);
-        if self.cast_is_current() && self.units[actor].alive() && self.has_selectable_enemy(actor) {
+        if self.cast_owner_alive(actor) && self.has_selectable_enemy(actor) {
             if self.sequence_value(actor, rule.config.remaining)? > 0. {
-                self.segment = Some(segment);
-                return Ok(());
+                return Ok(CastProgress::Waiting(segment));
             }
             if self.sequence_value(actor, rule.config.resource)? > 0. {
                 self.apply_sequence_action(actor, rule, rule.release)?;
@@ -315,6 +315,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.cast_is_current() {
             self.apply_attack_effects(actor, (&skill.id).into(), &rule.config.finish)?;
         }
-        self.finish_action(actor, skill, None)
+        Ok(CastProgress::Complete)
     }
 }

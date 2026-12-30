@@ -79,10 +79,28 @@ fn paid_cast_keeps_its_cost_but_cannot_hit_or_reward_the_revived_caster() {
         let mut s = caster_with_revival(vec![]);
         s.mechanics
             .register_trigger(Trigger::new(ACTOR, event, vec![replace_caster()]));
+        // 第三方仍能观察本次已提交的扣费与结束，两个时点各派发一次。
+        for (notice, amount) in [
+            (BattleEvent::SkillPointsSpent, 1.),
+            (BattleEvent::ActionEnd, 10.),
+        ] {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(ACTOR.into()),
+                ..Trigger::new(
+                    FIRST,
+                    notice,
+                    vec![Effect::Energy {
+                        target: Target::SelfUnit,
+                        amount,
+                    }],
+                )
+            });
+        }
         let r = simulate(&s, 42).unwrap();
         close(state(&r, ACTOR).hp, 750.);
         assert_eq!(r.actions, 1);
         assert_eq!(r.ally_skill_points, 0);
+        close(state(&r, FIRST).energy, 11.);
         close(state(&r, FIRST).hp, 1000.);
         close(state(&r, ACTOR).energy, 0.);
     }

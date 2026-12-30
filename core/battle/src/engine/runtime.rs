@@ -4,6 +4,18 @@ use super::*;
 mod transformation;
 pub(super) use transformation::{Form, FormActions};
 
+/// 原生响应按这里的顺序逐项结算。任务只描述要通知谁，执行资格由派发入口复查。
+#[derive(Clone, Copy)]
+enum CharacterHook {
+    PerformerCast,
+    UnitCast,
+    LinkCast,
+    Form,
+    LinkEnd { unit: bool },
+    PerformerEnd,
+    Combo,
+}
+
 impl<'a, F: DamageFormula> State<'a, F> {
     pub(super) fn character_attribute(&self, actor: UnitId, stat: Attribute) -> f64 {
         let mut bonus = if self.companions.is_empty() {
@@ -106,17 +118,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
 
     pub(super) fn character_cast(&mut self, actor: UnitId, action: &Action) -> Result<(), String> {
-        if self.current_summon.is_none() && self.cast_is_current() {
-            let origin = (&action.id).into();
-            self.performer_event(actor, origin, Cast(action.kind))?;
-            if self.cast_is_current() {
-                self.unit_event(Some(origin), Cast(action.kind), Some(actor))?;
-            }
-            if self.cast_is_current() && !self.companions.is_empty() {
-                Links::dispatch(self, LinkEvent::Cast(actor, action))?;
-            }
+        use CharacterHook::*;
+        if self.current_summon.is_some() {
+            return Ok(());
         }
-        Ok(())
+        self.character_hooks(actor, action, &[PerformerCast, UnitCast, LinkCast])
     }
 
     pub(super) fn character_end(
@@ -125,18 +131,50 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &Action,
         unit: bool,
     ) -> Result<(), String> {
-        if unit && action.kind == ActionKind::Ultimate && self.cast_is_current() {
-            self.enter_form(actor, &action.id)?;
+        use CharacterHook::*;
+        if unit {
+            self.character_hooks(
+                actor,
+                action,
+                &[Form, LinkEnd { unit }, PerformerEnd, Combo],
+            )
+        } else {
+            self.character_hooks(actor, action, &[LinkEnd { unit }])
         }
-        if !self.cast_is_current() {
-            self.companions.after_action();
-            return Ok(());
-        }
-        Links::dispatch(self, LinkEvent::End(actor, action, unit))?;
-        if unit && self.cast_is_current() {
-            self.performer_event(actor, (&action.id).into(), ActionEnd(action.kind))?;
-            if self.cast_is_current() && !self.rules().currency_wars.is_empty() {
-                self.try_currency_wars_combo(actor, action)?;
+    }
+
+    fn character_hooks(
+        &mut self,
+        actor: UnitId,
+        action: &Action,
+        hooks: &[CharacterHook],
+    ) -> Result<(), String> {
+        use CharacterHook::*;
+        let origin = (&action.id).into();
+        for &hook in hooks {
+            if !self.cast_is_current() {
+                // 变身、换命或撤场后仍须结清开始事件建立的临时联动记录。
+                if matches!(hook, LinkEnd { .. }) {
+                    self.companions.after_action();
+                }
+                continue;
+            }
+            match hook {
+                PerformerCast => self.performer_event(actor, origin, Cast(action.kind))?,
+                UnitCast => self.unit_event(Some(origin), Cast(action.kind), Some(actor))?,
+                LinkCast => Links::dispatch(self, LinkEvent::Cast(actor, action))?,
+                Form => {
+                    if action.kind == ActionKind::Ultimate {
+                        self.enter_form(actor, &action.id)?;
+                    }
+                }
+                LinkEnd { unit } => Links::dispatch(self, LinkEvent::End(actor, action, unit))?,
+                PerformerEnd => self.performer_event(actor, origin, ActionEnd(action.kind))?,
+                Combo => {
+                    if !self.rules().currency_wars.is_empty() {
+                        self.try_currency_wars_combo(actor, action)?;
+                    }
+                }
             }
         }
         Ok(())

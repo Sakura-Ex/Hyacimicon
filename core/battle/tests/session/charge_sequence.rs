@@ -216,6 +216,54 @@ fn release_cannot_replenish_the_remaining_charges() {
 }
 
 #[test]
+fn paused_and_forked_sequences_consume_one_payment_and_finish_once() {
+    for (mut s, choices) in [(sequence(2.), &[2, 3, 2][..]), (locked_combo(), &[2][..])] {
+        let actor = UnitId(0);
+        let observer = UnitId(1);
+        s.allies[0].actions[1].energy_gain = 5.;
+        for (event, amount) in [
+            (BattleEvent::ActionStart, 1.),
+            (BattleEvent::EnergySpent, 3.),
+            (BattleEvent::ActionEnd, 9.),
+        ] {
+            s.mechanics.register_trigger(Trigger {
+                subject: Some(actor.into()),
+                ..Trigger::new(
+                    observer,
+                    event,
+                    vec![Effect::Energy {
+                        target: Target::SelfUnit,
+                        amount,
+                    }],
+                )
+            });
+        }
+        let mut session = BattleSession::new(&s, 42).unwrap();
+        choose(&mut session, DecisionPoint::Insert, 1).unwrap();
+        assert!(matches!(
+            session.advance().unwrap(),
+            BattleStep::Decision(_)
+        ));
+        let mut fork = session.fork().unwrap();
+        for branch in [&mut session, &mut fork] {
+            for &slot in choices {
+                choose(branch, DecisionPoint::SegmentTarget, slot).unwrap();
+            }
+            assert!(matches!(branch.advance().unwrap(), BattleStep::Finished(_)));
+        }
+        for result in [
+            session.into_result().unwrap(),
+            fork.into_result().unwrap(),
+            simulate(&s, 42).unwrap(),
+        ] {
+            assert_eq!(result.actions, 1);
+            close(state(&result, actor).energy, 5.);
+            close(state(&result, observer).energy, 13.);
+        }
+    }
+}
+
+#[test]
 fn all_segments_and_the_final_release_share_one_action() {
     let s = sequence(2.);
     let mut session = BattleSession::new(&s, 42).unwrap();
