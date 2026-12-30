@@ -127,6 +127,59 @@ fn each_front_guard_callback_can_cancel_a_pending_hit_after_payment() {
 }
 
 #[test]
+fn payment_selection_is_local_even_when_the_protected_unit_revives() {
+    for revive in [false, true] {
+        for field in [None, Some("used"), Some("meter")] {
+            let mut hero = unit(HERO, 1.);
+            hero.revival = revive.then(revival);
+            let mut response = vec![
+                Effect::SelectNextEnemy {
+                    target: Target::EnemyLowestHp,
+                },
+                Effect::Energy {
+                    target: Target::AbilityTarget,
+                    amount: 4.,
+                },
+            ];
+            if revive {
+                response.push(Effect::ForceDefeatSelf);
+            }
+            let mut s = guarded(
+                vec![hero],
+                vec![
+                    damage(1000., Target::AbilityTarget),
+                    damage(5., Target::AbilityTarget),
+                ],
+                vec![],
+            );
+            if let Some(key) = field {
+                s.mechanics
+                    .register_trigger(Trigger::on_dynamic_value_change(HERO, key, response));
+            } else {
+                s.mechanics
+                    .front_lethal_guards
+                    .get_mut(&HERO)
+                    .unwrap()
+                    .after_payment = response;
+            }
+
+            let r = simulate(&s, 42).unwrap();
+            assert_payment(&r);
+            let attacker = state(&r, OWNER);
+            // 付款者选中的敌人获得 4 点。攻击者每次命中另获 11 点。
+            let (hp, hits, total, energy) = if revive {
+                (495., 1., 5., 15.)
+            } else {
+                (0., 2., 1005., 26.)
+            };
+            assert_eq!((state(&r, HERO).hp, attacker.hp), (hp, 1000.), "{field:?}");
+            assert_eq!(attacker.energy, energy);
+            assert_completed(&r, OWNER, hits, 1., total);
+        }
+    }
+}
+
+#[test]
 fn a_cancelled_hit_cannot_send_loss_or_shield_events_to_a_new_life() {
     for hit in [
         damage(1100., Target::AllEnemies),

@@ -171,7 +171,7 @@ impl<F: DamageFormula> State<'_, F> {
                 [(&rule.used, 1.), (&rule.resource, balance - rule.cost)],
             )?
             .commit(self)?;
-            self.apply_effects(id, action, &rule.after_payment)?;
+            self.apply_response_effects(id, action, &rule.after_payment)?;
             return Ok(true);
         }
         Ok(false)
