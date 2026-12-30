@@ -402,6 +402,7 @@ impl ActionTargets {
                     self.enemy.area |= binding.aim == Aim::AllEnemies;
                 }
                 Node::Contribution(target)
+                | Node::InstantDot(target)
                 | Node::Independent(target)
                 | Node::DotAttack(target) => {
                     self.offensive(context.resolve(target));

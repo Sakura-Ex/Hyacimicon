@@ -437,3 +437,145 @@ fn hp_guard_can_spend_its_own_charge_while_awaiting_a_death_check() {
         assert!(!provider.modifiers.iter().any(|m| m.id == "one_use"));
     }
 }
+
+fn formula_hit(attack_type: AttackType, target: Target) -> Effect {
+    use battle_core::{elements::DamageElement, expression::Expression as E};
+    Effect::FormulaDamage {
+        scale: Scale::Attack,
+        ratio: E::Constant { value: 0. },
+        flat: E::Constant { value: 10. },
+        element: DamageElement::Fixed {
+            element: Element::Fire,
+        },
+        attack_type,
+        final_formula: FinalFormulaType::Default,
+        can_crit: false,
+        nonlethal: false,
+        target,
+    }
+}
+
+fn active_dot(target: Target) -> Effect {
+    Effect::DotAttack {
+        element: Element::Fire,
+        ratio: 1.,
+        target,
+    }
+}
+
+fn observe_attack_targets(effects: Vec<Effect>) -> BattleResult {
+    let mut s = scene(AttackShareRecipient::Alive, effects);
+    for (event, amount) in [
+        (BattleEvent::BeforeAttackHit, 1.),
+        (BattleEvent::ActionTargetResolved, 5.),
+    ] {
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            event,
+            vec![Effect::Energy {
+                target: Target::EventTarget,
+                amount,
+            }],
+        ));
+    }
+    simulate(&s, 1).unwrap()
+}
+
+#[test]
+fn instant_formula_dot_does_not_preview_an_attack() {
+    let dot = formula_hit(AttackType::Dot, Target::AllEnemies);
+    let selected = TargetPattern::All.with_effects(
+        TargetSide::Opposing,
+        vec![formula_hit(AttackType::Dot, Target::ContextTarget)],
+    );
+    for effects in [
+        vec![dot.clone()],
+        vec![damage(1., Target::SelfUnit), dot.clone()],
+        vec![Effect::AttackInstance { effects: vec![dot] }],
+        vec![damage(1., Target::SelfUnit), selected],
+    ] {
+        let r = observe_attack_targets(effects);
+        for id in [GUARD, ALLY] {
+            close(state(&r, id).hp, 990.);
+            close(state(&r, id).energy, 0.);
+        }
+        close(state(&r, HERO).energy, 0.);
+    }
+}
+
+#[test]
+fn direct_formula_and_active_dot_keep_their_attack_notifications() {
+    // 限定分摊跳过持续伤害，两种主动命中都要通知实际受击者。
+    let direct = formula_hit(AttackType::Direct, Target::AllEnemies);
+    let dot = active_dot(Target::AllEnemies);
+    for (hit, guard_hp, ally_hp, shares) in [(direct, 980., 1000., 1.), (dot, 990., 990., 0.)] {
+        let r = observe_attack_targets(vec![damage(1., Target::SelfUnit), hit]);
+        close(state(&r, GUARD).hp, guard_hp);
+        close(state(&r, ALLY).hp, ally_hp);
+        close(state(&r, HERO).energy, shares);
+        for id in [GUARD, ALLY] {
+            close(state(&r, id).energy, 6.);
+        }
+    }
+}
+
+#[test]
+fn invalid_dot_formulas_still_require_an_instant_dot_configuration() {
+    for (crit, formula) in [
+        (true, FinalFormulaType::Default),
+        (false, FinalFormulaType::ByBaseDamage),
+        (false, FinalFormulaType::ByPureDamage),
+    ] {
+        let mut dot = formula_hit(AttackType::Dot, Target::AllEnemies);
+        if let Effect::FormulaDamage {
+            can_crit,
+            final_formula,
+            ..
+        } = &mut dot
+        {
+            *can_crit = crit;
+            *final_formula = formula;
+        }
+        let s = scene(AttackShareRecipient::Alive, vec![dot]);
+        let error = simulate(&s, 1).unwrap_err();
+        assert!(
+            error.contains("use instant_dot or a periodic modifier"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn instant_formula_dot_allows_completion_before_the_tail() {
+    let target = Target::SelfUnit;
+    for (tail, remaining) in [
+        (formula_hit(AttackType::Dot, target), 5.),
+        (formula_hit(AttackType::Direct, target), 10.),
+        (active_dot(target), 10.),
+    ] {
+        let mut s = scene(
+            AttackShareRecipient::Alive,
+            vec![
+                damage(1., target),
+                Effect::AttackFinish,
+                Effect::Energy {
+                    target,
+                    amount: -5.,
+                },
+                tail,
+            ],
+        );
+        // 收尾先回 10 点时扣完剩 5 点。后续仍有命中时，先在零能量扣费，再回 10 点。
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            BattleEvent::AttackCompleted,
+            vec![Effect::Energy {
+                target,
+                amount: 10.,
+            }],
+        ));
+        let r = simulate(&s, 1).unwrap();
+        close(state(&r, HERO).hp, 989.);
+        close(state(&r, HERO).energy, remaining);
+    }
+}

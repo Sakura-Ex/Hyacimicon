@@ -1158,12 +1158,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref ratio,
                 ref flat,
                 element,
-                attack_type: AttackType::Dot,
-                can_crit: false,
-                final_formula: FinalFormulaType::Default,
                 nonlethal,
                 target,
-            } => {
+                ..
+            } if matches!(effect.semantics(), EffectSemantics::InstantDot(_)) => {
                 let (ratio, flat) = self
                     .effect_values(actor, action)
                     .damage_coefficients(actor, ratio, flat)?;

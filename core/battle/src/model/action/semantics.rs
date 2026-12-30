@@ -3,8 +3,9 @@
 //! [`Effect::semantics`] 穷尽匹配所有效果。建场时按子效果的目标绑定分析整招，执行时
 //! 只为当前节点绑定目标，攻击开始时沿剩余效果预告。声明检查和攻击收尾还需看到静态零次循环的子效果。
 use super::{
-    BounceSelection, Condition, Effect, EnemyTargetSelection, Expression, Mechanics,
-    ModifierOptions, Resource, ResourceOperation, Target, TargetArea, TargetSelection, TargetSide,
+    AttackType, BounceSelection, Condition, Effect, EnemyTargetSelection, Expression,
+    FinalFormulaType, Mechanics, ModifierOptions, Resource, ResourceOperation, Target, TargetArea,
+    TargetSelection, TargetSide,
 };
 
 /// 循环边保存表达式，静态分析只识别常量，执行器进入循环时才读取次数。
@@ -86,6 +87,8 @@ pub(crate) enum EffectSemantics<'a> {
     Contribution(Target),
     /// 组末标记、零段削韧和同步联动保留当前帧。
     ContinueFrame,
+    /// 按即时持续伤害结算，公式和固定倍率共用选敌与攻击边界。
+    InstantDot(Target),
     /// 独立结算，参与选敌，允许外层攻击先收尾。
     Independent(Target),
 
@@ -121,6 +124,18 @@ pub(crate) enum EffectSemantics<'a> {
     Sequence(&'a [Effect]),
 }
 
+/// 节点与当前攻击的关系。收尾、监听器开帧和命中预告共用这份判定。
+enum AttackUse {
+    /// 无需当前帧，独立攻击也由自己的帧收尾。
+    Separate,
+    /// 顺序、分支和循环取决于同步子任务。
+    Children,
+    /// 读取或更新当前帧，等待本节点返回。
+    Continue,
+    /// 可开启隐式攻击。已知直击落点时，开帧前就能读到它。
+    Start { direct: Option<Target> },
+}
+
 mod targets;
 pub(crate) use targets::{ActionTargets, EnemyTargets};
 
@@ -153,6 +168,15 @@ impl Effect {
             | DynamicDamage { hits: 0, .. }
             | DynamicElementalDamage { hits: 0, .. } => S::ZeroHits,
             PerformerSequence => S::PerformerSequence,
+            FormulaDamage {
+                attack_type: AttackType::Dot,
+                can_crit: false,
+                final_formula: FinalFormulaType::Default,
+                target,
+                ..
+            }
+            | DynamicInstantDot { target, .. }
+            | InstantDot { target, .. } => S::InstantDot(*target),
             Damage { target, .. }
             | DynamicDamage { target, .. }
             | DynamicElementalDamage { target, .. }
@@ -216,8 +240,6 @@ impl Effect {
             TrueDamage { target, .. }
             | TriggerBreak { target, .. }
             | ReduceToughnessRatio { target, .. }
-            | DynamicInstantDot { target, .. }
-            | InstantDot { target, .. }
             | ExtendDot { target, .. }
             | Detonate { target, .. }
             | DetonateRandom { target, .. } => S::Independent(*target),
@@ -444,51 +466,23 @@ impl Effect {
     /// 只查同步回调是否可能进入。条件、循环次数、能力任务和随机流留给执行器。
     pub(crate) fn can_follow_attack(&self, rules: &Mechanics) -> bool {
         fn separate(effect: &Effect, rules: &Mechanics, depth: u32) -> bool {
-            use EffectSemantics as S;
             if depth >= Effect::MAX_DEPTH {
                 return false;
             }
             let node = effect.semantics();
-            match node {
-                S::Instance(_) | S::Linked(_) | S::Independent(_) => true,
-                S::Other | S::Preparation | S::Advance(_) | S::Support(_) | S::Reference(_) => true,
-                S::PunchlineGain(_)
-                    if rules.finale.as_ref().is_some_and(|f| f.reward.is_some()) =>
-                {
-                    false
+            match node.attack_use() {
+                AttackUse::Separate => true,
+                AttackUse::Continue | AttackUse::Start { .. } => false,
+                AttackUse::Children => {
+                    // 压轴奖励来自场景配置，可能在结果列表之前同步命中。
+                    let reward = matches!(node, EffectSemantics::PunchlineGain(_))
+                        && rules.finale.as_ref().is_some_and(|f| f.reward.is_some());
+                    !reward
+                        && node
+                            .children()
+                            .flatten()
+                            .all(|e| separate(e, rules, depth + 1))
                 }
-                S::PunchlineGain(_)
-                | S::TurnSelection(_)
-                | S::Modifier(..)
-                | S::ResourceResult(..)
-                | S::Chance(..)
-                | S::Joint(_)
-                | S::Selection { .. }
-                | S::Enemies(..)
-                | S::Conditional(..)
-                | S::NamedTarget(..)
-                | S::Retarget(..)
-                | S::Repeat(..)
-                | S::OptionalSequence(_)
-                | S::Sequence(_) => node
-                    .children()
-                    .flatten()
-                    .all(|e| separate(e, rules, depth + 1)),
-                // 同步回调的任务由运行时提供。评分需要当前攻击的命中名单和状态。
-                S::AbilityCallback(_)
-                | S::ScoredEnemy { .. }
-                | S::Direct(_)
-                | S::Borrowed(_)
-                | S::ZeroHits
-                | S::PerformerSequence
-                | S::SplitAttack
-                | S::DotAttack(_)
-                | S::Additional(_)
-                | S::Contribution(_)
-                | S::ContinueFrame
-                | S::Segment(_)
-                | S::Bounce(..)
-                | S::Volley { .. } => false,
             }
         }
         separate(self, rules, 0)
@@ -566,6 +560,7 @@ impl<'a> EffectSemantics<'a> {
             | Self::Additional(_)
             | Self::Contribution(_)
             | Self::ContinueFrame
+            | Self::InstantDot(_)
             | Self::Independent(_) => (None, None, None),
         };
         [first, second, third].into_iter().flatten()
@@ -605,27 +600,61 @@ impl<'a> EffectSemantics<'a> {
         }
     }
 
+    fn attack_use(self) -> AttackUse {
+        match self {
+            Self::Direct(target) | Self::Borrowed(target) => AttackUse::Start {
+                direct: Some(target),
+            },
+            Self::ZeroHits
+            | Self::Segment(_)
+            | Self::SplitAttack
+            | Self::PerformerSequence
+            | Self::DotAttack(_)
+            | Self::Bounce(..)
+            | Self::Volley { .. } => AttackUse::Start { direct: None },
+            // 同步回调的任务由运行时提供。评分需要当前攻击的命中名单和状态。
+            Self::AbilityCallback(_)
+            | Self::ScoredEnemy { .. }
+            | Self::Additional(_)
+            | Self::Contribution(_)
+            | Self::ContinueFrame => AttackUse::Continue,
+            Self::Instance(_)
+            | Self::Linked(_)
+            | Self::InstantDot(_)
+            | Self::Independent(_)
+            | Self::Other
+            | Self::Preparation
+            | Self::Advance(_)
+            | Self::Support(_)
+            | Self::Reference(_) => AttackUse::Separate,
+            Self::PunchlineGain(_)
+            | Self::TurnSelection(_)
+            | Self::Modifier(..)
+            | Self::ResourceResult(..)
+            | Self::Chance(..)
+            | Self::Joint(_)
+            | Self::Selection { .. }
+            | Self::Enemies(..)
+            | Self::Conditional(..)
+            | Self::NamedTarget(..)
+            | Self::Retarget(..)
+            | Self::Repeat(..)
+            | Self::OptionalSequence(_)
+            | Self::Sequence(_) => AttackUse::Children,
+        }
+    }
+
     /// 可预告的直接命中。借用面板时仍能读取声明的落点。
     pub(crate) fn direct_attack_target(self) -> Option<Target> {
-        match self {
-            Self::Direct(target) | Self::Borrowed(target) => Some(target),
+        match self.attack_use() {
+            AttackUse::Start { direct } => direct,
             _ => None,
         }
     }
 
     /// 当前节点能否开启隐式攻击。监听器据此决定是否建立自己的攻击帧。
     pub(crate) fn starts_attack(self) -> bool {
-        self.direct_attack_target().is_some()
-            || matches!(
-                self,
-                Self::ZeroHits
-                    | Self::Segment(_)
-                    | Self::SplitAttack
-                    | Self::PerformerSequence
-                    | Self::DotAttack(_)
-                    | Self::Bounce(..)
-                    | Self::Volley { .. }
-            )
+        matches!(self.attack_use(), AttackUse::Start { .. })
     }
 
     /// 当前选区是否直接用技能主目标定位。上下文、事件和固定队员中心沿用各自的绑定。
