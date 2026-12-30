@@ -153,12 +153,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: &str,
         immediate: bool,
     ) -> Result<(), String> {
-        let key = self.listeners.names.known(action);
+        let key = self.listeners.names.lookup(action);
         let mut template = None;
         for (index, summon) in self.summons.iter().enumerate() {
             let axis = summon.axis;
             if self.axes[axis].unit() != owner
-                || summon.action_name != key
+                || Some(summon.action_name) != key
                 || !summon.action.is_single_use_summon()
             {
                 continue;
@@ -232,7 +232,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
         active: bool,
         immediate: bool,
     ) -> Result<(), String> {
-        let key = self.listeners.names.known(id);
+        let missing = || format!("unknown controlled summon {id}");
+        let key = self.listeners.names.lookup(id).ok_or_else(missing)?;
         let index = self
             .summons
             .iter()
@@ -240,7 +241,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let axis = &self.axes[summon.axis];
                 axis.unit() == actor && axis.name() == Some(key)
             })
-            .ok_or_else(|| format!("unknown controlled summon {id}"))?;
+            .ok_or_else(missing)?;
         if !self.summons[index].controlled {
             return Err(format!("summon {id} is not controllable"));
         }

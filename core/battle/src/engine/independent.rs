@@ -203,13 +203,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         name: &str,
         delay: Option<f64>,
     ) -> Result<(), String> {
-        let key = self.listeners.names.known(name);
+        let missing = || format!("unknown event {name}");
+        let key = self.listeners.names.lookup(name).ok_or_else(missing)?;
         let axis = self
             .axes
             .iter_mut()
             .chain(&mut self.independents.opening_axes)
             .find(|a| a.name() == Some(key))
-            .ok_or_else(|| format!("unknown event {name}"))?;
+            .ok_or_else(missing)?;
         let AxisKind::Independent(id) = axis.kind() else {
             return Err("expected independent axis".into());
         };

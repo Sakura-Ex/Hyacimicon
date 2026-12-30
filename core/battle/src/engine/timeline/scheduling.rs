@@ -307,3 +307,58 @@ mod tests {
         assert!(!axis.dormant());
     }
 }
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod dynamic_effects {
+    use super::*;
+    use crate::model::links::Battle;
+
+    #[test]
+    fn cloned_branch_accepts_fresh_names_and_rejects_unknown_axes() -> Result<(), String> {
+        let mut s = crate::diagnostics::ScenarioFile::from_slice(include_bytes!(
+            "../../../examples/duel.json"
+        ))
+        .unwrap()
+        .battle;
+        s.mechanics
+            .scheduled_events
+            .push(crate::model::ScheduledEvent {
+                id: "relay".into(),
+                speed: 100.,
+                enemy: false,
+                effects: vec![],
+            });
+        let mut state = State::new(State::prepare(&s, StandardDamage)?, 1, false);
+        state.prepare_scheduled_events()?;
+        state.spawn_independents()?;
+        let mut branch = state.clone();
+        let mut apply = |effect| Battle::apply(&mut branch, UnitId(0), "runtime", None, effect);
+        apply(Effect::ScheduleEvent {
+            id: String::from("relay"),
+            delay: Some(0.25),
+        })?;
+        for effect in [
+            Effect::ScheduleEvent {
+                id: "absent".into(),
+                delay: None,
+            },
+            Effect::SetSharedPhase {
+                key: "absent".into(),
+                active: true,
+            },
+            Effect::ControlSummon {
+                id: "absent".into(),
+                active: true,
+                immediate: false,
+            },
+            Effect::DeploySingleUseSummon {
+                action: "absent".into(),
+                immediate: false,
+            },
+        ] {
+            let error = apply(effect).expect_err("unknown name must be rejected");
+            assert!(error.contains("absent"), "{error}");
+        }
+        Ok(())
+    }
+}

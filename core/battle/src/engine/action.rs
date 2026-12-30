@@ -657,7 +657,7 @@ impl<'a> EventNames<'a> {
         Some((id, *self.0.abilities.get(&id)?))
     }
 
-    /// 只按声明地址和长度取号。调用方持有原始场景中的动作定义。
+    /// 仅用于由场景借用且已登记的定义。接受联动回调临时效果的入口使用 lookup。
     pub(super) fn known(&self, name: &str) -> EventNameId {
         self.0.declarations[&Declaration(name)]
     }

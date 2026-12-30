@@ -301,11 +301,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
     }
     /// 只在已登记阶段中查找，未定义的引用在执行该效果时报告。
     fn phase_index(&self, key: &str) -> Result<usize, String> {
-        let id = self.listeners.names.known(key);
+        let id = self.listeners.names.lookup(key);
         self.independents
             .phases
             .iter()
-            .position(|p| p.key == id)
+            .position(|p| Some(p.key) == id)
             .ok_or_else(|| format!("unknown shared phase {key}"))
     }
     pub(in crate::engine) fn set_phase_threshold(
