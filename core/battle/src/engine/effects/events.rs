@@ -681,7 +681,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 (response.source, response.effects)
             }
         };
-        let response = super::Response::immediate(executor);
+        let response = match &callback {
+            Callback::Modifier(_) => super::Response::modifier_listener(executor),
+            Callback::Scene { .. } => super::Response::immediate(executor),
+        };
         let owner = executor.id();
         let guarded = event.guards_callback();
         if guarded
@@ -1006,6 +1009,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             // 受击部位和生命池任意一方换命，原实扣仍入账，后续通知到此为止。
             if report.counts_as_hit {
+                let original = if report.shared || report.additional || report.break_damage {
+                    None
+                } else {
+                    state.hit_callback_actor()
+                };
                 state.dispatch_event(
                     BattleEvent::Hit,
                     event.context.source,
@@ -1013,6 +1021,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     None,
                     event,
                 )?;
+                if let Some(actor) = original {
+                    state.finish_hit_callback(actor);
+                }
             }
             let resolved = BattleEvent::DamageResolved;
             if state.listeners.observes(resolved) {

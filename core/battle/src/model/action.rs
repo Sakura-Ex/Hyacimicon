@@ -536,6 +536,43 @@ pub enum Effect {
         /// 逐笔分支结束后在外层目标上下文执行一次。
         on_complete: Vec<Effect>,
     },
+    /// 按已提交的伤害执行结果分支。需要沿用状态回调原有的生命检查时使用 [`Self::WithResult`]。
+    ///
+    /// 状态回调的执行者在本次命中的 [`BattleEvent::Hit`] 响应中复活时，
+    /// 已提交的记录仍执行逐笔分支，随后执行一次完成分支。
+    /// [`Condition::OutcomeSourceCurrent`] 仍检查操作开始时的生命，因此返回假。
+    /// 接收者换命后，指向 [`Target::ContextTarget`] 的操作跳过原接收者。
+    /// 结果分支结束后，外层回调继续按原生命检查执行资格。
+    ///
+    /// # 示例
+    ///
+    /// 按命中记录保存实扣值。订阅包装操作的结束事件时，仍使用内层伤害的事件。
+    ///
+    /// ```
+    /// use battle_core::model::*;
+    /// let hit = Effect::Damage {
+    ///     scale: Scale::Attack, ratio: 1., flat: 0., hits: 1,
+    ///     can_crit: false, target: Target::AllEnemies,
+    /// };
+    /// let end = hit.on_end();
+    /// let operation = Effect::WithCommittedHit {
+    ///     effect: Box::new(hit),
+    ///     on_each: vec![Effect::SetDynamicValue {
+    ///         key: "loss".into(), target: Target::ContextTarget,
+    ///         value: OutcomeField::Actual.read(),
+    ///     }],
+    ///     on_complete: vec![],
+    /// };
+    /// assert_eq!(operation.on_end(), end);
+    /// ```
+    WithCommittedHit {
+        /// 直接产生伤害回执的操作。建场时拒绝其他操作和直接套用的回执包装。
+        effect: Box<Effect>,
+        /// 沿用原接收者的生命和选区。执行者复活后跳过中断的记录。
+        on_each: Vec<Effect>,
+        /// 在外层目标上下文中读取整批统计，包括中断的记录。
+        on_complete: Vec<Effect>,
+    },
     /// 保留脚本中尚未绑定的操作。实际执行到这里时返回原始位置和操作名。
     /// 未选中的条件分支和没有触发的回调不会报错。
     PendingTask {

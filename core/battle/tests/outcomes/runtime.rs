@@ -292,3 +292,161 @@ fn direct_receipts_retain_enemy_permissions_and_positions() {
         );
     }
 }
+
+fn status_hit_scene(operation: Effect, event: BattleEvent) -> Scenario {
+    use battle_core::modifiers::{ModifierDefinition, StackMode};
+    let mut s = scene(Effect::Energy {
+        target: Target::SelfUnit,
+        amount: 0.,
+    });
+    s.allies[0].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+    s.mechanics.modifier_definitions.insert(
+        "probe".into(),
+        ModifierDefinition {
+            stack_mode: StackMode::ReplaceGlobal,
+            max_stacks: 1,
+            lifetime: None,
+            properties: vec![],
+        },
+    );
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        BattleEvent::BattleStart,
+        vec![Effect::AddModifier {
+            id: "probe".into(),
+            target: Target::SelfUnit,
+            stacks: Expression::Constant { value: 1. },
+        }],
+    ));
+    s.mechanics.modifier_triggers.insert(
+        "probe".into(),
+        vec![ModifierTrigger {
+            event: BattleEvent::TurnStart,
+            effects: vec![
+                operation,
+                Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 40.,
+                },
+            ],
+        }],
+    );
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(FOE, event, vec![damage(1500., Target::AllEnemies)])
+    });
+    s
+}
+
+#[test]
+fn committed_hit_resumes_status_after_source_revival() {
+    let mark = |amount| Effect::Energy {
+        target: Target::SelfUnit,
+        amount,
+    };
+    let current = |amount| Effect::Conditional {
+        condition: Condition::OutcomeSourceCurrent,
+        then_effects: vec![mark(amount)],
+        else_effects: vec![],
+    };
+    for (event, opt_in, expected) in [
+        (BattleEvent::Hit, false, 0.),
+        (BattleEvent::BeforeDamage, true, 0.),
+        (BattleEvent::DamageResolved, true, 0.),
+        (BattleEvent::Hit, true, 7.),
+    ] {
+        let hit = damage(10., Target::AllEnemies);
+        let inner = wrap(
+            energy(Target::SelfUnit, Expression::Constant { value: 1. }, vec![]),
+            vec![current(2.)],
+            vec![],
+        );
+        let on_each = vec![
+            inner,
+            current(8.),
+            save("hit", Target::ContextTarget, Actual),
+        ];
+        let on_complete = vec![
+            mark(4.),
+            current(16.),
+            save("total", Target::SelfUnit, Count),
+        ];
+        let operation = if opt_in {
+            Effect::WithCommittedHit {
+                effect: Box::new(hit),
+                on_each,
+                on_complete,
+            }
+        } else {
+            wrap(hit, on_each, on_complete)
+        };
+        let s = status_hit_scene(operation, event);
+        let r = simulate(&s, 7).unwrap();
+        let hero = state(&r, HERO);
+        assert_eq!(hero.hp, 500., "{event:?}");
+        assert_eq!(hero.energy, expected, "{event:?}, opt_in={opt_in}");
+        if expected > 0. {
+            assert_eq!(value(&r, HERO, "total"), 1.);
+            assert_eq!(value(&r, FOE, "hit"), 10.);
+        }
+    }
+}
+
+#[test]
+fn nested_committed_hit_skips_interrupted_entries_and_replaced_recipients() {
+    let mark = |amount| Effect::Energy {
+        target: Target::SelfUnit,
+        amount,
+    };
+    let hit = Effect::WithCommittedHit {
+        effect: Box::new(damage(1200., Target::AllEnemies)),
+        on_each: vec![mark(1.), save("old", Target::ContextTarget, Actual)],
+        on_complete: vec![
+            save("batch", Target::SelfUnit, Count),
+            save("applied", Target::SelfUnit, SuccessCount),
+        ],
+    };
+    let outer = wrap(
+        energy(Target::SelfUnit, Expression::Constant { value: 0. }, vec![]),
+        vec![hit, mark(2.)],
+        vec![mark(4.)],
+    );
+    let mut s = status_hit_scene(outer, BattleEvent::Hit);
+    let second = UnitId(3);
+    s.waves[0].push(unit(second, 1.));
+    for enemy in &mut s.waves[0] {
+        enemy.revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+    }
+    // 首人扣血前复活，次人扣血后复活。次人的 Hit 触发反击，令原状态来源也复活。
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        subject: Some(HERO.into()),
+        ..Trigger::new(
+            FOE,
+            BattleEvent::BeforeFirstHit,
+            vec![Effect::ConsumeHp {
+                cost: HpCost::Max { ratio: 1. },
+                minimum_hp: 0.,
+                target: Target::EventTarget,
+            }],
+        )
+    });
+    let r = simulate(&s, 7).unwrap();
+    assert_eq!(state(&r, HERO).hp, 500.);
+    assert_eq!(state(&r, HERO).energy, 1.);
+    assert_eq!(value(&r, HERO, "batch"), 2.);
+    assert_eq!(value(&r, HERO, "applied"), 1.);
+    for id in [FOE, second] {
+        assert_eq!(state(&r, id).hp, 500.);
+        assert!(!state(&r, id).dynamic_values.contains_key(&"old".into()));
+    }
+}

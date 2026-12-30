@@ -419,6 +419,14 @@ impl<'a, 'i> References<'a, 'i> {
                 _ => {}
             }
             match e {
+                WithCommittedHit { effect, .. }
+                    if effect.outcome_kind() != Some(crate::model::OutcomeKind::Damage) =>
+                {
+                    self.invalid_declaration.get_or_insert_with(|| {
+                        format!("WithCommittedHit does not support {}", effect.kind().name())
+                    });
+                    return;
+                }
                 WithResult { effect, .. } if effect.outcome_kind().is_none() => {
                     self.invalid_declaration.get_or_insert_with(|| {
                         format!("WithResult does not support {}", effect.kind().name())

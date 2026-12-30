@@ -30,6 +30,8 @@ struct Capture {
     effect_depth: u32,
     event_depth: u32,
     entries: Vec<Entry>,
+    watch_hit: bool,
+    resumed: Option<effects::ExecutionActor>,
 }
 
 #[derive(Clone)]
@@ -140,6 +142,24 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
+    /// 仅在当前伤害操作直接派发 Hit 时观察状态来源。嵌套事件、分摊和其他通知各自处理。
+    pub(super) fn hit_callback_actor(&self) -> Option<effects::ExecutionActor> {
+        if !self.captures_outcome(OutcomeKind::Damage) || !self.outcomes.capture.as_ref()?.watch_hit
+        {
+            return None;
+        }
+        self.modifier_actor()
+            .filter(|actor| actor.same_instance(self))
+    }
+
+    pub(super) fn finish_hit_callback(&mut self, actor: effects::ExecutionActor) {
+        if let Some(next) = actor.after_revival(self) {
+            if let Some(capture) = &mut self.outcomes.capture {
+                capture.resumed = Some(next);
+            }
+        }
+    }
+
     /// 在直接操作确定结果后登记一笔。选人时一并保存接收者生命和选区帧，
     /// 使逐笔分支沿用本次选人的落点权限、中心和序号。阵营和全场资源传入 `None`。
     pub(super) fn record_outcome(
@@ -174,6 +194,7 @@ impl<F: DamageFormula> State<'_, F> {
         apply: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<(), String> {
         let kind = effect
+            .direct_operation()
             .outcome_kind()
             .ok_or("unsupported effect for WithResult")?;
         let source = self.execution_actor(actor);
@@ -182,16 +203,34 @@ impl<F: DamageFormula> State<'_, F> {
             effect_depth: self.effect_depth,
             event_depth: self.event_depth,
             entries: Vec::new(),
+            watch_hit: matches!(effect, Effect::WithCommittedHit { .. }),
+            resumed: None,
         });
         let result = apply(self);
         let capture = std::mem::replace(&mut self.outcomes.capture, previous);
         result?;
-        let entries = capture.ok_or("missing direct outcome capture")?.entries;
+        let capture = capture.ok_or("missing direct outcome capture")?;
+        let mut entries = capture.entries;
         let outer = self
             .outcomes
             .report
             .replace(Report::summarize(source, &entries));
-        let result = self.run_result_branches(actor, action, entries, on_each, on_complete);
+        // 汇总保留整批事实。换命后只为已提交的记录续行，后续通知再次换命时资格失效。
+        let result = if let Some(next) = capture
+            .resumed
+            .filter(|next| next.id() == actor && next.living(self))
+        {
+            entries.retain(|entry| entry.status == EffectStatus::Applied);
+            if entries.is_empty() {
+                Ok(())
+            } else {
+                self.with_result_actor(next, |state| {
+                    state.run_result_branches(actor, action, entries, on_each, on_complete)
+                })
+            }
+        } else {
+            self.run_result_branches(actor, action, entries, on_each, on_complete)
+        };
         self.outcomes.report = outer;
         result
     }

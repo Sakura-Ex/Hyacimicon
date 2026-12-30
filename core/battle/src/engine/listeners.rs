@@ -444,6 +444,9 @@ impl<'a, F> Registry<'a, F> {
             }
             if t.event.is_effect() {
                 if let Some(name) = t.action.as_deref() {
+                    if name == EffectKind::WithCommittedHit.name() {
+                        return Err("WithCommittedHit shares the inner effect lifecycle; subscribe to the inner effect kind".into());
+                    }
                     if name == EffectKind::WithResult.name() {
                         return Err("WithResult shares the inner effect lifecycle; subscribe to the inner effect kind".into());
                     }

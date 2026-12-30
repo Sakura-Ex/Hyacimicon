@@ -173,6 +173,11 @@ impl Effect {
                 effect,
                 on_each,
                 on_complete,
+            }
+            | WithCommittedHit {
+                effect,
+                on_each,
+                on_complete,
             } => S::WithResult(effect, on_each, on_complete),
             Damage { hits: 0, .. }
             | DynamicDamage { hits: 0, .. }

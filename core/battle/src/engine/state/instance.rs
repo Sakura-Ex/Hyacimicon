@@ -69,6 +69,16 @@ impl UnitLife {
         self.pool.id()
     }
 
+    /// 单位和生命池须仍在原阶段，且至少一方已消耗复活次数。
+    pub(in crate::engine) fn revived_as(self, next: Self) -> bool {
+        let compatible = |old: LifeRef, new: LifeRef| {
+            old.id() == new.id()
+                && old.version.phase == new.version.phase
+                && old.version.revivals_left >= new.version.revivals_left
+        };
+        self != next && compatible(self.unit, next.unit) && compatible(self.pool, next.pool)
+    }
+
     pub(in crate::engine) fn same_life<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
         self == state.unit_life(self.id())
     }

@@ -18,6 +18,17 @@ impl ExecutionActor {
         self.life.id()
     }
 
+    pub(in crate::engine) fn after_revival<F: DamageFormula>(
+        self,
+        state: &State<'_, F>,
+    ) -> Option<Self> {
+        let next = Self {
+            life: state.unit_life(self.id()),
+            ..self
+        };
+        (self.life.revived_as(next.life) && next.living(state)).then_some(next)
+    }
+
     /// 亡语、状态来源和已经提交的命中可以沿用倒下的原生命。
     pub(in crate::engine) fn same_instance<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
         self.life.same_life(state)
@@ -67,6 +78,8 @@ enum Continuation {
     Committed(UnitId),
     /// 监听器、挂载和解除沿用触发时的生命。亡语和状态响应允许来源倒下。
     Immediate(ExecutionActor),
+    /// 状态监听可为已提交命中的结果分支单独绑定复活后的生命。
+    Modifier(ExecutionActor),
     /// 命中末尾任务还依赖原来源、目标、明确借用的面板和存活的执行者。
     HitEnd(ExecutionActor),
 }
@@ -80,6 +93,23 @@ impl Response {
         Self(Continuation::Immediate(actor))
     }
 
+    pub(super) fn modifier_listener(actor: ExecutionActor) -> Self {
+        Self(Continuation::Modifier(actor))
+    }
+
+    /// 沿用原状态响应携带的绑定，仅更新执行者的生命检查。
+    pub(in crate::engine) fn with_revived_actor(mut self, actor: ExecutionActor) -> Self {
+        self.0 = Continuation::Modifier(actor);
+        self
+    }
+
+    pub(in crate::engine) fn modifier_actor(self) -> Option<ExecutionActor> {
+        match self.0 {
+            Continuation::Modifier(actor) => Some(actor),
+            _ => None,
+        }
+    }
+
     pub(super) fn hit_end(actor: ExecutionActor) -> Self {
         Self(Continuation::HitEnd(actor))
     }
@@ -87,14 +117,18 @@ impl Response {
     pub(in crate::engine) fn actor(self) -> UnitId {
         match self.0 {
             Continuation::Committed(id) => id,
-            Continuation::Immediate(actor) | Continuation::HitEnd(actor) => actor.id(),
+            Continuation::Immediate(actor)
+            | Continuation::Modifier(actor)
+            | Continuation::HitEnd(actor) => actor.id(),
         }
     }
 
     pub(in crate::engine) fn current<F: DamageFormula>(self, state: &State<'_, F>) -> bool {
         match self.0 {
             Continuation::Committed(_) => true,
-            Continuation::Immediate(actor) => actor.same_instance(state),
+            Continuation::Immediate(actor) | Continuation::Modifier(actor) => {
+                actor.same_instance(state)
+            }
             Continuation::HitEnd(actor) => {
                 actor.living(state) && state.event_bindings().current(state)
             }

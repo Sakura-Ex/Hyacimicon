@@ -217,6 +217,25 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
+    pub(in crate::engine) fn modifier_actor(
+        &self,
+    ) -> Option<crate::engine::effects::ExecutionActor> {
+        self.execution.response.and_then(Response::modifier_actor)
+    }
+
+    /// 只替换本层执行资格，保留监听实例、来源面板、事件和选区。返回时恢复外层生命检查。
+    pub(in crate::engine) fn with_result_actor(
+        &mut self,
+        actor: crate::engine::effects::ExecutionActor,
+        run: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let outer = self.execution.response;
+        self.execution.response = outer.map(|response| response.with_revived_actor(actor));
+        let result = run(self);
+        self.execution.response = outer;
+        result
+    }
+
     pub(in crate::engine) fn run_response(
         &mut self,
         response: Response,

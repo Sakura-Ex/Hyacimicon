@@ -137,6 +137,19 @@ fn rejected(effect: Effect, expected: &str) {
 
 #[test]
 fn prepare_rejects_unsupported_direct_operations() {
+    for effect in [
+        gain(Expression::Constant { value: 1. }),
+        wrap(damage(10., Target::AllEnemies), vec![], vec![]),
+    ] {
+        rejected(
+            Effect::WithCommittedHit {
+                effect: Box::new(effect),
+                on_each: vec![],
+                on_complete: vec![],
+            },
+            "WithCommittedHit",
+        );
+    }
     let legacy = Effect::Energy {
         amount: 1.,
         target: Target::SelfUnit,

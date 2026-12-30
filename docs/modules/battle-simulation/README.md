@@ -407,7 +407,7 @@ let restore = Effect::WithResult {
 
 - `on_each` 按结算顺序读取单笔记录。对有接收者的记录，用 `Target::ContextTarget` 指向该单位。需要对成功的目标追加效果时，在这里用 `Effect::Conditional` 检查 `Condition::OutcomeIs { status: EffectStatus::Applied }`。
 - `on_complete` 读取整批统计。空批次的记录数为 0。用 `OutcomeField::SuccessCount` 统计成立次数，用 `OutcomeField::StatusCount { status: EffectStatus::Resisted }` 统计抵抗次数。多段攻击对同一单位的多次命中分别计数。
-- 已提交的命中在出手者复活后仍有回执。按命中事实结算的效果可以直接使用记录。若后续效果要求原执行者仍以同一条生命在场，在 `on_each` 或 `on_complete` 中用 `Condition::OutcomeSourceCurrent` 判断。条件在求值时检查执行者，嵌套回执退出后恢复外层执行者。
+- 普通动作中，出手者复活后仍可读取已提交命中的回执。状态回调中的 `WithResult` 沿用原生命检查，出手者换命会中止回调。要在本次 `Hit` 响应使出手者复活后继续处理已提交的伤害，可用同字段的 `Effect::WithCommittedHit`。此时仅已提交的记录执行 `on_each`，`on_complete` 仍读取整批统计。原接收者的生命绑定保持不变，外层同级操作仍按原生命检查。若后续效果要求原执行者仍以同一条生命在场，在 `on_each` 或 `on_complete` 中用 `Condition::OutcomeSourceCurrent` 判断。条件在求值时检查执行者，嵌套回执退出后恢复外层执行者。
 - [单笔与汇总字段](../../../core/battle/src/model/outcome.rs)均可通过 `.read()` 参与表达式。嵌套回执退出后恢复外层读数。后续独立动作需要引用本次结果时，在结果分支里显式保存。
 
 要在公式命中后对原目标削韧，将 `FormulaDamage` 放入 `WithResult`，在 `on_each` 中对 `ContextTarget` 执行削韧，再用 `AttackSegment` 包住整个 `WithResult`。这样段末和整次攻击收尾都能读取本次削韧量。需要根据实扣决定是否削韧时，显式比较 `OutcomeField::Actual`。见[伤害回执与分段回归](../../../core/battle/tests/outcomes/damage.rs)。

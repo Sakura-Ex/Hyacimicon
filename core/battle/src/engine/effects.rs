@@ -545,11 +545,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
         use resources::ResourceOrigin::{FixedEffect, RegularEffect};
         match *effect {
             WithResult {
-                ref effect,
+                effect: ref inner,
+                ref on_each,
+                ref on_complete,
+            }
+            | WithCommittedHit {
+                effect: ref inner,
                 ref on_each,
                 ref on_complete,
             } => {
-                let direct = Entered::direct(effect, advance_order, input);
+                let direct = Entered::direct(inner, advance_order, input);
                 self.with_result(actor, action, effect, on_each, on_complete, |state| {
                     state.resolve_effect(actor, action, direct)
                 })?;

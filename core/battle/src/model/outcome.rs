@@ -121,7 +121,7 @@ impl Effect {
     /// 回执与原操作共用执行节点，监听、选人和调度读取同一个操作。
     pub(crate) fn direct_operation(&self) -> &Self {
         match self {
-            Self::WithResult { effect, .. } => effect,
+            Self::WithResult { effect, .. } | Self::WithCommittedHit { effect, .. } => effect,
             _ => self,
         }
     }
