@@ -645,3 +645,60 @@ fn excessive_depth_defers_completion_to_the_execution_error() {
     }
     assert!(nested.can_extend_attack());
 }
+
+#[test]
+fn declarations_keep_empty_branches_and_skipped_loop_guards() {
+    let skipped = Effect::RepeatWhile {
+        condition: Condition::HasLivingEnemy,
+        max_count: Some(Expression::Constant { value: 0. }),
+        effects: vec![hit(Target::AbilityTarget)],
+    };
+    let filtered = Effect::WithFilteredTargets {
+        selection: TargetSelection::new(TargetSide::Friendly),
+        condition: Condition::AfterFirstWave,
+        effects: vec![],
+        empty_effects: vec![skipped],
+    };
+    let mut edges = filtered.semantics().edges();
+    let selected = edges.next().unwrap();
+    assert!(matches!(
+        selected.role,
+        BranchRole::Filtered(Condition::AfterFirstWave)
+    ));
+    assert!(selected.effects.is_empty());
+    let empty = edges.next().unwrap();
+    assert!(matches!(empty.role, BranchRole::Empty));
+    assert!(edges.next().is_none());
+    let body = empty.effects[0].semantics().edges().next().unwrap();
+    assert!(matches!(
+        body.role,
+        BranchRole::Repeat(RepeatRule::While(
+            Condition::HasLivingEnemy,
+            Some(Expression::Constant { value: 0. })
+        ))
+    ));
+    assert_eq!(body.effects[0].kind(), EffectKind::FixedDamage);
+    assert!(filtered.can_extend_attack());
+    assert!(!analyze(&filtered).enemy.requires_primary());
+}
+
+#[test]
+fn runtime_callbacks_are_not_inline_children_of_their_call_site() {
+    let attach = Effect::AddAbility {
+        id: "relay".into(),
+        target: Target::SelfUnit,
+        variables: vec![],
+    };
+    let invoke = Effect::WithAttachedAbility {
+        id: "relay".into(),
+        effects: vec![Effect::SelectNextEnemy {
+            target: Target::EnemyLowestHp,
+        }],
+    };
+    assert_eq!(attach.semantics().edges().count(), 0);
+    assert!(!analyze(&attach).may_reselect());
+    let call = invoke.semantics().edges().next().unwrap();
+    assert!(matches!(call.role, BranchRole::Optional));
+    assert_eq!(call.effects[0].kind(), EffectKind::SelectNextEnemy);
+    assert!(analyze(&invoke).may_reselect());
+}

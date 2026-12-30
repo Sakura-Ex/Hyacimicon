@@ -105,14 +105,46 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.run_script(actor, action, effects, Script::Combo)
     }
 
-    fn apply_iteration(
+    /// 次数或上限在入口读取一次。只有真正继续时才读取下一次条件和随机结果。
+    fn repeat_script(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
+        rule: RepeatRule<'_>,
         effects: &[Effect],
-        may_continue: bool,
     ) -> Result<(), String> {
-        self.run_script(actor, action, effects, Script::Iteration { may_continue })
+        let (condition, limit) = match rule {
+            RepeatRule::Count(count) => (None, Some(count)),
+            RepeatRule::While(condition, limit) => (Some(condition), limit),
+        };
+        let limit = limit
+            .map(|count| self.bounded_count(actor, action, count, "repeat"))
+            .transpose()?;
+        let linked = self.is_linked_actor(actor);
+        let mut completed = 0;
+        while limit != Some(completed) && (!linked || self.can_act(actor)) {
+            if let Some(condition) = condition {
+                if !self
+                    .effect_values(actor, action)
+                    .condition(actor, condition)?
+                {
+                    break;
+                }
+            }
+            if completed == MAX_REPEATS {
+                return Err("conditional repeat budget exceeded (10000 iterations)".into());
+            }
+            completed += 1;
+            self.run_script(
+                actor,
+                action,
+                effects,
+                Script::Iteration {
+                    may_continue: limit != Some(completed),
+                },
+            )?;
+        }
+        Ok(())
     }
 
     fn joint_attack(
@@ -1552,34 +1584,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ref count,
                 ref effects,
             } => {
-                let count = self.bounded_count(actor, action, count, "repeat")?;
-                self.for_each_active(actor, 0..count, |state, index| {
-                    state.apply_iteration(actor, action, effects, index + 1 < count)
-                })?;
+                self.repeat_script(actor, action, RepeatRule::Count(count), effects)?;
             }
             RepeatWhile {
                 ref condition,
                 ref max_count,
                 ref effects,
             } => {
-                let limit = max_count
-                    .as_ref()
-                    .map(|expr| self.bounded_count(actor, action, expr, "repeat"))
-                    .transpose()?;
-                let linked = self.is_linked_actor(actor);
-                let mut completed = 0;
-                while limit != Some(completed)
-                    && (!linked || self.can_act(actor))
-                    && self
-                        .effect_values(actor, action)
-                        .condition(actor, condition)?
-                {
-                    if completed == MAX_REPEATS {
-                        return Err("conditional repeat budget exceeded (10000 iterations)".into());
-                    }
-                    self.apply_iteration(actor, action, effects, limit != Some(completed + 1))?;
-                    completed += 1;
-                }
+                self.repeat_script(
+                    actor,
+                    action,
+                    RepeatRule::While(condition, max_count.as_ref()),
+                    effects,
+                )?;
             }
             ScheduleEvent { ref id, delay } => self.schedule_event(actor, id, delay)?,
             SetTimer {

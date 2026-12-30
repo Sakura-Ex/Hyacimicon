@@ -26,7 +26,7 @@ impl PreviewTarget {
                     EffectSemantics::Selection {
                         selection,
                         effects,
-                        empty: None,
+                        filter: None,
                     } if selection.side == TargetSide::Opposing
                         && matches!(
                             selection.area,
@@ -253,7 +253,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let EffectSemantics::Selection {
                 selection: q,
                 effects,
-                empty: None,
+                filter: None,
             } = node
             else {
                 continue;

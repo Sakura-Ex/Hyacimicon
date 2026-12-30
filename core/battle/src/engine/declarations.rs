@@ -295,7 +295,6 @@ impl<'a, 'i> References<'a, 'i> {
                 | PreselectedVolley { count: value, .. }
                 | DynamicBounce { hits: value, .. }
                 | AddModifier { stacks: value, .. }
-                | Repeat { count: value, .. }
                 | DispelMatching {
                     limit: Some(value), ..
                 }
@@ -431,50 +430,35 @@ impl<'a, 'i> References<'a, 'i> {
                 | TransferModifier { id, .. } => self.modifiers.push((id, false)),
                 _ => {}
             }
-            match e {
-                RepeatWhile {
-                    condition,
-                    max_count,
-                    effects,
-                } => {
-                    self.condition(condition);
-                    if let Some(value) = max_count {
-                        self.expression(value);
+            for edge in e.semantics().edges() {
+                match edge.role {
+                    BranchRole::Repeat(RepeatRule::Count(count)) => self.expression(count),
+                    BranchRole::Repeat(RepeatRule::While(condition, limit)) => {
+                        self.condition(condition);
+                        if let Some(value) = limit {
+                            self.expression(value);
+                        }
                     }
-                    self.effects(effects);
-                }
-                LinkedAttackInstance { effects, .. } => {
-                    let before = self.local.len();
-                    self.effects(effects);
-                    self.local.truncate(before);
-                }
-                WithFilteredTargets {
-                    condition,
-                    effects: then_effects,
-                    empty_effects: else_effects,
-                    ..
-                }
-                | Conditional {
-                    condition,
-                    then_effects,
-                    else_effects,
-                } => {
-                    self.condition(condition);
-                    // 缺席队友提供的状态永远无法命中，其专属效果也无需注册。
-                    if !matches!(condition,
-                        Condition::HasModifier { id, .. } | Condition::HasModifierFrom { id, .. }
-                            | Condition::HadModifierBeforeDeath { id, .. }
-                            if self.index.resolve(id).is_none()
-                    ) {
-                        self.effects(then_effects);
+                    BranchRole::Conditional(condition) | BranchRole::Filtered(condition) => {
+                        self.condition(condition);
+                        // 缺席队友提供的状态永远无法命中，保留另一条边的声明。
+                        if matches!(condition,
+                            Condition::HasModifier { id, .. } | Condition::HasModifierFrom { id, .. }
+                                | Condition::HadModifierBeforeDeath { id, .. }
+                                if self.index.resolve(id).is_none()
+                        ) {
+                            continue;
+                        }
                     }
-                    self.effects(else_effects);
-                }
-                _ => {
-                    for nested in e.semantics().children() {
-                        self.effects(nested);
+                    BranchRole::Linked => {
+                        let before = self.local.len();
+                        self.effects(edge.effects);
+                        self.local.truncate(before);
+                        continue;
                     }
+                    _ => {}
                 }
+                self.effects(edge.effects);
             }
         }
     }

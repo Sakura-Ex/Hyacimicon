@@ -3,9 +3,50 @@
 //! [`Effect::semantics`] 穷尽匹配所有效果。建场时按子效果的目标绑定分析整招，执行时
 //! 只为当前节点绑定目标，攻击开始时沿剩余效果预告。声明检查和攻击收尾还需看到静态零次循环的子效果。
 use super::{
-    BounceSelection, Effect, EnemyTargetSelection, Expression, ModifierOptions, Target, TargetArea,
-    TargetSelection, TargetSide,
+    BounceSelection, Condition, Effect, EnemyTargetSelection, Expression, ModifierOptions, Target,
+    TargetArea, TargetSelection, TargetSide,
 };
+
+/// 循环边保存表达式，静态分析只识别常量，执行器进入循环时才读取次数。
+#[derive(Clone, Copy)]
+pub(crate) enum RepeatRule<'a> {
+    Count(&'a Expression),
+    While(&'a Condition, Option<&'a Expression>),
+}
+
+impl RepeatRule<'_> {
+    fn skips_body(self) -> bool {
+        matches!(
+            self,
+            Self::Count(Expression::Constant { value: 0. })
+                | Self::While(_, Some(Expression::Constant { value: 0. }))
+        )
+    }
+}
+
+/// 列表在父节点中的位置。即使分支为空，声明仍须检查条件或循环上限。
+#[derive(Clone, Copy)]
+pub(crate) enum BranchRole<'a> {
+    Body,
+    Optional,
+    Conditional(&'a Condition),
+    Otherwise,
+    Selected,
+    Filtered(&'a Condition),
+    Empty,
+    Success,
+    Resisted,
+    Failure,
+    Opening,
+    Linked,
+    Repeat(RepeatRule<'a>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct EffectEdge<'a> {
+    pub(crate) role: BranchRole<'a>,
+    pub(crate) effects: &'a [Effect],
+}
 
 /// 一个节点对外层动作的作用。内层列表沿用声明顺序，由各查询决定何时进入。
 #[derive(Clone, Copy)]
@@ -20,8 +61,9 @@ pub(crate) enum EffectSemantics<'a> {
     Advance(Target),
     /// 状态接收者同时参与支援与选敌。带选项时，结果分支绑定到接收者。
     Modifier(Target, Option<&'a ModifierOptions>),
-    /// 只要求主目标资格，不把动作归为对敌施放。概率分支沿用该目标。
-    Targeted(Target, &'a [Effect]),
+    /// 引用目标的叶节点。挂载与解除按名字进入独立响应，子列表由能力定义持有。
+    Reference(Target),
+    Chance(Target, &'a [Effect]),
 
     Direct(Target),
     /// 已知直接落点，等面板提供者通过在场检查后再选敌。
@@ -43,7 +85,8 @@ pub(crate) enum EffectSemantics<'a> {
     Segment(&'a [Effect]),
     Instance(&'a [Effect]),
     /// 连携和联合攻击各自统计命中。
-    SeparateAttack(&'a [Effect]),
+    Joint(&'a [Effect]),
+    Linked(&'a [Effect]),
     Bounce(BounceSelection, &'a [Effect]),
     Volley {
         count: &'a Expression,
@@ -53,20 +96,19 @@ pub(crate) enum EffectSemantics<'a> {
     Selection {
         selection: &'a TargetSelection,
         effects: &'a [Effect],
-        /// 普通选区为 None。带过滤条件的选区即使没有空集任务，也要延迟到执行时确认名单。
-        empty: Option<&'a [Effect]>,
+        /// 过滤条件与空名单分支一起声明。即使空分支没有任务，仍要等执行时确认名单。
+        filter: Option<(&'a Condition, &'a [Effect])>,
     },
     Enemies(EnemyTargetSelection, &'a [Effect]),
     ScoredEnemy {
         manual: bool,
         effects: &'a [Effect],
     },
-    Conditional(&'a [Effect], &'a [Effect]),
+    Conditional(&'a Condition, &'a [Effect], &'a [Effect]),
     NamedTarget(&'a [Effect], &'a [Effect]),
     /// 重绑当前目标，空集分支仍使用外层目标。
     Retarget(&'a [Effect], &'a [Effect]),
-    /// 声明检查和收尾仍需遍历，选敌时可以跳过。
-    ZeroRepeat(&'a [Effect]),
+    Repeat(RepeatRule<'a>, &'a [Effect]),
     /// 条件允许时在当前绑定下执行，跳过时保留原主目标。
     OptionalSequence(&'a [Effect]),
     Sequence(&'a [Effect]),
@@ -216,16 +258,15 @@ impl Effect {
             | SetHiddenWeakness { target, .. }
             | ExitBreakState { target }
             | ResetToughness { target, .. }
-            | ResetToughnessBars { target } => S::Targeted(*target, &[]),
+            | ResetToughnessBars { target } => S::Reference(*target),
             Chance {
                 target, effects, ..
-            } => S::Targeted(*target, effects),
+            } => S::Chance(*target, effects),
 
             AttackInstance { effects } => S::Instance(effects),
             AttackSegment { effects } => S::Segment(effects),
-            JointAttack { effects } | LinkedAttackInstance { effects, .. } => {
-                S::SeparateAttack(effects)
-            }
+            JointAttack { effects } => S::Joint(effects),
+            LinkedAttackInstance { effects, .. } => S::Linked(effects),
             DynamicBounce {
                 selection, effects, ..
             } => S::Bounce(*selection, effects),
@@ -241,17 +282,17 @@ impl Effect {
             WithTargets { selection, effects } => S::Selection {
                 selection,
                 effects,
-                empty: None,
+                filter: None,
             },
             WithFilteredTargets {
                 selection,
                 effects,
                 empty_effects,
-                ..
+                condition,
             } => S::Selection {
                 selection,
                 effects,
-                empty: Some(empty_effects),
+                filter: Some((condition, empty_effects)),
             },
             WithEnemyTargets { selection, effects } => S::Enemies(*selection, effects),
             WithScoredEnemy {
@@ -263,8 +304,8 @@ impl Effect {
             Conditional {
                 then_effects,
                 else_effects,
-                ..
-            } => S::Conditional(then_effects, else_effects),
+                condition,
+            } => S::Conditional(condition, then_effects, else_effects),
             WithNamedTarget {
                 effects,
                 empty_effects,
@@ -283,19 +324,12 @@ impl Effect {
                 ..
             } => S::Retarget(effects, &[]),
             RepeatWhile {
-                max_count: Some(Expression::Constant { value: 0. }),
+                condition,
+                max_count,
                 effects,
-                ..
-            }
-            | Repeat {
-                count: Expression::Constant { value: 0. },
-                effects,
-            } => S::ZeroRepeat(effects),
-            Repeat {
-                count: Expression::Constant { .. },
-                effects,
-            }
-            | WithDynamicScope { effects, .. }
+            } => S::Repeat(RepeatRule::While(condition, max_count.as_ref()), effects),
+            Repeat { count, effects } => S::Repeat(RepeatRule::Count(count), effects),
+            WithDynamicScope { effects, .. }
             | DeferDeathSettlement { effects }
             | AtHitEnd { effects, .. }
             | WithDamageTag { effects, .. }
@@ -303,8 +337,6 @@ impl Effect {
             DynamicChance { effects, .. }
             | Limited { effects, .. }
             | WithAttachedAbility { effects, .. }
-            | RepeatWhile { effects, .. }
-            | Repeat { effects, .. }
             | RequestCounterOnAllyAttacked {
                 on_queued: effects, ..
             }
@@ -409,7 +441,7 @@ impl Effect {
             }
             let node = effect.semantics();
             match node {
-                EffectSemantics::Instance(_) | EffectSemantics::SeparateAttack(_) => false,
+                EffectSemantics::Instance(_) | EffectSemantics::Joint(_) | EffectSemantics::Linked(_) => false,
                 EffectSemantics::ContinueFrame
                 | EffectSemantics::Contribution(_)
                 | EffectSemantics::Additional(_)
@@ -423,40 +455,81 @@ impl Effect {
 }
 
 impl<'a> EffectSemantics<'a> {
-    /// 按声明顺序列出全部非空子列表，包括抵抗、失败和空选区分支。
-    pub(crate) fn children(self) -> impl Iterator<Item = &'a [Effect]> {
-        let (first, resisted, last): (&[Effect], &[Effect], &[Effect]) = match self {
-            Self::Sequence(effects)
-            | Self::OptionalSequence(effects)
-            | Self::Support(_, effects)
-            | Self::Targeted(_, effects)
-            | Self::TurnSelection(Some(effects))
-            | Self::Instance(effects)
-            | Self::Segment(effects)
-            | Self::SeparateAttack(effects)
-            | Self::Bounce(_, effects)
-            | Self::Enemies(_, effects)
-            | Self::ScoredEnemy { effects, .. }
-            | Self::ZeroRepeat(effects) => (effects, &[], &[]),
-            Self::Conditional(first, last)
-            | Self::NamedTarget(first, last)
-            | Self::Retarget(first, last)
-            | Self::Volley {
-                opening: first,
-                effects: last,
+    /// 穷尽列出静态边。动态能力按定义登记一次，避免递归展开循环引用。
+    pub(crate) fn edges(self) -> impl Iterator<Item = EffectEdge<'a>> {
+        use BranchRole as R;
+        let edge = |role, effects| Some(EffectEdge { role, effects });
+        let (first, second, third) = match self {
+            Self::Sequence(body)
+            | Self::Instance(body)
+            | Self::Segment(body)
+            | Self::Joint(body) => (edge(R::Body, body), None, None),
+            Self::Linked(body) => (edge(R::Linked, body), None, None),
+            Self::OptionalSequence(body) | Self::Chance(Target::ContextTarget, body) => {
+                (edge(R::Optional, body), None, None)
+            }
+            Self::Repeat(rule, body) => (edge(R::Repeat(rule), body), None, None),
+            Self::Chance(_, body)
+            | Self::Support(_, body)
+            | Self::TurnSelection(Some(body))
+            | Self::Bounce(_, body)
+            | Self::Enemies(_, body)
+            | Self::ScoredEnemy { effects: body, .. }
+            | Self::Selection {
+                effects: body,
+                filter: None,
                 ..
-            } => (first, &[], last),
-            Self::Selection { effects, empty, .. } => (effects, &[], empty.unwrap_or_default()),
-            Self::Modifier(_, Some(options)) => (
-                &options.on_success,
-                &options.on_resisted,
-                &options.on_failure,
+            } => (edge(R::Selected, body), None, None),
+            Self::Conditional(condition, yes, no) => (
+                edge(R::Conditional(condition), yes),
+                edge(R::Otherwise, no),
+                None,
             ),
-            _ => (&[], &[], &[]),
+            Self::Selection {
+                effects,
+                filter: Some((condition, empty)),
+                ..
+            } => (
+                edge(R::Filtered(condition), effects),
+                edge(R::Empty, empty),
+                None,
+            ),
+            Self::NamedTarget(body, empty) | Self::Retarget(body, empty) => {
+                (edge(R::Selected, body), edge(R::Empty, empty), None)
+            }
+            Self::Volley {
+                opening, effects, ..
+            } => (edge(R::Opening, opening), edge(R::Selected, effects), None),
+            Self::Modifier(_, Some(options)) => (
+                edge(R::Success, &options.on_success),
+                edge(R::Resisted, &options.on_resisted),
+                edge(R::Failure, &options.on_failure),
+            ),
+            Self::Other
+            | Self::Preparation
+            | Self::TurnSelection(None)
+            | Self::Advance(_)
+            | Self::Modifier(_, None)
+            | Self::Reference(_)
+            | Self::Direct(_)
+            | Self::Borrowed(_)
+            | Self::ZeroHits
+            | Self::PerformerSequence
+            | Self::SplitAttack
+            | Self::DotAttack(_)
+            | Self::Additional(_)
+            | Self::Contribution(_)
+            | Self::ContinueFrame
+            | Self::Independent(_) => (None, None, None),
         };
-        [first, resisted, last]
-            .into_iter()
-            .filter(|list| !list.is_empty())
+        [first, second, third].into_iter().flatten()
+    }
+
+    /// 攻击收尾依赖声明中的全部命中，包括静态零次循环的子效果。
+    pub(crate) fn children(self) -> impl Iterator<Item = &'a [Effect]> {
+        self.edges()
+            .map(|edge| edge.effects)
+            .filter(|items| !items.is_empty())
     }
 
     /// 返回新增状态的接收者。光环与移除状态的目标资格不同。

@@ -423,9 +423,14 @@ impl ActionTargets {
                         );
                     }
                 }
-                Node::Targeted(target, effects) | Node::Support(target, effects) => {
+                Node::Reference(target) => {
                     let binding = context.resolve(target);
-                    if matches!(node, Node::Targeted(..)) {
+                    self.require_primary(binding.aim);
+                    self.effect_range(binding);
+                }
+                Node::Chance(target, effects) | Node::Support(target, effects) => {
+                    let binding = context.resolve(target);
+                    if matches!(node, Node::Chance(..)) {
                         self.require_primary(binding.aim);
                     }
                     self.effect_range(binding);
@@ -437,7 +442,7 @@ impl ActionTargets {
                         self.scoped(branch(effects, binding));
                     }
                 }
-                Node::Conditional(yes, no) => {
+                Node::Conditional(_, yes, no) => {
                     // 两条路径都从同一绑定出发，分支执行的重选会影响后续同层效果。
                     let before = self.paths;
                     visit(self, yes, context);
@@ -455,9 +460,9 @@ impl ActionTargets {
                 Node::Selection {
                     selection,
                     effects,
-                    empty,
+                    filter,
                 } => {
-                    let binding = Binding::selection(selection, empty.is_some());
+                    let binding = Binding::selection(selection, filter.is_some());
                     if let Some(side) = node.primary_side() {
                         self.merge_center(Declared::Known(side));
                         if side == TargetSide::Opposing {
@@ -467,7 +472,7 @@ impl ActionTargets {
                     }
                     self.effect_range(binding);
                     self.scoped(branch(effects, binding));
-                    if let Some(empty) = empty {
+                    if let Some((_, empty)) = filter {
                         self.scoped(branch(empty, context));
                     }
                 }
@@ -510,21 +515,22 @@ impl ActionTargets {
                     self.scoped(branch(effects, Binding::UNBOUND))
                 }
                 Node::TurnSelection(None) => self.paths.reselect(preparing),
-                Node::OptionalSequence(effects) => {
+                Node::Repeat(rule, _) if rule.skips_body() => {}
+                Node::Repeat(super::RepeatRule::Count(Expression::Constant { .. }), effects) => {
+                    visit(self, effects, context);
+                }
+                Node::Repeat(_, effects) | Node::OptionalSequence(effects) => {
                     let skipped = self.paths;
                     visit(self, effects, context);
                     self.paths.optional(skipped, preparing);
                 }
                 Node::Instance(effects)
                 | Node::Segment(effects)
-                | Node::SeparateAttack(effects)
+                | Node::Joint(effects)
+                | Node::Linked(effects)
                 | Node::Sequence(effects) => visit(self, effects, context),
                 Node::PerformerSequence => self.attack = Declared::Mixed,
-                Node::Other
-                | Node::Preparation
-                | Node::ZeroHits
-                | Node::ContinueFrame
-                | Node::ZeroRepeat(_) => {}
+                Node::Other | Node::Preparation | Node::ZeroHits | Node::ContinueFrame => {}
             }
         }
     }

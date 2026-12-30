@@ -25,7 +25,7 @@ use crate::variables::ValueKey;
 use crate::weakness::{WeaknessElement, WeaknessSource};
 
 mod semantics;
-pub(crate) use semantics::{ActionTargets, EffectSemantics, EnemyTargets};
+pub(crate) use semantics::{ActionTargets, BranchRole, EffectSemantics, EnemyTargets, RepeatRule};
 
 /// 仅在对应盾层有效时提供。控制抵抗按持盾者的自然回合计时。
 #[derive(Clone, Copy, Debug, Default)]
