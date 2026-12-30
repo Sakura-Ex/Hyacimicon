@@ -219,12 +219,31 @@ fn default_ally_selection_keeps_an_edge_center_beside_a_gap() {
 
 #[test]
 fn enemy_support_uses_the_casters_side_for_defaults_and_both_manual_edges() {
+    for front_only in [false, true] {
+        check_enemy_support(front_only);
+    }
+}
+
+fn check_enemy_support(front_only: bool) {
     let ids = [UnitId(1), UnitId(2), UnitId(3)];
     let mut enemies = ids.map(|id| unit(id, 1.));
     enemies[0].stats.speed = 100.;
     enemies[2].initial_hp = 250.;
     let mut s = scenario(vec![unit(UnitId(0), 1.)], vec![Vec::from(enemies)]);
     s.max_actions = 1;
+    if front_only {
+        s.mechanics.ally_action_rules.insert(
+            ids[0],
+            [(
+                "recharge".into(),
+                AllyActionRule {
+                    front_only: true,
+                    ..Default::default()
+                },
+            )]
+            .into(),
+        );
+    }
     for pattern in [
         TargetPattern::Single,
         TargetPattern::Blast,

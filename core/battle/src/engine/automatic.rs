@@ -490,8 +490,16 @@ impl<F: DamageFormula> State<'_, F> {
     fn preferred_ally(&mut self, actor: UnitId, id: ActionId) -> Result<Option<UnitId>, String> {
         let action = self.action_table(actor).get(id);
         let selection = self.selection(actor, id);
-        let rule = selection.ally;
+        let mode = selection.ally.and_then(|r| r.charge_advance);
         let preference = selection.preference;
+        // 仅限制队员资格时，仍在合格候选中按生命比例选友。
+        if selection.weights.is_none()
+            && preference.is_none()
+            && mode.is_none()
+            && selection.bonuses.is_empty()
+        {
+            return Ok(self.lowest_hp_among(self.automatic_allies(actor, id)));
+        }
         let promoted = preference
             .and_then(|p| p.promoted.as_ref())
             .filter(|_| self.elation_promoted(actor));
@@ -510,10 +518,6 @@ impl<F: DamageFormula> State<'_, F> {
             None
         };
         let selection = self.selection(actor, id);
-        if selection.weights.is_none() && preference.is_none() && rule.is_none() {
-            return Ok(None);
-        }
-        let mode = rule.and_then(|r| r.charge_advance);
         let attribute = selection.automatic.and_then(|r| r.score_attribute);
         let weight_for = |i| self.ally_weight(selection, i);
         let team_power = if matches!(mode, Some(ChargeAdvance::TeamPower)) {

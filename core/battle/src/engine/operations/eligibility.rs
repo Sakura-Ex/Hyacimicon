@@ -284,7 +284,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return false;
         }
         !front_only
-            || (self.units[target].ally
+            || (self.units[target].ally == self.units[actor].ally
                 && (self.units[actor].position != Some(BattlePosition::Beyond)
                     || self.is_participating_character(target)))
     }
