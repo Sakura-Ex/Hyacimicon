@@ -2085,6 +2085,9 @@ impl Comparison {
 pub enum Condition {
     /// 在逐笔回调中检查当前记录的结算状态。
     OutcomeIs { status: crate::model::EffectStatus },
+    /// 在逐笔或完成分支中检查操作开始时的执行者是否仍以原生命和出场身份存活。
+    /// 已提交的回执保持有效。需要执行者延续的后续效果应在执行前检查此条件。
+    OutcomeSourceCurrent,
     /// 目标是当前持有者的忆灵。
     OwnedSprite { target: Target },
     /// 目标是任意在场忆灵。

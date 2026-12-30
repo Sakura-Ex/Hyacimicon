@@ -32,8 +32,9 @@ struct Capture {
     entries: Vec<Entry>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Report {
+    source: effects::ExecutionActor,
     current: Option<Entry>,
     total: OutcomeAmounts,
     count: usize,
@@ -51,10 +52,13 @@ fn status_index(status: EffectStatus) -> usize {
 }
 
 impl Report {
-    fn summarize(entries: &[Entry]) -> Self {
+    fn summarize(source: effects::ExecutionActor, entries: &[Entry]) -> Self {
         let mut report = Self {
             count: entries.len(),
-            ..Self::default()
+            source,
+            current: None,
+            total: OutcomeAmounts::default(),
+            statuses: [0; 5],
         };
         for entry in entries {
             report.statuses[status_index(entry.status)] += 1;
@@ -76,6 +80,16 @@ pub(super) struct Outcomes {
 }
 
 impl<F> State<'_, F> {
+    pub(super) fn outcome_source_current(&self) -> bool
+    where
+        F: DamageFormula,
+    {
+        self.outcomes
+            .report
+            .as_ref()
+            .is_some_and(|report| report.source.living(self))
+    }
+
     /// 逐笔条件匹配当前状态。完成分支和回执以外的作用域返回假。
     pub(super) fn outcome_is(&self, status: EffectStatus) -> bool {
         self.outcomes
@@ -162,6 +176,7 @@ impl<F: DamageFormula> State<'_, F> {
         let kind = effect
             .outcome_kind()
             .ok_or("unsupported effect for WithResult")?;
+        let source = self.execution_actor(actor);
         let previous = self.outcomes.capture.replace(Capture {
             kind,
             effect_depth: self.effect_depth,
@@ -172,7 +187,10 @@ impl<F: DamageFormula> State<'_, F> {
         let capture = std::mem::replace(&mut self.outcomes.capture, previous);
         result?;
         let entries = capture.ok_or("missing direct outcome capture")?.entries;
-        let outer = self.outcomes.report.replace(Report::summarize(&entries));
+        let outer = self
+            .outcomes
+            .report
+            .replace(Report::summarize(source, &entries));
         let result = self.run_result_branches(actor, action, entries, on_each, on_complete);
         self.outcomes.report = outer;
         result

@@ -236,3 +236,55 @@ fn outcome_wrapper_has_no_separate_subscription() {
     let error = PreparedBattle::new(&s).err().expect("wrapper subscription");
     assert!(error.contains("inner effect"), "{error}");
 }
+
+#[test]
+fn committed_hits_and_live_executors_are_independent() -> Result<(), String> {
+    let guarded = |effect| Effect::Conditional {
+        condition: Condition::OutcomeSourceCurrent,
+        then_effects: vec![effect],
+        else_effects: vec![],
+    };
+    let energy = |amount| Effect::Energy {
+        amount,
+        target: Target::ContextTarget,
+    };
+    rejected(guarded(energy(3.)), "OutcomeSourceCurrent");
+    for revive in [false, true] {
+        let inner = wrap(
+            gain(Expression::Constant { value: 1. }),
+            vec![],
+            vec![guarded(gain(Expression::Constant { value: 4. }))],
+        );
+        let mut s = scene(vec![wrap(
+            damage(10., Target::AbilityTarget),
+            vec![applied(vec![energy(1.)]), inner, guarded(energy(5.))],
+            vec![
+                guarded(gain(Expression::Constant { value: 2. })),
+                save("total", OutcomeField::Count),
+            ],
+        )]);
+        if revive {
+            s.allies[0].revival = Some(Revival {
+                charges: 1,
+                hp_fraction: 0.5,
+                av_penalty: 0.,
+            });
+            s.mechanics.currency_wars_revival = Some(Revival::INDIVIDUAL_ONLY);
+            s.mechanics.register_trigger(Trigger {
+                uses: 1,
+                ..Trigger::new(
+                    UnitId(1),
+                    BattleEvent::Hit,
+                    vec![damage(1500., Target::AllEnemies)],
+                )
+            });
+        }
+        let r = simulate(&s, 7)?;
+        let hero = state(&r, UnitId(0));
+        close(hero.hp, if revive { 500. } else { 1000. });
+        close(hero.energy, if revive { 5. } else { 7. });
+        close(hero.dynamic_values[&"total".into()], 1.);
+        close(state(&r, UnitId(1)).energy, if revive { 1. } else { 6. });
+    }
+    Ok(())
+}

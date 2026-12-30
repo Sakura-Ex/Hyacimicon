@@ -693,6 +693,7 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                     if self.modifier_index[key].definition.is_some_and(|d|
                         d.stack_mode == crate::modifiers::StackMode::ReplaceGroup(*group))
             ),
+            OutcomeSourceCurrent => self.outcome_source_current(),
             OutcomeIs { status } => self.outcome_is(*status),
             AppliedModifier { id } => matches!(
                 self.event.change, EventResult::AppliedModifier { key, .. } | EventResult::ModifierWrite { key, .. }

@@ -243,6 +243,10 @@ impl<'a, 'i> References<'a, 'i> {
     fn condition(&mut self, c: &'a Condition) {
         use Condition::*;
         match c {
+            OutcomeSourceCurrent if self.outcome == OutcomeScope::Outside => {
+                self.invalid_declaration
+                    .get_or_insert_with(|| "OutcomeSourceCurrent requires a result branch".into());
+            }
             OutcomeIs { .. } if self.outcome != OutcomeScope::Each => {
                 self.invalid_declaration
                     .get_or_insert_with(|| "OutcomeIs requires on_each".into());
