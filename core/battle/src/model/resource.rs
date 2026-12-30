@@ -5,7 +5,13 @@ use crate::{
     variables::{ValueKey, VariableId},
 };
 
+#[cfg(feature = "diagnostics")]
+mod json;
+
 /// 按持有者选择资源种类。搭配 [`Resource::Target`] 引用当前绑定，或用 [`Resource::Unit`] 指定实例。
+///
+/// 诊断 JSON 中，`kind` 为 `variable` 时须提供 `key`，为 `local` 时须提供 `id`。
+/// `energy`、`ultimate`、`skill_points` 和 `banger` 只接受 `kind`。
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -14,10 +20,22 @@ use crate::{
 )]
 pub enum UnitResource {
     /// 普通能量。即使持有专属资源，也读取独立的 [普通能量槽](super::UnitResult::energy)。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(deserialize_with = "json::no_parameters")
+    )]
     Energy,
     /// 在 [`super::Mechanics::resources`] 登记的专属终结技余额。按当前形态和状态解析上限。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(deserialize_with = "json::no_parameters")
+    )]
     Ultimate,
     /// 持有者所在阵营共用的战技点。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(deserialize_with = "json::no_parameters")
+    )]
     SkillPoints,
     /// 已有变量或参演者计数器。
     Variable {
@@ -27,9 +45,15 @@ pub enum UnitResource {
     /// 持有者登记的局部变量。
     Local {
         /// 在持有者的布局中解析，须与登记字段匹配。
+        /// 诊断 JSON 可用数字槽号，或提供含 `slot` 和 `field` 的绑定编号。
+        #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "json::local_id"))]
         id: VariableId,
     },
     /// 持有者现有的好活，包含临时授信。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(deserialize_with = "json::no_parameters")
+    )]
     Banger,
 }
 
@@ -37,6 +61,9 @@ pub enum UnitResource {
 ///
 /// 在 [`super::Mechanics`] 中配置初值和范围。用 [`Self::read`] 生成读取当前值或端点的表达式。
 /// 用 [`super::Effect::ChangeResource`] 增减或设置余额，结算快照见 [`ResourceChangeField::read`]。
+///
+/// 诊断 JSON 按 `scope` 校验定位字段。读写全场笑点用 `{"scope":"punchlines"}`。
+/// 多余字段即使取值为 `null` 也会报错。单位余额的内层字段见 [`UnitResource`]。
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -64,6 +91,10 @@ pub enum Resource {
         side: TargetSide,
     },
     /// 全场共享笑点，包含临时授信。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(deserialize_with = "json::no_parameters")
+    )]
     Punchlines,
 }
 
@@ -246,11 +277,13 @@ pub enum ResourceDomain {
 }
 
 /// 自定义资源的余额上限。动态上限直接读取同一持有者的字段。
+///
+/// 诊断 JSON 用 `{"fixed": 5.0}` 或 `{"variable": "cap"}` 指定一个上限。
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "diagnostics",
-    serde(rename_all = "snake_case", deny_unknown_fields)
+    derive(serde::Serialize),
+    serde(rename_all = "snake_case")
 )]
 pub enum ResourceMaximum {
     /// 固定上限。

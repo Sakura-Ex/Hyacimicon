@@ -7,6 +7,9 @@ use battle_core::{
     variables::{VariableId, VariableRegistrar},
 };
 
+#[cfg(feature = "diagnostics")]
+mod json;
+
 const HERO: UnitId = UnitId(0);
 const ALLY: UnitId = UnitId(1);
 const FOE: UnitId = UnitId(2);
