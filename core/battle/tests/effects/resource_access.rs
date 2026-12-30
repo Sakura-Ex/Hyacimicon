@@ -661,6 +661,50 @@ fn integer_receipts_do_not_narrow_requests_to_the_balance_type() {
 
 #[cfg(feature = "diagnostics")]
 #[test]
+fn scenario_json_preserves_resource_limits_and_scoped_receipts() {
+    use battle_core::diagnostics::ScenarioFile;
+
+    let mut s = scene(vec![]);
+    let id = s
+        .mechanics
+        .variables_for(ALLY)
+        .variable("stock", 2.)
+        .unwrap();
+    s.mechanics.variables_for(ALLY).variable("cap", 5.).unwrap();
+    s.allies[0].actions[0].effects = vec![
+        write(
+            of(ALLY, UnitResource::Local { id }),
+            Add,
+            of(ALLY, field("cap")).read(Amount),
+            inspect("grant"),
+        ),
+        save("seen", of(ALLY, field("stock")).read(Amount)),
+    ];
+    let run = |s: &Scenario| {
+        let json = serde_json::to_vec(s).unwrap();
+        let restored = ScenarioFile::from_slice(&json).unwrap().battle;
+        simulate(&restored, 7).unwrap()
+    };
+    let legacy = run(&s);
+    assert_eq!(receipt(&legacy, "grant"), [2., 7., 5., 5., 0., 0.]);
+    assert_eq!(value(&legacy, HERO, "seen"), 7.);
+
+    s.mechanics.resource_limits.entry(ALLY).or_default().insert(
+        "stock".into(),
+        ResourceLimit {
+            domain: ResourceDomain::Integer,
+            minimum: 1.,
+            maximum: ResourceMaximum::Variable("cap".into()),
+        },
+    );
+    let limited = run(&s);
+    assert_eq!(receipt(&limited, "grant"), [2., 5., 5., 3., 2., 0.]);
+    assert_eq!(value(&limited, ALLY, "stock"), 5.);
+    assert_eq!(value(&limited, HERO, "seen"), 5.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
 fn resource_effect_json_preserves_binding_and_rejects_unknown_operations() {
     let effect = write(points(), Add, fixed(6.), vec![record("excess", Overflow)]);
     let mut json = serde_json::to_value(&effect).unwrap();
