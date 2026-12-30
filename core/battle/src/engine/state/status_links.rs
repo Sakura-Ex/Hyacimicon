@@ -3,7 +3,7 @@ use super::*;
 use crate::engine::{effects::StatusBatch, resolution_batch::BatchEntries};
 use crate::{
     entries::Entries,
-    modifiers::{ModifierDefinition, StackGain, StackMode},
+    modifiers::{ModifierDefinition, ModifierInstance, StackGain, StackMode},
 };
 
 #[derive(Clone, Copy)]
@@ -26,10 +26,10 @@ struct Recipient<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct PendingMirror {
+pub(in crate::engine) struct PendingMirror {
     original: ModifierRef,
     target: UnitId,
-    basic_speed: Option<f64>,
+    pub(in crate::engine) basic_speed: f64,
 }
 
 impl PendingMirror {
@@ -54,6 +54,27 @@ impl<'a> ActiveLink<'a> {
             StatusLinkDirection::OwnerToSprite => (self.owner, self.sprite),
             StatusLinkDirection::SpriteToOwner => (self.sprite, self.owner),
         }
+    }
+
+    // 同组换件或全局换源会撤下旧共享镜像。嵌套重施时，旧镜像可能已在外层撤下，
+    // 只有替换同一原件的传递才接手它的面板。
+    fn replaces_mirror<F: DamageFormula>(self, state: &State<'a, F>, source: UnitId) -> bool {
+        let (holder, target) = self.endpoints();
+        let mode = self.definition.stack_mode;
+        let same_slot = |m: &ModifierInstance<'_>| match mode {
+            StackMode::ReplaceGroup(_) => m.definition.stack_mode == mode,
+            _ => mode.global() && m.state.id == self.key,
+        };
+        state.units[target]
+            .modifiers
+            .instances
+            .iter()
+            .any(|m| m.shared() && !m.is_from(self.key, source) && same_slot(m))
+            || state.pending_mirrors.iter().flatten().any(|pending| {
+                pending.target == target
+                    && pending.original.id().holder == holder
+                    && pending.original.get(state).is_some_and(same_slot)
+            })
     }
 
     /// 初始友方的下标始终小于忆灵下标。
@@ -153,7 +174,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         !self.status_links.is_empty()
     }
 
-    // 保留尚未判定的面板。回调中的嵌套写入单独结算，返回后继续按原顺序传递。
+    // 只有已撤下旧共享镜像的接收者需要保留面板。独立副本和首次接收者仍可实时变化。
     fn with_pending_mirrors(
         &mut self,
         original: ModifierRef,
@@ -163,15 +184,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let start = self.pending_mirrors.len();
         for &Recipient { link, basic_speed } in remaining {
-            let target = link.endpoints().1;
-            if basic_speed.is_some()
-                || batch.hp.contains(&target)
-                || link.definition.tracks_hp()
-                || link.definition.tracks_speed()
-            {
+            if let Some(basic_speed) = basic_speed {
                 self.pending_mirrors.push(Some(PendingMirror {
                     original,
-                    target,
+                    target: link.endpoints().1,
                     basic_speed,
                 }));
             }
@@ -183,24 +199,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         result
     }
 
-    pub(super) fn pending_mirror(&self, target: UnitId) -> Option<&PendingMirror> {
+    pub(in crate::engine) fn pending_mirror(&self, target: UnitId) -> Option<&PendingMirror> {
         self.pending_mirrors
             .iter()
             .rev()
             .flatten()
             .find(|p| p.target == target)
-    }
-
-    pub(in crate::engine) fn pending_mirror_speed(
-        &self,
-        target: UnitId,
-        read: Read,
-    ) -> Option<f64> {
-        let basic = self.pending_mirror(target)?.basic_speed?;
-        Some(match read {
-            Read::Basic => basic,
-            Read::Total => self.panel_speed(target),
-        })
     }
 
     // 撤镜后再取消传递时，移除路径已找不到旧镜像。把接收者交给当前批次，
@@ -319,17 +323,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 continue;
             }
             // 只有后续接收者在撤镜与接收之间可能遇到前一项的回调。
-            let mode = link.definition.stack_mode;
-            let replacing = !links.0.as_slice().is_empty()
-                && (self.pending_mirror(target).is_some()
-                    || self.units[target].modifiers.instances.iter().any(|m| {
-                        m.shared()
-                            && !m.is_from(id, source)
-                            && match mode {
-                                StackMode::ReplaceGroup(_) => m.definition.stack_mode == mode,
-                                _ => mode.global() && m.state.id == id,
-                            }
-                    }));
+            let replacing = !links.0.as_slice().is_empty() && link.replaces_mirror(self, source);
             links.0.push(Recipient {
                 link,
                 basic_speed: replacing.then(|| self.basic_speed(target)).transpose()?,

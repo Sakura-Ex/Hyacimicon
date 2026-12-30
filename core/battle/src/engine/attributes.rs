@@ -92,7 +92,7 @@ impl<F: DamageFormula> State<'_, F> {
         for i in (0..self.speed_targets.len()).rev() {
             let actor = self.speed_targets[i];
             // 旧镜像已摘下，接收结果尚未确定。保留原轴和待更新标记。
-            if self.pending_mirror_speed(actor, Read::Total).is_some() {
+            if self.pending_mirror(actor).is_some() {
                 continue;
             }
             let unit = &self.units[actor];
@@ -673,8 +673,11 @@ impl<F: DamageFormula> State<'_, F> {
         parent: Option<&Path<'_>>,
     ) -> Result<f64, String> {
         if stat == Attribute::Speed {
-            if let Some(speed) = self.pending_mirror_speed(actor, read) {
-                return Ok(speed);
+            if let Some(mirror) = self.pending_mirror(actor) {
+                return Ok(match read {
+                    Read::Basic => mirror.basic_speed,
+                    Read::Total => self.panel_speed(actor),
+                });
             }
         }
         let unit = &self.units[actor];

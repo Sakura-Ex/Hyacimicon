@@ -98,6 +98,218 @@ fn assert_control_source(result: &BattleResult, holder: UnitId, source: UnitId) 
     assert_eq!(sources, [&EventId::Unit(source)]);
 }
 
+fn observe_and_fill(mut effects: Vec<Effect>) -> Vec<Effect> {
+    let target = Target::SelfUnit;
+    let stat = Attribute::Speed;
+    effects.extend([
+        read_panel("basic", Expression::attribute(stat)),
+        read_panel(
+            "total",
+            Expression::Attribute {
+                stat,
+                read: Read::Total,
+            },
+        ),
+        read_panel(
+            "target_basic",
+            Expression::TargetAttribute {
+                target,
+                stat,
+                read: Read::Basic,
+            },
+        ),
+        read_panel(
+            "target_total",
+            Expression::TargetAttribute {
+                target,
+                stat,
+                read: Read::Total,
+            },
+        ),
+        read_panel("limit", Expression::MaxHp),
+        Effect::SetHpFraction {
+            target,
+            fraction: 1.,
+        },
+    ]);
+    effects
+}
+
+fn assert_observed_panel(r: &BattleResult, basic: f64, total: f64, limit: f64) {
+    let v = &state(r, SHARED).dynamic_values;
+    assert_eq!(
+        (v[&"basic".into()], v[&"total".into()], v[&"limit".into()]),
+        (basic, total, limit)
+    );
+    assert_eq!(
+        (v[&"target_basic".into()], v[&"target_total".into()]),
+        (basic, total)
+    );
+}
+
+fn boost_speed(s: &mut Scenario) -> Effect {
+    let boost = timed_status(
+        s,
+        "boost",
+        StatusKind::Buff,
+        2,
+        &[Property::Bonus(Attribute::Speed)],
+        None,
+        Target::SelfUnit,
+    )
+    .unwrap();
+    let def = s
+        .mechanics
+        .modifier_definitions
+        .get_mut("cw/status/boost")
+        .unwrap();
+    def.properties[0].value = Expression::Constant { value: 10. };
+    boost
+}
+
+#[test]
+fn a_later_copy_keeps_its_own_speed_and_health_until_replaced() {
+    for direct in [false, true] {
+        let mut s = mixed_speed_links(true, -15.);
+        s.mechanics.memosprite_status_links[1].mode = StatusLinkMode::Copy;
+        let boost = if direct {
+            Effect::Speed {
+                target: Target::SelfUnit,
+                value: 20.,
+            }
+        } else {
+            boost_speed(&mut s)
+        };
+        on_copy_replaced(&mut s, SHARED, observe_and_fill(vec![boost]));
+
+        let r = simulate(&s, 1).unwrap();
+        // 回调时仍有旧副本的 20 点加成，接收后改用新副本的 30 点。
+        assert_observed_panel(&r, 25., 28., 1700.);
+        let unit = state(&r, SHARED);
+        assert_eq!((unit.speed, unit.hp, unit.max_hp), (38., 1700., 1700.));
+        assert_control_source(&r, SHARED, ENEMY);
+    }
+}
+
+#[test]
+fn energy_gained_by_a_later_copy_updates_its_limit_before_the_first_listener() {
+    let mut s = mixed_speed_links(true, -15.);
+    s.mechanics.memosprite_status_links[1].mode = StatusLinkMode::Copy;
+    let target = Target::SelfUnit;
+    let tuning = s.mechanics.modifier_definitions.get_mut(TUNING).unwrap();
+    tuning.properties[1].value = Expression::TargetEnergy { target };
+    on_copy_replaced(
+        &mut s,
+        SHARED,
+        vec![Effect::Energy {
+            target,
+            amount: 10.,
+        }],
+    );
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(SHARED.into()),
+        ..Trigger::new(SHARED, BattleEvent::EnergyChanged, observe_and_fill(vec![]))
+    });
+
+    let r = simulate(&s, 1).unwrap();
+    assert_observed_panel(&r, 15., 25., 1700.);
+    let unit = state(&r, SHARED);
+    assert_eq!(
+        (unit.energy, unit.speed, unit.hp, unit.max_hp),
+        (10., 35., 1700., 1700.)
+    );
+}
+
+#[test]
+fn a_first_time_shared_recipient_can_cross_a_health_threshold_before_receiving() {
+    let mut s = mixed_speed_links(true, 5.);
+    // 第一只保留旧副本。第二只入场时主人已经撤销了原件。
+    s.mechanics.triggers[0].effects.insert(
+        2,
+        Effect::RemoveModifier {
+            id: CONTROL.into(),
+            target: Target::SelfUnit,
+            from_any_source: true,
+        },
+    );
+    let boost = boost_speed(&mut s);
+    on_copy_replaced(&mut s, SHARED, observe_and_fill(vec![boost]));
+
+    let r = simulate(&s, 1).unwrap();
+    assert_observed_panel(&r, 25., 28., 1500.);
+    let unit = state(&r, SHARED);
+    assert_eq!((unit.speed, unit.hp, unit.max_hp), (58., 1500., 1700.));
+    assert_control_source(&r, SHARED, ENEMY);
+}
+
+#[test]
+fn a_nested_copy_transfer_releases_an_unrelated_withdrawn_mirror() {
+    const SECOND: &str = "cw/status/second";
+    let mut s = mixed_speed_links(true, -5.);
+    let second = timed_status(
+        &mut s,
+        "second",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::EnemyLowestHp,
+    )
+    .unwrap();
+    s.mechanics
+        .modifier_definitions
+        .get_mut(SECOND)
+        .unwrap()
+        .stack_mode = StackMode::ReplaceGlobal;
+    for id in [SPRITE, SHARED] {
+        s.mechanics
+            .memosprite_status_links
+            .push(MemospriteStatusLink {
+                memosprite: id,
+                modifier: SECOND.into(),
+                direction: StatusLinkDirection::OwnerToSprite,
+                mode: StatusLinkMode::Copy,
+            });
+    }
+    s.mechanics.triggers[0].effects.insert(
+        0,
+        Effect::AddModifier {
+            id: SECOND.into(),
+            target: Target::SelfUnit,
+            stacks: Expression::Constant { value: 1. },
+        },
+    );
+
+    // 外层控制等待投射，内层只换独立副本。内层撤销外层原件时应立即结清共享面板。
+    on_copy_replaced(&mut s, ENEMY, vec![second]);
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(SPRITE.into()),
+        ..Trigger::new(
+            OWNER,
+            ModifierKey::new(SECOND).on_remove(),
+            vec![
+                Effect::RemoveModifier {
+                    id: CONTROL.into(),
+                    target: Target::SelfUnit,
+                    from_any_source: true,
+                },
+                read_panel("basic", Expression::attribute(Attribute::Speed)),
+                read_panel("limit", Expression::MaxHp),
+            ],
+        )
+    });
+    let r = simulate(&s, 1).unwrap();
+    let unit = state(&r, SHARED);
+    assert_eq!(unit.dynamic_values[&"basic".into()], 5.);
+    assert_eq!(unit.dynamic_values[&"limit".into()], 1000.);
+    assert_eq!((unit.speed, unit.hp, unit.max_hp), (8., 1000., 1000.));
+    assert!(unit.modifiers.iter().all(|m| m.id != CONTROL));
+    assert!(unit
+        .modifiers
+        .iter()
+        .any(|m| m.id == SECOND && m.source == ENEMY.into()));
+}
+
 #[test]
 fn mixed_links_publish_only_settled_speed_and_health_in_either_order() {
     for copy_first in [true, false] {
