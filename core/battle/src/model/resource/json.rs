@@ -1,19 +1,10 @@
-//! 解析资源标签、局部编号和上限，按各自的字段约束检查输入。
+//! 解析资源的局部编号和上限。
 use super::{ResourceMaximum, VariableId};
 use serde::{
     de::{value::MapAccessDeserializer, Error, MapAccess, Visitor},
     Deserialize, Deserializer, Serialize,
 };
 use std::fmt;
-
-// Serde 的内部标签无参变体会跳过剩余字段。让它们和有参变体一样按封闭结构解析。
-pub(super) fn no_parameters<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct NoParameters {}
-
-    NoParameters::deserialize(input).map(|_| ())
-}
 
 // 绑定编号还用于其他表达式。这里收紧资源的 id 对象，编号和字段摘要的类型仍由 VariableId 解析。
 pub(super) fn local_id<'de, D: Deserializer<'de>>(input: D) -> Result<VariableId, D::Error> {

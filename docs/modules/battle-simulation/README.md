@@ -58,6 +58,12 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 启用 `diagnostics` 后，调用 `diagnostics::simulate(&scene, seed, true)` 可记录整场事件，读取 `events` 时检查 `trace_truncated`。使用 `BattleSession::new_player` 或 `with_interval_events` 时，每次暂停和到达终局后先读 `interval_events()`，战果中的 `events` 为空。
 
+### 诊断 JSON 的字段校验
+
+[场景加载器](../../../core/battle/src/diagnostics.rs)按标签检查效果、条件、数值表达式、元素选择和资源定位。带参数的选项只接受本项声明的字段，省略可选字段时使用该字段的默认值。无参数的选项只填写标签。例如 `{"scope":"punchlines"}` 访问全场笑点，`{"scope":"unit","unit":1,"kind":{"kind":"energy"}}` 访问 1 号单位的普通能量。
+
+多余字段即使写为 `null` 也会在加载时报告错误。遇到 `{"scope":"punchlines","unit":1}` 时，若意图访问全场笑点，移除 `unit`。要指定单位，则使用 `unit` 定位并明确资源种类。效果、条件和表达式的执行资格与动态读数仍在执行时检查。见[资源输入测试](../../../core/battle/tests/effects/resource_access/json.rs)。
+
 ### 复现一场战斗
 
 自动战斗使用相同版本、场景和单场种子重新运行。批量评估用 [`derive_trial_seed`](../../../core/battle/src/batch.rs) 从主种子和从零开始的场次编号派生单场种子。启用 `diagnostics` 后也可直接取 `ledger` 中的 `seed`。

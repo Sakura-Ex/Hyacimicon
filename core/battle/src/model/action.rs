@@ -3,6 +3,8 @@
 //! 把按结算顺序排列的 [`Effect`] 放入 [`Action::effects`]，再把动作加入 [`Unit::actions`]。
 //! [`crate::engine::simulate`] 选招后按 [`Target`] 绑定目标，遇到分支时读取 [`Condition`]。
 use super::*;
+#[cfg(feature = "diagnostics")]
+use crate::diagnostics::no_parameters;
 use crate::elements::{DamageElement, Element};
 use crate::expression::Expression;
 use crate::variables::ValueKey;
@@ -531,6 +533,7 @@ pub enum Effect {
         kind: String,
     },
     /// 在 BeforeFrontCharacterDamage 中抵挡本次攻击对事件目标的伤害。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     GuardAttackTarget,
     /// 按本次伤害的来源与目标结算派生真实伤害。
     EventSourceTrueDamage { amount: Expression },
@@ -564,8 +567,10 @@ pub enum Effect {
     DeploySingleUseSummon { action: String, immediate: bool },
     /// 令施放者唯一在场的常驻召唤物插入一次行动，保留自然行动距离。
     /// 同一召唤物已有待执行的续击时保留最早请求。其他即时行动各自排队。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ResumeSummon,
     /// 一次性召唤物的动作末尾标记。此类轴位初始待命，自身行动结束后退场。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     DismissSummon,
     /// 切换常驻召唤物在场状态，或令已在场的召唤物插入一次行动。
     ControlSummon {
@@ -578,6 +583,7 @@ pub enum Effect {
     PerformerArea { technique: bool },
     /// 调用参演者的连续攻击规则。
     #[cfg_attr(feature = "diagnostics", serde(rename = "wolf_barrage"))]
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     PerformerSequence,
     /// 共享笑点。在万相期间同一余额按爽点使用。
     GainPunchlines { amount: f64 },
@@ -607,9 +613,11 @@ pub enum Effect {
         promoted_share: f64,
     },
     /// 重放当前施放者的终结技。无法重放时改为请求额外回合。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ReplayUltimateOrExtraTurn,
     /// 在 [`BattleEvent::BeforeActionCopy`] 窗口请求复制当前动作。多个请求合并为一次。
     /// 副本独立占用动作次数并结算效果，免除原动作费用。副本结束后，原施放者仍具备资格时才为原动作付款。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     CopyAction,
     /// 按自身或存活队友中最高的好活当赏结算欢愉附加伤害。
     ElationAdditionalDamage {
@@ -980,6 +988,7 @@ pub enum Effect {
     /// 标记当前攻击组结束，供 [`BattleEvent::AfterAttack`] 监听。
     /// 后续附伤和削韧仍可计入整次攻击。[`BattleEvent::AttackCompleted`] 等到可能补充攻击的效果结束。
     /// [`Self::AttackInstance`] 在子效果结束时自行收尾。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AttackFinish,
     /// 让子效果共用一个攻击段。结束时分派一次 [`BattleEvent::AttackSegmentEnd`]。要让整个选区共用段号，
     /// 把 [`Self::WithTargets`] 放在段内。要让每位接收者各有一段，按相反顺序嵌套。
@@ -1314,6 +1323,7 @@ pub enum Effect {
     },
     /// 将执行者本人的自然行动距离置零，包括先前累积的延后距离。
     /// 本次就绪排到先前就绪的单位之前，当前已开始的回合照常收尾。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ActImmediately,
     /// 将选中单位的自然行动距离直接置零，抵消全部延后。独立的召唤物轴和计时条保持原进度。
     /// 同批按归零前的行动顺序排列，后一次归零排到前一次之前。已开始的回合照常收尾。
@@ -1533,6 +1543,7 @@ pub enum Effect {
     /// 清空目标在本场战斗中累计的实际损血。
     ResetHpLoss { target: Target },
     /// 本人直接进入无法战斗，跳过代偿、濒死保命和死亡触发，保留系统复活。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ForceDefeatSelf,
     /// 按生命上限的比例设置生命，`fraction` 范围为 `0..=1`，结果受可回复上限约束。
     /// 下降按耗血处理，上升直接恢复。需要应用治疗加成时用 [`Self::Heal`]。
@@ -1824,6 +1835,7 @@ pub enum Effect {
         count_free_sp: bool,
     },
     /// 完成本次动作和插队后，在当前自然或额外回合重新选招。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ContinueTurn,
     /// 登记后续终结技、额外回合、额外战技、追击或插入效果。
     /// 按 [`RequestKind`] 选择队列，执行前复查资格。纯效果由本人执行，`target` 选择主目标，
@@ -1838,6 +1850,7 @@ pub enum Effect {
     },
     /// 本人施放对敌额外战技的副本时，再申请一次同一战技，优先攻击当前主目标。
     /// 每个副本限一次。再次申请的战技仍可被复制，其副本不能继续申请。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     RequestExtraSkillFromCopy,
     /// 申请本人一个到时再选招的额外回合。优先级仅属于这次请求。
     /// 同一角色从连击、交权等来源取得的其他回合各自排队。
@@ -2100,20 +2113,26 @@ pub enum Condition {
     /// 当前动作的主要施放对象类型。
     Audience { audience: SkillAudience },
     /// 当前动作是场景确认的强化普攻。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EnhancedBasic,
     /// 单个绑定目标拥有存活忆灵或在场传统召唤轴。直接选中忆灵时也成立。
     HasSummon { target: Target },
     /// 除当前回合外，没有其他已到达行动点的敌方行动轴。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     NoReadyEnemy,
     /// 监听者是已绑定的友方主目标，或在直接辅助选区中有机会入选。
     /// 施放前按当前阵列和分数判断，保留并列及随机候选，实际执行效果时才抽取。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     SkillTargetsSelf,
     /// 敌方行动暂停时成立。轮次是否暂停由 [Self::CycleCountdownSuspended] 判断。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EnemyTimelineSuspended,
     /// 轮次自然推进暂停时成立。检查两项同时暂停可用 [Self::All] 组合两个条件。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     CycleCountdownSuspended,
     /// 当前回合持有者与判断者同阵营。额外回合优先于被打断的自然回合，
     /// 召唤物按主人判断，回合之间为假。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     CurrentActorInTeam,
     /// 当前回合内我方阵容角色实付的战技点达到指定值。插入动作计入所属回合，
     /// 嵌套额外回合单独累计，回合之间为假。
@@ -2122,6 +2141,7 @@ pub enum Condition {
         amount: u32,
     },
     /// 当前能量或战技点事件涉及监听者所在阵营的资源，包括对方引起的变动。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EventResourceInTeam,
     /// 检查绑定单位在场景中的固定阵营。单位倒下后仍保留原阵营。
     /// 没有对应单位或绑定到独立开场事件时，两种阵营都返回假。
@@ -2145,6 +2165,7 @@ pub enum Condition {
         position: TeamPosition,
     },
     /// 同阵营单位，含自身和后台，排除独立战斗事件。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EventSourceInTeam,
     /// 事件来自同阵营角色、忆灵或传统召唤物。传统召唤物按主人阵位判断。
     AlliedSource {
@@ -2158,8 +2179,10 @@ pub enum Condition {
         id: String,
     },
     /// 事件来源为对方单位，排除独立战斗事件和没有单位来源的轴。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EventSourceIsEnemy,
     /// 当前逐目标作用域的接收者是事件来源。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ContextTargetIsEventSource,
     /// 可选前台友方中至少一人的生命比例不高于阈值，包含忆灵。
     FrontHpAtMost { fraction: f64 },
@@ -2178,16 +2201,22 @@ pub enum Condition {
     /// 按事件来源的实时阵位筛选，可限定为阵容角色。
     EventSourceOnRow { row: BattleRow, roster_only: bool },
     /// 事件目标与监听者同阵营，包含本人和忆灵。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EventTargetInTeam,
     /// 事件目标是参战阵容中的角色，含正在结算致命伤的角色。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EventTargetIsCharacter,
     /// 当前选人作用域里的目标属于参战阵容，排除忆灵和独立战斗事件。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ContextTargetIsCharacter,
     /// 当前正执行一个完整动作，包括其事件回调。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     InAction,
     /// 事件目标是精英或首领。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EventTargetElite,
     /// 事件目标是首领。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EventTargetBoss,
     /// 普通敌方单位，排除精英和首领。
     IsNormalEnemy { target: Target },
@@ -2198,38 +2227,54 @@ pub enum Condition {
     /// 按事件实际受影响单位的实时阵位筛选，包含忆灵。
     EventTargetOnRow { row: BattleRow },
     /// 当前持有者具备发起追加攻击的权限。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     CanFollowUp,
     /// 角色存活、可行动且未受控制，独立于追加攻击权限。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     CanRescue,
     /// 事件来源是与监听者同阵营的其他单位，排除本人。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EventSourceIsTeammate,
     /// 本队角色、忆灵或其召唤物对敌方造成的伤害，包含真实伤害。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     TeamDamageToEnemy,
     /// 队友本次攻击命中过敌人，含在本次攻击中退场的目标。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AllyAttackHitEnemy,
     /// 完整攻击内至少一组命中过敌人，包含当前监听者自己的攻击。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     TeamAttackHitEnemy,
     /// 本次攻击至少一次命中计作追击，跨攻击组保留到完整收尾。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AttackIncludesFollowUp,
     /// 本次攻击的命中名单中至少有一个处于弱点击破状态的敌人。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AttackHitBrokenEnemy,
     /// 本次攻击的命中名单中至少有一个受到减防的敌人。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AttackHitDefenseDownEnemy,
     /// 当前命中属于追加攻击，包含同时视作追加攻击的其他动作。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     IncomingFollowUp,
     /// 当前自然回合由本单位名下的召唤物发起。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     OwnSummonTurn,
     /// 当前动作由我方忆灵或其他队员的传统召唤物施放。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     OtherAlliedSummonAction,
     /// 本组攻击命中过持有指定来源标记的目标。按命中时的状态判断，目标随后阵亡仍计入。
     GroupHitOwnedModifier { id: String, follow_up: bool },
     /// 敌方整次攻击命中了存活的前台目标，包含忆灵。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EnemyAttackHitFront,
     /// 敌方整次攻击命中过前台阵容角色，忆灵单独受击时不成立。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     EnemyAttackHitFrontCharacter,
     /// 当前收尾事件的实际命中名单包含监听者。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AttackHitSelf,
     /// 当前收尾的攻击由其他单位发起。传统召唤物按本次攻击记录的主人判断。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AttackFromOtherUnit,
     /// 检查本次结算的持续伤害属性，含引爆和击破持续伤害。
     DotElement { element: Element },
@@ -2238,28 +2283,39 @@ pub enum Condition {
     /// 直接检查事件目标携带的持续伤害，允许查询刚退场的目标。
     EventTargetHasDot { element: Element },
     /// 当前波次为第二波或之后。首领转阶段与敌人补位不会改变波次。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AfterFirstWave,
     /// 当前至少有一个可选敌人，排除等待转阶段和尚未补位的单位。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     HasSelectableEnemy,
     /// 敌方仍有存活单位，包含暂时不可选的敌人，排除零血等待转阶段者。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     HasLivingEnemy,
     /// 当前角色登记为欢愉命途参演者且已升格，可供常规动作、天赋和监听器查询。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ElationPromoted,
     /// 场景已安装阿哈时刻，可以接收笑点。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     HasAhaMoment,
     /// 判断者正以额外回合模式施放当前动作。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ExtraTurn,
     /// 判断者当前的好活当赏大于零。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     HasBanger,
     /// 单体目标已登记可独立触发的欢愉技。
     HasElationSkill { target: Target },
     /// 当前动作的绑定主目标就是条件持有者。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AbilityTargetIsSelf,
     /// 主目标是当前在场的忆灵。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AbilityTargetIsMemosprite,
     /// 当前动作是免除消耗的终结技。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     IsFreeUltimate,
     /// 本次施放者已有排队中的重放或替代额外回合。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     HasPendingReplay,
     /// 当前累计量足以支付同名在队追击和下一次追击。取消排队会释放对应额度。
     CanFundFollowUp {
@@ -2329,6 +2385,7 @@ pub enum Condition {
     /// 指定单体仍持有本监听者施加的持续伤害，包括击破状态和死亡结算中的原目标。
     HasOwnDot { target: Target },
     /// 当前施放的是所属单位登记的助战技。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AssistSkill,
     /// 单个绑定实例是否仍挂载指定能力。可用于插入请求的执行前复查。
     /// 未挂载或事件缺少该单位时返回假。
@@ -2372,6 +2429,7 @@ pub enum Condition {
         source: Option<Target>,
     },
     /// 仅在 AfterBeingAttacked 中，当前目标的屏障实际抵挡了本组伤害时成立。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     TriggeredBlockDamage,
     /// 当前事件关联的待结算或已结算伤害带有 [Effect::WithDamageTag] 指定的编号。
     /// 事件没有伤害记录或伤害没有标记时返回 false。
@@ -2402,8 +2460,10 @@ pub enum Condition {
         name: String,
     },
     /// 当前动作由额外战技请求触发，完整动作类别仍为战技。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     ExtraSkill,
     /// 当前正在执行复制得到的动作。用于区分副本和随后执行的原动作。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     CopiedAction,
     /// 对单个条件取反。
     Not {

@@ -1,5 +1,7 @@
 //! 资源的取值范围绑定到持有者的原有字段。普通变量、局部编号和计数器共用该字段。
 use super::{Target, TargetSide, UnitId};
+#[cfg(feature = "diagnostics")]
+use crate::diagnostics::no_parameters;
 use crate::{
     expression::Expression,
     variables::{ValueKey, VariableId},
@@ -20,22 +22,13 @@ mod json;
 )]
 pub enum UnitResource {
     /// 普通能量。即使持有专属资源，也读取独立的 [普通能量槽](super::UnitResult::energy)。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(deserialize_with = "json::no_parameters")
-    )]
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     Energy,
     /// 在 [`super::Mechanics::resources`] 登记的专属终结技余额。按当前形态和状态解析上限。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(deserialize_with = "json::no_parameters")
-    )]
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     Ultimate,
     /// 持有者所在阵营共用的战技点。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(deserialize_with = "json::no_parameters")
-    )]
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     SkillPoints,
     /// 已有变量或参演者计数器。
     Variable {
@@ -50,10 +43,7 @@ pub enum UnitResource {
         id: VariableId,
     },
     /// 持有者现有的好活，包含临时授信。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(deserialize_with = "json::no_parameters")
-    )]
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     Banger,
 }
 
@@ -91,10 +81,7 @@ pub enum Resource {
         side: TargetSide,
     },
     /// 全场共享笑点，包含临时授信。
-    #[cfg_attr(
-        feature = "diagnostics",
-        serde(deserialize_with = "json::no_parameters")
-    )]
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     Punchlines,
 }
 

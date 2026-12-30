@@ -1,4 +1,6 @@
 //! Explicit seven-element panels for attacks that select their damage element.
+#[cfg(feature = "diagnostics")]
+use crate::diagnostics::no_parameters;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,6 +79,7 @@ pub enum DamageElement {
         element: Element,
     },
     /// 七种元素等概率随机选择。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     RandomAll,
 }
 

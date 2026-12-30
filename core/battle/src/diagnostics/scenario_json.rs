@@ -7,6 +7,15 @@ use serde::{
 use serde_json::{Map, Value};
 use std::fmt;
 
+/// Serde 默认会跳过内部标签无参变体的其余字段。用空结构体沿用有参变体的字段检查。
+pub(crate) fn no_parameters<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NoParameters {}
+
+    NoParameters::deserialize(input).map(|_| ())
+}
+
 pub(super) struct UniqueValue(pub(super) Value);
 
 impl<'de> Deserialize<'de> for UniqueValue {

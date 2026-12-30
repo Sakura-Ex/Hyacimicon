@@ -24,6 +24,8 @@
 //! - [`crate::model::Effect::DynamicDamage`] 逐段逐人求值。读取名单序号或弹射次数见 [`TargetContextField`]。
 //! - 用 [`crate::model::Resource::read`] 查询实时余额或端点，用 [`crate::model::ResourceChangeField::read`] 读取本笔结算结果。
 //! - 状态在施加、查询属性和结算命中时使用不同的数值，见 [`crate::modifiers::PropertyChange`]。
+#[cfg(feature = "diagnostics")]
+use crate::diagnostics::no_parameters;
 use crate::{
     dynamic_scope::DynamicScope,
     mechanics::attributes::{Attribute, Read},
@@ -191,6 +193,7 @@ pub enum Expression {
         operation: ModifierAggregation,
     },
     /// 求值单位含状态加成的幸运一击率，缺少货币战争面板时返回错误。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     LuckyHitRate,
     /// 读取求值方当前的在场单位数，跳过独立战斗事件。
     TeamCount {
@@ -244,12 +247,16 @@ pub enum Expression {
         field: TargetContextField,
     },
     /// 入场生命上限，独立于战斗中的上限修正。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     InitialMaxHp,
     /// 求值单位当前的生命上限，含战斗中的修正。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     MaxHp,
     /// 求值单位当前可恢复到的生命上限。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     RecoverableHpCap,
     /// 求值单位累计损失的生命量。
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AccumulatedHpLoss,
     /// 直接返回有限常量。
     Constant {

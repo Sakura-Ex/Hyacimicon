@@ -94,7 +94,9 @@ fn take_field<T: DeserializeOwned>(
 impl ScenarioFile {
     /// 解析开发 JSON，拆出附加信息并构造战斗配置。
     ///
-    /// 输入为完整的 UTF-8 JSON。解析时检查实例编号、选敌配置和结算权重引用，并计算 [`Self::fingerprint`]。
+    /// 解析时检查实例编号、选敌配置和结算权重引用，并计算 [`Self::fingerprint`]。
+    /// 效果、条件、表达式、元素选择和资源定位按标签检查字段。无参数选项只接受标签，
+    /// 多余字段即使填 `null` 也会返回错误。省略可选字段时沿用各自的默认值。
     /// 要在开战前校验场景并绑定动作、状态和监听器，用 [`crate::engine::PreparedBattle::new`]。
     pub fn from_slice(bytes: &[u8]) -> Result<Self, String> {
         let scenario_json::UniqueValue(mut value) =
@@ -183,6 +185,7 @@ pub struct BattleReport {
 pub mod replay;
 mod replay_checks;
 mod scenario_json;
+pub(crate) use scenario_json::no_parameters;
 pub mod settlement;
 
 /// 运行内置自动战斗。`trace` 为真时记录整场事件，读取前请检查 [`BattleResult::trace_truncated`]。

@@ -117,3 +117,43 @@ fn replay_rejects_unused_or_invalid_kind_fields() {
         assert!(serde_json::from_value::<ReplayScript>(steps).is_err());
     }
 }
+
+/// 直接解析与先读成 JSON 对象再装配时，都要检查无参数标签的其余字段。
+#[test]
+fn no_argument_variants_reject_misplaced_fields_at_any_depth() {
+    use battle_core::{elements::DamageElement, expression::Expression};
+    use serde::{de::DeserializeOwned, Serialize};
+
+    fn check<T: DeserializeOwned + Serialize>(example: T, key: &str) {
+        let mut value = serde_json::to_value(example).unwrap();
+        let restored: T = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), value);
+        value[key] = Value::Null;
+        let bytes = serde_json::to_vec(&value).unwrap();
+        for result in [
+            serde_json::from_slice::<T>(&bytes),
+            serde_json::from_value(value),
+        ] {
+            let Err(error) = result else {
+                panic!("accepted unexpected {key}")
+            };
+            assert!(error.to_string().contains(key), "{error}");
+        }
+    }
+    check(Effect::AttackFinish, "target");
+    check(Condition::CopiedAction, "action");
+    check(Expression::MaxHp, "unit");
+    check(DamageElement::RandomAll, "element");
+
+    let mut s = duplicate_actions(false).battle;
+    s.allies[0].actions[0].effects = vec![Effect::Conditional {
+        condition: Condition::CopiedAction,
+        then_effects: vec![Effect::AttackFinish],
+        else_effects: vec![],
+    }];
+    let mut input = serde_json::to_value(s).unwrap();
+    let nested = &mut input["allies"][0]["actions"][0]["effects"][0];
+    nested["then_effects"][0]["target"] = json!("self_unit");
+    let error = ScenarioFile::from_slice(&serde_json::to_vec(&input).unwrap()).unwrap_err();
+    assert!(error.contains("target"), "{error}");
+}
