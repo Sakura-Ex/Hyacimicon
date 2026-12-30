@@ -13,13 +13,6 @@ pub(super) struct PlannedHit {
 }
 
 impl PlannedHit {
-    fn attack_actor(&self) -> Option<UnitId> {
-        match &self.origin {
-            DamageOrigin::Attack(credit) => credit.actor,
-            _ => None,
-        }
-    }
-
     /// 分摊同时依赖原命中和承接者。护卫是否可在零血窗口承伤由分摊规则决定。
     fn is_current<F: DamageFormula>(&self, state: &State<'_, F>) -> bool {
         if let DamageOrigin::Shared {
@@ -63,7 +56,7 @@ pub(in crate::engine) struct DamageBatch {
 struct HitPrefix {
     hit_index: Option<u32>,
     targets: usize,
-    group_targets: usize,
+    pending_start: usize,
 }
 
 impl HitPrefix {
@@ -71,15 +64,12 @@ impl HitPrefix {
         Self {
             hit_index: attack.snapshot.map(|snapshot| snapshot.hit_index),
             targets: attack.targets.len(),
-            group_targets: attack.segment_targets.as_ref().map_or(0, Vec::len),
+            pending_start: attack.pending_hits.len(),
         }
     }
 
     fn restore(&self, attack: &mut state::AttackFrame) {
         attack.targets.truncate(self.targets);
-        if let Some(targets) = &mut attack.segment_targets {
-            targets.truncate(self.group_targets);
-        }
         if let (Some(snapshot), Some(index)) = (&mut attack.snapshot, self.hit_index) {
             snapshot.hit_index = index;
             snapshot.target_count = self.targets;
@@ -187,11 +177,12 @@ impl<F: DamageFormula> State<'_, F> {
             self.resolve_hit(plan.actor, victim, action, plan.origin, plan.hit)?;
             return Ok(());
         }
-        if let Some(actor) = plan.attack_actor() {
+        if let Some(actor) = plan.origin.attack_actor() {
             batch
                 .prefix
                 .get_or_insert_with(|| HitPrefix::capture(&self.attack));
-            self.register_hit(actor, victim);
+            self.reserve_hit(actor, plan.life);
+            self.attack.record_hit_counts(victim);
         }
         batch.hits.record(plan);
         Ok(())
@@ -201,13 +192,22 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn recheck_damage_batch(&mut self, batch: &mut DamageBatch) {
         let survivors = batch.hits.recheck(
             |plan| plan.is_current(self),
-            |plan| plan.attack_actor().is_some(),
+            |plan| plan.origin.attack_actor().is_some(),
         );
         if let (Some(prefix), Some(hits)) = (&batch.prefix, survivors) {
+            // 只撤销失效生命自己的预留。幸存者在其他目标的回调中可能已承受附伤。
+            let mut index = 0;
+            self.attack.pending_hits.retain(|&(life, _)| {
+                index += 1;
+                index <= prefix.pending_start
+                    || hits
+                        .iter()
+                        .any(|plan| plan.life == life && plan.origin.attack_actor().is_some())
+            });
             prefix.restore(&mut self.attack);
             for plan in hits {
-                if let Some(actor) = plan.attack_actor() {
-                    self.register_hit(actor, plan.life.victim);
+                if plan.origin.attack_actor().is_some() {
+                    self.attack.record_hit_counts(plan.life.victim);
                 }
             }
         }
@@ -220,15 +220,14 @@ impl<F: DamageFormula> State<'_, F> {
         mut batch: DamageBatch,
     ) -> Result<(), String> {
         self.recheck_damage_batch(&mut batch);
-        let mut settlement = DamageSettlement::default();
-        if let Some(prefix) = batch.prefix {
-            if let Some(group) = &mut self.attack.segment_targets {
-                settlement.pending = group.split_off(prefix.group_targets);
-            }
+        let pending_start = if let Some(prefix) = batch.prefix {
             prefix.restore(&mut self.attack);
-        }
+            prefix.pending_start
+        } else {
+            self.attack.pending_hits.len()
+        };
         batch.hits.commit(self, |state, hits| {
-            state.with_hit_boundary(|s| s.apply_planned_hits(action, hits, &mut settlement))
+            state.with_hit_boundary(pending_start, |s| s.apply_planned_hits(action, hits))
         })
     }
 
@@ -238,8 +237,8 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         action: EffectOrigin<'_>,
         hits: std::vec::IntoIter<PlannedHit>,
-        settlement: &mut DamageSettlement,
     ) -> Result<(), String> {
+        let mut settlement = DamageSettlement::default();
         let mut applied: Vec<AppliedHit> = Vec::with_capacity(hits.len());
         let mut first_share = 0;
         for mut plan in hits {
@@ -261,10 +260,10 @@ impl<F: DamageFormula> State<'_, F> {
                 action,
                 &mut plan.hit,
                 &plan.origin,
-                settlement,
+                &mut settlement,
             )?;
             // 付款中还可能另有命中。原命中取消时，已扣的份额保留付款结束时的计数。
-            if plan.attack_actor().is_some() && first_share < applied.len() {
+            if plan.origin.attack_actor().is_some() && first_share < applied.len() {
                 let snapshot = hit
                     .as_ref()
                     .and_then(|h| h.context.attack_snapshot())
@@ -458,10 +457,14 @@ mod tests {
         state.recheck_damage_batch(&mut batch);
         assert_eq!(state.attack.targets, [first, third]);
         assert_eq!(state.attack.snapshot.unwrap().hit_index, 4);
+        // 预览仍包含第一人和第三人。第一人已承伤，第三人只等待直接命中。
         assert_eq!(
             state.attack.segment_targets.as_deref(),
-            Some(&[(first, 2.), (third, 0.)][..])
+            Some(&[(first, 2.)][..])
         );
+        assert_eq!(state.attack.pending_hits.len(), 1);
+        assert!(state.attack.pending_hits[0].0 == state.damage_life(third));
+        assert_eq!(state.attack.pending_hits[0].1, 0.);
         // 换阶段后可再次命中。最后一次复查还要撤销第三人的命中和事件。
         stage(&mut state, &mut batch, second, 17.);
         state.units[third].phase += 1;
@@ -480,6 +483,7 @@ mod tests {
             state.attack.segment_targets.as_deref(),
             Some(&[(first, 28.5), (second, 8.5)][..])
         );
+        assert!(state.attack.pending_hits.is_empty());
         assert_eq!(state.attack.group_primary_hit, Some(second));
         assert!(state.attack.original_hit);
         let targets: Vec<_> = state

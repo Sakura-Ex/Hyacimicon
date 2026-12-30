@@ -248,6 +248,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
         mut batch: Option<&mut combat::DamageBatch>,
     ) -> Result<bool, String> {
         let life = self.damage_life(recipient);
+        // 付款可能在原命中确认前重入同一攻击。沿用这条生命已经收到的前置响应和盾层快照。
+        if self
+            .attack
+            .pending_hits
+            .iter()
+            .any(|&(pending, _)| pending == life)
+        {
+            return Ok(true);
+        }
         // 回调也可能改变先前目标的生命池。下一事件的快照需要从有效命中重新读取。
         let mut dispatch = |state: &mut Self, event, subject| -> Result<bool, String> {
             let context = state.attack_event_context(attacker, Some(recipient));

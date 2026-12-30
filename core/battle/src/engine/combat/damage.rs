@@ -39,8 +39,6 @@ pub(in crate::engine) struct HitCredit {
 /// 一次即时结算或整批分摊共用的记录。付款中嵌套的伤害使用自己的批次。
 #[derive(Default)]
 struct DamageSettlement {
-    /// 护卫先承担分摊、稍后直接受击时，再把先前份额计入本组。
-    pending: Vec<(UnitId, f64)>,
     #[cfg(feature = "diagnostics")]
     inserted_targets: usize,
 }
@@ -50,9 +48,10 @@ impl DamageSettlement {
         &mut self,
         state: &mut State<'_, F>,
         credit: &HitCredit,
-        victim: UnitId,
+        life: DamageLife,
         amount: f64,
     ) {
+        let victim = life.victim;
         // 联动按本击查询到的出手者记录，命中名单归所属攻击帧。
         if let Some(index) = credit.companion {
             state.companions.record(index, victim, amount);
@@ -70,7 +69,10 @@ impl DamageSettlement {
         for &mark in &credit.group_marks {
             state.attack.group_marks.record_once(mark);
         }
-        if state.register_hit(actor, victim) {
+        if actor != victim {
+            state.attack.confirm_recipient(life);
+        }
+        if state.attack.record_hit_counts(victim) {
             #[cfg(feature = "diagnostics")]
             if state.interval_trace && state.trace {
                 self.trace_target(state, actor, victim, credit.trace_position);
@@ -193,6 +195,15 @@ pub(in crate::engine) enum DamageOrigin {
     },
 }
 
+impl DamageOrigin {
+    fn attack_actor(&self) -> Option<UnitId> {
+        match self {
+            Self::Attack(credit) => credit.actor,
+            _ => None,
+        }
+    }
+}
+
 /// 扣血和攻击记账已经完成。代偿或同段后续付款可在通知前改变生命归属。
 struct AppliedHit {
     life: DamageLife,
@@ -201,6 +212,43 @@ struct AppliedHit {
     broken: Vec<shield::Layer>,
     zero: bool,
     scope: state::TargetContext,
+}
+
+impl state::AttackFrame {
+    /// 预览与提交共用序号和整次攻击的去重规则。组末受击名单只在提交时登记。
+    fn record_hit_counts(&mut self, victim: UnitId) -> bool {
+        let first = self.targets.record_once(victim);
+        if let Some(attack) = &mut self.snapshot {
+            attack.hit_index += 1;
+            attack.target_count = self.targets.len();
+        }
+        first
+    }
+
+    /// 首次直接命中才获得组末受击资格。内层先确认时，一并接收此前已扣的附伤和分摊。
+    fn confirm_recipient(&mut self, life: DamageLife) {
+        let Some(group) = &mut self.segment_targets else {
+            return;
+        };
+        let prior = self
+            .pending_hits
+            .iter_mut()
+            .find(|(pending, _)| *pending == life)
+            .map_or(0., |(_, damage)| std::mem::take(damage));
+        group.record_by((life.victim, prior), Duplicate::KeepFirst, |&(id, _)| id);
+    }
+
+    /// 同帧只写一处。已经确认的目标优先，待确认的原命中按生命和共生主体区分。
+    fn group_damage_mut(&mut self, life: DamageLife) -> Option<&mut f64> {
+        let group = self.segment_targets.as_mut()?;
+        if let Some((_, total)) = group.iter_mut().find(|(id, _)| *id == life.victim) {
+            return Some(total);
+        }
+        self.pending_hits
+            .iter_mut()
+            .find(|(pending, _)| *pending == life)
+            .map(|(_, total)| total)
+    }
 }
 
 impl state::CombatUnit<'_> {
@@ -836,19 +884,25 @@ impl<F: DamageFormula> State<'_, F> {
         credit
     }
 
-    /// 预览与提交共用同一计数规则。返回是否首次命中该目标。
-    fn register_hit(&mut self, actor: UnitId, victim: UnitId) -> bool {
-        let first = self.attack.targets.record_once(victim);
-        if let Some(attack) = &mut self.attack.snapshot {
-            attack.hit_index += 1;
-            attack.target_count = self.attack.targets.len();
+    /// 同目标重入共用一份待确认记录。已经获得受击资格的目标直接沿用本组累计。
+    fn reserve_hit(&mut self, actor: UnitId, life: DamageLife) {
+        if actor == life.victim {
+            return;
         }
-        if let Some(segment) = &mut self.attack.segment_targets {
-            if actor != victim {
-                segment.record_by((victim, 0.), Duplicate::KeepFirst, |&(id, _)| id);
+        if let Some(group) = &self.attack.segment_targets {
+            if group.iter().any(|&(id, _)| id == life.victim) {
+                return;
             }
+        } else if !self.listeners.observes_any([
+            BattleEvent::BeforeFirstHit,
+            BattleEvent::BeforeBeingAttacked,
+        ]) || self.attack.targets.contains(&life.victim)
+        {
+            return;
         }
-        first
+        self.attack
+            .pending_hits
+            .record_by((life, 0.), Duplicate::KeepFirst, |&(id, _)| id);
     }
 
     /// 普通命中、持续伤害快照和击破均按本次伤害的实际元素读取穿透。
@@ -1019,8 +1073,11 @@ impl<F: DamageFormula> State<'_, F> {
         origin: DamageOrigin,
         hit: impl Into<DamageResult>,
     ) -> Result<Option<f64>, String> {
-        self.with_hit_boundary(|state| {
+        self.with_hit_boundary(self.attack.pending_hits.len(), |state| {
             let life = state.damage_life(victim);
+            if let Some(actor) = origin.attack_actor() {
+                state.reserve_hit(actor, life);
+            }
             let Some(applied) = state.apply_hit(
                 actor.into(),
                 life,
@@ -1315,7 +1372,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         if let Attack(credit) = origin {
-            settlement.confirm(self, credit, victim, hit.amount);
+            settlement.confirm(self, credit, life, hit.amount);
         }
         let target = &mut self.units[pool];
         let hp_loss = if protected || paid {
@@ -1356,8 +1413,7 @@ impl<F: DamageFormula> State<'_, F> {
                 self.occupy_from_damage(actor, victim, hp_loss, rule.loss_ratio);
             }
         }
-        let (target_total, joint) =
-            self.record_damage_totals(actor, victim, kind, amount, &mut settlement.pending)?;
+        let (target_total, joint) = self.record_damage_totals(actor, life, kind, amount)?;
         self.mark_reporter_hit(actor, victim, action)?;
         let report = DamageReport {
             tag: self.damage_context.tag,
@@ -1402,11 +1458,11 @@ impl<F: DamageFormula> State<'_, F> {
     fn record_damage_totals(
         &mut self,
         actor: Source,
-        victim: UnitId,
+        life: DamageLife,
         kind: HitKind,
         amount: f64,
-        pending: &mut [(UnitId, f64)],
     ) -> Result<(f64, bool), String> {
+        let victim = life.victim;
         let mut target_total = amount;
         // 逐目标收尾计入同次攻击引爆的持续伤害，整次攻击统计沿用原口径。
         // 两者都排除派生真伤，嵌套攻击使用独立的攻击帧。
@@ -1420,18 +1476,7 @@ impl<F: DamageFormula> State<'_, F> {
                     ally != self.units[victim].ally && ally == self.units[source].ally
                 })
         {
-            // 护卫可能先承接别人的份额，再轮到自己的原命中。预留的累计值不提供受击资格。
-            let reserved = pending.iter_mut().find(|(id, _)| *id == victim);
-            if let Some((_, total)) = self
-                .attack
-                .segment_targets
-                .as_mut()
-                .and_then(|targets| targets.iter_mut().find(|(i, _)| *i == victim))
-            {
-                let prior = reserved.map_or(0., |(_, saved)| std::mem::take(saved));
-                *total = finite(*total + prior + amount, "target attack damage")?;
-                target_total = *total;
-            } else if let Some((_, total)) = reserved {
+            if let Some(total) = self.attack.group_damage_mut(life) {
                 *total = finite(*total + amount, "target attack damage")?;
                 target_total = *total;
             }

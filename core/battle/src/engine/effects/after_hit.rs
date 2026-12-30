@@ -77,10 +77,14 @@ impl<F: DamageFormula> State<'_, F> {
     /// 扣盾、付款和代偿期间也可能发生嵌套命中。最外层队列等到结果和通知都确定后执行。
     pub(in crate::engine) fn with_hit_boundary<T>(
         &mut self,
+        pending_start: usize,
         settle: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
         self.hit_tasks.push(Default::default());
-        let result = settle(self).and_then(|value| {
+        let settled = settle(self);
+        // 只释放本层预留，外层仍在等待付款。命中结束任务读取已确认的受击名单。
+        self.attack.pending_hits.truncate(pending_start);
+        let result = settled.and_then(|value| {
             // 派发中又登记到根命中的任务继续排在队尾。递归深度以外另限同一队列的工作量。
             let mut count = 0;
             while let Some(task) = self.hit_tasks.last_mut().and_then(|q| q.pop_front()) {

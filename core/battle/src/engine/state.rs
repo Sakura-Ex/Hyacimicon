@@ -174,7 +174,9 @@ pub(super) struct AttackFrame {
     pub(super) announced_targets: Vec<UnitId>,
     /// 隐式攻击首次开启之前，各层当前效果与尚未执行的预告。
     pub(super) preview: Vec<effects::AttackPreview>,
-    /// 有受击监听时按首次命中顺序累计各目标本组原伤害。
+    /// 已完成受击前响应、正在等待直接命中的生命。同帧的附伤和分摊可先在这里累计。
+    pub(super) pending_hits: Vec<(combat::DamageLife, f64)>,
+    /// 只有确认的直接命中获得组末受击资格，按首次确认顺序累计本组伤害。
     pub(super) segment_targets: Option<Vec<(UnitId, f64)>>,
     /// 本组首次受击前的（持盾者、施加者、盾编号），破盾不改写快照。
     pub(super) hit_shields: Vec<(UnitId, UnitId, u32)>,
@@ -228,6 +230,7 @@ impl AttackFrame {
         self.targets.clear();
         self.hp_loss_targets.clear();
         self.announced_targets.clear();
+        self.pending_hits.clear();
         self.hit_shields.clear();
         self.hit_modifiers.clear();
         self.group_marks.clear();
