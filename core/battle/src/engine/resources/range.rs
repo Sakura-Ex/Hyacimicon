@@ -102,7 +102,11 @@ impl Range {
         if self.domain == ResourceDomain::Integer && amount.fract() != 0. {
             return Err("resource change must be an integer".into());
         }
-        let change = ValueChange::bounded(before, request, self.minimum, self.maximum, reason);
+        let settle = match self.domain {
+            ResourceDomain::Integer => ValueChange::bounded_integer,
+            ResourceDomain::Real => ValueChange::bounded,
+        };
+        let change = settle(before, request, self.minimum, self.maximum, reason);
         self.balance(change.after)?;
         for value in [change.actual, change.overflow, change.underflow] {
             finite(value, "resource change")?;

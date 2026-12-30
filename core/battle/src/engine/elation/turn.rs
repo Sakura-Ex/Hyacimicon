@@ -25,10 +25,25 @@ pub(in crate::engine) struct TurnCredit {
     pub(super) banger: TurnAmount,
 }
 
-pub(super) fn debit(balance: &mut f64, cost: &mut f64) {
-    let paid = (*cost).min(*balance);
-    *balance -= paid;
-    *cost -= paid;
+/// 按原顺序消费各批额度。降低到指定余额时，逆序保留额度，避免用巨大差值反算小余额。
+pub(super) fn reduce<'a>(balances: impl DoubleEndedIterator<Item = &'a mut f64>, request: Request) {
+    match request {
+        Request::Delta(n) => {
+            let mut cost = -n;
+            for balance in balances {
+                let paid = cost.min(*balance);
+                *balance -= paid;
+                cost -= paid;
+            }
+        }
+        Request::Set(target) => {
+            let mut keep = target.max(0.);
+            for balance in balances.rev() {
+                *balance = keep.min(*balance);
+                keep -= *balance;
+            }
+        }
+    }
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -95,13 +110,16 @@ impl<F: DamageFormula> State<'_, F> {
             })
     }
 
-    pub(in crate::engine) fn spend_punchlines(&mut self, mut amount: f64) {
-        for (_, bonus) in self.turns.credits_mut().rev() {
-            if let Some(credit) = bonus {
-                debit(&mut credit.punchlines.remaining, &mut amount);
-            }
-        }
-        debit(&mut self.independents.punchlines, &mut amount);
+    pub(super) fn reduce_punchlines(&mut self, request: Request) {
+        let credits = self
+            .turns
+            .credits_mut()
+            .rev()
+            .filter_map(|(_, bonus)| Some(&mut bonus.as_mut()?.punchlines.remaining));
+        reduce(
+            credits.chain(std::iter::once(&mut self.independents.punchlines)),
+            request,
+        );
     }
 
     pub(super) fn take_punchlines(&mut self) -> f64 {

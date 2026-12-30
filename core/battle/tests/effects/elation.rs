@@ -71,6 +71,32 @@ fn read(result: &BattleResult, key: &str) -> f64 {
 }
 
 #[test]
+fn setting_a_large_balance_to_one_preserves_the_exact_target() {
+    use ResourceOperation::Set;
+    let mut s = stage();
+    let personal = Resource::Target {
+        target: Target::SelfUnit,
+        kind: UnitResource::Banger,
+    };
+    let mut effects = vec![];
+    for (resource, name) in [(Resource::Punchlines, "global"), (personal, "personal")] {
+        for value in [1e25, 1.] {
+            effects.push(Effect::ChangeResource {
+                resource: resource.clone(),
+                operation: Set,
+                amount: Expression::Constant { value },
+                on_result: vec![record(name, ResourceChangeField::After.read())],
+            });
+        }
+    }
+    s.mechanics
+        .register_trigger(Trigger::new(HOLDER, BattleEvent::BattleStart, effects));
+    let result = simulate(&s, 17).unwrap();
+    assert_eq!(read(&result, "global"), 1.);
+    assert_eq!(read(&result, "personal"), 1.);
+}
+
+#[test]
 fn guard_absorbs_in_hit_order_before_shields_and_spends_only_the_balance() {
     for (scaled, remaining, hp) in [(false, 0., 845.), (true, 3., 915.)] {
         let mut s = stage();

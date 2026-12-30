@@ -561,7 +561,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             SpendPunchlines { amount, ref result } => {
                 let paid = self.punchlines().floor().min(f64::from(amount));
-                self.spend_punchlines(paid);
+                self.change_punchlines(
+                    Some(actor),
+                    action,
+                    resources::Request::Delta(-paid),
+                    None,
+                )?;
                 self.write_dynamic_value(actor, actor, result, paid)?;
             }
             ExtraMoment { punchlines } => {

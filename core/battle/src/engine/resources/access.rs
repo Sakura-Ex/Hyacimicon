@@ -273,7 +273,8 @@ impl<F: DamageFormula> State<'_, F> {
                 } else {
                     range.settle(before, request, ChangeReason::Energy(origin))?
                 };
-                self.commit_energy(actor, id, action, change, request.signed(before))?;
+                let requested_delta = finite(request.signed(before), "energy change")?;
+                self.commit_energy(actor, id, action, change, requested_delta)?;
                 change
             }
             Account::Points(side) => {

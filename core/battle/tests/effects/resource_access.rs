@@ -583,6 +583,63 @@ fn results_require_an_explicit_binding_and_amounts_obey_numeric_rules() {
 }
 
 #[test]
+fn crossing_zero_with_a_wide_integer_range_preserves_the_last_point() {
+    let large = 9_007_199_254_740_992.;
+    for (operation, sign) in [(Add, 1.), (Subtract, -1.)] {
+        let before = -sign * (large - 1.);
+        let key = field("wide");
+        let mut s = scene(vec![
+            write(
+                of(HERO, key.clone()),
+                operation,
+                fixed(large),
+                inspect("one"),
+            ),
+            write(of(HERO, key.clone()), Set, fixed(before), vec![]),
+            write(
+                of(HERO, key),
+                operation,
+                fixed(large + 2.),
+                inspect("extra"),
+            ),
+        ]);
+        s.mechanics
+            .variables_for(HERO)
+            .variable("wide", before)
+            .unwrap();
+        s.mechanics.resource_limits.entry(HERO).or_default().insert(
+            "wide".into(),
+            ResourceLimit {
+                minimum: before.min(-2.),
+                maximum: ResourceMaximum::Fixed(before.max(2.)),
+                domain: ResourceDomain::Integer,
+            },
+        );
+        let result = simulate(&s, 7).unwrap();
+        assert_eq!(
+            receipt(&result, "one"),
+            [before, sign, sign * large, sign * large, 0., 0.]
+        );
+        let extra = receipt(&result, "extra");
+        assert_eq!(extra[1], 2. * sign);
+        assert_eq!(
+            (extra[4], extra[5]),
+            if sign > 0. { (1., 0.) } else { (0., 1.) }
+        );
+    }
+}
+
+#[test]
+fn assignment_rejects_an_unrepresentable_signed_energy_notification() {
+    let mut s = scene(vec![write(energy(), Set, fixed(-f64::MAX), vec![])]);
+    s.allies[0].max_energy = f64::MAX;
+    s.allies[0].initial_energy = f64::MAX;
+    assert!(simulate(&s, 7)
+        .unwrap_err()
+        .contains("nonfinite energy change"));
+}
+
+#[test]
 fn integer_receipts_do_not_narrow_requests_to_the_balance_type() {
     let mut s = scene(vec![
         write(points(), Add, fixed(1000.), inspect("gain")),

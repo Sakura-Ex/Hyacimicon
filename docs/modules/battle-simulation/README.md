@@ -209,6 +209,8 @@ cargo run --locked -p battle-core --features diagnostics --bin hcwa-battle -- ba
 
 在 `Mechanics::dynamic_values` 或 `variables_for` 中登记初值，再按持有者和同一个键填写 `Mechanics::resource_limits`。[`ResourceLimit`](../../../core/battle/src/model/resource.rs) 指定下限、固定上限或作为上限的同一持有者字段，以及连续数值或整数点数。整数余额和端点的绝对值最多为 2^53 − 1。建场检查初值、端点、上限引用和循环依赖。上限字段和受限字段均须保留，不能清空或兼作计时条。
 
+整数跨零时先按宽整数计算落点和缺口，结果字段按表达式的 `f64` 精度返回。战技点的请求和溢出可以大于 255。设值时直接保留目标余额，笑点和好活按消耗顺序的反向保留各批额度。若余额、实际变化或事件所需的有符号能量请求无法表示为有限数，结算返回错误。
+
 动态上限下降时按依赖顺序收紧余额，再更新面板和行动资格，最后按写入顺序通知。提高上限保留当前余额。键、局部编号、参演者计数器和共用同一字段的专属终结技余额沿用同一范围，专属资源同时受自身实时上限约束。支付要求按原数额完成。参见[限域回归](../../../core/battle/tests/effects/resource_limits.rs)。
 
 支付时要保留字段下限。例如助战次数为 2、下限为 1 时，可付 1 次。仅剩最低余额时，选招列表移除需要扣次的助战，前台守护跳过无法足额支付的持有者，战技点补回停止扣储备。付款的全部标记和余额在第一次回调前一起提交。见[助战资格](../../../core/battle/tests/session/assist.rs)和[守护付款](../../../core/battle/tests/effects/event_context/prevention.rs)。

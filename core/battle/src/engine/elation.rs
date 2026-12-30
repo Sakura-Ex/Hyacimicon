@@ -286,11 +286,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Range::capped(f64::INFINITY).settle(before, request, ChangeReason::Assign)?;
         let amount = request.signed(before);
         if amount <= 0. {
-            if matches!(request, Request::Set(_)) && before == self.independents.punchlines {
-                self.independents.punchlines = change.after;
-            } else {
-                self.spend_punchlines(-change.actual);
-            }
+            self.reduce_punchlines(request);
             return change.capture(self.punchlines());
         }
         if let Some(ratio) = retention {
@@ -529,7 +525,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let change = self
                 .banger_range(actor)
                 .settle(initial, request, ChangeReason::Assign)?;
-            self.spend_banger(actor, -change.actual);
+            self.reduce_banger(actor, request);
             return change.capture(self.banger(actor));
         }
         let original = amount;

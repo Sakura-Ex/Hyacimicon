@@ -79,6 +79,31 @@ impl ValueChange {
         Self::bounded(before, Request::Delta(requested), 0., maximum, reason)
     }
 
+    /// 整数余额的两端都能逐点表示，跨零距离却可能大于 2^53。先用宽整数确定落点和缺口。
+    pub(super) fn bounded_integer(
+        before: f64,
+        request: Request,
+        minimum: f64,
+        maximum: f64,
+        reason: ChangeReason,
+    ) -> Self {
+        let requested = request.value();
+        // 给加减端点留出空间。更大的请求必定越界，端点差已小于请求的浮点间距。
+        if requested.abs() >= i128::MAX as f64 / 2. {
+            return Self::bounded(before, request, minimum, maximum, reason);
+        }
+        let desired = match request {
+            Request::Delta(n) => before as i128 + n as i128,
+            Request::Set(n) => n as i128,
+        };
+        let after = desired.clamp(minimum as i128, maximum as i128);
+        Self {
+            overflow: (desired - after).max(0) as f64,
+            underflow: (after - desired).max(0) as f64,
+            ..Self::measured(before, requested, after as f64, reason)
+        }
+    }
+
     /// 赋值按端点直接裁剪。增减先比较与端点的距离，保留原请求和未入账的部分。
     pub(super) fn bounded(
         before: f64,

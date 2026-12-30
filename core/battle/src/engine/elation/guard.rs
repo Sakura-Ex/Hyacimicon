@@ -12,26 +12,26 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(in crate::engine) fn sync_banger_caps(&mut self) {
         for (&owner, guard) in &self.rules().banger_guards {
-            let excess = self.banger(owner) - self.banger_cap(owner, guard);
-            if excess > 0. {
-                self.spend_banger(owner, excess);
+            let cap = self.banger_cap(owner, guard);
+            if self.banger(owner) > cap {
+                self.reduce_banger(owner, Request::Set(cap));
             }
         }
     }
 
-    pub(super) fn spend_banger(&mut self, owner: UnitId, mut amount: f64) {
-        for (actor, bonus) in self.turns.credits_mut().rev() {
-            if actor == owner {
-                if let Some(credit) = bonus {
-                    turn::debit(&mut credit.banger.remaining, &mut amount);
-                }
-            }
-        }
-        for (id, balance, _) in &mut self.independents.bangers {
-            if *id == owner {
-                turn::debit(balance, &mut amount);
-            }
-        }
+    pub(super) fn reduce_banger(&mut self, owner: UnitId, request: Request) {
+        let credits = self
+            .turns
+            .credits_mut()
+            .rev()
+            .filter(|(actor, _)| *actor == owner)
+            .filter_map(|(_, bonus)| Some(&mut bonus.as_mut()?.banger.remaining));
+        let personal = self
+            .independents
+            .bangers
+            .iter_mut()
+            .filter_map(|(id, balance, _)| (*id == owner).then_some(balance));
+        turn::reduce(credits.chain(personal), request);
     }
 
     pub(in crate::engine) fn apply_banger_guards(
@@ -74,7 +74,7 @@ impl<F: DamageFormula> State<'_, F> {
             } else {
                 absorbed / rate
             };
-            self.spend_banger(owner, cost);
+            self.reduce_banger(owner, Request::Delta(-cost));
             damage -= absorbed;
             trace!(
                 self,
