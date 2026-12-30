@@ -67,8 +67,9 @@ enum Frame {
         next: usize,
         independent: bool,
         repeat_may_reselect: bool,
+        selected: Vec<UnitId>,
     },
-    Scope(ReturnPoint, Vec<UnitId>),
+    Scope(ReturnPoint),
 }
 
 #[derive(Clone, Default)]
@@ -145,7 +146,6 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         next: Bindings,
         exit: Exit,
-        selected: &[UnitId],
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
         let point = ReturnPoint {
@@ -154,9 +154,7 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let address = self.execution.stack.len();
         if address != 0 && self.attack.snapshot().is_none() {
-            self.execution
-                .stack
-                .push(Frame::Scope(point, selected.to_vec()));
+            self.execution.stack.push(Frame::Scope(point));
         }
         let result = run(self);
         self.execution.stack.truncate(address);
@@ -174,7 +172,7 @@ impl<F: DamageFormula> State<'_, F> {
             opening: ControlledOpening::Closed,
             ..self.execution.active
         };
-        self.with_bindings(next, Exit::Restore, &[], run)
+        self.with_bindings(next, Exit::Restore, run)
     }
 
     pub(in crate::engine) fn with_callback_targets<T>(
@@ -195,7 +193,7 @@ impl<F: DamageFormula> State<'_, F> {
             response: true,
             opening: ControlledOpening::Closed,
         };
-        self.with_bindings(next, Exit::Restore, &[], run)
+        self.with_bindings(next, Exit::Restore, run)
     }
 
     pub(in crate::engine) fn with_target_context<T>(
@@ -203,7 +201,12 @@ impl<F: DamageFormula> State<'_, F> {
         context: TargetContext,
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.with_selection(context, &[], run)
+        let mut next = Bindings {
+            context,
+            ..self.execution.active
+        };
+        next.resolve_frame();
+        self.with_bindings(next, Exit::ShareOpening, run)
     }
 
     pub(in crate::engine) fn with_target_scope<T>(
@@ -212,38 +215,13 @@ impl<F: DamageFormula> State<'_, F> {
         frame: TargetFrame,
         run: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.with_selected_context(target, frame, &[], run)
-    }
-
-    pub(in crate::engine) fn with_selected_context<T>(
-        &mut self,
-        target: UnitId,
-        frame: TargetFrame,
-        selected: &[UnitId],
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.with_selection(
+        self.with_target_context(
             TargetContext {
                 target: Some(target),
                 frame: Some(frame),
             },
-            selected,
             run,
         )
-    }
-
-    fn with_selection<T>(
-        &mut self,
-        context: TargetContext,
-        selected: &[UnitId],
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let mut next = Bindings {
-            context,
-            ..self.execution.active
-        };
-        next.resolve_frame();
-        self.with_bindings(next, Exit::ShareOpening, selected, run)
     }
 
     /// 在独立攻击或子动作开帧前登记列表。普通效果到达首击时只剩当前命中和各层后缀。
@@ -252,7 +230,7 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         effects: &[Effect],
-        mut script: Script,
+        mut script: Script<'_>,
     ) -> Result<(), String> {
         let independent = matches!(script, Script::Instance);
         let track = self.attack.snapshot().is_none()
@@ -272,6 +250,10 @@ impl<F: DamageFormula> State<'_, F> {
                 next: 0,
                 independent,
                 repeat_may_reselect,
+                selected: match &script {
+                    Script::Selected(roster) => roster.to_vec(),
+                    _ => Vec::new(),
+                },
             });
         }
         let mut run = |state: &mut Self| {
@@ -319,9 +301,9 @@ impl<F: DamageFormula> State<'_, F> {
     ) -> Result<(), String> {
         let mut active = self.execution.active;
         let mut known = active.primary.is_some();
-        for (index, frame) in stack.iter().enumerate().rev() {
+        for frame in stack.iter().rev() {
             match frame {
-                Frame::Scope(point, _) => {
+                Frame::Scope(point) => {
                     active = point.resume(active, true);
                     known = active.primary.is_some();
                 }
@@ -330,20 +312,9 @@ impl<F: DamageFormula> State<'_, F> {
                     next,
                     independent,
                     repeat_may_reselect,
+                    selected,
                 } => {
-                    let selected = if *independent {
-                        &[][..]
-                    } else {
-                        stack[..index]
-                            .iter()
-                            .rev()
-                            .find_map(|frame| match frame {
-                                Frame::Scope(_, selected) => Some(selected.as_slice()),
-                                _ => None,
-                            })
-                            .unwrap_or_default()
-                    };
-                    self.with_bindings(active, Exit::Restore, &[], |state| {
+                    self.with_bindings(active, Exit::Restore, |state| {
                         state.announce_targets(actor, action, &steps[*next..], &mut known, selected)
                     })?;
                     if *independent {

@@ -750,3 +750,74 @@ fn party_children_keep_the_decided_suffix_and_stop_at_the_next_window() {
         );
     }
 }
+
+#[test]
+fn a_branch_taken_by_one_recipient_cannot_announce_the_whole_selection() {
+    for center in [UnitId(1), UnitId(2)] {
+        let branch = Effect::Conditional {
+            condition: Condition::SameUnit {
+                left: Target::ContextTarget,
+                right: Target::AbilityTarget,
+            },
+            then_effects: vec![
+                strike(2., Target::SelfUnit, true),
+                damage(10., Target::ContextTarget),
+            ],
+            else_effects: vec![],
+        };
+        let mut s = input(vec![
+            TargetPattern::All.with_effects(TargetSide::Opposing, vec![branch]),
+            damage(3., Target::AbilityTarget),
+        ]);
+        observe_targets(&mut s);
+        observe_critical_previews(&mut s);
+        let rolls = [center, UnitId(0)].map(|id| crit(Some(1), "strike", id, false));
+        let report = run(&s, normal_script(Some(center), rolls.into()), 42).unwrap();
+        assert_eq!(
+            damage_events(&report),
+            [
+                (center, 1., false),
+                (UnitId(0), 2., false),
+                (center, 10., false),
+                (center, 3., false),
+            ]
+        );
+        for id in [1, 2] {
+            assert_eq!(
+                report["units"][id]["energy"],
+                if center == UnitId(id) { 6. } else { 0. }
+            );
+        }
+    }
+}
+
+#[test]
+fn grouped_preview_rechecks_enemy_landings_after_the_first_start_response() {
+    let mut s = input(vec![TargetPattern::All.with_effects(
+        TargetSide::Opposing,
+        vec![
+            strike(2., Target::SelfUnit, true),
+            damage(10., Target::ContextTarget),
+        ],
+    )]);
+    let hide = common::restrict_turn(&mut s, "hidden", Permission::Target, Target::SelfUnit, None);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(UnitId(1), EffectKind::Damage.on_start(), vec![hide])
+    });
+    observe_targets(&mut s);
+    observe_critical_previews(&mut s);
+    let rolls = [2, 0, 0].map(|id| crit(Some(1), "strike", UnitId(id), false));
+    let report = run(&s, normal_script(None, rolls.into()), 42).unwrap();
+    assert_eq!(
+        damage_events(&report),
+        [
+            (UnitId(2), 1., false),
+            (UnitId(0), 2., false),
+            (UnitId(0), 2., false),
+            (UnitId(2), 10., false),
+        ]
+    );
+    assert_eq!(report["units"][1]["energy"], 0.);
+    assert_eq!(report["units"][2]["energy"], 6.);
+}

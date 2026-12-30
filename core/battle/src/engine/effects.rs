@@ -298,7 +298,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let target = occurrence.target;
             if validity.accepts(state, target) {
                 let frame = occurrence.frame;
-                occurrence.apply_in(state, targets.as_slice(), |state| {
+                occurrence.apply(state, |state| {
                     if let Some(batch) = &mut advance {
                         state.run_step(
                             actor,
@@ -324,7 +324,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                             },
                         )
                     } else {
-                        state.apply_effects(actor, action, effects)
+                        let remaining = &targets.as_slice()[frame.target_index - 1..];
+                        state.run_script(actor, action, effects, Script::Selected(remaining))
                     }
                 })?;
             }

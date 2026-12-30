@@ -51,16 +51,7 @@ impl TargetOccurrence {
         state: &mut State<'a, F>,
         run: impl FnOnce(&mut State<'a, F>) -> Result<R, String>,
     ) -> Result<R, String> {
-        self.apply_in(state, &[], run)
-    }
-
-    pub(in crate::engine) fn apply_in<'a, F: DamageFormula, R>(
-        self,
-        state: &mut State<'a, F>,
-        roster: &[UnitId],
-        run: impl FnOnce(&mut State<'a, F>) -> Result<R, String>,
-    ) -> Result<R, String> {
-        state.with_selected_context(self.target, self.frame, roster, run)
+        state.with_target_scope(self.target, self.frame, run)
     }
 }
 

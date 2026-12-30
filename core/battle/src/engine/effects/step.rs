@@ -3,14 +3,18 @@ use super::*;
 use crate::engine::operations::ControlledHits;
 
 /// 调用方交出整个列表及执行方式。续选输入只交给首项，联合攻击一次取走相邻两项。
-pub(in crate::engine) enum Script {
+pub(in crate::engine) enum Script<'s> {
     Sequence,
+    /// 这一层列表对剩余名单逐人执行。某次入选进入的分支只代表当前接收者。
+    Selected(&'s [UnitId]),
     Segment(Option<SegmentInput>),
     Instance,
     Joint,
     Combo,
     Controlled(ControlledHits),
-    Iteration { may_continue: bool },
+    Iteration {
+        may_continue: bool,
+    },
 }
 
 pub(in crate::engine) struct Node<'e> {
@@ -24,11 +28,11 @@ enum Work<'e> {
     Controlled(&'e Effect, ControlledHits),
 }
 
-impl Script {
+impl<'s> Script<'s> {
     pub(in crate::engine) fn nodes<'e>(
         &mut self,
         effects: &'e [Effect],
-    ) -> impl Iterator<Item = Node<'e>> + use<'_, 'e> {
+    ) -> impl Iterator<Item = Node<'e>> + use<'_, 'e, 's> {
         let mut next = 0;
         std::iter::from_fn(move || {
             let index = next;
