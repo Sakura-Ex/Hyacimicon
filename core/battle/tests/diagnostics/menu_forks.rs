@@ -56,30 +56,7 @@ fn compare_sessions(scene: &Scenario, seed: u64, last: bool) -> Result<(), Strin
 
 #[test]
 fn listed_operations_and_targets_run_on_forks_without_changing_the_original_trace() {
-    let cases: [(&str, &[u8]); 6] = [
-        ("duel", include_bytes!("../../examples/duel.json")),
-        (
-            "team-waves",
-            include_bytes!("../../examples/team-waves.json"),
-        ),
-        (
-            "linked-counter",
-            include_bytes!("../../examples/linked-counter.json"),
-        ),
-        (
-            "opening-summon",
-            include_bytes!("../../examples/opening-summon.json"),
-        ),
-        (
-            "revival-budget",
-            include_bytes!("../../examples/revival-budget.json"),
-        ),
-        (
-            "anaxa-s2-full-battle",
-            include_bytes!("../../examples/anaxa-s2-full-battle.json"),
-        ),
-    ];
-    for (name, data) in cases {
+    for (name, data) in super::EXAMPLES {
         let scene = ScenarioFile::from_slice(data).unwrap().battle;
         for seed in [0, 42, 4_294_967_297] {
             for last in [false, true] {
