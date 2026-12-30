@@ -27,7 +27,7 @@ pub enum OutcomeField {
     Requested,
     /// 本笔实际变化量。伤害取生命实扣，状态取新增层数。
     Actual,
-    /// 本笔超出上限的量。
+    /// 本笔超出上限的量。伤害取扣盾后超过生命实扣的余量，包含非致死限制保留的部分。
     Overflow,
     /// 本笔低于下限的量。
     Underflow,
@@ -140,7 +140,8 @@ impl Effect {
             | DynamicDamage { .. }
             | DynamicElementalDamage { .. }
             | ElementalDamage { .. }
-            | ElementalDamageBy { .. } => OutcomeKind::Damage,
+            | ElementalDamageBy { .. }
+            | FormulaDamage { .. } => OutcomeKind::Damage,
             _ => return None,
         })
     }

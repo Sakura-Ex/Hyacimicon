@@ -87,7 +87,11 @@
 | [驱散](../../../core/battle/tests/outcomes/status.rs) | `Dispel`、`DispelLatest`、`DispelMatching`、`DispelWith` 记录实际移除的实例数。用 `TotalActual` 统计全体移除数。无匹配实例时记为 `Skipped` |
 | [治疗](../../../core/battle/tests/outcomes/vitals.rs) | `Heal`、`DynamicHeal`、`HealBy` 记录实际恢复的生命值 |
 | [护盾](../../../core/battle/tests/outcomes/vitals.rs) | `Shield`、`LayeredShield`、`TeamShield` 记录护盾净增量。较弱护盾替换原盾时净增量为零，队伍盾按提供者记一笔 |
-| [直接伤害](../../../core/battle/tests/outcomes/damage.rs) | `Damage`、`DynamicDamage`、`DynamicElementalDamage`、`ElementalDamage`、`ElementalDamageBy` 按段及目标顺序记录。已预留的命中在提交前撤销时记为 `Interrupted`。`Requested` 取分摊后、扣盾前的伤害，`Overflow` 取扣盾后超过生命实扣的余量。用 `Actual` 读取实际扣除的生命值，用 `Absorbed` 读取护盾吸收量。护盾全额吸收时仍可命中 |
+| [伤害](../../../core/battle/tests/outcomes/damage.rs) | `Damage`、`DynamicDamage`、`DynamicElementalDamage`、`ElementalDamage`、`ElementalDamageBy`、`FormulaDamage` 按段及目标顺序记录。已预留的命中在提交前撤销时记为 `Interrupted`。`Requested` 取分摊后、扣盾前的伤害，`Overflow` 取扣盾后超过生命实扣的余量。用 `Actual` 读取实际扣除的生命值，用 `Absorbed` 读取护盾吸收量。护盾全额吸收时仍可命中 |
+
+`FormulaDamage` 的 `Direct`、`Pursued`、`Insert`、`Maze` 和 `Ultimate` 沿用元素命中流程。`Dot` 要求默认公式且关闭暴击，按即时持续伤害逐目标记录，跳过攻击预告。`TrueDamage` 和 `Elation` 使用各自的专用效果。分摊者承接的份额和回调触发的独立命中均排除在原回执之外。
+
+非致死命中按生命下限截取实扣。例如，目标剩余 11 点生命，40 点伤害先由护盾吸收 12 点，再扣除 10 点生命，余下 18 点计入 `Overflow`。目标已在 1 点生命时，提交成功仍记为 `Applied`，`Actual` 为 0。
 
 逐笔分支沿用原接收者的生命、入选序号、名单长度和选人规则。后续命中复查原落点的权限。重新选人时独立编号，显式引用当前目标时沿用原序号和生命绑定。状态成功回调等嵌套步骤同样遵循这条规则。接收者换命后，回执仍能读取，指向 `ContextTarget` 的后续效果跳过旧目标。按阵营直接定位战技点或操作全场笑点时，逐笔分支沿用调用处的选区。见[嵌套与换命测试](../../../core/battle/tests/outcomes/runtime.rs)。
 

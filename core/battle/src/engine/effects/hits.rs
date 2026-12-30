@@ -48,8 +48,14 @@ impl<F: DamageFormula> State<'_, F> {
         let source = self.unit_participants(actor);
         let mut victims = self.impact_targets(actor, action, target)?;
         let mut batch = self.damage_batch(victims.as_mut_slice());
-        self.for_each_active(actor, victims, |state, victim| {
+        let primary = self.bound_target();
+        let count = victims.selection_count();
+        self.for_each_active(actor, victims.enumerate(), |state, (index, victim)| {
             if state.can_hit(victim) {
+                if state.captures_outcome(crate::model::OutcomeKind::Damage) {
+                    let frame = state.damage_target_frame(target, primary, index, count, 1);
+                    batch.begin_direct(state.unit_life(victim), frame);
+                }
                 state.stage_dot(
                     &mut batch,
                     victim,

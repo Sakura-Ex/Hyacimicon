@@ -258,7 +258,7 @@ impl<F: DamageFormula> State<'_, F> {
             // 即时持续伤害和引爆沿用父攻击的累计值，命中别名从本次监听器开始。
             if state.attack.depth() != state.event_depth
                 && matches!(
-                    effect,
+                    direct,
                     Effect::InstantDot { .. }
                         | Effect::DynamicInstantDot { .. }
                         | Effect::FormulaDamage {

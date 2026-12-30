@@ -874,6 +874,9 @@ pub enum Effect {
     /// 依指定公式结算单段元素伤害。基础量为来源属性乘倍率加固定值。
     /// `AttackType::Dot` 配合默认公式且关闭暴击时，按即时持续伤害独立结算，跳过直击预告。
     /// 需要主动攻击并记录落点时使用 [Self::DotAttack]。
+    /// 用 [Self::WithResult] 按原目标读取直击或即时持续伤害。分摊份额和监听器伤害各自结算。
+    /// 非致死限制留下的余量计入 [OutcomeField::Overflow]，实扣为零的已提交命中仍为 [EffectStatus::Applied]。
+    /// 需要把逐笔削韧计入本段时，将整个包装放入 [Self::AttackSegment]。
     /// 可指定任意元素，状态回调优先使用同元素的施加者快照。
     FormulaDamage {
         /// 设为 `true` 时，扣盾后最多将生命降到 1 点。原生命低于 1 点时保持原值。

@@ -85,9 +85,25 @@ fn each_segment_commits_its_own_shield_and_hp_loss() {
 
 #[test]
 fn shares_do_not_create_direct_receipts() {
-    let mut s = scene(damage(40., Target::AllEnemies));
+    for hit in [
+        damage(40., Target::AllEnemies),
+        formula(
+            AttackType::Direct,
+            FinalFormulaType::ByBaseDamage,
+            40.,
+            true,
+        ),
+        formula(AttackType::Dot, FinalFormulaType::Default, 40., false),
+    ] {
+        check_shared_hit(hit);
+    }
+}
+
+fn check_shared_hit(hit: Effect) {
+    let mut s = scene(hit);
     let guard = UnitId(2);
     s.waves[0].push(unit(guard, 1.));
+    fire_profiles(&mut s);
     let share = timed_status(
         &mut s,
         "guard",
@@ -165,7 +181,7 @@ fn nested_hit_is_excluded_from_the_outer_snapshot() {
 
 #[test]
 fn elemental_hits_share_direct_receipts_across_panel_sources() {
-    use battle_core::elements::{DamageElement, Element, ElementProfile};
+    use battle_core::elements::{DamageElement, Element};
     let element = DamageElement::Fixed {
         element: Element::Fire,
     };
@@ -216,18 +232,239 @@ fn elemental_hits_share_direct_receipts_across_panel_sources() {
         ),
     ] {
         let mut s = scene(effect);
-        for id in [HERO, ENEMY] {
-            s.mechanics.element_profiles.insert(
-                id,
-                ElementProfile {
-                    damage_bonus: [(Element::Fire, 0.)].into(),
-                    resistance: [(Element::Fire, 0.)].into(),
-                },
-            );
-        }
+        fire_profiles(&mut s);
         let r = simulate(&s, 42).unwrap();
         close(read(&r, HERO, "success"), hits);
         close(read(&r, HERO, "actual"), 25. * hits);
         close(read(&r, ENEMY, "loss"), 25.);
+    }
+}
+
+fn formula(kind: AttackType, mode: FinalFormulaType, amount: f64, nonlethal: bool) -> Effect {
+    use battle_core::elements::{DamageElement, Element};
+    Effect::FormulaDamage {
+        scale: Scale::Attack,
+        ratio: Expression::Constant { value: 0. },
+        flat: Expression::Constant { value: amount },
+        element: DamageElement::Fixed {
+            element: Element::Fire,
+        },
+        attack_type: kind,
+        final_formula: mode,
+        can_crit: false,
+        nonlethal,
+        target: Target::AllEnemies,
+    }
+}
+
+fn fire_profiles(s: &mut Scenario) {
+    use battle_core::elements::{Element, ElementProfile};
+    for unit in s.allies.iter().chain(&s.waves[0]) {
+        s.mechanics.element_profiles.insert(
+            unit.id,
+            ElementProfile {
+                damage_bonus: [(Element::Fire, 0.)].into(),
+                resistance: [(Element::Fire, 0.)].into(),
+            },
+        );
+    }
+}
+
+fn each_branch(s: &mut Scenario) -> &mut Vec<Effect> {
+    let Effect::WithResult { on_each, .. } = &mut s.allies[0].actions[0].effects[0] else {
+        panic!("expected a wrapped hit");
+    };
+    on_each
+}
+
+#[test]
+fn nonlethal_formula_records_shield_hp_floor_and_original_selection() {
+    use battle_core::expression::TargetContextField;
+    use AttackType::*;
+    use FinalFormulaType::*;
+    for (kind, mode) in [
+        (Direct, ByBaseDamage),
+        (Pursued, ByPureDamage),
+        (Insert, Default),
+        (Maze, Default),
+        (Ultimate, Default),
+        (Dot, Default),
+    ] {
+        let mut s = scene(formula(kind, mode, 40., true));
+        s.waves[0][0].initial_hp = 11.;
+        let mut second = unit(UnitId(2), 1.);
+        second.initial_hp = 1.;
+        s.waves[0].push(second);
+        fire_profiles(&mut s);
+        s.mechanics.register_trigger(Trigger::new(
+            ENEMY,
+            BattleEvent::BattleStart,
+            vec![Effect::Shield {
+                scale: Scale::Attack,
+                ratio: 0.,
+                flat: 12.,
+                max_total: 12.,
+                duration_turns: 1,
+                target: Target::SelfUnit,
+            }],
+        ));
+        for (key, field) in [
+            ("index", TargetContextField::TargetIndex),
+            ("size", TargetContextField::SelectionCount),
+        ] {
+            each_branch(&mut s).push(Effect::SetDynamicValue {
+                key: key.into(),
+                target: Target::ContextTarget,
+                value: Expression::TargetContext { field },
+            });
+        }
+        let r = simulate(&s, 42).unwrap();
+        for (id, index, loss, shield) in [(ENEMY, 1., 10., 12.), (UnitId(2), 2., 0., 0.)] {
+            close(state(&r, id).hp, 1.);
+            close(read(&r, id, "index"), index);
+            close(read(&r, id, "size"), 2.);
+            close(read(&r, id, "amount"), 40.);
+            close(read(&r, id, "loss"), loss);
+            close(read(&r, id, "shield"), shield);
+        }
+        close(read(&r, HERO, "count"), 2.);
+        close(read(&r, HERO, "success"), 2.);
+        close(read(&r, HERO, "actual"), 10.);
+        close(read(&r, HERO, "absorbed"), 12.);
+        close(read(&r, HERO, "overflow"), 58.);
+    }
+}
+
+#[test]
+fn formula_dot_reentry_keeps_interrupted_and_committed_lives_separate() {
+    let mut s = scene(formula(
+        AttackType::Dot,
+        FinalFormulaType::Default,
+        1200.,
+        false,
+    ));
+    s.waves[0].push(unit(UnitId(2), 1.));
+    for enemy in &mut s.waves[0] {
+        enemy.revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+    }
+    fire_profiles(&mut s);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            HERO,
+            BattleEvent::BeforeDotHit,
+            vec![damage(1200., Target::EventTarget)],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    for id in [ENEMY, UnitId(2)] {
+        close(state(&r, id).hp, 500.);
+        assert!(!state(&r, id).dynamic_values.contains_key(&"loss".into()));
+    }
+    close(read(&r, HERO, "count"), 2.);
+    close(read(&r, HERO, "interrupted"), 1.);
+    close(read(&r, HERO, "success"), 1.);
+    close(read(&r, HERO, "actual"), 1000.);
+    close(read(&r, HERO, "overflow"), 200.);
+}
+
+#[test]
+fn formula_follow_up_reduces_toughness_inside_the_same_segment_once() {
+    use battle_core::elements::Element;
+    use BattleEvent::*;
+    let mut s = scene(formula(
+        AttackType::Pursued,
+        FinalFormulaType::ByBaseDamage,
+        40.,
+        true,
+    ));
+    fire_profiles(&mut s);
+    s.waves[0][0].stats.toughness_broken = false;
+    s.mechanics.toughness.insert(ENEMY, 30.);
+    s.mechanics.max_toughness.insert(ENEMY, 30.);
+    s.mechanics
+        .natural_weaknesses
+        .insert(ENEMY, vec![Element::Fire]);
+    each_branch(&mut s).push(Effect::ElementalToughness {
+        amount: 10.,
+        element: Element::Fire,
+        ignore_weakness: 0.,
+        efficiency: 0.,
+        super_break: None,
+        break_damage: BreakDamage {
+            level_multiplier: 100.,
+            stance_unit: 10.,
+            break_effect: 0.,
+        },
+        target: Target::ContextTarget,
+    });
+    let effects = std::mem::take(&mut s.allies[0].actions[0].effects);
+    s.allies[0].actions[0].effects = vec![Effect::AttackSegment { effects }];
+    for (event, key) in [(AttackSegmentEnd, "segment"), (AttackCompleted, "attack")] {
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            event,
+            vec![Effect::SetDynamicValue {
+                key: key.into(),
+                target: Target::SelfUnit,
+                value: Expression::Event {
+                    field: EventValue::ToughnessLoss,
+                },
+            }],
+        ));
+    }
+    for event in [
+        AttackStart.into(),
+        BeforeAttackHit.into(),
+        Hit.into(),
+        DamageResolved.into(),
+        AttackSegmentEnd.into(),
+        AttackCompleted.into(),
+        EffectKind::FormulaDamage.on_start(),
+        EffectKind::FormulaDamage.on_end(),
+    ] {
+        let mut probe = s.clone();
+        let label = format!("{event:?}");
+        probe.mechanics.register_trigger(Trigger::new(
+            HERO,
+            event,
+            vec![Effect::Energy {
+                target: Target::SelfUnit,
+                amount: 1.,
+            }],
+        ));
+        let r = simulate(&probe, 42).unwrap();
+        assert_eq!(r.actions, 1);
+        assert_eq!(state(&r, HERO).energy, 1., "{label}");
+        close(state(&r, ENEMY).hp, 960.);
+        close(state(&r, ENEMY).toughness, 20.);
+        close(read(&r, HERO, "segment"), 10.);
+        close(read(&r, HERO, "attack"), 10.);
+        close(read(&r, HERO, "actual"), 40.);
+    }
+}
+
+#[test]
+fn formula_receipts_preserve_invalid_classification_errors() {
+    use AttackType::*;
+    use FinalFormulaType::*;
+    for (kind, mode, error) in [
+        (Dot, ByBaseDamage, "use instant_dot or a periodic modifier"),
+        (Dot, ByPureDamage, "use instant_dot or a periodic modifier"),
+        (Elation, Default, "use elation_damage"),
+        (
+            TrueDamage,
+            Default,
+            "ordinary elemental damage cannot use the true damage classification",
+        ),
+    ] {
+        let mut s = scene(formula(kind, mode, 10., false));
+        fire_profiles(&mut s);
+        let message = simulate(&s, 42).unwrap_err();
+        assert!(message.contains(error), "{message}");
     }
 }

@@ -57,7 +57,7 @@ impl DamageReceipt {
 
 impl DamageBatch {
     /// 首次受击响应可能撤销预留，故先保存本击生命和选人上下文。
-    pub(super) fn begin_direct(&mut self, life: UnitLife, frame: state::TargetFrame) {
+    pub(in crate::engine) fn begin_direct(&mut self, life: UnitLife, frame: state::TargetFrame) {
         self.outcomes.push(DirectOutcome {
             life,
             frame,
@@ -152,9 +152,9 @@ impl<F: DamageFormula> State<'_, F> {
         }
         // 回调也可能刚刚安装分摊。进入批次前已经即时结算的命中保留原顺序。
         batch.shared |= !plan.shares.is_empty();
-        if plan.origin.pending().is_some() {
-            plan.outcome = batch.outcomes.len().checked_sub(1);
-        }
+        // 同一批次逐人预留，每次预留至多生成一个原命中计划。即时持续伤害也有回执，
+        // 但没有攻击预留。分摊份额附在原计划上，重入操作使用自己的批次。
+        plan.outcome = batch.outcomes.len().checked_sub(1);
         if batch.shared {
             batch.hits.record(plan);
         } else {

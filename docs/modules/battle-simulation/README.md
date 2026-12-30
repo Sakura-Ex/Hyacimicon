@@ -402,6 +402,8 @@ let restore = Effect::WithResult {
 - 已提交的命中在出手者复活后仍有回执。按命中事实结算的效果可以直接使用记录。若后续效果要求原执行者仍以同一条生命在场，在 `on_each` 或 `on_complete` 中用 `Condition::OutcomeSourceCurrent` 判断。条件在求值时检查执行者，嵌套回执退出后恢复外层执行者。
 - [单笔与汇总字段](../../../core/battle/src/model/outcome.rs)均可通过 `.read()` 参与表达式。嵌套回执退出后恢复外层读数。后续独立动作需要引用本次结果时，在结果分支里显式保存。
 
+要在公式命中后对原目标削韧，将 `FormulaDamage` 放入 `WithResult`，在 `on_each` 中对 `ContextTarget` 执行削韧，再用 `AttackSegment` 包住整个 `WithResult`。这样段末和整次攻击收尾都能读取本次削韧量。需要根据实扣决定是否削韧时，显式比较 `OutcomeField::Actual`。见[伤害回执与分段回归](../../../core/battle/tests/outcomes/damage.rs)。
+
 见[效果回执的记录范围](effects.md#效果回执的记录范围)和[资源结算回归](../../../core/battle/tests/outcomes/resource.rs)。
 
 ### 监听动作、效果和状态的执行结果

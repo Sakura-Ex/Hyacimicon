@@ -550,6 +550,21 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(())
     }
 
+    /// 直击和即时持续伤害共用选区读数。显式引用外层目标时保留原序号与名单长度。
+    pub(in crate::engine) fn damage_target_frame(
+        &self,
+        target: Target,
+        primary: Option<UnitId>,
+        index: usize,
+        count: Option<std::num::NonZeroUsize>,
+        hit: u8,
+    ) -> state::TargetFrame {
+        let mut frame = self.selected_frame(target, primary, index + 1);
+        frame.selection_count = frame.selection_count.or(count);
+        frame.hit_index = Some(usize::from(hit));
+        frame
+    }
+
     /// 先固定本段名单和护卫，再逐人求值。所有受击者共用这次分摊批次。
     fn damage_segment(
         &mut self,
@@ -593,9 +608,7 @@ impl<F: DamageFormula> State<'_, F> {
             if !self.can_hit(victim) {
                 continue;
             }
-            let mut frame = self.selected_frame(target, primary, index + 1);
-            frame.selection_count = frame.selection_count.or(count);
-            frame.hit_index = Some(usize::from(hit));
+            let frame = self.damage_target_frame(target, primary, index, count, hit);
             if !additional && self.captures_outcome(crate::model::OutcomeKind::Damage) {
                 // 固定伤害沿用原求值环境，逐笔分支单独保留选人序号和段号。
                 batch.begin_direct(self.unit_life(victim), frame);
