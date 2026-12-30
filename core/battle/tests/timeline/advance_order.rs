@@ -517,6 +517,31 @@ fn later_start_can_delay_an_earlier_hit_without_losing_its_mark() {
 }
 
 #[test]
+fn only_a_real_delay_invalidates_a_pending_ready_position() {
+    for advance in full_advances(Target::ContextTarget) {
+        for delay in [0., 0.25] {
+            let mut s = pair();
+            s.allies[0].stats.speed = 400.;
+            on_selected_start(
+                &mut s,
+                0,
+                &advance,
+                2,
+                vec![pull(Target::SelfUnit, -delay), Effect::ActImmediately],
+            );
+            start(
+                &mut s,
+                0,
+                selected(TargetSelection::new(TargetSide::Friendly), advance.clone()),
+            );
+            // 0 号原本更快。如果它离开过就绪组，再归零就属于回调自己的那一批。
+            let order = if delay == 0. { [0, 1] } else { [1, 0] };
+            check(&s, &order, order);
+        }
+    }
+}
+
+#[test]
 fn a_repeated_hit_can_ready_a_delayed_axis_again() {
     let mut s = pair();
     indexed_marker(&mut s, None);

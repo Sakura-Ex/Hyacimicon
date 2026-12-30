@@ -94,8 +94,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 break;
             }
             if self.axes[axis].dormant {
-                self.set_summon_active(index, owner, true);
-                return Ok(());
+                return self.set_summon_active(index, owner, true);
             }
         }
         let summon = template.ok_or_else(|| format!("missing single-use summon {action:?}"))?;
@@ -143,19 +142,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
             || target.is_some_and(|i| owner == self.memosprite_owner_or_self(i))
     }
 
-    fn set_summon_active(&mut self, index: usize, owner: UnitId, active: bool) {
+    fn set_summon_active(
+        &mut self,
+        index: usize,
+        owner: UnitId,
+        active: bool,
+    ) -> Result<(), String> {
         let axis = self.summons[index].axis;
         if self.axes[axis].dormant != active {
-            return;
+            return Ok(());
         }
         self.axes[axis].remaining = DISTANCE;
         self.axes[axis].next_shift = 0.;
         if active {
-            self.axes[axis].dormant = false;
+            self.axes[axis].redeploy()?;
             trace!(self, "summon_spawn", TraceAxis(axis), owner);
         } else {
             self.dismiss_summon(index, owner);
         }
+        Ok(())
     }
 
     /// 休眠模板只清除本次召唤获得的加速和同刻排期。自然退场保留行动条的结算进度。
@@ -776,7 +781,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if !self.summons[index].controlled {
                     return Err(format!("summon {id} is not controllable"));
                 }
-                self.set_summon_active(index, actor, active);
+                self.set_summon_active(index, actor, active)?;
                 if immediate && active {
                     self.enqueue_summon(actor, SummonId(index), state::TargetPolicy::Normal)?;
                 }

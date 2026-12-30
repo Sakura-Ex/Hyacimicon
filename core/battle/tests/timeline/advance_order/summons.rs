@@ -40,6 +40,198 @@ fn pull_own_summons(fraction: f64) -> Effect {
     }
 }
 
+fn controlled_helper(s: &mut Scenario, owner: usize) {
+    add_helper(s, owner);
+    s.mechanics.traditional_summons[0].speed = 100.;
+    s.mechanics.controlled_summons.insert("helper".into(), true);
+    // 旧实例还需 12.5 AV，重新部署时重置为 100 AV。
+    s.mechanics.register_trigger(Trigger {
+        owner: EventId::Axis("helper".into()),
+        ..Trigger::new(
+            UnitId(owner),
+            BattleEvent::BattleStart,
+            vec![pull(Target::SelfUnit, 0.875)],
+        )
+    });
+}
+
+fn control_helper(active: bool) -> Effect {
+    Effect::ControlSummon {
+        id: "helper".into(),
+        active,
+        immediate: false,
+    }
+}
+
+fn all_axes(target: Target, fraction: f64) -> Effect {
+    Effect::AdvanceAxes {
+        target,
+        scope: AxisScope::All,
+        fraction,
+    }
+}
+
+#[test]
+fn only_a_new_deployment_replaces_the_summons_original_wait() {
+    for redeploy in [false, true] {
+        let mut s = pair();
+        controlled_helper(&mut s, 0);
+        let advance = all_axes(Target::AllAllies, 1.);
+        let mut responses = vec![];
+        if redeploy {
+            responses.push(control_helper(false));
+        }
+        responses.push(control_helper(true));
+        s.mechanics.register_trigger(Trigger {
+            uses: 1,
+            ..Trigger::new(UnitId(0), advance.on_start(), responses)
+        });
+        start(&mut s, 0, advance);
+        let [slow, fast] = [0, 1].map(|i| EventId::Unit(UnitId(i)));
+        let helper = EventId::Axis("helper".into());
+        s.max_actions = 1;
+        if redeploy {
+            check_axes(&s, 42, &[fast, helper, slow], [1]);
+        } else {
+            check_axes(&s, 42, &[helper, fast, slow], []);
+        }
+    }
+}
+
+#[test]
+fn a_new_summon_can_lead_the_group_while_its_owner_acts() {
+    let mut s = sprite_team(3);
+    controlled_helper(&mut s, 2);
+    let advance = with_summons(Target::ContextTarget);
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        ..Trigger::new(
+            UnitId(2),
+            advance.on_start(),
+            vec![control_helper(false), control_helper(true)],
+        )
+    });
+    start(&mut s, 2, Effect::ActImmediately);
+    s.allies[2].actions[0] = action("link", vec![by_wait(advance)]);
+    s.max_actions = 5;
+    // 召唤物领队，按新排期带忆灵一起排到 1 号之后。
+    check(&s, &[2], [2, 1, 4, 0]);
+}
+
+#[test]
+fn a_repeated_hit_uses_the_new_summons_own_distance_and_wait() {
+    for fraction in [0.75, 1.] {
+        let mut s = pair();
+        controlled_helper(&mut s, 0);
+        let advance = all_axes(Target::ContextTarget, fraction);
+        // 依次命中 1、0、0。旧召唤物已经归零，最后一次开始时重召。
+        on_selected_start(
+            &mut s,
+            0,
+            &advance,
+            3,
+            vec![control_helper(false), control_helper(true)],
+        );
+        start(&mut s, 0, draw(3, advance));
+        if fraction == 1. {
+            let [slow, fast] = [0, 1].map(|i| EventId::Unit(UnitId(i)));
+            let helper = EventId::Axis("helper".into());
+            check_axes(&s, 3, &[fast, helper, slow], [1]);
+        } else {
+            s.max_actions = 1;
+            let r = check_seed(&s, 3, &[0], [0]);
+            close(r.summon_axes[0].remaining_distance, 2500.);
+        }
+    }
+}
+
+#[test]
+fn a_redeployed_summon_keeps_its_first_wait_across_partial_hits() {
+    let mut s = pair();
+    controlled_helper(&mut s, 0);
+    start(&mut s, 1, pull(Target::SelfUnit, 0.25));
+    let advance = all_axes(Target::ContextTarget, 0.75);
+    // 依次命中 1、0、0。新召唤物两次提前，从 100 AV 经 25 AV 到零。
+    // 1 号原需 37.5 AV，应排在它前面。
+    on_selected_start(
+        &mut s,
+        0,
+        &advance,
+        2,
+        vec![control_helper(false), control_helper(true)],
+    );
+    start(&mut s, 0, draw(3, advance));
+    let [slow, fast] = [0, 1].map(|i| EventId::Unit(UnitId(i)));
+    check_axes(&s, 3, &[fast, EventId::Axis("helper".into()), slow], [1]);
+}
+
+#[test]
+fn a_later_callback_can_redeploy_a_summon_after_its_last_hit() {
+    for advance in [
+        with_summons(Target::ContextTarget),
+        all_axes(Target::ContextTarget, 1.),
+    ] {
+        for fraction in [0.5, 1.] {
+            let mut s = pair();
+            s.allies[0].stats.speed = 400.;
+            controlled_helper(&mut s, 0);
+            on_selected_start(
+                &mut s,
+                0,
+                &advance,
+                2,
+                vec![
+                    control_helper(false),
+                    control_helper(true),
+                    pull_own_summons(fraction),
+                ],
+            );
+            start(
+                &mut s,
+                0,
+                selected(TargetSelection::new(TargetSide::Friendly), advance.clone()),
+            );
+            if fraction == 1. {
+                // 新实例只在回调里归零，排在后提交的外层两人之后。
+                let [owner, ally] = [0, 1].map(|i| EventId::Unit(UnitId(i)));
+                check_axes(
+                    &s,
+                    42,
+                    &[owner, ally, EventId::Axis("helper".into())],
+                    [0, 1],
+                );
+            } else {
+                let r = check(&s, &[0, 1], [0, 1]);
+                close(r.summon_axes[0].remaining_distance, 5000.);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_replacement_sprite_follows_its_owner_without_inheriting_the_old_hit() {
+    let mut s = sprite_team(3);
+    indexed_marker(&mut s, None);
+    let advance = marked(Target::ContextTarget);
+    // 4 号先被直接拉到零，下一人起手时退场。5 号随后跟随第三位命中的主人。
+    on_selected_start(
+        &mut s,
+        2,
+        &advance,
+        2,
+        vec![
+            Effect::DismissMemosprite { id: UnitId(4) },
+            Effect::SummonMemosprite { id: UnitId(4) },
+        ],
+    );
+    start(&mut s, 0, by_wait(advance));
+    let r = check(&s, &[1, 2, 5, 0], [1, 2, 5, 0]);
+    close(state(&r, UnitId(2)).max_hp, 1003.);
+    for id in [4, 5] {
+        assert!(state(&r, UnitId(id)).modifiers.is_empty());
+    }
+}
+
 #[test]
 fn later_start_can_delay_only_the_summon_from_a_linked_hit() {
     let mut s = pair();

@@ -1,4 +1,5 @@
 //! 行动条维护排期。角色和召唤物关联战斗实体，独立事件直接执行。
+use crate::engine::state::instance::{InstanceRef, InstanceVersion};
 use crate::engine::*;
 
 /// 第一个轴位始终为倒计时，速度为 1，距离直接使用 AV。
@@ -15,6 +16,30 @@ pub(in crate::engine) enum Next {
 pub(in crate::engine) enum AxisTieOrder {
     Ready(usize),
     Registered(usize),
+}
+
+/// 重召会重用轴位。延后离开就绪组时只作废待提交的归零，保留本次部署的批前排期。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::engine) struct AxisVersion {
+    deployment: u64,
+    delays: u64,
+}
+
+pub(in crate::engine) type AxisRef = InstanceRef<AxisVersion>;
+
+impl InstanceVersion for AxisVersion {
+    type Id = usize;
+    type Position = usize;
+
+    fn locate<F>(id: usize, state: &State<'_, F>) -> Option<(usize, Self)> {
+        Some((id, state.axes.get(id)?.version))
+    }
+}
+
+impl AxisRef {
+    pub(in crate::engine) fn same_deployment(self, other: Self) -> bool {
+        self.id() == other.id() && self.version().deployment == other.version().deployment
+    }
 }
 
 /// 本场战斗的传统召唤物表下标。
@@ -38,6 +63,7 @@ pub(in crate::engine) enum AxisKind {
 
 #[derive(Clone)]
 pub(in crate::engine) struct Axis {
+    pub version: AxisVersion,
     pub id: EventId,
     pub kind: AxisKind,
     pub speed: f64,
@@ -49,6 +75,7 @@ pub(in crate::engine) struct Axis {
 impl Axis {
     pub fn new(id: EventId, speed: f64, kind: AxisKind) -> Self {
         Self {
+            version: AxisVersion::default(),
             id,
             kind,
             speed,
@@ -57,6 +84,26 @@ impl Axis {
             dormant: false,
         }
     }
+
+    pub(in crate::engine) fn redeploy(&mut self) -> Result<(), String> {
+        self.version.deployment = self
+            .version
+            .deployment
+            .checked_add(1)
+            .ok_or("summon deployment overflow")?;
+        self.dormant = false;
+        Ok(())
+    }
+
+    pub(in crate::engine) fn invalidate_ready_position(&mut self) -> Result<(), String> {
+        self.version.delays = self
+            .version
+            .delays
+            .checked_add(1)
+            .ok_or("axis delay count overflow")?;
+        Ok(())
+    }
+
     /// 普通轴和召唤轴能以单位身份出手。控制权转移后从当前轴重新读取。
     pub(in crate::engine) fn combatant(&self) -> Option<UnitId> {
         match self.kind {
