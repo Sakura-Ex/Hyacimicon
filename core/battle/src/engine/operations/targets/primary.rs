@@ -1,7 +1,7 @@
 //! 绑定动作主目标。先检查有优先权的嘲讽，再按本次绑定的失效规则决定是否重新选择。
 //! 出队时先检查绑定，确认请求可执行后才抽取替代目标。
 use super::*;
-use crate::engine::operations::{CastMode, PrimaryChoice, SelectionRole};
+use crate::engine::operations::{CastMode, PrimaryChoice, SelectionInput, SelectionRole};
 use state::TargetPolicy;
 
 /// 各入口只传已有的绑定和使用时点。首读按原动作槽找敌人，分段沿用当前阵列。
@@ -90,8 +90,17 @@ impl<F: DamageFormula> State<'_, F> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         target: Target,
+        input: SelectionInput,
     ) -> Result<(), String> {
-        let chosen = TargetPlan::enemy(target, true)?.first(self, actor, action)?;
+        let chosen = match input {
+            SelectionInput::Checked(target) => target,
+            SelectionInput::Automatic(id, mode) => {
+                self.select_primary(actor, id, PrimaryBinding::Segment(mode))?
+            }
+            SelectionInput::Script => {
+                TargetPlan::enemy(target, true)?.first(self, actor, action)?
+            }
+        };
         self.commit_primary(PrimaryChoice(chosen));
         Ok(())
     }

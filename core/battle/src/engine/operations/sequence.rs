@@ -180,7 +180,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let start = self.try_begin_action(cast)?;
         if matches!(start, CastStart::Started) {
             if !sequence {
-                self.advance_segments(segment, 0)?;
+                self.advance_segments(segment, None)?;
             } else {
                 self.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
                 if let Some(rule) = combo {

@@ -14,7 +14,7 @@ pub(super) use eligibility::SelectionRole;
 mod formation;
 mod inserts;
 mod mind_control;
-pub(super) use mind_control::{ControlActions, ControlledAction};
+pub(super) use mind_control::{ControlActions, ControlledAction, ControlledHits};
 mod profiles;
 pub(super) use profiles::{ActionProfile, ActionProfiles};
 mod sequence;
@@ -175,6 +175,45 @@ pub(super) struct Segment {
     offset: usize,
     pub(super) index: usize,
     pub(super) turn: Option<DecisionPoint>,
+}
+
+/// 决策提交后交给当前段的第一个节点。开始响应结束后才使用这次输入。
+pub(super) struct SegmentInput {
+    slot: ActionId,
+    submitted: Option<UnitId>,
+}
+
+pub(super) enum SelectionInput {
+    Script,
+    Checked(Option<UnitId>),
+    Automatic(ActionId, AutoSegmentTarget),
+}
+
+impl SegmentInput {
+    pub(super) fn resolve<F: DamageFormula>(
+        self,
+        state: &State<'_, F>,
+        actor: UnitId,
+        effect: &Effect,
+    ) -> SelectionInput {
+        if let Some(target) = self.submitted {
+            // 指定目标失效时不能转交给其他人，空结果仍须交给该节点处理。
+            let valid = state
+                .segment_window(actor, self.slot, effect)
+                .contains(target);
+            return SelectionInput::Checked(valid.then_some(target));
+        }
+        if matches!(effect, Effect::SelectNextEnemy { .. }) {
+            if let Some(mode) = state
+                .selection(actor, self.slot)
+                .automatic
+                .and_then(|r| r.segment_target)
+            {
+                return SelectionInput::Automatic(self.slot, mode);
+            }
+        }
+        SelectionInput::Script
+    }
 }
 
 pub(super) enum ManualWindow {
@@ -1301,7 +1340,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if breath.is_some() {
             self.advance_breath(segment, action)?;
         } else {
-            self.advance_segments(segment, 0)?;
+            self.advance_segments(segment, None)?;
         }
         Ok(start)
     }
@@ -1321,81 +1360,37 @@ impl<'a, F: DamageFormula> State<'a, F> {
 
     pub(super) fn resume_segment(&mut self, target: Option<UnitId>) -> Result<(), String> {
         let mut segment = self.segment.take().ok_or("missing target segment")?;
-        let actor = segment.actor;
-        let offset = segment.offset;
-        let skill = self.action_table(actor).get(segment.action);
-        // 决策阶段只展示候选。提交后才进入选人节点，手动绑定与自动选择共用一次起止。
-        self.script_step(actor, (&skill.id).into(), &skill.effects[offset], |state| {
-            state.apply_segment_choice(segment, skill, target)
-        })?;
+        let input = SegmentInput {
+            slot: segment.action,
+            submitted: target,
+        };
         segment.index += 1;
-        self.advance_segments(segment, offset + 1)
+        self.advance_segments(segment, Some(input))
     }
 
-    fn apply_segment_choice(
+    /// 一次遍历包括已提交的选人节点及其后缀。下一决策点只参与攻击收尾判定。
+    fn advance_segments(
         &mut self,
-        segment: Segment,
-        skill: &Action,
-        target: Option<UnitId>,
+        mut segment: Segment,
+        mut input: Option<SegmentInput>,
     ) -> Result<(), String> {
-        let actor = segment.actor;
-        let action = segment.action;
-        let effect = &skill.effects[segment.offset];
-        let origin = (&skill.id).into();
-        if let Some(i) = target {
-            // 开始响应能改变禁选、阵列或嘲讽。失效的点名不转交给其他候选。
-            let valid = self.segment_window(actor, action, effect).contains(i);
-            match effect {
-                Effect::SelectNextEnemy { .. } => {
-                    // 离开上段后，即使旧目标仍可选，也不能把本段交还给它。
-                    self.commit_primary(PrimaryChoice(valid.then_some(i)));
-                }
-                Effect::ChoosePartyMember { effects } => {
-                    if valid {
-                        self.apply_to_context_target(actor, origin, i, 1, effects)?;
-                    }
-                }
-                Effect::WithScoredEnemy { effects, .. } => {
-                    if valid {
-                        self.apply_to_selected_enemy(actor, origin, i, 1, effects)?;
-                    }
-                }
-                _ => return Err("invalid target segment".into()),
-            }
-            return Ok(());
-        }
-
-        let mode = self
-            .selection(actor, action)
-            .automatic
-            .and_then(|r| r.segment_target);
-        if let (Effect::SelectNextEnemy { .. }, Some(mode)) = (effect, mode) {
-            let chosen = self.select_primary(actor, action, PrimaryBinding::Segment(mode))?;
-            self.commit_primary(PrimaryChoice(chosen));
-            Ok(())
-        } else {
-            // 已进入选人节点。沿用普通效果的选友、评分或随机选择，避免再次派发起止。
-            self.apply_effect_inner(actor, origin, effect)
-        }
-    }
-
-    fn advance_segments(&mut self, mut segment: Segment, mut from: usize) -> Result<(), String> {
         let actor = segment.actor;
         let skill = self.action_table(actor).get(segment.action);
         let turn = segment.turn.is_some();
-
+        let mut from = if input.is_some() { segment.offset } else { 0 };
         loop {
-            let offset = if turn {
-                next_turn_selection(&skill.effects[from..]).map(|n| from + n)
-            } else if from == 0 {
-                // 终结技在开始施放前已确定首个选敌点。
-                Some(segment.offset)
+            let search = from + usize::from(input.is_some());
+            let next = if turn {
+                next_turn_selection(&skill.effects[search..]).map(|n| search + n)
             } else {
-                skill.next_target_segment(from)
+                skill.next_target_segment(search)
             };
-            let Some(offset) = offset else { break };
+            let offset = next.unwrap_or(skill.effects.len());
             let (prefix, following) = skill.effects[from..].split_at(offset - from);
-            self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following)?;
+            self.apply_attack_chunk(actor, (&skill.id).into(), prefix, following, input.take())?;
+            if following.is_empty() {
+                return self.finish_action(actor, skill, None);
+            }
             let effect = &skill.effects[offset];
             if turn {
                 if let Effect::SelectNextEnemy { target } = *effect {
@@ -1404,8 +1399,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     TargetPlan::enemy(target, true)?;
                 }
                 if !self.units[actor].alive() {
-                    from = offset;
-                    break;
+                    self.apply_attack_effects(actor, (&skill.id).into(), following)?;
+                    return self.finish_action(actor, skill, None);
                 }
             }
             if self.units[actor].alive()
@@ -1427,8 +1422,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             from = offset + 1;
             segment.index += 1;
         }
-        self.apply_attack_effects(actor, (&skill.id).into(), &skill.effects[from..])?;
-        self.finish_action(actor, skill, None)
     }
 
     /// 登记一个复制请求。离开当前动作的复制窗口后调用会返回错误。

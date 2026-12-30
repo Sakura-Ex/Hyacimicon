@@ -19,10 +19,13 @@ mod hits;
 mod identity_tests;
 mod participants;
 mod status;
+mod step;
 use context::AttackIdentity;
 pub(super) use context::{
     DamageReport, EventContext, EventLimits, EventResult, HitType, Source, SourceScope,
 };
+use step::Entered;
+pub(super) use step::Script;
 mod events;
 mod expiry;
 mod notifications;
@@ -34,49 +37,13 @@ mod values;
 mod weakness;
 
 use super::combat::{DamageRoll, DamageSequence, DotTrigger};
-use super::operations::{BounceTargets, TargetPlan, TargetValidity, Targets};
+use super::operations::{
+    BounceTargets, SegmentInput, SelectionInput, TargetPlan, TargetValidity, Targets,
+};
 use super::resolution_batch::ResolutionBatch;
 use super::*;
 use hits::ElationHit;
 pub(super) use participants::Participants;
-
-/// 子列表由同一个执行器进入。独立攻击先开帧，连击子动作先开段，再执行第一项。
-#[derive(Clone, Copy)]
-pub(in crate::engine) enum Script {
-    Sequence,
-    Instance,
-    Combo,
-    Iteration { may_continue: bool },
-}
-
-/// 在进入节点时固定来源和目标。批次内每次执行各有自己的事件身份。
-struct ScriptEvent {
-    identity: AttackIdentity,
-    target: Option<UnitId>,
-    kind: EffectKind,
-}
-
-impl ScriptEvent {
-    fn dispatch<F: DamageFormula>(
-        &self,
-        state: &mut State<'_, F>,
-        action: EffectOrigin<'_>,
-        event: BattleEvent,
-    ) -> Result<(), String> {
-        let context = EventContext {
-            source: Some(self.identity.source),
-            target: self.target,
-            change: EventResult::Effect(self.kind),
-        };
-        state.dispatch_event(
-            event,
-            Some(self.identity.subject),
-            Some(action),
-            None,
-            context,
-        )
-    }
-}
 
 const MAX_REPEATS: u32 = 10_000;
 const ONE_STACK: &crate::expression::Expression =
@@ -148,31 +115,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.run_script(actor, action, effects, Script::Iteration { may_continue })
     }
 
-    fn run_script(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        effects: &[Effect],
-        script: Script,
-    ) -> Result<(), String> {
-        let mut paired = false;
-        self.walk_script(actor, action, effects, script, |state, (i, effect)| {
-            if std::mem::take(&mut paired) {
-                return Ok(());
-            }
-            if matches!(effect, Effect::AttackInstance { .. })
-                && matches!(
-                    effects.get(i + 1),
-                    Some(Effect::LinkedAttackInstance { .. })
-                )
-            {
-                paired = true;
-                return state.joint_attack(actor, action, &effects[i..i + 2]);
-            }
-            state.apply_effect(actor, action, effect)
-        })
-    }
-
     fn joint_attack(
         &mut self,
         actor: UnitId,
@@ -180,13 +122,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         effects: &[Effect],
     ) -> Result<(), String> {
         let saved = self.joint_damage.replace((self.event_depth, Vec::new()));
-        let result = self.walk_script(
-            actor,
-            action,
-            effects,
-            Script::Sequence,
-            |state, (_, effect)| state.apply_effect(actor, action, effect),
-        );
+        let result = self.run_script(actor, action, effects, Script::Joint);
         self.joint_damage = saved;
         result
     }
@@ -334,18 +270,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let frame = occurrence.frame;
                 occurrence.apply_in(state, targets.as_slice(), |state| {
                     if let Some(batch) = &mut advance {
-                        state.with_script_step(actor, action, &effects[0], |s, end| {
-                            // 开始回调可能撤下当前接收者，跳过的命中没有结束通知。
-                            if !s.units[target].alive() {
-                                return Ok(());
-                            }
-                            s.advance_recipient(actor, action, target, frame.target_index, batch)?;
-                            s.settle_live_panel()?;
-                            if let Some(event) = end {
-                                ends.record((occurrence, event));
-                            }
-                            Ok(())
-                        })
+                        state.run_step(
+                            actor,
+                            action,
+                            &effects[0],
+                            |s| {
+                                // 开始回调可能撤下当前接收者，跳过的命中没有结束通知。
+                                if !s.units[target].alive() {
+                                    return Ok(step::Progress::Skipped);
+                                }
+                                s.advance_recipient(
+                                    actor,
+                                    action,
+                                    target,
+                                    frame.target_index,
+                                    batch,
+                                )?;
+                                Ok(step::Progress::Applied)
+                            },
+                            |_, settled| {
+                                ends.record((occurrence, settled));
+                                Ok(())
+                            },
+                        )
                     } else {
                         state.apply_effects(actor, action, effects)
                     }
@@ -358,8 +305,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             // 先提交全批排期和后置状态。结束回调各自使用原来的选人位置，另起的拉条独立生效。
             self.finish_advance_batch(actor, action, batch)?;
             ends.commit(self, |state, pending| {
-                for (occurrence, event) in pending {
-                    occurrence.apply(state, |s| event.dispatch(s, action, Effect::END))?;
+                for (occurrence, settled) in pending {
+                    occurrence.apply(state, |s| settled.finish(s, action))?;
                 }
                 Ok(())
             })
@@ -412,39 +359,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         )
     }
 
-    /// 执行一个效果节点并维护当前递归深度和执行量。
+    /// 单个动态任务也从列表入口进入，沿用同一游标与时点。
     pub(super) fn apply_effect(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         effect: &Effect,
     ) -> Result<(), String> {
-        if self.controlled_opening().pending() && self.event_depth == 0 {
-            self.bind_controlled_opening(actor, action, effect)?;
-        }
-        let advance_order = self.advance_order(effect);
-        self.script_step(actor, action, effect, |state| {
-            // 即时持续伤害和引爆沿用父攻击的累计值，命中别名从本次监听器开始。
-            if state.attack.depth() != state.event_depth
-                && matches!(
-                    effect,
-                    Effect::InstantDot { .. }
-                        | Effect::DynamicInstantDot { .. }
-                        | Effect::FormulaDamage {
-                            attack_type: AttackType::Dot,
-                            ..
-                        }
-                        | Effect::Detonate { .. }
-                        | Effect::DetonateRandom { .. }
-                )
-            {
-                return state.with_damage_context(Default::default(), |state| {
-                    state.damage_context.begin_attack();
-                    state.resolve_effect(actor, action, effect, advance_order)
-                });
-            }
-            state.resolve_effect(actor, action, effect, advance_order)
-        })
+        self.apply_effects(actor, action, std::slice::from_ref(effect))
     }
 
     /// 已绑定的控制或额外回合状态同样触发监听和速度同步。
@@ -462,59 +384,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 ONE_STACK,
                 target,
             )
-        })
-    }
-
-    /// 一个脚本节点包住自己的同步子任务。内部切换攻击帧沿用本次执行。
-    pub(super) fn script_step(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        effect: &Effect,
-        apply: impl FnOnce(&mut Self) -> Result<(), String>,
-    ) -> Result<(), String> {
-        self.with_script_step(actor, action, effect, |state, end| {
-            apply(state)?;
-            state.settle_live_panel()?;
-            if let Some(event) = end {
-                event.dispatch(state, action, Effect::END)?;
-            }
-            Ok(())
-        })
-    }
-
-    /// 开始响应可以中断连携。进入执行后，调用方在同步工作成功提交时发布结束通知。
-    fn with_script_step(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        effect: &Effect,
-        run: impl FnOnce(&mut Self, Option<ScriptEvent>) -> Result<(), String>,
-    ) -> Result<(), String> {
-        self.counted_effect(|state| {
-            if !state.listeners.observes_any([Effect::START, Effect::END]) {
-                return run(state, None);
-            }
-            let event = ScriptEvent {
-                identity: state.attack_identity(actor),
-                target: state
-                    .target_context()
-                    .target
-                    .or(state.event.target)
-                    .or(state.bound_target()),
-                kind: effect.kind(),
-            };
-            if state.listeners.observes_effect(Effect::START, event.kind) {
-                event.dispatch(state, action, Effect::START)?;
-                if state.is_linked_actor(actor) && !state.can_act(actor) {
-                    return Ok(());
-                }
-            }
-            let end = state
-                .listeners
-                .observes_effect(Effect::END, event.kind)
-                .then_some(event);
-            run(state, end)
         })
     }
 
@@ -603,27 +472,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
         Ok(count as u32)
     }
 
-    /// 分段选择和监听攻击已进入当前节点，沿用该节点的执行次数和起止通知。
-    pub(super) fn apply_effect_inner(
-        &mut self,
-        actor: UnitId,
-        action: EffectOrigin<'_>,
-        effect: &Effect,
-    ) -> Result<(), String> {
-        self.resolve_effect(actor, action, effect, self.advance_order(effect))
-    }
-
-    /// 按效果分支修改资源、属性、变量或排队请求。
+    /// 只有经过预算、首读和开始响应的节点才能进入效果体。监听攻击移交同一个节点。
     fn resolve_effect(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
-        effect: &Effect,
-        advance_order: timeline::AdvanceOrder,
+        entered: Entered<'_>,
     ) -> Result<(), String> {
-        if !self.attack.is_current(actor, self.event_depth) && effect.semantics().starts_attack() {
-            return self.attack_scope(actor, action, attack::Scope::Listener(effect));
+        if !self.attack.is_current(actor, self.event_depth)
+            && entered.effect().semantics().starts_attack()
+        {
+            return self.attack_scope(actor, action, attack::Scope::Listener(entered));
         }
+        let (effect, advance_order, input) = entered.into_parts();
         use crate::model::Effect::*;
         use resources::ResourceOrigin::{FixedEffect, RegularEffect};
         match *effect {
@@ -1469,22 +1330,27 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
             }
             ChoosePartyMember { ref effects } => {
-                let side = if self.units[actor].ally {
-                    TargetSide::Friendly
+                let selected = if let SelectionInput::Checked(target) = input {
+                    target
                 } else {
-                    TargetSide::Opposing
+                    let side = if self.units[actor].ally {
+                        TargetSide::Friendly
+                    } else {
+                        TargetSide::Opposing
+                    };
+                    let (mut targets, _) = self.select_group(
+                        actor,
+                        action,
+                        TargetSelection {
+                            area: TargetArea::Participants,
+                            order: TargetOrder::HighestScore,
+                            count: Some(1),
+                            ..TargetSelection::new(side)
+                        },
+                    )?;
+                    targets.next()
                 };
-                let (mut targets, _) = self.select_group(
-                    actor,
-                    action,
-                    TargetSelection {
-                        area: TargetArea::Participants,
-                        order: TargetOrder::HighestScore,
-                        count: Some(1),
-                        ..TargetSelection::new(side)
-                    },
-                )?;
-                if let Some(i) = targets.next() {
+                if let Some(i) = selected {
                     self.apply_to_context_target(actor, action, i, 1, effects)?;
                 }
             }
@@ -1493,7 +1359,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 manual,
                 ref effects,
             } => {
-                if let Some(i) = self.scored_enemy(actor, action, key, manual)? {
+                let selected = if let SelectionInput::Checked(target) = input {
+                    target
+                } else {
+                    self.scored_enemy(actor, action, key, manual)?
+                };
+                if let Some(i) = selected {
                     self.apply_to_selected_enemy(actor, action, i, 1, effects)?;
                 }
             }
@@ -1543,7 +1414,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             SelectNextEnemy { target } => {
-                self.reselect_enemy(actor, action, target)?;
+                self.reselect_enemy(actor, action, target, input)?;
             }
             RetargetAttackRandom {
                 ref effects,

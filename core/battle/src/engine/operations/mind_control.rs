@@ -11,6 +11,58 @@ enum ControlChoice<'a> {
     Mutual(UnitId, &'a Action),
 }
 
+/// 控制者执行声明，伤害按受控者的段数和来源入账。整条列表只认定起手那次生命。
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct ControlledHits {
+    source: UnitId,
+    life: state::LifeRef,
+    hits: u8,
+}
+
+impl ControlledHits {
+    pub(in crate::engine) fn valid<F: DamageFormula>(
+        self,
+        state: &State<'_, F>,
+        owner: UnitId,
+    ) -> bool {
+        self.life.is_current(state) && state.is_primary_enemy(owner, self.life.id())
+    }
+
+    pub(in crate::engine) fn detonate<F: DamageFormula>(
+        self,
+        state: &mut State<'_, F>,
+        owner: UnitId,
+        origin: EffectOrigin<'_>,
+        element: Element,
+        ratio: f64,
+    ) -> Result<(), String> {
+        if !self.valid(state, owner) {
+            return Ok(());
+        }
+        // 开始响应完成后才固定面板。一次声明包住所有分段命中。
+        let dot = state.capture_dot(owner, element, ratio / f64::from(self.hits))?;
+        for _ in 0..self.hits {
+            let victim = self.life.id();
+            let mut batch = state.damage_batch(&[victim]);
+            state.stage_dot(
+                &mut batch,
+                victim,
+                origin,
+                &dot,
+                combat::DotTick::Instant {
+                    source: self.source,
+                    nonlethal: false,
+                },
+            )?;
+            state.finish_damage_batch(origin, batch)?;
+            if !self.valid(state, owner) {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
 enum ControlledTurn<'a> {
     Basic,
     Fixed(UnitId, &'a Action),
@@ -273,50 +325,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             .get(&self.rule_id(actor))
             .copied()
             .unwrap_or(1);
-        let life = self.life_ref(victim);
-        let valid_victim =
-            |state: &Self| state.is_primary_enemy(owner, victim) && life.is_current(state);
-        let origin = (&action.id).into();
-        for effect in &action.effects {
-            if !valid_victim(self) {
-                break;
-            }
-            let Effect::InstantDot {
-                element,
-                ratio,
-                target: Target::AbilityTarget,
-            } = effect
-            else {
-                self.apply_effect(owner, origin, effect)?;
-                continue;
-            };
-            // 控制者执行一个声明任务，受控者逐段命中。开始回调完成后再固定面板。
-            self.script_step(owner, origin, effect, |state| {
-                if !valid_victim(state) {
-                    return Ok(());
-                }
-                let dot = state.capture_dot(owner, *element, *ratio / f64::from(hits))?;
-                for _ in 0..hits {
-                    let mut batch = state.damage_batch(&[victim]);
-                    state.stage_dot(
-                        &mut batch,
-                        victim,
-                        origin,
-                        &dot,
-                        combat::DotTick::Instant {
-                            source: actor,
-                            nonlethal: false,
-                        },
-                    )?;
-                    state.finish_damage_batch(origin, batch)?;
-                    if !valid_victim(state) {
-                        break;
-                    }
-                }
-                Ok(())
-            })?;
-        }
-        Ok(())
+        let control = ControlledHits {
+            source: actor,
+            life: self.life_ref(victim),
+            hits,
+        };
+        self.run_script(
+            owner,
+            (&action.id).into(),
+            &action.effects,
+            effects::Script::Controlled(control),
+        )
     }
 
     /// 选招与施放共用同一动作槽。登记终结技和会话分叉均保留这次选择。

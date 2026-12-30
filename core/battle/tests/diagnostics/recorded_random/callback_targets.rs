@@ -678,3 +678,75 @@ fn ability_lifecycle_returns_to_the_callers_center_before_previewing_its_suffix(
         }
     }
 }
+
+#[test]
+fn party_children_keep_the_decided_suffix_and_stop_at_the_next_window() {
+    let party = Effect::ChoosePartyMember {
+        effects: vec![
+            select(),
+            Effect::Energy {
+                target: Target::ContextTarget,
+                amount: 2.,
+            },
+            strike(2., Target::SelfUnit, true),
+        ],
+    };
+    let nested = Effect::Conditional {
+        condition: Condition::HasLivingEnemy,
+        then_effects: vec![party.clone()],
+        else_effects: vec![],
+    };
+    // 顶层指定、顶层交给脚本和同步分支都选择同一名队员。
+    for (first, decision) in [
+        (party.clone(), Some(Some(UnitId(0)))),
+        (party.clone(), Some(None)),
+        (nested, None),
+    ] {
+        let mut s = input(vec![
+            first,
+            damage(10., Target::AbilityTarget),
+            select(),
+            damage(3., Target::AbilityTarget),
+        ]);
+        observe_critical_previews(&mut s);
+        for (point, amount) in [(party.on_start(), 3.), (party.on_end(), 5.)] {
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(0),
+                point,
+                vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount,
+                }],
+            ));
+        }
+
+        let step = if decision.is_some() { 2 } else { 1 };
+        let rolls = vec![
+            crit(Some(step), "strike", UnitId(2), false),
+            crit(Some(step), "strike", UnitId(0), false),
+            crit(Some(step + 1), "strike", UnitId(1), false),
+        ];
+        let mut script = normal_script(Some(UnitId(2)), rolls);
+        for selected in decision.into_iter().chain([Some(UnitId(1))]) {
+            let mut choice = json!({"kind":"action", "actor":0, "action":"strike"});
+            if let Some(id) = selected {
+                choice["target"] = json!(id);
+            }
+            script["steps"].as_array_mut().unwrap().push(json!({
+                "point": "segment_target", "choice": choice,
+            }));
+        }
+        let report = run(&s, script, 42).unwrap();
+        assert_eq!(report["units"][0]["energy"], 10.);
+        assert_eq!(
+            damage_events(&report),
+            [
+                (UnitId(2), 1., false),
+                (UnitId(0), 2., false),
+                (UnitId(2), 10., false),
+                (UnitId(1), 1., false),
+                (UnitId(1), 3., false),
+            ]
+        );
+    }
+}

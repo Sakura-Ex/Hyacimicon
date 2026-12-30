@@ -17,11 +17,10 @@ pub(in crate::engine) enum PreviewTarget {
     Segment(Vec<Self>),
 }
 
-#[derive(Clone, Copy)]
 pub(super) enum Scope<'a> {
     Explicit(&'a [Effect]),
     Linked(&'a [Effect]),
-    Listener(&'a Effect),
+    Listener(Entered<'a>),
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -221,7 +220,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
-        self.apply_attack_chunk(actor, action, effects, &[])
+        self.apply_attack_chunk(actor, action, effects, &[], None)
     }
 
     /// 后面还有攻击效果时，各组选敌沿用同一攻击帧。剩余效果只改资源或状态时，
@@ -232,26 +231,39 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         effects: &[Effect],
         following: &[Effect],
+        mut input: Option<SegmentInput>,
     ) -> Result<(), String> {
-        if self.attack.completed()
+        let end = if self.attack.completed()
             || (self.listeners.performers.attacks.is_empty()
                 && !self.listeners.observes(BattleEvent::AttackCompleted))
         {
-            return self.apply_effects(actor, action, effects);
-        }
-        let end = effects
-            .iter()
-            .rposition(Effect::can_extend_attack)
-            .map_or(0, |i| i + 1);
-        if !following.is_empty() && (end == 0 || following.iter().any(Effect::can_extend_attack)) {
-            return self.apply_effects(actor, action, effects);
-        }
+            None
+        } else {
+            let end = effects
+                .iter()
+                .rposition(Effect::can_extend_attack)
+                .map_or(0, |i| i + 1);
+            (following.is_empty() || (end > 0 && !following.iter().any(Effect::can_extend_attack)))
+                .then_some(end)
+        };
+        let mut run = |state: &mut Self, list: &[Effect]| {
+            if list.is_empty() {
+                return Ok(());
+            }
+            let script = input
+                .take()
+                .map_or(Script::Sequence, |choice| Script::Segment(Some(choice)));
+            state.run_script(actor, action, list, script)
+        };
+        let Some(end) = end else {
+            return run(self, effects);
+        };
         let (body, tail) = effects.split_at(end);
-        self.apply_effects(actor, action, body)?;
+        run(self, body)?;
         if self.attack.manual() {
             self.complete_attack(actor, action)?;
         }
-        self.apply_effects(actor, action, tail)
+        run(self, tail)
     }
 
     pub(in crate::engine) fn finish_attack(
@@ -336,7 +348,7 @@ impl<F: DamageFormula> State<'_, F> {
                         state.run_script(actor, action, effects, Script::Instance)
                     }
                     // 当前效果已经过递归和步数检查。
-                    Scope::Listener(effect) => state.apply_effect_inner(actor, action, effect),
+                    Scope::Listener(entered) => state.resolve_effect(actor, action, entered),
                 }
             })
         })

@@ -247,13 +247,12 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 在独立攻击或子动作开帧前登记列表。普通效果到达首击时只剩当前命中和各层后缀。
-    pub(in crate::engine) fn walk_script<'e>(
+    pub(in crate::engine) fn run_script(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
-        effects: &'e [Effect],
-        script: Script,
-        mut visit: impl FnMut(&mut Self, (usize, &'e Effect)) -> Result<(), String>,
+        effects: &[Effect],
+        mut script: Script,
     ) -> Result<(), String> {
         let independent = matches!(script, Script::Instance);
         let track = self.attack.snapshot().is_none()
@@ -280,20 +279,15 @@ impl<F: DamageFormula> State<'_, F> {
                 state.ensure_attack(actor, action)?;
             }
             let opened = matches!(script, Script::Combo) && state.begin_segment();
-            state.for_each_active(
-                actor,
-                effects.iter().enumerate(),
-                |state, (index, effect)| {
-                    if track {
-                        let Frame::List { next, .. } = &mut state.execution.stack[address] else {
-                            unreachable!("walk_script owns the list at its entry address")
-                        };
-                        // 子列表已经取代父节点。直接开攻击的节点仍有本次命中。
-                        *next = index + usize::from(!effect.semantics().starts_attack());
-                    }
-                    visit(state, (index, effect))
-                },
-            )?;
+            state.for_each_active(actor, script.nodes(effects), |state, node| {
+                if track {
+                    let Frame::List { next, .. } = &mut state.execution.stack[address] else {
+                        unreachable!("run_script owns the list at its entry address")
+                    };
+                    *next = node.remaining_from();
+                }
+                node.execute(state, actor, action)
+            })?;
             match script {
                 Script::Instance => state.finish_attack(actor, action),
                 Script::Combo => state.end_segment(actor, action, opened),

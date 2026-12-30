@@ -1,0 +1,260 @@
+//! 脚本时点与效果体的共同入口。一次进入只产生一个执行凭证，切换攻击时移交它。
+use super::*;
+use crate::engine::operations::ControlledHits;
+
+/// 调用方交出整个列表及执行方式。续选输入只交给首项，联合攻击一次取走相邻两项。
+pub(in crate::engine) enum Script {
+    Sequence,
+    Segment(Option<SegmentInput>),
+    Instance,
+    Joint,
+    Combo,
+    Controlled(ControlledHits),
+    Iteration { may_continue: bool },
+}
+
+pub(in crate::engine) struct Node<'e> {
+    index: usize,
+    work: Work<'e>,
+}
+
+enum Work<'e> {
+    Effect(&'e Effect, Option<SegmentInput>),
+    Joint(&'e [Effect]),
+    Controlled(&'e Effect, ControlledHits),
+}
+
+impl Script {
+    pub(in crate::engine) fn nodes<'e>(
+        &mut self,
+        effects: &'e [Effect],
+    ) -> impl Iterator<Item = Node<'e>> + use<'_, 'e> {
+        let mut next = 0;
+        std::iter::from_fn(move || {
+            let index = next;
+            let effect = effects.get(index)?;
+            next += 1;
+            let work = match self {
+                Self::Controlled(control) => Work::Controlled(effect, *control),
+                Self::Segment(choice) if choice.is_some() => Work::Effect(effect, choice.take()),
+                Self::Joint => Work::Effect(effect, None),
+                _ if matches!(effect, Effect::AttackInstance { .. })
+                    && matches!(effects.get(next), Some(Effect::LinkedAttackInstance { .. })) =>
+                {
+                    next += 1;
+                    Work::Joint(&effects[index..next])
+                }
+                _ => Work::Effect(effect, None),
+            };
+            Some(Node { index, work })
+        })
+    }
+}
+
+impl Node<'_> {
+    /// 直接开攻击的节点仍待命中。其他节点由已进入的子列表描述剩余工作。
+    pub(in crate::engine) fn remaining_from(&self) -> usize {
+        self.index
+            + match self.work {
+                Work::Joint(_) => 2,
+                Work::Controlled(effect, _) | Work::Effect(effect, _) => {
+                    usize::from(!effect.semantics().starts_attack())
+                }
+            }
+    }
+
+    pub(in crate::engine) fn execute<F: DamageFormula>(
+        self,
+        state: &mut State<'_, F>,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+    ) -> Result<(), String> {
+        match self.work {
+            Work::Joint(pair) => state.joint_attack(actor, action, pair),
+            Work::Effect(effect, input) => state.enter_node(actor, action, effect, input),
+            Work::Controlled(effect, control) => {
+                if !control.valid(state, actor) {
+                    return Ok(());
+                }
+                if let Effect::InstantDot {
+                    element,
+                    ratio,
+                    target: Target::AbilityTarget,
+                } = *effect
+                {
+                    state.script_step(actor, action, effect, |state| {
+                        control.detonate(state, actor, action, element, ratio)
+                    })
+                } else {
+                    state.enter_node(actor, action, effect, None)
+                }
+            }
+        }
+    }
+}
+
+/// 在进入节点时固定来源和目标。批次内每次执行各有自己的事件身份。
+struct ScriptEvent {
+    identity: AttackIdentity,
+    target: Option<UnitId>,
+    kind: EffectKind,
+}
+
+impl ScriptEvent {
+    fn dispatch<F: DamageFormula>(
+        &self,
+        state: &mut State<'_, F>,
+        action: EffectOrigin<'_>,
+        event: BattleEvent,
+    ) -> Result<(), String> {
+        let context = EventContext {
+            source: Some(self.identity.source),
+            target: self.target,
+            change: EventResult::Effect(self.kind),
+        };
+        state.dispatch_event(
+            event,
+            Some(self.identity.subject),
+            Some(action),
+            None,
+            context,
+        )
+    }
+}
+
+/// 节点已经通过执行预算和开始响应。字段私有，进入监听攻击时按值转交。
+pub(super) struct Entered<'e> {
+    effect: &'e Effect,
+    order: timeline::AdvanceOrder,
+    input: SelectionInput,
+}
+
+impl<'e> Entered<'e> {
+    pub(super) fn effect(&self) -> &'e Effect {
+        self.effect
+    }
+
+    pub(super) fn into_parts(self) -> (&'e Effect, timeline::AdvanceOrder, SelectionInput) {
+        (self.effect, self.order, self.input)
+    }
+}
+
+pub(super) enum Progress {
+    Applied,
+    Skipped,
+}
+
+/// 该节点的面板已经提交。逐人拉条把结束凭证交给批次，排期和后置状态完成后再发布。
+pub(super) struct Settled(ScriptEvent);
+
+impl Settled {
+    pub(super) fn finish<F: DamageFormula>(
+        self,
+        state: &mut State<'_, F>,
+        action: EffectOrigin<'_>,
+    ) -> Result<(), String> {
+        self.0.dispatch(state, action, Effect::END)
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    fn enter_node(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effect: &Effect,
+        input: Option<SegmentInput>,
+    ) -> Result<(), String> {
+        if self.controlled_opening().pending() && self.event_depth == 0 {
+            self.bind_controlled_opening(actor, action, effect)?;
+        }
+        let order = self.advance_order(effect);
+        self.script_step(actor, action, effect, |state| {
+            let input = input.map_or(SelectionInput::Script, |decision| {
+                decision.resolve(state, actor, effect)
+            });
+            let entered = Entered {
+                effect,
+                order,
+                input,
+            };
+            // 即时持续伤害和引爆沿用父攻击的累计值，命中别名从本次监听器开始。
+            if state.attack.depth() != state.event_depth
+                && matches!(
+                    effect,
+                    Effect::InstantDot { .. }
+                        | Effect::DynamicInstantDot { .. }
+                        | Effect::FormulaDamage {
+                            attack_type: AttackType::Dot,
+                            ..
+                        }
+                        | Effect::Detonate { .. }
+                        | Effect::DetonateRandom { .. }
+                )
+            {
+                return state.with_damage_context(Default::default(), |state| {
+                    state.damage_context.begin_attack();
+                    state.resolve_effect(actor, action, entered)
+                });
+            }
+            state.resolve_effect(actor, action, entered)
+        })
+    }
+
+    fn script_step(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effect: &Effect,
+        apply: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.run_step(
+            actor,
+            action,
+            effect,
+            |state| apply(state).map(|()| Progress::Applied),
+            |state, settled| settled.finish(state, action),
+        )
+    }
+
+    /// 预算包住开始响应、同步工作、面板提交和立即派发的结束响应。
+    pub(super) fn run_step(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effect: &Effect,
+        apply: impl FnOnce(&mut Self) -> Result<Progress, String>,
+        finish: impl FnOnce(&mut Self, Settled) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.counted_effect(|state| {
+            let mut end = None;
+            if state.listeners.observes_any([Effect::START, Effect::END]) {
+                let event = ScriptEvent {
+                    identity: state.attack_identity(actor),
+                    target: state
+                        .target_context()
+                        .target
+                        .or(state.event.target)
+                        .or(state.bound_target()),
+                    kind: effect.kind(),
+                };
+                if state.listeners.observes_effect(Effect::START, event.kind) {
+                    event.dispatch(state, action, Effect::START)?;
+                    if state.is_linked_actor(actor) && !state.can_act(actor) {
+                        return Ok(());
+                    }
+                }
+                if state.listeners.observes_effect(Effect::END, event.kind) {
+                    end = Some(event);
+                }
+            }
+            if matches!(apply(state)?, Progress::Applied) {
+                state.settle_live_panel()?;
+                if let Some(event) = end {
+                    finish(state, Settled(event))?;
+                }
+            }
+            Ok(())
+        })
+    }
+}

@@ -8,9 +8,9 @@
 
 - [角色施放](../../../core/battle/src/engine/operations.rs)付款时按扣费后的能量更新实时速度和生命上限，再派发 `ActionStart`，按施放方式报告消耗，再派发 `BeforeSkillUse`。角色施放回调随后运行。收尾时结清攻击、去重目标和动作收益，再处理变身、联动、角色回调和连击，最后派发 `ActionEnd`。
 - [排期事件](../../../core/battle/src/engine/independent.rs)和[星槎](../../../core/battle/src/engine/currency_wars/starskiff.rs)以各自的轴为动作主体，省去角色付款和选招。排期事件先消费当前排期，回调可以安排下一次。阿哈时刻共用一次行动预算，各参演者仍有自己的施放时点。
-- [效果节点](../../../core/battle/src/engine/effects.rs)按实际进入的任务派发开始和正常结束，包含同步子任务。一个多段伤害节点只有一对起止。动作和自然回合额度在开始响应前打开，在结束响应后关闭。没有监听时也会开闭额度。
+- [效果节点](../../../core/battle/src/engine/effects.rs)按实际进入的任务派发开始和正常结束，包含同步子任务。一个多段伤害节点只有一对起止。进入监听攻击时移交已经开始的节点，继续使用原来的预算和事件身份。正常结束前先提交实时面板。逐人拉条把结束通知留到整批排期与后置状态提交后，按原接收者和序号派发。动作和自然回合额度在开始响应前打开，在结束响应后关闭。没有监听时也会开闭额度。
 - 起止按声明的效果变体匹配。`DynamicEnergy` 和 `Energy` 分别通知各自的监听器。两者引起的能量变化都可通过 `EnergyChanged` 观察。参演者在命中内调用 `AttackContext::toughness` 直接削韧，通过 `UnitContext::effects` 提交的 `ElementalToughness` 才派发该节点的起止。
-- 分段选人先展示候选，输入有效后进入一次选人节点。无人可选而跳过、等待输入和无效提交都不触发起止。开始响应结束后，按当前阵列、选人权限和强制嘲讽复查指定对象。点名失效时，`SelectNextEnemy` 清空上段主目标，`ChoosePartyMember` 和 `WithScoredEnemy` 跳过本次子任务。选人节点照常结束，继续执行后续效果。省略点名时，按响应后的候选选择或沿用仍合格的上段目标。见[分段资格回归](../../../core/battle/tests/session/segmented_turn/eligibility.rs)。
+- 分段选人先展示候选。提交后，[脚本执行器](../../../core/battle/src/engine/effects/step.rs)从选人节点进入本段，执行至下一决策点。手动点名和自动选择共用该节点的开始与结束响应。队员子任务在本段内开启攻击时，预告包括返回后仍待命中的确定目标。无人可选而跳过、等待输入和无效提交都不触发起止。开始响应结束后，按当前阵列、选人权限和强制嘲讽复查指定对象。点名失效时，`SelectNextEnemy` 清空上段主目标，`ChoosePartyMember` 和 `WithScoredEnemy` 跳过本次子任务。选人节点照常结束，继续执行后续效果。省略点名时，按响应后的候选选择或沿用仍合格的上段目标。见[分段资格回归](../../../core/battle/tests/session/segmented_turn/eligibility.rs)。
 - 选人后逐次执行单项拉条时，每次入选都保留自己的目标和序号。整批距离写入、就绪排序和后置状态完成后，按选人顺序发布结束通知。开始回调使接收者离场或中断连携时，取消的任务跳过结束通知。批次报错时保留已提交的变化，丢弃待发的结束通知。
 - [攻击](../../../core/battle/src/engine/effects/attack.rs)分别按段、分组和攻击实例报告结果。受击前读取目标的防护状态，扣盾扣血后才有本击结果。`AfterAttack` 按组结算，`AttackCompleted` 读取整次攻击，`ActionTargetResolved` 按整次施放去重。可控召唤物的攻击和效果以召唤轴为主体，实际来源保留主人。
 
