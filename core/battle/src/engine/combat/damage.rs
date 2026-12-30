@@ -21,32 +21,46 @@ impl AttackType {
     }
 }
 
-/// 命中名单可供同段预览，纠缠和联动在确认原命中有效后才生效。
+/// 本击看到的状态与主目标身份。扣血前的回调结束后才确认本击。
 #[derive(Default)]
 pub(in crate::engine) struct HitCredit {
+    actor: Option<UnitId>,
     primary: bool,
-    #[cfg(feature = "diagnostics")]
-    target_event: Option<u32>,
+    modifiers: Vec<ModifierId>,
     entanglement: Option<state::BreakRef>,
     companion: Option<usize>,
-    /// 普通与追击可以同时成立。保留本击看见的施加者和类别，等原命中结算后再去重。
+    /// 普通与追击可以同时成立。按本击的施加者和类别登记。
     group_marks: Vec<(UnitId, ModifierId, bool)>,
 }
 
 impl HitCredit {
     fn confirm<F: DamageFormula>(&self, state: &mut State<'_, F>, victim: UnitId, amount: f64) {
+        // 联动按本击查询到的出手者记录，命中名单归所属攻击帧。
+        if let Some(index) = self.companion {
+            state.companions.record(index, victim, amount);
+        }
+        let Some(actor) = self.actor else {
+            return;
+        };
+        if self.primary {
+            state.attack.group_primary_hit = Some(victim);
+            state.attack.original_hit |= state.attack.original_target == Some(victim);
+        }
+        for &id in &self.modifiers {
+            state.attack.hit_modifiers.record_once(id);
+        }
         for &mark in &self.group_marks {
             state.attack.group_marks.record_once(mark);
         }
-        // 同段回调可能驱散或重挂纠缠，只增加原击破实例的层数。
-        if let Some(status) = self
-            .entanglement
-            .and_then(|reference| reference.get_mut(state))
-        {
-            status.add_stacks(1);
-        }
-        if let Some(index) = self.companion {
-            state.companions.record(index, victim, amount);
+        if state.register_hit(actor, victim) {
+            #[cfg(feature = "diagnostics")]
+            if state.interval_trace {
+                trace!(state, "hit_target", state.attack_source(actor), victim);
+            }
+            // 首次实际命中才叠层。回调驱散或重挂后，旧实例的引用会失效。
+            if let Some(status) = self.entanglement.and_then(|r| r.get_mut(state)) {
+                status.add_stacks(1);
+            }
         }
     }
 }
@@ -438,7 +452,7 @@ impl<F: DamageFormula> State<'_, F> {
                 let mut origin = if additional {
                     DamageOrigin::Additional { counts_as_hit }
                 } else {
-                    DamageOrigin::Attack(self.record_attack_recipient(actor, victim, target))
+                    DamageOrigin::Attack(self.prepare_hit_credit(actor, victim, target))
                 };
                 if !standard {
                     let amount = self.base_at_hit(actor, base)?;
@@ -599,7 +613,7 @@ impl<F: DamageFormula> State<'_, F> {
             let rule = &self.modifier_index[id];
             let guard = &self.units[source];
             if let Some(ratio) = rule.share {
-                // 收尾回调里另起的攻击可临时追加选人，限定分摊只看本次攻击原有的名单。
+                // 原命中正在分配份额。附伤须已在本次攻击的名单中，收尾时沿用冻结的前缀。
                 let targets = &self.attack.targets;
                 let count = self.attack.finished_len.unwrap_or(targets.len());
                 let eligible = rule.attack_share.is_none()
@@ -608,7 +622,7 @@ impl<F: DamageFormula> State<'_, F> {
                         && self.damage_attack_snapshot(additional).is_some()
                         && !self.attack.completed
                         && attacker != victim
-                        && targets[..count].contains(&victim));
+                        && (!additional || targets[..count].contains(&victim)));
                 if victim != source && eligible && guard.can_receive_share(rule.attack_share) {
                     return vec![(source, ratio, rule.attack_share)];
                 }
@@ -706,16 +720,20 @@ impl<F: DamageFormula> State<'_, F> {
         )
     }
 
-    pub(in crate::engine) fn record_attack_recipient(
-        &mut self,
+    /// 先固定本次看到的标记，避免后续目标改变状态或别名。
+    pub(in crate::engine) fn prepare_hit_credit(
+        &self,
         actor: UnitId,
         victim: UnitId,
         selector: Target,
     ) -> HitCredit {
-        let mut credit = HitCredit::default();
         if self.attack.owner != Some(actor) {
-            return credit;
+            return HitCredit::default();
         }
+        let mut credit = HitCredit {
+            actor: Some(actor),
+            ..Default::default()
+        };
         // 直接选中的对象就是本击的主目标。弹射、扩散等上下文保留选人时的中心，
         // 子效果重新选敌只改变后续 AbilityTarget 的绑定。
         let primary = match selector {
@@ -727,10 +745,6 @@ impl<F: DamageFormula> State<'_, F> {
             _ => false,
         };
         credit.primary = primary && self.attack.finished_len.is_none();
-        if credit.primary {
-            self.attack.group_primary_hit = Some(victim);
-            self.attack.original_hit |= self.attack.original_target == Some(victim);
-        }
         if self
             .listeners
             .observes_any([BattleEvent::AfterAttack, BattleEvent::AttackCompleted])
@@ -756,28 +770,26 @@ impl<F: DamageFormula> State<'_, F> {
                     }
                 }
                 if self.modifier_index[id].definition.is_some() {
-                    self.attack.hit_modifiers.record_once(id);
+                    credit.modifiers.record_once(id);
                 }
             }
         }
-        if self.attack.targets.record_once(victim) {
-            #[cfg(feature = "diagnostics")]
-            if self.interval_trace {
-                let next = self.events.len();
-                trace!(self, "hit_target", self.attack_source(actor), victim);
-                credit.target_event = self.events.get(next).map(|event| event.index);
-            }
-            credit.entanglement = self.units[victim]
-                .modifiers
-                .instances
-                .iter()
-                .find(|m| {
-                    m.break_tick.as_ref().is_some_and(|tick| {
-                        tick.element == Element::Quantum && tick.action != self.actions
-                    })
+        credit.entanglement = self.units[victim]
+            .modifiers
+            .instances
+            .iter()
+            .find(|m| {
+                m.break_tick.as_ref().is_some_and(|tick| {
+                    tick.element == Element::Quantum && tick.action != self.actions
                 })
-                .and_then(|m| state::BreakRef::on_unit(victim, m));
-        }
+            })
+            .and_then(|m| state::BreakRef::on_unit(victim, m));
+        credit
+    }
+
+    /// 预览与提交共用同一计数规则。返回是否首次命中该目标。
+    fn register_hit(&mut self, actor: UnitId, victim: UnitId) -> bool {
+        let first = self.attack.targets.record_once(victim);
         if let Some(attack) = &mut self.attack.snapshot {
             attack.hit_index += 1;
             attack.target_count = self.attack.targets.len();
@@ -787,7 +799,7 @@ impl<F: DamageFormula> State<'_, F> {
                 segment.record_by((victim, 0.), Duplicate::KeepFirst, |&(id, _)| id);
             }
         }
-        credit
+        first
     }
 
     /// 普通命中、持续伤害快照和击破均按本次伤害的实际元素读取穿透。
@@ -959,8 +971,14 @@ impl<F: DamageFormula> State<'_, F> {
         hit: impl Into<DamageResult>,
     ) -> Result<Option<f64>, String> {
         let life = self.damage_life(victim);
-        let Some(applied) =
-            self.apply_hit(actor.into(), life, action, &mut hit.into(), &origin, None)?
+        let Some(applied) = self.apply_hit(
+            actor.into(),
+            life,
+            action,
+            &mut hit.into(),
+            &origin,
+            &mut [],
+        )?
         else {
             return Ok(None);
         };
@@ -1130,7 +1148,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         hit: &mut DamageResult,
         origin: &DamageOrigin,
-        snapshot: Option<state::AttackSnapshot>,
+        pending: &mut [(UnitId, f64)],
     ) -> Result<Option<AppliedHit>, String> {
         use DamageOrigin::*;
         let victim = life.victim;
@@ -1289,9 +1307,10 @@ impl<F: DamageFormula> State<'_, F> {
                 self.occupy_from_damage(actor, victim, hp_loss, rule.loss_ratio);
             }
         }
-        let (target_total, joint) = self.record_damage_totals(actor, victim, kind, amount)?;
+        let (target_total, joint) =
+            self.record_damage_totals(actor, victim, kind, amount, pending)?;
         self.mark_reporter_hit(actor, victim, action)?;
-        let mut report = DamageReport {
+        let report = DamageReport {
             tag: self.damage_context.tag,
             target_total,
             joint,
@@ -1316,11 +1335,6 @@ impl<F: DamageFormula> State<'_, F> {
             lucky: hit.lucky_multiplier.is_some(),
             attack_type: hit.attack_type,
         };
-        // 总量取实际扣血时的累计值，序号取选中该目标时的值。
-        if let (Some(snapshot), Some(current)) = (snapshot, &mut report.attack) {
-            current.hit_index = snapshot.hit_index;
-            current.target_count = snapshot.target_count;
-        }
         let context = EventContext::for_unit(source, victim, EventResult::Damage(report));
         let zero = self.prepare_loss(pool, context)?;
         if let Some((guard, cost)) = guard {
@@ -1342,6 +1356,7 @@ impl<F: DamageFormula> State<'_, F> {
         victim: UnitId,
         kind: HitKind,
         amount: f64,
+        pending: &mut [(UnitId, f64)],
     ) -> Result<(f64, bool), String> {
         let mut target_total = amount;
         // 逐目标收尾计入同次攻击引爆的持续伤害，整次攻击统计沿用原口径。
@@ -1356,12 +1371,18 @@ impl<F: DamageFormula> State<'_, F> {
                     ally != self.units[victim].ally && ally == self.units[source].ally
                 })
         {
+            // 护卫可能先承接别人的份额，再轮到自己的原命中。预留的累计值不提供受击资格。
+            let reserved = pending.iter_mut().find(|(id, _)| *id == victim);
             if let Some((_, total)) = self
                 .attack
                 .segment_targets
                 .as_mut()
                 .and_then(|targets| targets.iter_mut().find(|(i, _)| *i == victim))
             {
+                let prior = reserved.map_or(0., |(_, saved)| std::mem::take(saved));
+                *total = finite(*total + prior + amount, "target attack damage")?;
+                target_total = *total;
+            } else if let Some((_, total)) = reserved {
                 *total = finite(*total + amount, "target attack damage")?;
                 target_total = *total;
             }

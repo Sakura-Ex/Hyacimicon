@@ -210,6 +210,273 @@ fn a_cancelled_hit_cannot_send_loss_or_shield_events_to_a_new_life() {
     }
 }
 
+fn payer_attack(effects: Vec<Effect>, after_payment: Vec<Effect>) -> Scenario {
+    let mut hero = unit(HERO, 200.);
+    hero.revival = Some(revival());
+    hero.actions = vec![action("strike", effects)];
+    let mut s = scenario(vec![hero], vec![vec![unit(OWNER, 1.)]]);
+    s.max_actions = 1;
+    install_guard(&mut s, after_payment);
+    for (event, effects) in [
+        (
+            BattleEvent::Hit,
+            vec![
+                record("hit_attack", EventValue::AttackId),
+                record("last_hit", EventValue::HitIndex),
+                record("last_targets", EventValue::TargetCount),
+            ],
+        ),
+        (
+            BattleEvent::AttackCompleted,
+            vec![
+                record("completed", EventValue::AttackId),
+                record("hits", EventValue::HitIndex),
+                record("targets", EventValue::TargetCount),
+                record("damage", EventValue::AttackDamage),
+            ],
+        ),
+    ] {
+        s.mechanics.register_trigger(Trigger {
+            subject: Some(HERO.into()),
+            ..Trigger::new(HERO, event, effects)
+        });
+    }
+    s.mechanics.register_trigger(Trigger::new(
+        OWNER,
+        BattleEvent::AfterBeingAttacked,
+        vec![reward(1.)],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(OWNER.into()),
+        ..Trigger::new(
+            OWNER,
+            BattleEvent::UnitAttacked,
+            vec![record("received", EventValue::TargetAttackDamage)],
+        )
+    });
+    s
+}
+
+#[test]
+fn cancelling_the_payers_hit_preserves_damage_dealt_during_payment() {
+    for outer in [
+        damage(1000., Target::SelfUnit),
+        Effect::FixedDamage {
+            target: Target::SelfUnit,
+        },
+    ] {
+        let s = payer_attack(
+            vec![outer],
+            vec![damage(50., Target::AllEnemies), Effect::ForceDefeatSelf],
+        );
+        let r = simulate(&s, 42).unwrap();
+        assert_payment(&r);
+        assert_eq!((state(&r, HERO).hp, state(&r, OWNER).hp), (500., 950.));
+        let values = &state(&r, HERO).dynamic_values;
+        assert_eq!(values[&"hit_attack".into()], values[&"completed".into()]);
+        assert_eq!(
+            (values[&"last_hit".into()], values[&"last_targets".into()]),
+            (1., 1.)
+        );
+        assert_completed(&r, HERO, 1., 1., 50.);
+        let target = state(&r, OWNER);
+        assert_eq!(target.energy, 1.);
+        assert_eq!(target.dynamic_values[&"received".into()], 50.);
+    }
+}
+
+#[test]
+fn repeated_payment_hits_keep_their_group_totals_and_first_target() {
+    let mut s = payer_attack(
+        vec![
+            damage(10., Target::AbilityTarget),
+            damage(1000., Target::SelfUnit),
+            damage(5., Target::AbilityTarget),
+        ],
+        vec![
+            damage(15., Target::AllEnemies),
+            Effect::MaxHpTrueDamage {
+                ratio: 0.01,
+                target: Target::AllEnemies,
+            },
+            Effect::RemoveModifier {
+                id: "during_payment".into(),
+                target: Target::AllEnemies,
+                from_any_source: true,
+            },
+            Effect::ForceDefeatSelf,
+        ],
+    );
+    war_buff(&mut s, "during_payment", &[]);
+    s.mechanics
+        .front_lethal_guards
+        .get_mut(&HERO)
+        .unwrap()
+        .after_payment
+        .insert(
+            0,
+            Effect::AddModifier {
+                id: "during_payment".into(),
+                stacks: Expression::Constant { value: 1. },
+                target: Target::AllEnemies,
+            },
+        );
+    s.mechanics.register_trigger(Trigger::new(
+        HERO,
+        BattleEvent::AfterAttack,
+        vec![Effect::Conditional {
+            condition: Condition::All {
+                conditions: vec![
+                    Condition::FrontAttackHitModifier {
+                        id: "during_payment".into(),
+                    },
+                    Condition::GroupHitOwnedModifier {
+                        id: "during_payment".into(),
+                        follow_up: false,
+                    },
+                ],
+            },
+            then_effects: vec![reward(2.)],
+            else_effects: vec![],
+        }],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    assert_payment(&r);
+    assert_completed(&r, HERO, 4., 1., 30.);
+    let hero = state(&r, HERO);
+    assert_eq!((hero.hp, hero.energy), (500., 2.));
+    let enemy = state(&r, OWNER);
+    assert_eq!((enemy.hp, enemy.energy), (960., 1.));
+    assert_eq!(enemy.dynamic_values[&"received".into()], 30.);
+}
+
+fn share_enemy_damage(s: &mut Scenario, guard: UnitId) {
+    let share = timed_status(
+        s,
+        "share",
+        StatusKind::Debuff,
+        2,
+        &[],
+        None,
+        Target::AllEnemies,
+    )
+    .unwrap();
+    s.mechanics
+        .damage_shares
+        .insert("cw/status/share".into(), 0.5);
+    s.mechanics
+        .register_trigger(Trigger::new(guard, BattleEvent::BattleStart, vec![share]));
+}
+
+#[test]
+fn a_paid_share_uses_the_confirmed_hit_count_after_nested_damage() {
+    for (revive, hp, hits, targets) in [(false, 1., 3., 2.), (true, 500., 2., 1.)] {
+        let mut response = vec![damage(10., Target::AllEnemies)];
+        if revive {
+            response.push(Effect::ForceDefeatSelf);
+        }
+        let mut s = payer_attack(
+            vec![
+                damage(10., Target::AllEnemies),
+                damage(100., Target::SelfUnit),
+            ],
+            response,
+        );
+        s.allies[0].initial_hp = 50.;
+        share_enemy_damage(&mut s, OWNER);
+        s.mechanics.register_trigger(Trigger::new(
+            HERO,
+            BattleEvent::DamageResolved,
+            vec![Effect::Conditional {
+                condition: Condition::EventFlag {
+                    flag: EventFlag::SharedDamage,
+                },
+                then_effects: vec![
+                    record("share_hit", EventValue::HitIndex),
+                    record("share_targets", EventValue::TargetCount),
+                    record("share_total", EventValue::TargetAttackDamage),
+                ],
+                else_effects: vec![],
+            }],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        assert_payment(&r);
+        assert_completed(&r, HERO, hits, targets, 70.);
+        let hero = state(&r, HERO);
+        assert_eq!(hero.hp, hp);
+        let values = &hero.dynamic_values;
+        assert_eq!(
+            (values[&"last_hit".into()], values[&"last_targets".into()]),
+            (hits, targets)
+        );
+        assert_eq!(
+            (values[&"share_hit".into()], values[&"share_targets".into()]),
+            (hits, targets)
+        );
+        // 第一击造成 10 点，敌人再承接 50 点，最后在付款回调中受到 10 点。
+        assert_eq!(values[&"share_total".into()], 60.);
+        let enemy = state(&r, OWNER);
+        assert_eq!((enemy.hp, enemy.energy), (930., 1.));
+        assert_eq!(enemy.dynamic_values[&"received".into()], 70.);
+    }
+}
+
+#[test]
+fn cancelling_a_share_keeps_the_nested_hit_and_later_originals() {
+    let mut s = payer_attack(
+        vec![damage(100., Target::AllEnemies)],
+        vec![damage(10., Target::EnemyLowestHp), Effect::ForceDefeatSelf],
+    );
+    s.allies[0].initial_hp = 50.;
+    s.waves[0].push(unit(PART, 1.));
+    s.waves[0][0].initial_hp = 800.;
+    share_enemy_damage(&mut s, HERO);
+    let r = simulate(&s, 42).unwrap();
+    assert_payment(&r);
+    assert_eq!(
+        (state(&r, HERO).hp, state(&r, OWNER).hp, state(&r, PART).hp),
+        (500., 745., 950.)
+    );
+    assert_completed(&r, HERO, 3., 2., 105.);
+    let values = &state(&r, HERO).dynamic_values;
+    assert_eq!(
+        (values[&"last_hit".into()], values[&"last_targets".into()]),
+        (3., 2.)
+    );
+    assert_eq!(state(&r, OWNER).dynamic_values[&"received".into()], 55.);
+}
+
+#[cfg(feature = "diagnostics")]
+#[test]
+fn a_nested_hit_on_the_cancelled_target_owns_the_only_target_event() {
+    use battle_core::engine::{BattleSession, BattleStep};
+    let s = payer_attack(
+        vec![damage(1000., Target::SelfUnit)],
+        vec![damage(5., Target::SelfUnit), Effect::ForceDefeatSelf],
+    );
+    let mut session = BattleSession::new_player(&s, 42).unwrap();
+    let BattleStep::Decision(d) = session.advance().unwrap() else {
+        panic!("expected attack")
+    };
+    let (id, op) = (d.id, d.legal[0].clone());
+    session.submit(id, Some(op)).unwrap();
+    let BattleStep::Finished(result) = session.advance().unwrap() else {
+        panic!("expected one action")
+    };
+    assert_completed(result, HERO, 1., 1., 0.);
+    let events = session.interval_events().unwrap();
+    let targets: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == "hit_target")
+        .map(|e| e.target.clone())
+        .collect();
+    assert_eq!(targets, [Some(HERO.into())]);
+    assert!(events
+        .iter()
+        .enumerate()
+        .all(|(i, e)| e.index as usize == i));
+}
+
 #[test]
 fn cancelling_a_later_hit_keeps_the_first_hit_on_the_same_target() {
     let mut hero = unit(HERO, 1.);

@@ -368,7 +368,7 @@ impl<F: DamageFormula> State<'_, F> {
                 // 分组标记按本次持续伤害的类别和别名登记，随后随原命中一起确认。
                 let origin = match tick {
                     DotTick::Attack(target) => {
-                        DamageOrigin::Attack(state.record_attack_recipient(source, victim, target))
+                        DamageOrigin::Attack(state.prepare_hit_credit(source, victim, target))
                     }
                     _ => DamageOrigin::Direct,
                 };

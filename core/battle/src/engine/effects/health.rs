@@ -171,7 +171,12 @@ impl<F: DamageFormula> State<'_, F> {
                 [(&rule.used, 1.), (&rule.resource, balance - rule.cost)],
             )?
             .commit(self)?;
-            self.apply_response_effects(id, action, &rule.after_payment)?;
+            // 付款者沿用当前攻击编号，按自己的效果决定伤害类别、元素与来源。
+            self.with_source_scope(SourceScope::Unit(None), |state| {
+                state.with_damage_context(Default::default(), |state| {
+                    state.apply_response_effects(id, action, &rule.after_payment)
+                })
+            })?;
             return Ok(true);
         }
         Ok(false)
