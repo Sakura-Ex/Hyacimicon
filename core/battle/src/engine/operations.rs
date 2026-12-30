@@ -91,7 +91,7 @@ pub(super) enum CastStart {
 #[derive(Clone, Copy)]
 enum CastSource {
     Slot(ActionId),
-    Summon(SummonId),
+    Summon(timeline::SummonCast),
     Controlled,
 }
 
@@ -103,11 +103,15 @@ impl CastSource {
         }
     }
 
-    fn summon(self) -> Option<SummonId> {
+    fn summon_cast(self) -> Option<timeline::SummonCast> {
         match self {
-            Self::Summon(id) => Some(id),
+            Self::Summon(cast) => Some(cast),
             _ => None,
         }
+    }
+
+    fn summon(self) -> Option<SummonId> {
+        self.summon_cast().map(timeline::SummonCast::id)
     }
 }
 
@@ -441,6 +445,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if request.summon.is_some() && request.kind != RequestKind::FollowUp {
             return Err("traditional summons cannot request selectable turns".into());
         }
+        if !self.bind_request_owner(&mut request) {
+            return Ok(false);
+        }
         if (request.kind == RequestKind::InsertEffects
             && self.event_depth > 0
             && request
@@ -471,7 +478,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         trace!(
             self,
             "request_queued",
-            self.execution_source(actor, request.summon),
+            self.execution_source(actor, request.summon.map(timeline::SummonRequest::id)),
             None,
             None,
             self.units[actor].request_balance(request.kind)
@@ -1285,12 +1292,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         result
     }
 
-    /// 召唤轴可随变身换主人。登记和实际执行都从轴上读取当前主人和招式。
-    pub(super) fn summon_action(&self, i: SummonId) -> (UnitId, &'a Action) {
-        let summon = &self.summons[i.0];
-        (self.axes[summon.axis].unit(), summon.action)
-    }
-
     fn try_execute_action(&mut self, cast: AuthorizedCast<'a>) -> Result<CastStart, String> {
         let (actor, action, source, mode, primary_target) = (
             cast.actor,
@@ -1683,7 +1684,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
             definition: action,
             ..
         } = active;
-        let summon = active.source.summon();
         let mode = active.payment_mode();
         self.continue_turn = false;
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
@@ -1720,12 +1720,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         #[cfg(feature = "diagnostics")]
         self.emit(
             "action",
-            self.execution_source(actor, summon),
+            self.execution_source(actor, active.source.summon()),
             _primary_target.map(Source::Unit),
             Some(&action.id),
             TraceData::Action(actor, action.kind),
         );
-        self.current_summon = summon;
+        self.current_summon = active.source.summon_cast();
         self.character_cast(actor, action)
     }
 

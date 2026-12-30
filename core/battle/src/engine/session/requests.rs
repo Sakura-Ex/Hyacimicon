@@ -122,10 +122,13 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         automatic: bool,
         cancel: &mut impl FnMut() -> bool,
     ) -> Result<(), String> {
-        let request = match request {
+        let mut request = match request {
             state::Ability::Phase(i) => return self.state.switch_phase(i),
             state::Ability::Unit(p) => p,
         };
+        if !self.state.bind_request_owner(&mut request) {
+            return Ok(());
+        }
         let actor = request.actor;
         let kind = request.kind;
         let policy = request.target_policy;
@@ -170,10 +173,10 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             self.assist_turn = false;
             return self.decide_or_pause(DecisionPoint::ExtraTurn, Some(actor), automatic);
         };
-        if let Some(i) = request.summon {
+        if let Some(summon) = request.summon {
             debug_assert_eq!(action, ActionId(0));
             self.phase = Phase::Boundary(InsertWindow::Open);
-            return self.start_action(ResumeAction::Summon(i), automatic);
+            return self.start_action(ResumeAction::Summon(summon.inserted()), automatic);
         }
         let Some(plan) = self.state.plan_request(&request)? else {
             let skill = self.state.action_table(actor).get(action);

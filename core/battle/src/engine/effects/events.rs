@@ -620,7 +620,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     action.map(EffectOrigin::label),
                     TraceData::Value(None),
                 );
-                super::SourceScope::InheritPanel(summon)
+                super::SourceScope::InheritPanel(summon.map(|id| self.summon_listener(id)))
             }
             Callback::Modifier(response) => super::SourceScope::Unit(response.snapshot),
         };

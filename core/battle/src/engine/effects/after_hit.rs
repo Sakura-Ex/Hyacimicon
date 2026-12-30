@@ -21,7 +21,7 @@ pub(in crate::engine) struct HitTask {
     reaction: Option<Reaction>,
     target_context: state::TargetContext,
     bound_target: Option<UnitId>,
-    current_summon: Option<SummonId>,
+    current_summon: Option<timeline::SummonCast>,
     modifier_snapshot: Option<std::sync::Arc<(Element, Stats)>>,
     dynamic_scopes: crate::dynamic_scope::ScopeFrames,
     damage_context: state::DamageContext,
@@ -58,7 +58,7 @@ impl HitTask {
             || self.target.is_some_and(|target| !target.same_life(state))
             || self
                 .current_summon
-                .is_some_and(|id| !state.axes[state.summons[id.0].axis].active(&state.units))
+                .is_some_and(|cast| cast.owner(state).is_none())
         {
             return Ok(());
         }

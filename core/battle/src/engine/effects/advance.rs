@@ -106,6 +106,9 @@ impl<F: DamageFormula> State<'_, F> {
             }
             Effect::SetNextTurnDistance { ref ratio, target } => {
                 let Some(axis) = self.effect_axis(recipient, target) else {
+                    if self.summon_source(target).is_some() {
+                        return Ok(());
+                    }
                     return Err("next turn distance requires an action axis".into());
                 };
                 let distance = nonnegative(

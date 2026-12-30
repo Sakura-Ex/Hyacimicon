@@ -5,7 +5,7 @@ use crate::engine::*;
 /// 回合事件保留开始时的主体，写回排期还须持有同一次部署。
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct NaturalTurn {
-    deployment: Deployment,
+    pub(super) deployment: Deployment,
     actor: UnitId,
     summon: Option<SummonId>,
     selecting: bool,
@@ -116,9 +116,10 @@ impl<F: DamageFormula> State<'_, F> {
     /// 变身移交可控召唤物时保留原部署及其排期。
     pub(in crate::engine) fn transfer_controlled_summons(&mut self, from: UnitId, to: UnitId) {
         for summon in self.summons.iter().filter(|s| s.controlled) {
-            if let AxisKind::Summon { owner, .. } = &mut self.axes[summon.axis].kind {
+            if let AxisKind::Summon { owner, summon: id } = &mut self.axes[summon.axis].kind {
                 if *owner == from {
                     *owner = to;
+                    self.pending.transfer_summon(*id, to);
                 }
             }
         }
@@ -137,7 +138,7 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 无效的重复开关保持部署和排期，真正重新出场才创建新身份。
-    pub(in crate::engine) fn set_summon_active(
+    pub(super) fn set_summon_active(
         &mut self,
         index: usize,
         owner: UnitId,
@@ -159,9 +160,11 @@ impl<F: DamageFormula> State<'_, F> {
     }
 
     /// 休眠模板只清除本次召唤获得的加速和同刻排期。自然退场保留行动条的结算进度。
-    pub(in crate::engine) fn dismiss_summon(&mut self, index: usize, _owner: UnitId) {
+    pub(super) fn dismiss_summon(&mut self, index: usize, _owner: UnitId) {
         let summon = &mut self.summons[index];
         let axis = summon.axis;
+        self.pending
+            .cancel_deployment(self.axes[axis].deployment(axis));
         summon.speed_links.clear();
         self.axes[axis].dormant = true;
         self.axes[axis].speed = summon.base_speed;

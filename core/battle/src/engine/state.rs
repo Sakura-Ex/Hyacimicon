@@ -877,7 +877,7 @@ pub(super) struct Pending {
     pub(super) actor: UnitId,
     /// 本次请求的调度方式。
     pub(super) kind: RequestKind,
-    pub(super) summon: Option<SummonId>,
+    pub(super) summon: Option<timeline::SummonRequest>,
     /// 可选动作标识或该执行者动作列表中的索引。
     pub(super) action: Option<ActionId>,
     /// 登记时的主目标实例，可能已经退场。
@@ -1105,7 +1105,7 @@ pub(super) struct State<'a, F> {
     /// 只在订阅动作目标结算时收集。攻击帧独立进出，整次施放的预告名单保留到收尾。
     pub(super) action_targets: Vec<UnitId>,
     /// 当前召唤物的身份用于自身调速、拉条及再次排队。
-    pub(super) current_summon: Option<SummonId>,
+    pub(super) current_summon: Option<timeline::SummonCast>,
     /// Runtime participants for the current reaction event only.
     pub(super) reaction: Option<Reaction>,
     pub(super) event: EventContext,

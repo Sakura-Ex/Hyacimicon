@@ -341,18 +341,24 @@ fn summoned_attack_distinguishes_execution_listener_and_unit_sources() {
     ] {
         assert_eq!(state.axes[state.summons[index].axis].dormant(), dormant);
         state
-            .with_source_scope(SourceScope::InheritPanel(Some(SummonId(index))), |state| {
-                let identity = state.attack_identity(OWNER);
-                assert_eq!(identity.subject, subject);
-                assert_eq!(identity.source, source);
-                assert_eq!(source.combatant(state), Some(OWNER));
-                assert_eq!(state.current_summon_owner(), Some(OWNER));
-                assert_eq!(
-                    state.execution_source(OWNER, state.current_summon),
-                    Source::Axis(state.summons[index].axis)
-                );
-                Ok(())
-            })
+            .with_source_scope(
+                SourceScope::InheritPanel(Some(state.summon_listener(SummonId(index)))),
+                |state| {
+                    let identity = state.attack_identity(OWNER);
+                    assert_eq!(identity.subject, subject);
+                    assert_eq!(identity.source, source);
+                    assert_eq!(source.combatant(state), Some(OWNER));
+                    assert_eq!(state.current_summon_owner(), Some(OWNER));
+                    assert_eq!(
+                        state.execution_source(
+                            OWNER,
+                            state.current_summon.map(timeline::SummonCast::id)
+                        ),
+                        Source::Axis(state.summons[index].axis)
+                    );
+                    Ok(())
+                },
+            )
             .unwrap();
         assert_eq!(state.current_summon_owner(), None);
     }
@@ -414,7 +420,7 @@ fn explicit_same_unit_restores_summon_and_panel_after_success_and_error() {
     let panel = Arc::new((Element::Fire, stats));
     state
         .with_source_scope(SourceScope::Unit(Some(panel.clone())), |state| {
-            let origin = SourceScope::InheritPanel(Some(SummonId(0)));
+            let origin = SourceScope::InheritPanel(Some(state.summon_listener(SummonId(0))));
             state.with_source_scope(origin, |state| {
                 // 出手者和面板都显式指定为本人，应使用实时攻击力 100，并隔离召唤增伤。
                 let mut explicit = additional(Target::SelfUnit, Target::SelfUnit);

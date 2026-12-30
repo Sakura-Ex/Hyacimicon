@@ -651,6 +651,8 @@ cargo clippy --locked -p battle-core --all-targets --all-features -- -D warnings
 
 召唤物在回合开始时被撤下，新部署从自己的排期开始等待。原回合仍以原主体派发结束事件。结束回调里的重召和提前立即作用于新部署，[原回合的收尾](../../../core/battle/src/engine/timeline/turns.rs)仅能重置自己的距离和下次提前量。变身移交控制权时沿用原部署。
 
+[召唤请求](../../../core/battle/src/engine/timeline/summons.rs)随受控出手、`ResumeSummon` 和召唤物自己的追击记录本次部署。撤下时取消该部署的请求，重新部署后可重新申请。续动只合并同一次部署尚未执行的续动，立即出手逐次排队。登记插入操作、恢复施放和命中末尾的回调都核对所持部署。旧动作保留来源，无法替新部署移动行动条或排队。`DeploySingleUseSummon` 的即时副本借用模板动作，模板休眠时也能执行，场上同名轴保留自己的自然行动。
+
 [时间线](../../../core/battle/src/engine/timeline/movement.rs)按实际位移处理当前距离和下回合预存量。当前轴按部署识别，`AdvanceByTurn` 对正在行动的部署预存位移，`AdvanceNext` 始终预存。立即行动参与就绪排序，忆灵机制和互妨触发的自然归零沿用自然同刻顺序。轮次、独立事件和变身时钟按各自的触发点排期。
 
 直接群拉按一批处理。`WithTargets` 或 `WithFilteredTargets` 选人后，若唯一的子效果是对 `ContextTarget` 拉条，整份名单也按一批处理。选区内有多项子效果时，逐人按声明顺序执行。

@@ -485,8 +485,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    pub(in crate::engine) fn act_summon(&mut self, i: SummonId) -> Result<(), String> {
-        let (owner, action) = self.summon_action(i);
+    pub(in crate::engine) fn act_summon(
+        &mut self,
+        cast: timeline::SummonCast,
+    ) -> Result<(), String> {
+        let Some((owner, action)) = self.resolve_summon(cast) else {
+            return Ok(());
+        };
         if self.units[owner]
             .modifiers
             .delta(Property::SummonRequiresUncontrolledOwner)?
@@ -495,7 +500,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         {
             return Ok(());
         }
-        self.execute_external(owner, action, CastSource::Summon(i), CastMode::Normal, None)
+        self.execute_external(
+            owner,
+            action,
+            CastSource::Summon(cast),
+            CastMode::Normal,
+            None,
+        )
     }
 
     pub(super) fn execute_controlled(

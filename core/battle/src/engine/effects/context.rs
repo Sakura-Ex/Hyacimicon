@@ -39,7 +39,7 @@ pub(super) struct AttackIdentity {
 
 /// 同步子任务可继承上层面板，或以单位身份指定本次状态面板。
 pub(in crate::engine) enum SourceScope {
-    InheritPanel(Option<SummonId>),
+    InheritPanel(Option<timeline::SummonCast>),
     Unit(Option<std::sync::Arc<(Element, Stats)>>),
 }
 
@@ -57,7 +57,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     /// 控制权可能随形态转移，面板修正按本次出手时的主人判断。
     pub(in crate::engine) fn current_summon_owner(&self) -> Option<UnitId> {
-        self.current_summon.map(|id| self.summon_action(id).0)
+        self.current_summon
+            .map(|cast| self.axes[self.summons[cast.id().0].axis].unit())
     }
 
     /// 伤害和受击事件沿用攻击的来源。可控轴的攻击起止另按轴名匹配监听。
@@ -67,8 +68,8 @@ impl<F: DamageFormula> State<'_, F> {
 
     pub(super) fn attack_identity(&self, actor: UnitId) -> AttackIdentity {
         let unit = Source::Unit(actor);
-        if let Some(id) = self.current_summon {
-            let summon = &self.summons[id.0];
+        if let Some(cast) = self.current_summon {
+            let summon = &self.summons[cast.id().0];
             let axis = Source::Axis(summon.axis);
             // 可控轴即使在动作末尾退场，攻击来源仍归当前出手单位。
             if summon.controlled {

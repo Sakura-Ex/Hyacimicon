@@ -643,7 +643,7 @@ enum SessionSetup {
 #[derive(Clone)]
 enum ResumeAction<'a> {
     Planned(PlannedAction<'a>),
-    Summon(SummonId),
+    Summon(timeline::SummonCast),
     Independent(usize),
     Moment(elation::PausedMoment),
 
@@ -1067,8 +1067,11 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                 permission = self.state.control_permission(*actor, action);
                 None
             }
-            Some(ResumeAction::Summon(i)) => {
-                let (owner, action) = self.state.summon_action(*i);
+            Some(ResumeAction::Summon(cast)) => {
+                let Some((owner, action)) = self.state.resolve_summon(*cast) else {
+                    self.selected_action = None;
+                    return Ok(());
+                };
                 permission = self.state.action_permission(owner, action);
                 None
             }
@@ -1105,7 +1108,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         match resume {
             ResumeAction::Planned(plan) => self.deliver_action(plan),
             ResumeAction::Moment(paused) => self.state.resume_moment(paused),
-            ResumeAction::Summon(i) => self.state.act_summon(i),
+            ResumeAction::Summon(cast) => self.state.act_summon(cast),
             ResumeAction::Independent(axis) => {
                 let AxisKind::Independent(id) = self.state.axes[axis].kind() else {
                     return Err("missing independent axis".into());

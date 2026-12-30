@@ -1033,6 +1033,98 @@ fn summon_with_the_designation_action_uses_the_owners_teammate_rule() {
         .contains_key(&"selected".into()));
 }
 
+fn control(active: bool, immediate: bool) -> Effect {
+    Effect::ControlSummon {
+        id: "summon".into(),
+        active,
+        immediate,
+    }
+}
+
+#[test]
+fn withdrawing_cancels_only_commands_for_that_deployment() {
+    for resume_again in [false, true] {
+        let mut s = opening_summon();
+        s.max_av = 110.;
+        s.mechanics.controlled_summons.insert("summon".into(), true);
+        let mut effects = vec![
+            control(true, true),
+            Effect::ResumeSummon,
+            control(false, false),
+            control(true, false),
+        ];
+        if resume_again {
+            effects.extend([Effect::ResumeSummon, Effect::ResumeSummon]);
+        }
+        s.allies[0].actions = vec![action("order", effects)];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, if resume_again { 2 } else { 1 });
+        close(
+            state(&r, UnitId(1)).hp,
+            if resume_again { 960. } else { 1000. },
+        );
+        assert!(summon(&r).present);
+        close(summon(&r).remaining_distance, 9200.);
+    }
+}
+
+#[test]
+fn the_old_cast_cannot_move_or_request_an_action_for_the_replacement() {
+    let mut s = opening_summon();
+    s.mechanics.controlled_summons.insert("summon".into(), true);
+    s.max_actions = 4;
+    s.mechanics.traditional_summons[0].action.effects.extend([
+        control(false, false),
+        control(true, false),
+        Effect::AdvanceByTurn {
+            target: Target::SelfUnit,
+            fraction: 1.,
+        },
+        Effect::Request {
+            kind: RequestKind::FollowUp,
+            action: Some("summon_strike".into()),
+            target: Target::SelfUnit,
+        },
+    ]);
+    // 首次自然行动在 125 AV，新部署只走过余下的 15 AV。
+    let r = simulate(&s, 42).unwrap();
+    assert_eq!(r.actions, 2);
+    close(state(&r, UnitId(1)).hp, 960.);
+    close(summon(&r).remaining_distance, 8800.);
+}
+
+#[test]
+fn an_immediate_copy_borrows_the_action_without_consuming_an_active_axis() {
+    for deploy in [false, true] {
+        let mut s = opening_summon();
+        s.max_av = 110.;
+        let copy = |immediate| Effect::DeploySingleUseSummon {
+            action: "summon_strike".into(),
+            immediate,
+        };
+        s.mechanics.traditional_summons[0].action.effects.extend([
+            Effect::Advance {
+                target: Target::SelfUnit,
+                fraction: 1.,
+            },
+            Effect::DismissSummon,
+        ]);
+        let mut effects = vec![copy(true)];
+        if deploy {
+            effects.push(copy(false));
+        }
+        s.allies[0].actions = vec![action("order", effects)];
+        let r = simulate(&s, 42).unwrap();
+        assert_eq!(r.actions, 2);
+        close(state(&r, UnitId(1)).hp, 960.);
+        assert_eq!(summon(&r).present, deploy);
+        close(
+            summon(&r).remaining_distance,
+            if deploy { 9200. } else { 10000. },
+        );
+    }
+}
+
 #[test]
 fn only_pending_resumptions_coalesce_and_immediate_commands_still_stack() {
     let command = Effect::ControlSummon {

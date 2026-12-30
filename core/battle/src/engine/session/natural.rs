@@ -50,8 +50,8 @@ impl<F: DamageFormula> SessionCore<'_, F> {
         {
             return Ok(());
         }
-        if let Some(i) = summon {
-            return self.start_action(ResumeAction::Summon(i), automatic);
+        if let Some(cast) = turn.summon_cast() {
+            return self.start_action(ResumeAction::Summon(cast), automatic);
         }
         self.state.recover_toughness(actor)?;
         self.state.normal_tier = 0;

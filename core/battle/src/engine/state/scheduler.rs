@@ -161,6 +161,20 @@ impl PendingQueue {
         });
     }
 
+    pub(in crate::engine) fn cancel_deployment(&mut self, deployment: axis::Deployment) {
+        self.retain_units(|p| !p.summon.is_some_and(|s| s.bound_to(deployment)));
+    }
+
+    pub(in crate::engine) fn transfer_summon(&mut self, id: SummonId, owner: UnitId) {
+        for (_, ability) in &mut self.abilities {
+            if let Ability::Unit(request) = ability {
+                if request.summon.is_some_and(|summon| summon.id() == id) {
+                    request.actor = owner;
+                }
+            }
+        }
+    }
+
     pub(in crate::engine) fn remove_summons(&mut self, owner: UnitId) {
         self.retain_units(|p| p.actor != owner || p.summon.is_none());
     }
@@ -274,6 +288,17 @@ impl PendingQueue {
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 登记与恢复共用部署校验。召唤轴可随变身转移，单位请求保持原执行者。
+    pub(in crate::engine) fn bind_request_owner(&self, request: &mut Pending) -> bool {
+        if let Some(summon) = request.summon {
+            let Some(owner) = summon.owner(self) else {
+                return false;
+            };
+            request.actor = owner;
+        }
+        true
+    }
+
     /// 插入行动和零收支效果共用同一轮的截止时点，包括复活罚时造成的同刻到期。
     pub(in crate::engine) fn cycle_allows_insert(&self) -> bool {
         !self.exhausted && (self.cycle_av() > 0. || self.rules().unit_before_cycle)

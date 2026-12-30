@@ -225,8 +225,8 @@ impl<F: DamageFormula> State<'_, F> {
                 let selected = self.selection(actor, id);
                 (selected.profile, selected.event_name)
             }
-            CastSource::Summon(id) => {
-                let binding = &self.action_profiles.summons[self.summons[id.0].declaration];
+            CastSource::Summon(cast) => {
+                let binding = &self.action_profiles.summons[self.summons[cast.id().0].declaration];
                 let profile = if binding.owner == unit.spec.rule_id {
                     binding.original
                 } else {

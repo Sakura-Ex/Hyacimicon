@@ -125,7 +125,7 @@ impl Axis {
         }
     }
 
-    fn deployment(&self, slot: usize) -> Deployment {
+    pub(super) fn deployment(&self, slot: usize) -> Deployment {
         Deployment {
             slot,
             generation: self.generation,

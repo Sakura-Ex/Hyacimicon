@@ -74,57 +74,21 @@ const ONE_STACK: &crate::expression::Expression =
     &crate::expression::Expression::Constant { value: 1. };
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    fn deploy_single_use_summon(
-        &mut self,
-        owner: UnitId,
-        action: EffectOrigin<'_>,
-        immediate: bool,
-    ) -> Result<(), String> {
-        let mut template = None;
-        for (index, summon) in self.summons.iter().enumerate() {
-            let axis = summon.axis;
-            if self.axes[axis].unit() != owner
-                || Some(summon.action.id.as_str()) != action.action()
-                || !summon.action.is_single_use_summon()
-            {
-                continue;
-            }
-            template = Some(SummonId(index));
-            if immediate {
-                break;
-            }
-            if self.axes[axis].dormant() {
-                return self.set_summon_active(index, owner, true);
-            }
-        }
-        let summon = template.ok_or_else(|| format!("missing single-use summon {action:?}"))?;
-        self.enqueue_summon(owner, summon, state::TargetPolicy::Normal)
-    }
-
-    fn enqueue_summon(
-        &mut self,
-        owner: UnitId,
-        summon: SummonId,
-        target_policy: state::TargetPolicy,
-    ) -> Result<(), String> {
-        self.enqueue(Pending {
-            actor: owner,
-            summon: Some(summon),
-            kind: RequestKind::FollowUp,
-            action: Some(ActionId(0)),
-            primary_target: None,
-            target_policy,
-        })
-    }
-
     fn self_summon(&self, target: Target) -> Option<SummonId> {
+        self.summon_source(target).map(timeline::SummonCast::id)
+    }
+
+    fn summon_source(&self, target: Target) -> Option<timeline::SummonCast> {
         self.current_summon.filter(|_| target == Target::SelfUnit)
     }
+
     fn effect_axis(&self, recipient: UnitId, target: Target) -> Option<usize> {
-        self.self_summon(target)
-            .map(|i| self.summons[i.0].axis)
-            .or(self.units[recipient].axis)
+        match self.summon_source(target) {
+            Some(cast) => cast.axis(self),
+            None => self.units[recipient].axis,
+        }
     }
+
     /// 独立响应从触发处读取目标。响应内的重选只供这一组效果使用。
     pub(in crate::engine) fn apply_response_effects(
         &mut self,
@@ -649,49 +613,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action: ref id,
                 immediate,
             } => self.deploy_single_use_summon(actor, id.into(), immediate)?,
-            ResumeSummon => {
-                let mut active = self.summons.iter().enumerate().filter(|(_, summon)| {
-                    let axis = &self.axes[summon.axis];
-                    axis.unit() == actor
-                        && axis.active(&self.units)
-                        && !summon.action.is_single_use_summon()
-                });
-                if let Some((index, _)) = active.next() {
-                    if active.next().is_some() {
-                        return Err("resume requires one active permanent summon".into());
-                    }
-                    self.enqueue_summon(actor, SummonId(index), state::TargetPolicy::ResumeSummon)?;
-                }
-            }
+            ResumeSummon => self.resume_summon(actor)?,
             ControlSummon {
                 ref id,
                 active,
                 immediate,
-            } => {
-                let index = self
-                    .summons
-                    .iter()
-                    .position(|summon| {
-                        let axis = &self.axes[summon.axis];
-                        axis.unit() == actor && axis.named(id)
-                    })
-                    .ok_or_else(|| format!("unknown controlled summon {id}"))?;
-                if !self.summons[index].controlled {
-                    return Err(format!("summon {id} is not controllable"));
-                }
-                self.set_summon_active(index, actor, active)?;
-                if immediate && active {
-                    self.enqueue_summon(actor, SummonId(index), state::TargetPolicy::Normal)?;
-                }
-            }
-            DismissSummon => {
-                let i = self.current_summon.ok_or("dismiss requires a summon")?;
-                let axis = self.summons[i.0].axis;
-                // 插入的即时副本借用动作，保留场上同类召唤物的自然回合。
-                if self.is_turn_axis(axis) {
-                    self.dismiss_summon(i.0, actor);
-                }
-            }
+            } => self.control_summon(actor, id, active, immediate)?,
+            DismissSummon => self.dismiss_acting_summon()?,
             PerformerArea { technique } => {
                 self.unit_attack(actor, action, SkillAttack::Area { technique })?
             }
@@ -1654,7 +1582,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 max_uses,
                 ref effects,
             } => {
-                let owner = self.execution_source(actor, self.current_summon);
+                let owner =
+                    self.execution_source(actor, self.current_summon.map(timeline::SummonCast::id));
                 if self.limits.consume(scope, owner, key, max_uses)? {
                     self.apply_effects(actor, action, effects)?;
                 }
@@ -2354,18 +2283,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 _ => {
                     for recipient in self.targets(actor, action, target)? {
-                        let summon = self.self_summon(target);
-                        let selected =
-                            id.as_ref()
-                                .map(|id| {
-                                    match summon {
-                                        Some(i) => (&self.summons[i.0].action.id == id)
-                                            .then_some(ActionId(0)),
-                                        None => self.action_table(recipient).find(id, |_| true),
-                                    }
-                                    .ok_or_else(|| format!("unknown requested action {id}"))
-                                })
-                                .transpose()?;
+                        let summon = self
+                            .summon_source(target)
+                            .map(timeline::SummonCast::request);
+                        let selected = id
+                            .as_ref()
+                            .map(|id| {
+                                match summon {
+                                    Some(i) => (&self.summons[i.id().0].action.id == id)
+                                        .then_some(ActionId(0)),
+                                    None => self.action_table(recipient).find(id, |_| true),
+                                }
+                                .ok_or_else(|| format!("unknown requested action {id}"))
+                            })
+                            .transpose()?;
                         self.enqueue(Pending {
                             summon,
                             actor: recipient,
