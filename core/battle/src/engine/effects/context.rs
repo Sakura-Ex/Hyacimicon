@@ -117,6 +117,107 @@ impl<F: DamageFormula> State<'_, F> {
     }
 }
 
+/// 命中末尾复用登记时的事件和选人输入。反应权限仅在同步回调内有效。
+/// 临时变量、别名与状态攻击快照随响应保存，常驻变量和实时面板留在战斗状态。
+#[derive(Clone)]
+pub(super) struct CapturedResponse {
+    executor: combat::DamageLife,
+    source: Option<combat::DamageLife>,
+    target: Option<combat::DamageLife>,
+    attack: combat::AttackRef,
+    event: EventContext,
+    depth: u32,
+    targets: state::TargetContext,
+    primary: Option<UnitId>,
+    summon: Option<timeline::SummonCast>,
+    panel: Option<std::sync::Arc<(Element, Stats)>>,
+    variables: crate::dynamic_scope::ScopeFrames,
+    damage: state::DamageContext,
+    aliases: Vec<(UnitId, AttackType, AttackType)>,
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    /// 新事件从独立的标记和状态面板开始。嵌套与延后响应均在返回时恢复外围现场。
+    pub(super) fn with_event_context<T>(
+        &mut self,
+        event: EventContext,
+        depth: u32,
+        reaction: Option<Reaction>,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let outer_event = std::mem::replace(&mut self.event, event);
+        let outer_depth = std::mem::replace(&mut self.event_depth, depth);
+        let outer_reaction = std::mem::replace(&mut self.reaction, reaction);
+        let tag = self.damage_context.tag.take();
+        let panel = self.modifier_snapshot.take();
+        let result = run(self);
+        self.modifier_snapshot = panel;
+        self.damage_context.tag = tag;
+        self.reaction = outer_reaction;
+        self.event_depth = outer_depth;
+        self.event = outer_event;
+        result
+    }
+
+    pub(super) fn capture_response(&mut self, actor: UnitId) -> CapturedResponse {
+        CapturedResponse {
+            executor: self.damage_life(actor),
+            source: self
+                .event
+                .source
+                .and_then(|s| s.combatant(self))
+                .map(|i| self.damage_life(i)),
+            target: self.event.target.map(|i| self.damage_life(i)),
+            attack: self.capture_attack(),
+            event: self.event,
+            depth: self.event_depth,
+            targets: self.target_context,
+            primary: self.bound_target,
+            summon: self.current_summon,
+            panel: self.modifier_snapshot.clone(),
+            variables: self.dynamic_scopes.clone(),
+            damage: self.damage_context,
+            aliases: self.attack_type_aliases.clone(),
+        }
+    }
+}
+
+impl CapturedResponse {
+    pub(super) fn execute<F: DamageFormula>(
+        self,
+        state: &mut State<'_, F>,
+        origin: EffectOrigin<'_>,
+        effects: &[Effect],
+    ) -> Result<(), String> {
+        let actor = self.executor.victim;
+        // 旁观者仍可响应原生命的死亡。部署资格沿用轴签发的施放身份。
+        if !state.units[actor].alive()
+            || !self.executor.same_life(state)
+            || self.source.is_some_and(|s| !s.same_life(state))
+            || self.target.is_some_and(|t| !t.same_life(state))
+            || self.summon.is_some_and(|cast| cast.owner(state).is_none())
+        {
+            return Ok(());
+        }
+        state.with_captured_attack(self.attack, |state| {
+            state.with_event_context(self.event, self.depth, None, |state| {
+                let variables = std::mem::replace(&mut state.dynamic_scopes, self.variables);
+                let aliases = std::mem::replace(&mut state.attack_type_aliases, self.aliases);
+                let damage = std::mem::replace(&mut state.damage_context, self.damage);
+                state.modifier_snapshot = self.panel;
+                let result =
+                    state.with_source_scope(SourceScope::InheritPanel(self.summon), |state| {
+                        state.execute_response(actor, origin, effects, self.primary, self.targets)
+                    });
+                state.damage_context = damage;
+                state.attack_type_aliases = aliases;
+                state.dynamic_scopes = variables;
+                result
+            })
+        })
+    }
+}
+
 /// 结算后的监听读取命中时的类别，此时外层攻击或提供别名的状态可能已结束。
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct HitType {

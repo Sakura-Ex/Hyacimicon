@@ -5,8 +5,8 @@ mod toughness;
 
 use super::{AttackType, FinalFormulaType, Target};
 pub(super) use damage::{
-    AttackFrame, DamageBatch, DamageLife, DotTick, DotTrigger, IndependentDamage, PendingHit,
-    Receipt,
+    AttackRef, Attacks, DamageBatch, DamageLife, DotTick, DotTrigger, IndependentDamage,
+    PendingHit, Receipt,
 };
 
 /// 主动持续伤害和普通攻击预览下一击，附伤、周期结算和击破保留当前序号。

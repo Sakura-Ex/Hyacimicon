@@ -101,7 +101,7 @@ impl<F: DamageFormula> State<'_, F> {
         {
             return self.for_each_active(actor, items, step);
         }
-        self.attack.preview.push(AttackPreview {
+        self.attack.preview_stack().push(AttackPreview {
             steps: PreviewTarget::list(effects, 0),
             ..Default::default()
         });
@@ -109,7 +109,7 @@ impl<F: DamageFormula> State<'_, F> {
             if state.attack.snapshot().is_none() {
                 let frame = state
                     .attack
-                    .preview
+                    .preview_stack()
                     .last_mut()
                     .expect("active preview list");
                 let node = effect.semantics();
@@ -125,7 +125,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
             step(state, (index, effect))
         });
-        self.attack.preview.pop();
+        self.attack.preview_stack().pop();
         result
     }
 
@@ -134,7 +134,7 @@ impl<F: DamageFormula> State<'_, F> {
             && self.event_depth == 0
             && self.attack.owner() == Some(actor)
         {
-            self.attack.preview.last_mut()
+            self.attack.preview_stack().last_mut()
         } else {
             None
         }
@@ -247,11 +247,10 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         explicit: Option<&[Effect]>,
     ) -> Result<(), String> {
-        self.attack_serial += 1;
         if let Some(id) = action.action().filter(|_| self.event_depth == 0) {
             self.companions.attack_start(actor, id, self.bound_target);
         }
-        self.attack.start(self.attack_serial, self.bound_target);
+        self.attack.start(self.bound_target);
         self.attack_event(BattleEvent::AttackStart, actor, action, self.bound_target)?;
         if self.observes_selection() && self.event_depth == 0 && !self.attack.listener() {
             self.announce_attack_selection(actor, action, explicit)?;
@@ -431,10 +430,7 @@ impl<F: DamageFormula> State<'_, F> {
             Scope::Listener(_) => AttackBoundary::Listener,
         };
         let linked = matches!(mode, Scope::Linked(_)) || self.is_linked_actor(actor);
-        let frame = self
-            .attack
-            .nested(actor, self.event_depth, linked, boundary);
-        self.with_attack_frame(frame, |state| {
+        self.with_unit_attack(actor, linked, boundary, |state| {
             state.with_damage_context(Default::default(), |state| {
                 state.damage_context.begin_attack();
                 match mode {

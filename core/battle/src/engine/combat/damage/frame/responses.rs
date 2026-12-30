@@ -1,14 +1,14 @@
 //! 首次响应、攻击组收尾和独立轴的命中入口。派发事件时只借用预留，允许结算重入。
 use super::*;
 
-impl AttackFrame {
+impl Attacks {
     /// 组内首次响应前冻结盾层。重入同一条生命时保留原来的快照。
     pub(in crate::engine) fn begin_group_response(
         &mut self,
         life: DamageLife,
         shields: impl Iterator<Item = (UnitId, u32)>,
     ) -> bool {
-        let target = self.group.target(life);
+        let target = self.active_mut().group.target(life);
         if target.responded {
             return false;
         }
@@ -74,7 +74,7 @@ impl<F: DamageFormula> State<'_, F> {
                         && pending
                             .actor()
                             .is_some_and(|i| self.units[i].ally == self.units[victim].ally)
-                    || !self.attack.claim_response(&pending, event)
+                    || !self.attack.active_mut().claim_response(&pending, event)
                 {
                     continue;
                 }
@@ -96,7 +96,7 @@ impl<F: DamageFormula> State<'_, F> {
             }
         }
         if guard == Some(victim) && !self.attack.guard_offered() {
-            self.attack.guard = FrontGuard::Offered(victim);
+            self.attack.active_mut().guard = FrontGuard::Offered(victim);
             if !self.dispatch_before_hit(
                 &pending,
                 BattleEvent::BeforeFrontCharacterDamage,
@@ -202,7 +202,7 @@ impl<F: DamageFormula> State<'_, F> {
             AttackKey::Unit(actor, _) => self.attack_source(actor),
             AttackKey::Axis(axis) => Source::Axis(axis),
         };
-        self.attack.group.primary = None;
+        self.attack.active_mut().group.primary = None;
         let receipts = self.attack.receipts();
         if self.observes_received_attack() {
             for receipt in &receipts {
@@ -214,7 +214,7 @@ impl<F: DamageFormula> State<'_, F> {
         if let Some(actor) = self.attack.owner {
             self.dispatch_front_attacks(actor, action, &receipts)?;
         }
-        self.attack.next_group();
+        self.attack.active_mut().next_group();
         Ok(())
     }
 

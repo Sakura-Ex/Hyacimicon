@@ -96,7 +96,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
         action: EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
-        self.with_callback_targets(|state| state.apply_effects(actor, action, effects))
+        self.execute_response(
+            actor,
+            action,
+            effects,
+            self.bound_target,
+            self.target_context,
+        )
+    }
+
+    /// 同步与延后回调各自使用入口绑定，所有退出路径都恢复外层目标。
+    fn execute_response(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        effects: &[Effect],
+        primary: Option<UnitId>,
+        targets: state::TargetContext,
+    ) -> Result<(), String> {
+        self.with_callback_targets(|state| {
+            state.bound_target = primary;
+            state.target_context = targets;
+            state.apply_effects(actor, action, effects)
+        })
     }
 
     /// 顺序执行每个子效果，保留单效果入口的计数和递归限制。

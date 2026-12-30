@@ -571,3 +571,87 @@ fn controlled_axis_follows_the_temporary_form_and_returns_with_its_owner() {
     state.finish_form().unwrap();
     assert_eq!(controlled.combatant(&state), Some(OWNER));
 }
+
+/// 子攻击已退出后，根任务报错也要还原正在结算的命中，撤销它派生的剩余任务。
+#[test]
+fn failed_deferred_response_restores_the_parent_frame_and_inputs() {
+    let scene = duel();
+    let mut state = prepare(&scene);
+    state.attack.begin_cast(OWNER);
+    state.attack.start(Some(FOE));
+    state.bound_target = Some(FOE);
+    state.damage_context.tag = Some(3);
+    let result = state.with_hit_boundary(|state| {
+        state.with_unit_attack(OWNER, false, state::AttackBoundary::Instance, |state| {
+            state.attack.start(Some(OWNER));
+            let event = state.attack_event_context(OWNER.into(), Some(FOE));
+            state.with_event_context(event, 1, None, |state| {
+                state.with_bound_target(Some(OWNER), |state| {
+                    state.at_hit_end(
+                        OWNER,
+                        ACTION,
+                        true,
+                        &[
+                            Effect::AtHitEnd {
+                                root: true,
+                                effects: vec![],
+                            },
+                            Effect::SetDynamicValue {
+                                key: "missing".into(),
+                                value: Expression::Event {
+                                    field: EventValue::TargetAttackDamage,
+                                },
+                                target: Target::SelfUnit,
+                            },
+                        ],
+                    )
+                })
+            })
+        })
+    });
+    assert_eq!(
+        result.unwrap_err(),
+        "target attack damage requires damage or unit_attacked"
+    );
+    assert_eq!(state.attack.snapshot().unwrap().id, 1);
+    assert_eq!(state.event_depth, 0);
+    assert!(state.event.attack_snapshot().is_none());
+    assert_eq!(state.bound_target, Some(FOE));
+    assert!(!state.in_target_response);
+    assert_eq!(state.damage_context.tag, Some(3));
+    assert!(state.hit_tasks.is_empty());
+}
+
+/// 行动条仍是同一槽位。只有继续沿用登记时部署的召唤物可以执行命中末尾的效果。
+#[test]
+fn deferred_summon_response_requires_the_registered_deployment() {
+    let scene = summon_scene();
+    for replaced in [false, true] {
+        let mut state = prepare(&scene);
+        state.spawn_opening_summons().unwrap();
+        let cast = state.summon_listener(SummonId(0));
+        let hp = state.units[FOE].hp;
+        state
+            .with_hit_boundary(|state| {
+                state.with_source_scope(SourceScope::InheritPanel(Some(cast)), |state| {
+                    state.at_hit_end(
+                        OWNER,
+                        ACTION,
+                        true,
+                        &[Effect::TrueDamage {
+                            target: Target::AllEnemies,
+                            amount: Expression::Constant { value: 1. },
+                        }],
+                    )
+                })?;
+                if replaced {
+                    state.control_summon(OWNER, "controlled", false, false)?;
+                    state.control_summon(OWNER, "controlled", true, false)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(state.units[FOE].hp, if replaced { hp } else { hp - 1. });
+        assert!(state.current_summon.is_none());
+    }
+}

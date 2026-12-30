@@ -912,8 +912,7 @@ pub(super) struct State<'a, F> {
     /// 正在同步执行的能力任务层数。按名引用形成的环独立计数。
     pub(super) ability_depth: u8,
     pub(super) target_context: TargetContext,
-    pub(super) attack_serial: u64,
-    pub(super) attack: combat::AttackFrame,
+    pub(super) attack: combat::Attacks,
     /// 联合攻击的事件深度与逐目标累计值。嵌套监听的独立攻击使用自己的统计。
     pub(super) joint_damage: Option<(u32, Vec<(UnitId, f64)>)>,
     /// 由动作中的明确边界控制，普通攻击沿用逐段死亡判定。
@@ -1395,13 +1394,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
             attached_abilities: BTreeMap::new(),
             ability_depth: 0,
             target_context: Default::default(),
-            attack_serial: 0,
             action_targets: Vec::new(),
             joint_damage: None,
             deferred_deaths: None,
             hit_tasks: Vec::new(),
             death_record: None,
-            attack: combat::AttackFrame::new(opening.track_segments),
+            attack: combat::Attacks::new(opening.track_segments),
             current_summon: None,
             reaction: None,
             event: EventContext::default(),

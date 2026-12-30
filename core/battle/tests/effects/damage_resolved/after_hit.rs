@@ -284,3 +284,136 @@ fn each_pending_task_rechecks_its_own_participants_after_the_previous_task() {
         }
     }
 }
+
+/// 子攻击结束后才轮到根队列。两项任务和任务再登记的附伤都读写同一份子攻击累计。
+#[test]
+fn root_queue_preserves_the_child_attack_for_counted_and_chained_additions() {
+    use EventValue::*;
+    for explicit in [false, true] {
+        let mut s = scene(vec![tagged(1, 30.)]);
+        install_profiles(&mut s);
+        let inner = if explicit {
+            Effect::AttackInstance {
+                effects: vec![tagged(2, 7.), tagged(3, 11.)],
+            }
+        } else {
+            tagged(2, 7.)
+        };
+        let extra = |tag, amount| Effect::WithDamageTag {
+            tag,
+            effects: vec![additional(amount, true)],
+        };
+        s.mechanics.triggers = vec![
+            listen(
+                BattleEvent::Hit,
+                vec![
+                    on_tag(
+                        1,
+                        vec![inner, later(true, vec![record("parent", AttackDamage)])],
+                    ),
+                    on_tag(
+                        2,
+                        vec![
+                            later(
+                                true,
+                                vec![
+                                    record("before", AttackDamage),
+                                    record("index", HitIndex),
+                                    extra(4, 5.),
+                                ],
+                            ),
+                            later(true, vec![record("after", AttackDamage)]),
+                        ],
+                    ),
+                    on_tag(
+                        4,
+                        vec![
+                            record("first_id", AttackId),
+                            record("first_index", HitIndex),
+                            later(true, vec![extra(5, 3.)]),
+                        ],
+                    ),
+                    on_tag(
+                        5,
+                        vec![record("last_id", AttackId), record("sum", AttackDamage)],
+                    ),
+                ],
+            ),
+            listen(
+                BattleEvent::BeforeDamage,
+                vec![on_tag(4, vec![record("preview", AttackId)])],
+            ),
+            listen(
+                BattleEvent::AfterAttack,
+                vec![
+                    record("outer_id", AttackId),
+                    record("outer_end", AttackDamage),
+                ],
+            ),
+        ];
+        let result = simulate(&s, 8).unwrap();
+        let values = &state(&result, UnitId(0)).dynamic_values;
+        let inner_total = if explicit { 18. } else { 7. };
+        for (key, expected) in [
+            ("before", inner_total),
+            ("index", 1.),
+            ("first_index", 1.),
+            ("after", inner_total + 5.),
+            ("sum", inner_total + 8.),
+            ("preview", 2.),
+            ("first_id", 2.),
+            ("last_id", 2.),
+            ("parent", 30.),
+            ("outer_id", 1.),
+            ("outer_end", 30.),
+        ] {
+            close(values[&key.into()], expected);
+        }
+        close(state(&result, UnitId(1)).hp, 962. - inner_total);
+    }
+}
+
+/// 嵌套真伤的事件没有攻击编号。根队列归还外层时，附伤及其追击标记都留在空作用域。
+#[test]
+fn an_unattached_task_cannot_credit_the_attack_draining_the_queue() {
+    let mut s = scene(vec![tagged(1, 30.)]);
+    install_profiles(&mut s);
+    let mut extra = additional(5., true);
+    if let Effect::AdditionalDamage { attack_type, .. } = &mut extra {
+        *attack_type = AttackType::Insert;
+    }
+    s.mechanics.triggers = vec![
+        listen(
+            BattleEvent::Hit,
+            vec![
+                on_tag(
+                    1,
+                    vec![Effect::WithDamageTag {
+                        tag: 2,
+                        effects: vec![Effect::TrueDamage {
+                            target: Target::EventTarget,
+                            amount: Expression::Constant { value: 7. },
+                        }],
+                    }],
+                ),
+                on_tag(2, vec![later(true, vec![extra])]),
+            ],
+        ),
+        listen(
+            BattleEvent::AttackCompleted,
+            vec![
+                record("outer", EventValue::AttackDamage),
+                Effect::Conditional {
+                    condition: Condition::AttackIncludesFollowUp,
+                    then_effects: vec![reward(1.)],
+                    else_effects: vec![],
+                },
+            ],
+        ),
+    ];
+    let r = simulate(&s, 9).unwrap();
+    close(state(&r, UnitId(1)).hp, 958.);
+    let actor = state(&r, UnitId(0));
+    close(actor.dynamic_values[&"outer".into()], 30.);
+    close(actor.energy, 0.);
+}

@@ -7,6 +7,8 @@ use crate::engine::resolution_batch::BatchEntries;
 use state::{AttackBoundary, AttackSnapshot, GroupSuperBreak};
 
 mod responses;
+mod scope;
+pub(in crate::engine) use scope::{AttackRef, Attacks};
 
 /// 独立轴沿用自己的事件身份，不占用单位攻击编号。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -162,7 +164,7 @@ pub(in crate::engine) struct AttackFrame {
     /// 动作直接攻击已通知的目标。实际受击前可能退场，故与命中名单分开。
     announced_targets: Vec<UnitId>,
     /// 隐式攻击首次开启之前，各层当前效果与尚未执行的预告。
-    pub(in crate::engine) preview: Vec<effects::AttackPreview>,
+    preview: Vec<effects::AttackPreview>,
     /// 逐人展开选人组时保留最低生命比例候选。独立攻击使用自己的名单。
     guard_candidate: Option<UnitId>,
     guard: FrontGuard,
@@ -171,7 +173,7 @@ pub(in crate::engine) struct AttackFrame {
 }
 
 impl AttackFrame {
-    pub(in crate::engine) fn new(track_groups: bool) -> Self {
+    fn new(track_groups: bool) -> Self {
         Self {
             track_groups,
             ..Self::default()
@@ -182,29 +184,6 @@ impl AttackFrame {
         self.axis
             .map(AttackKey::Axis)
             .or_else(|| Some(AttackKey::Unit(self.owner?, self.snapshot?.id)))
-    }
-
-    /// 独立攻击沿用场景的分组统计开关，拥有自己的受击和重选名单。
-    pub(in crate::engine) fn nested(
-        &self,
-        actor: UnitId,
-        depth: u32,
-        linked: bool,
-        boundary: AttackBoundary,
-    ) -> Self {
-        Self {
-            owner: Some(actor),
-            depth,
-            linked,
-            boundary,
-            ..Self::new(self.track_groups)
-        }
-    }
-
-    /// 动作付款前固定所属单位，后续子攻击通过独立帧切换来源。
-    pub(in crate::engine) fn begin_cast(&mut self, actor: UnitId) {
-        debug_assert!(self.snapshot.is_none() && self.axis.is_none());
-        self.owner = Some(actor);
     }
 
     pub(in crate::engine) fn owner(&self) -> Option<UnitId> {
@@ -223,10 +202,6 @@ impl AttackFrame {
         self.completed
     }
 
-    pub(in crate::engine) fn complete(&mut self) -> bool {
-        !std::mem::replace(&mut self.completed, true)
-    }
-
     pub(in crate::engine) fn listener(&self) -> bool {
         self.boundary == AttackBoundary::Listener
     }
@@ -235,75 +210,16 @@ impl AttackFrame {
         self.boundary == AttackBoundary::Manual
     }
 
-    /// 弹射先开段再执行子效果。首次命中前的隐式攻击仍由动作负责收尾。
-    pub(in crate::engine) fn mark_group_end(&mut self) -> bool {
-        let Some(attack) = self.snapshot else {
-            return false;
-        };
-        if self.boundary == AttackBoundary::Instance
-            || (self.boundary == AttackBoundary::Action && attack.hit_index == 0)
-        {
-            return false;
-        }
-        self.boundary = AttackBoundary::Manual;
-        true
-    }
-
-    pub(in crate::engine) fn claim_announcement(&mut self, victim: UnitId) -> bool {
-        self.announced_targets.record_once(victim)
-    }
-
     pub(in crate::engine) fn guard_candidate(&self) -> Option<UnitId> {
         self.guard_candidate
-    }
-
-    pub(in crate::engine) fn replace_guard_candidate(
-        &mut self,
-        target: Option<UnitId>,
-    ) -> Option<UnitId> {
-        std::mem::replace(&mut self.guard_candidate, target)
     }
 
     pub(super) fn guard_offered(&self) -> bool {
         !matches!(self.guard, FrontGuard::Available)
     }
 
-    /// 护卫响应沿用本击提供的受击者，重选无法重定向保护。
-    pub(in crate::engine) fn accept_guard(&mut self) {
-        if let FrontGuard::Offered(victim) = self.guard {
-            self.guard = FrontGuard::Accepted(victim);
-        }
-    }
-
     pub(super) fn guards(&self, victim: UnitId) -> bool {
         matches!(self.guard, FrontGuard::Accepted(i) if i == victim)
-    }
-
-    /// 同组、同一生命的同元素转化共享逐来源的数值，按首次削韧顺序结算。
-    pub(in crate::engine) fn group_super_break(
-        &mut self,
-        life: DamageLife,
-        element: Element,
-    ) -> &mut GroupSuperBreak {
-        let pending = &mut self.group_super_breaks;
-        let index = pending
-            .iter()
-            .position(|item| item.life == life && item.element == element)
-            .unwrap_or_else(|| {
-                pending.push(GroupSuperBreak {
-                    life,
-                    element,
-                    skill: Vec::new(),
-                    trace: Vec::new(),
-                    team: Vec::new(),
-                });
-                pending.len() - 1
-            });
-        &mut pending[index]
-    }
-
-    pub(in crate::engine) fn take_group_super_breaks(&mut self) -> Vec<GroupSuperBreak> {
-        std::mem::take(&mut self.group_super_breaks)
     }
 
     pub(in crate::engine) fn finishing(&self) -> bool {
@@ -330,15 +246,6 @@ impl AttackFrame {
         self.depth == depth && self.owner == Some(actor)
     }
 
-    pub(in crate::engine) fn start(&mut self, id: u64, original: Option<UnitId>) {
-        self.original_target = original;
-        self.snapshot = Some(AttackSnapshot {
-            id,
-            toughness_loss: std::mem::take(&mut self.opening_toughness_loss),
-            ..Default::default()
-        });
-    }
-
     pub(in crate::engine) fn snapshot(&self) -> Option<AttackSnapshot> {
         self.snapshot
     }
@@ -349,33 +256,6 @@ impl AttackFrame {
 
     pub(in crate::engine) fn original_target(&self) -> Option<UnitId> {
         self.original_target
-    }
-
-    pub(in crate::engine) fn record_toughness(&mut self, loss: f64) -> Result<(), String> {
-        let total = match &mut self.snapshot {
-            Some(snapshot) => &mut snapshot.toughness_loss,
-            None => &mut self.opening_toughness_loss,
-        };
-        *total = finite(*total + loss, "attack toughness loss")?;
-        Ok(())
-    }
-
-    /// 同一动态段或弹射段中的子命中沿用已有段号。
-    pub(in crate::engine) fn begin_segment(&mut self) -> bool {
-        if self.in_segment {
-            return false;
-        }
-        let attack = self
-            .snapshot
-            .as_mut()
-            .expect("attack started before segment");
-        attack.segment_index += 1;
-        self.in_segment = true;
-        true
-    }
-
-    pub(in crate::engine) fn end_segment(&mut self) {
-        self.in_segment = false;
     }
 
     /// 只读投影已登记且仍有效的原命中。受击回调不传当前击，伤害预览才传入。
@@ -398,30 +278,6 @@ impl AttackFrame {
     fn claim_response(&mut self, pending: &PendingHit, event: BattleEvent) -> bool {
         !self.targets.contains(&pending.life.victim)
             && self.responses.record_once((pending.life, event))
-    }
-
-    pub(in crate::engine) fn claim_hp_loss(
-        &mut self,
-        attack: Option<AttackSnapshot>,
-        pool: UnitId,
-    ) -> bool {
-        if attack.zip(self.snapshot).is_some_and(|(a, b)| a.id == b.id) {
-            self.hp_loss_targets.record_once(pool)
-        } else {
-            true
-        }
-    }
-
-    pub(in crate::engine) fn claim_front(
-        &mut self,
-        character: Option<UnitId>,
-        target: Option<UnitId>,
-    ) -> (Option<UnitId>, Option<UnitId>) {
-        let character = character.filter(|_| !self.front_character_notified);
-        let target = target.filter(|_| !self.front_target_notified);
-        self.front_character_notified |= character.is_some();
-        self.front_target_notified |= target.is_some();
-        (character, target)
     }
 
     pub(in crate::engine) fn received_with_shield(
@@ -453,13 +309,6 @@ impl AttackFrame {
         self.any_follow_up
     }
 
-    /// 角色奖励和 AfterAttack 读取组末当时的分类，监听器追加的追击随后并入整次攻击。
-    pub(in crate::engine) fn finish_follow_up(&mut self) -> bool {
-        let hit = std::mem::take(&mut self.group.follow_up);
-        self.any_follow_up |= hit;
-        hit
-    }
-
     fn receipts(&self) -> Vec<Receipt> {
         self.group
             .recipients
@@ -475,6 +324,12 @@ impl AttackFrame {
             .collect()
     }
 
+    fn finish_follow_up(&mut self) -> bool {
+        let hit = std::mem::take(&mut self.group.follow_up);
+        self.any_follow_up |= hit;
+        hit
+    }
+
     fn next_group(&mut self) {
         self.finish_follow_up();
         for id in self.group.modifiers.drain(..) {
@@ -486,31 +341,6 @@ impl AttackFrame {
         self.group.entries.clear();
         self.group.marks.clear();
     }
-
-    /// 动作结束后再复用存储。预留始终随当前命中或批次退出。
-    pub(in crate::engine) fn clear_action(&mut self) {
-        debug_assert!(self.depth == 0 && !self.in_segment && !self.finishing());
-        self.next_group();
-        self.group.number = 0;
-        self.owner = None;
-        self.snapshot = None;
-        self.original_target = None;
-        self.original_hit = false;
-        self.completed = false;
-        self.any_follow_up = false;
-        self.opening_toughness_loss = 0.;
-        self.group_super_breaks.clear();
-        self.guard_candidate = None;
-        self.guard = FrontGuard::Available;
-        self.boundary = AttackBoundary::Action;
-        self.targets.clear();
-        self.responses.clear();
-        self.hp_loss_targets.clear();
-        self.announced_targets.clear();
-        self.prior_modifiers.clear();
-        self.front_character_notified = false;
-        self.front_target_notified = false;
-    }
 }
 
 impl<F> State<'_, F> {
@@ -519,31 +349,13 @@ impl<F> State<'_, F> {
         &mut self,
         dispatch: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let outer = self.attack.listener_targets.replace(Vec::new());
+        let outer = self
+            .attack
+            .active_mut()
+            .listener_targets
+            .replace(Vec::new());
         let result = dispatch(self);
-        self.attack.listener_targets = outer;
-        result
-    }
-
-    /// 切换整个攻击帧。回到父帧时只向同一出手者的收尾重选开放监听器命中。
-    pub(in crate::engine) fn with_attack_frame<T>(
-        &mut self,
-        frame: AttackFrame,
-        run: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        let listener = frame.boundary == AttackBoundary::Listener;
-        let parent = std::mem::replace(&mut self.attack, frame);
-        let result = run(self);
-        let child = std::mem::replace(&mut self.attack, parent);
-        if listener && self.attack.owner == child.owner {
-            if let Some(extra) = &mut self.attack.listener_targets {
-                for target in child.targets {
-                    if !self.attack.targets.contains(&target) {
-                        extra.record_once(target);
-                    }
-                }
-            }
-        }
+        self.attack.active_mut().listener_targets = outer;
         result
     }
 }
@@ -557,7 +369,7 @@ impl DamageSettlement {
         amount: f64,
     ) {
         let pending = credit.pending;
-        let frame = &mut state.attack;
+        let frame = state.attack.active_mut();
         debug_assert!(pending.belongs_to(frame) && pending.group == frame.group.number);
         let life = pending.life;
         let victim = life.victim;
@@ -598,7 +410,7 @@ impl<F: DamageFormula> State<'_, F> {
             && (matches!(actor, Source::Axis(_))
                 || self.damage_attack_snapshot(true).is_some() && actor.unit() == self.attack.owner)
         {
-            self.attack.group.target(life).blocked = true;
+            self.attack.active_mut().group.target(life).blocked = true;
         }
     }
 
@@ -607,7 +419,7 @@ impl<F: DamageFormula> State<'_, F> {
             && ty.matches(AttackType::Insert)
             && self.attack.owner.map(Source::Unit) == Some(actor)
         {
-            self.attack.group.follow_up = true;
+            self.attack.active_mut().group.follow_up = true;
         }
     }
 
@@ -634,12 +446,12 @@ impl<F: DamageFormula> State<'_, F> {
         // 逐目标计入同次攻击引爆的持续伤害，整次攻击排除持续伤害。真伤保留单笔读数。
         if (in_attack || on_axis) && !matches!(kind, HitKind::Attack(AttackType::TrueDamage)) {
             if self.attack.track_groups {
-                let total = &mut self.attack.group.target(life).damage;
+                let total = &mut self.attack.active_mut().group.target(life).damage;
                 *total = finite(*total + amount, "target attack damage")?;
                 target_total = *total;
             }
             if !matches!(kind, HitKind::Attack(AttackType::Dot)) {
-                if let Some(snapshot) = self.attack.snapshot.as_mut() {
+                if let Some(snapshot) = self.attack.active_mut().snapshot.as_mut() {
                     snapshot.damage_total += amount;
                 }
             }

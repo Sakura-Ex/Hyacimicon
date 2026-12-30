@@ -366,36 +366,25 @@ impl<'a, F: DamageFormula> State<'a, F> {
         reaction: Option<Reaction>,
         context: EventContext,
     ) -> Result<(), String> {
-        self.event_depth += 1;
-        let previous = std::mem::replace(&mut self.reaction, reaction);
-        let previous_event = std::mem::replace(&mut self.event, context);
-        // 触发命中的标记已保存在事件中。监听器发起的新伤害从无标记开始。
-        let previous_tag = self.damage_context.tag.take();
-        let previous_snapshot = self.modifier_snapshot.take();
-        let result = self.run_listeners(event, subject, action).and_then(|()| {
+        self.with_event_context(context, self.event_depth + 1, reaction, |state| {
+            state.run_listeners(event, subject, action)?;
             // 保命请求在本次事件的监听器执行完后兑现，旁观者也能收到濒死通知。
             if let Some(Reaction::Prevention {
                 recipient,
                 form_heal: Some(ratio),
-            }) = self.reaction
+            }) = state.reaction
             {
-                if self.units[recipient].pending_zero {
-                    self.restore_event_hp(
+                if state.units[recipient].pending_zero {
+                    state.restore_event_hp(
                         recipient,
                         action.ok_or("missing prevention action")?,
                         |hp| Ok(hp * ratio),
                     )?;
-                    self.form.as_mut().ok_or("missing protected form")?.lethal = true;
+                    state.form.as_mut().ok_or("missing protected form")?.lethal = true;
                 }
             }
             Ok(())
-        });
-        self.modifier_snapshot = previous_snapshot;
-        self.damage_context.tag = previous_tag;
-        self.event = previous_event;
-        self.reaction = previous;
-        self.event_depth -= 1;
-        result
+        })
     }
 
     /// 比较事件和档位开始时的序号，区分之前已安装的状态与本档新施加的状态。

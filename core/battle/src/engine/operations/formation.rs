@@ -296,7 +296,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 &[],
             );
         }
-        let frames = std::mem::take(&mut self.attack.preview);
+        let frames = std::mem::take(self.attack.preview_stack());
         let mut primary = self.bound_target;
         let mut context = self.target_context;
         for (index, frame) in frames.iter().enumerate().rev() {
@@ -318,7 +318,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 })
             })?;
         }
-        self.attack.preview = frames;
+        *self.attack.preview_stack() = frames;
         Ok(())
     }
 

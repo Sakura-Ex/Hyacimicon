@@ -310,9 +310,9 @@ mod tests {
     fn attack(scene: &Scenario, target: Option<UnitId>) -> State<'_, StandardDamage> {
         let mut state = State::new(State::prepare(scene, StandardDamage).unwrap(), 1, true);
         state.interval_trace = true;
-        state.attack = AttackFrame::new(true);
+        state.attack = Attacks::new(true);
         state.attack.begin_cast(ACTOR);
-        state.attack.start(1, target);
+        state.attack.start(target);
         state
     }
 

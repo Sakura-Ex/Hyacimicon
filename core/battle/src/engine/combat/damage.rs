@@ -5,7 +5,7 @@ use crate::engine::*;
 use crate::model::AttackShareRecipient;
 mod dots;
 mod frame;
-pub(in crate::engine) use frame::{AttackFrame, PendingHit, Receipt};
+pub(in crate::engine) use frame::{AttackRef, Attacks, PendingHit, Receipt};
 mod hit;
 mod segment;
 pub(in crate::engine) use dots::{DotTick, DotTrigger};

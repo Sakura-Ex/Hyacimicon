@@ -7,69 +7,21 @@ enum Origin {
     Variable(crate::variables::ValueKey),
 }
 
-// 登记时固定事件读数、临时变量和选人上下文。常驻变量、面板和状态按执行时读取。
+/// 队列仅决定执行顺序。登记时保留的响应负责恢复身份并核对各方生命。
 #[derive(Clone)]
 pub(in crate::engine) struct HitTask {
-    // 旁观者可为其他单位的命中登记任务，执行者与事件来源分别绑定。
-    executor: combat::DamageLife,
-    source: Option<combat::DamageLife>,
-    target: Option<combat::DamageLife>,
     origin: Origin,
     effects: Vec<Effect>,
-    event: EventContext,
-    event_depth: u32,
-    reaction: Option<Reaction>,
-    target_context: state::TargetContext,
-    bound_target: Option<UnitId>,
-    current_summon: Option<timeline::SummonCast>,
-    modifier_snapshot: Option<std::sync::Arc<(Element, Stats)>>,
-    dynamic_scopes: crate::dynamic_scope::ScopeFrames,
-    damage_context: state::DamageContext,
-    attack_type_aliases: Vec<(UnitId, AttackType, AttackType)>,
+    response: context::CapturedResponse,
 }
 
 impl HitTask {
-    fn swap_context<F>(&mut self, state: &mut State<'_, F>) {
-        macro_rules! swap {
-            ($($field:ident),+ $(,)?) => {
-                $(std::mem::swap(&mut self.$field, &mut state.$field);)+
-            };
-        }
-        swap!(
-            event,
-            event_depth,
-            reaction,
-            target_context,
-            bound_target,
-            current_summon,
-            modifier_snapshot,
-            dynamic_scopes,
-            damage_context,
-            attack_type_aliases,
-        );
-    }
-
-    fn execute<F: DamageFormula>(mut self, state: &mut State<'_, F>) -> Result<(), String> {
-        let actor = self.executor.victim;
-        // 收尾任务可以读取已归零的受击者。只要求执行者存活，其余参与者核对生命和共享池。
-        if !state.units[actor].alive()
-            || !self.executor.same_life(state)
-            || self.source.is_some_and(|source| !source.same_life(state))
-            || self.target.is_some_and(|target| !target.same_life(state))
-            || self
-                .current_summon
-                .is_some_and(|cast| cast.owner(state).is_none())
-        {
-            return Ok(());
-        }
-        self.swap_context(state);
+    fn execute<F: DamageFormula>(self, state: &mut State<'_, F>) -> Result<(), String> {
         let origin = match &self.origin {
             Origin::Action(id) => EffectOrigin::Action(id),
             Origin::Variable(key) => EffectOrigin::Variable(key),
         };
-        let result = state.apply_effects(actor, origin, &self.effects);
-        self.swap_context(state);
-        result
+        self.response.execute(state, origin, &self.effects)
     }
 }
 
@@ -79,22 +31,23 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         settle: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.hit_tasks.push(Default::default());
-        let settled = settle(self);
-        let result = settled.and_then(|value| {
-            // 派发中又登记到根命中的任务继续排在队尾。递归深度以外另限同一队列的工作量。
-            let mut count = 0;
-            while let Some(task) = self.hit_tasks.last_mut().and_then(|q| q.pop_front()) {
-                if count == MAX_REPEATS {
-                    return Err("hit end task limit exceeded".into());
+        self.with_retained_attacks(|state| {
+            state.hit_tasks.push(Default::default());
+            let result = settle(state).and_then(|value| {
+                // 派发中登记到根命中的任务继续排在队尾，单独限制同一队列的工作量。
+                let mut count = 0;
+                while let Some(task) = state.hit_tasks.last_mut().and_then(|q| q.pop_front()) {
+                    if count == MAX_REPEATS {
+                        return Err("hit end task limit exceeded".into());
+                    }
+                    count += 1;
+                    task.execute(state)?;
                 }
-                count += 1;
-                task.execute(self)?;
-            }
-            Ok(value)
-        });
-        self.hit_tasks.pop();
-        result
+                Ok(value)
+            });
+            state.hit_tasks.pop();
+            result
+        })
     }
 
     pub(super) fn at_hit_end(
@@ -109,34 +62,18 @@ impl<F: DamageFormula> State<'_, F> {
             if matches!(self.event.change, EventResult::Received(..))
                 || matches!(self.reaction, Some(Reaction::Received { .. }))
             {
-                return self.apply_effects(actor, action, effects);
+                return self.apply_response_effects(actor, action, effects);
             }
             return Err("hit end requires a damage callback".into());
         }
         let index = if root { 0 } else { self.hit_tasks.len() - 1 };
         let task = HitTask {
-            executor: self.damage_life(actor),
-            source: self
-                .event
-                .source
-                .and_then(|source| source.combatant(self))
-                .map(|unit| self.damage_life(unit)),
-            target: self.event.target.map(|id| self.damage_life(id)),
+            response: self.capture_response(actor),
             origin: match action {
                 EffectOrigin::Action(id) => Origin::Action(id.into()),
                 EffectOrigin::Variable(key) => Origin::Variable(key.clone()),
             },
             effects: effects.to_vec(),
-            event: self.event,
-            event_depth: self.event_depth,
-            reaction: None,
-            target_context: self.target_context,
-            bound_target: self.bound_target,
-            current_summon: self.current_summon,
-            modifier_snapshot: self.modifier_snapshot.clone(),
-            dynamic_scopes: self.dynamic_scopes.clone(),
-            damage_context: self.damage_context,
-            attack_type_aliases: self.attack_type_aliases.clone(),
         };
         self.hit_tasks[index].push_back(task);
         Ok(())
