@@ -556,6 +556,25 @@ fn controlled_recalled_elemental_panel_preserves_the_first_target_draw() {
 }
 
 #[test]
+fn a_controlled_partner_reselects_before_the_casters_first_primary_read() {
+    let s = controlled_joint(vec![
+        linked_to(
+            UnitId(3),
+            vec![
+                Effect::SelectNextEnemy {
+                    target: Target::EnemyLowestHp,
+                },
+                damage(10., Target::AbilityTarget),
+            ],
+        ),
+        damage(20., Target::AbilityTarget),
+        damage(100., Target::EnemyRandomUniform),
+    ]);
+    // 搭档选中低血量的 1 号，两人沿用该目标。种子 3 的首次抽取留给最后的随机命中。
+    assert_eq!(controlled_enemy_hp(&s), [470., 900.]);
+}
+
+#[test]
 fn controlled_partner_opens_before_the_random_hit() {
     let s = controlled_joint(vec![
         linked_to(UnitId(3), vec![damage(10., Target::AbilityTarget)]),

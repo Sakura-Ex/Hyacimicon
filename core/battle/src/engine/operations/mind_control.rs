@@ -364,7 +364,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<(), String> {
         let node = effect.semantics();
         if matches!(node, EffectSemantics::TurnSelection(None))
-            && self.action_caster() == Some(actor)
+            && (self.action_caster() == Some(actor) || self.is_linked_actor(actor))
         {
             self.controlled_opening = state::ControlledOpening::Closed;
         } else if node.uses_primary_now() {
