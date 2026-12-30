@@ -205,6 +205,101 @@ fn simultaneous_expiry_uses_the_final_speed_for_health_and_refunds() {
 }
 
 #[test]
+fn extension_updates_live_speed_before_refresh_and_keeps_a_nested_write() {
+    let mut s = setup();
+    let target = Target::SelfUnit;
+    let haste = ModifierVariable {
+        id: "pace".into(),
+        key: "haste".into(),
+        source: target,
+        holder: target,
+    };
+    s.mechanics.modifier_definitions.insert(
+        haste.id.clone(),
+        ModifierDefinition {
+            stack_mode: StackMode::ExtendBySource,
+            max_stacks: 1,
+            lifetime: Some(Lifetime {
+                unit: TickUnit::Owner,
+                event: BattleEvent::TurnEnd,
+                ticks: 3,
+            }),
+            properties: vec![PropertyChange {
+                property: Property::conversion(Speed),
+                value: haste.read(),
+            }],
+        },
+    );
+    let set = |value| Effect::ApplyModifier {
+        id: haste.id.clone(),
+        target,
+        stacks: num(1.),
+        options: Box::new(ModifierOptions {
+            variables: vec![(haste.key.clone(), num(value))],
+            ..Default::default()
+        }),
+    };
+    let threshold = speed_threshold(&mut s, target);
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        ModifierKey::new("pace").on_refresh(),
+        vec![save("refreshed", E::MaxHp), fill(), set(50.)],
+    ));
+    s.allies[0].actions = vec![action("extend", vec![threshold, set(0.), set(100.)])];
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, UnitId(0));
+    // 刷新时速度 200，回调内再次续期后速度恰为 150，截断刚补满的生命。
+    assert_eq!(u.dynamic_values[&"refreshed".into()], 1500.);
+    assert_eq!((u.speed, u.max_hp, u.hp), (150., 1000., 1000.));
+}
+
+#[test]
+fn expiry_refund_updates_speed_and_health_before_the_first_notification() {
+    let target = Target::SelfUnit;
+    for event in [
+        None,
+        Some(BattleEvent::EnergyChanged),
+        Some(BattleEvent::EnergyGained),
+        Some(BattleEvent::ModifierRemoved),
+    ] {
+        let mut s = setup();
+        let speed = apply(
+            &mut s,
+            "pace",
+            Property::conversion(Speed),
+            times(E::TargetEnergy { target }, 20.),
+        );
+        let threshold = speed_threshold(&mut s, target);
+        let bonus = bonus_with_refund(&mut s, target);
+        let mark = s.mechanics.modifier_definitions.get_mut("hp").unwrap();
+        mark.lifetime = Some(Lifetime {
+            unit: TickUnit::Owner,
+            event: BattleEvent::ActionEnd,
+            ticks: 1,
+        });
+        if let Some(event) = event {
+            s.mechanics.register_trigger(Trigger::new(
+                UnitId(0),
+                event,
+                vec![save("limit", E::MaxHp)],
+            ));
+        }
+        s.allies[0].actions = vec![action("expire", vec![speed, threshold, bonus, fill()])];
+        let r = simulate(&s, 1).unwrap();
+        let u = state(&r, UnitId(0));
+        // 先按到期上限 1000 截断并取得回能资格。回能生效后上限提高，生命保持 1000。
+        assert_eq!(
+            (u.energy, u.speed, u.max_hp, u.hp),
+            (5., 200., 1500., 1000.),
+            "{event:?}"
+        );
+        if event.is_some() {
+            assert_eq!(u.dynamic_values[&"limit".into()], 1500., "{event:?}");
+        }
+    }
+}
+
+#[test]
 fn team_health_conversion_uses_the_unconverted_sum_once_before_the_multiplier() {
     let hero = UnitId(0);
     let mut s = setup();

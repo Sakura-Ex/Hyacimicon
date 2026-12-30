@@ -191,6 +191,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return self.notify_energy(actor, recipient, action, event);
         }
         unit.energy = change.after;
+        // 到期回能可能没有后续效果。余额一经写入，先结清依赖它的速度和生命上限。
+        if change.actual != 0. && !self.speed_targets.is_empty() {
+            self.sync_speeds()?;
+        }
         #[cfg(feature = "diagnostics")]
         if origin != ResourceOrigin::Action {
             trace!(
