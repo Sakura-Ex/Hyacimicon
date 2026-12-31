@@ -104,6 +104,63 @@ mod tests {
     }
 
     #[test]
+    fn pam_upgrades_the_die_after_the_node_has_rolled_its_extra_items() {
+        use crate::{
+            EquipmentCatalog, ReforgePool,
+            generated_run_catalog::{DICE, PRIVILEGE_DICE},
+            route::RouteProgress,
+            session::MatchSession,
+        };
+        let catalog = EquipmentCatalog::new(
+            [],
+            ReforgePool::new(
+                vec![],
+                vec![DICE, 35030104],
+                vec![PRIVILEGE_DICE, 35040104],
+                vec![],
+                [10, 11],
+            ),
+            [(DICE, PRIVILEGE_DICE)].into(),
+        );
+        let mut run = crate::simulation::s2_fixture().with_equipment_catalog(catalog.into());
+        for (slot, role) in [(0, 100402), (4, 604202)] {
+            let id = run.insert_unit(Unit {
+                character: run.catalog().s2_character(role).unwrap(),
+                stars: 1,
+            });
+            run.set_position(Position::Field(slot), Some(id)).unwrap();
+        }
+        let pam = run.field()[4].unwrap();
+        let die = run.add_equipment(DICE);
+        assert!(run.equip_from_bag(die, pam));
+        run.roll_dice_gear(|_| 0);
+        let rolled = run.battle_equipment(pam);
+        assert_eq!(
+            rolled.iter().map(|e| e.definition_id).collect::<Vec<_>>(),
+            [DICE, 35030104, 35030104]
+        );
+        let implant = run.add_equipment(353202);
+        assert!(run.equip_from_bag(implant, pam));
+        let mut game = MatchSession::new(run, RouteProgress::default()).unwrap();
+        let first = game.start_battle(|| 13).unwrap();
+        let issued = |game: &MatchSession, id| {
+            game.battle_roster(id)
+                .unwrap()
+                .members
+                .into_iter()
+                .find(|member| member.unit == pam)
+                .unwrap()
+                .equipment
+        };
+        let gear = issued(&game, first.id);
+        assert_eq!(gear[0].instance_id, die);
+        assert_eq!(gear[0].definition_id, PRIVILEGE_DICE);
+        assert_eq!(gear[1..], rolled[1..]);
+        let again = game.restart_battle().unwrap();
+        assert_eq!(issued(&game, again.id), gear);
+    }
+
+    #[test]
     fn pam_uses_one_implant_without_displacing_gear() {
         let mut catalog = CharacterCatalog::new([
             vec![],
