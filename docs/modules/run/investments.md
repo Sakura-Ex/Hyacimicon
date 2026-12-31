@@ -19,9 +19,11 @@ S2 的 298 项策略按 4.8.0 赛季表顺序注册。[投资环境](environment
 | 刷新方式 | 提交候选 | 替换候选 |
 | --- | --- | --- |
 | 整组 | `OfferInvestments` 传三格和可用次数 | `RefreshInvestments` 一次换三格 |
-| 逐格 | `OfferInvestmentSlots` 传三格和每格基础次数 | `RefreshInvestmentSlot` 只换指定格，保留该格品质 |
+| 逐格 | `OfferInvestmentSlots` 传三格和每格基础次数 | `RefreshInvestmentSlot` 只换指定格，默认沿用该格品质 |
 
-追加选择及「银·金·彩」使用逐格入口。已知最终候选和所选格时，也可直接调用 [`MatchSession::take_investment(options, choice, below)`](../../../core/run/src/route/session.rs)。
+追加选择及「银·金·彩」使用逐格入口。最终候选符合本轮初始品质要求且无需回放刷新时，可以直接调用 [`MatchSession::take_investment(options, choice, below)`](../../../core/run/src/route/session.rs)。
+
+回放[菇菇兔 107005](companions.md#菇菇兔)的首次刷新时要保留刷新动作。例如「银·金·彩」首格升档后变成金、金、彩。直接提交这三格时，首格仍按白银校验，返回 `WrongQuality`。按逐格入口提交原候选和首格刷新，才能记录升档并消耗本位面的机会。
 
 「投资升级」在下一轮逐格提升品质，棱彩封顶。固定品质从 `investment_requirements()` 读取，普通轮给 `draw_investments` 传入原始品质。刷新沿用本轮结果，选定后消耗一次提升。
 

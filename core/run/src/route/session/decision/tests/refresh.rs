@@ -151,6 +151,7 @@ fn replace(g: &mut DecisionSession, index: usize) -> InvestmentId {
 fn first_slot_reroll_per_plane_promotes_only_that_slot_in_a_fixed_menu() {
     use crate::environment::InvestmentQuality::*;
     let mut g = rabbit(true);
+    let mut direct = g.session().clone();
     let initial = g.draw_investments(Prismatic, |_| 1, |_| 0).unwrap();
     assert_eq!(
         initial.map(InvestmentId::quality),
@@ -191,6 +192,16 @@ fn first_slot_reroll_per_plane_promotes_only_that_slot_in_a_fixed_menu() {
         panic!()
     };
     assert_eq!(options, [replacement, initial[1], initial[2]]);
+    // 直接提交缺少菇菇兔刷新动作，固定三格仍按首屏品质核对。
+    assert_eq!(
+        direct.take_investment(options, 0, |_| unreachable!()),
+        Err(crate::environment::InvestmentChoiceError::WrongQuality {
+            index: 0,
+            expected: Silver,
+            actual: Gold
+        })
+    );
+    assert!(direct.run().investment_refresh_upgrade());
     assert_eq!(refreshes, [2, 3, 3]);
     assert!(!g.session.run.investment_refresh_upgrade());
     assert_eq!(replace(&mut g, 0).quality(), Gold);
