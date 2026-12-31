@@ -8,7 +8,8 @@ use crate::calculation::panel;
 use crate::{
     CharacterConfig, LightConeInstance, RawAccount, RelicInstance, RelicSlot, TraceConfig,
     reference::{
-        CharacterData, CharacterKind, PlayableData, SkillKind, TraceBinding, TrialTemplate,
+        CharacterData, CharacterKind, PlayableData, SkillKind, TraceBinding, TraceCatalog,
+        TrialTemplate,
     },
 };
 
@@ -80,7 +81,7 @@ pub fn convert_playable_account(
             return Err(ConversionError(format!("缺少角色 {id} 的行迹绑定")));
         }
         let traces = match binding {
-            Some(binding) => expand_traces(owned, trial, binding, eidolons, data)?,
+            Some(binding) => expand_traces(owned, trial, binding, eidolons, &data.traces)?,
             None if trial.traces.is_none() => PlayableTraces {
                 skill_levels: BTreeMap::new(),
                 node_unlocks: BTreeMap::new(),
@@ -183,7 +184,10 @@ pub fn convert_playable_account(
                 .find(|entry| &entry.character_id == id)
                 .ok_or_else(|| ConversionError(format!("缺少角色 {id} 的小行迹属性")))?;
             for (suffix, bonus) in &minors.nodes {
-                let label = format!("stat_{}", suffix - 200);
+                let index = suffix.checked_sub(200).ok_or_else(|| {
+                    ConversionError(format!("角色 {id} 的小行迹编号 {suffix} 无效"))
+                })?;
+                let label = format!("stat_{index}");
                 let node = binding.nodes.get(&label).ok_or_else(|| {
                     ConversionError(format!("缺少角色 {id} 的小行迹 {suffix} 绑定"))
                 })?;
@@ -243,7 +247,7 @@ fn expand_traces(
     trial: &TrialTemplate,
     binding: &TraceBinding,
     eidolons: u8,
-    data: &PlayableData,
+    traces: &TraceCatalog,
 ) -> Result<PlayableTraces, ConversionError> {
     let template = trial
         .traces
@@ -279,8 +283,9 @@ fn expand_traces(
         let active = if let Some(index) = label.strip_prefix("stat_") {
             let suffix = index
                 .parse::<u16>()
-                .map_err(|_| ConversionError(format!("无效的小行迹标签 {label}")))?
-                + 200;
+                .ok()
+                .and_then(|v| v.checked_add(200))
+                .ok_or_else(|| ConversionError(format!("无效的小行迹标签 {label}")))?;
             !template.inactive_minor_nodes.contains(&suffix)
         } else {
             true
@@ -291,8 +296,7 @@ fn expand_traces(
         let version = character.ability_version.ok_or_else(|| {
             ConversionError(format!("原始角色 {} 缺少能力版本", character.character_id))
         })?;
-        let source = data
-            .traces
+        let source = traces
             .binding(&character.character_id, version)
             .ok_or_else(|| {
                 ConversionError(format!(
@@ -361,13 +365,12 @@ fn expand_traces(
             )));
         }
         for skill_id in &node.skill_ids {
-            let extra: u8 = binding
+            let level = binding
                 .rank_bonuses
                 .range(..=eidolons)
                 .filter_map(|(_, bonuses)| bonuses.get(skill_id))
-                .sum();
-            let level = effective.skill_levels[&node.node_id]
-                .checked_add(extra)
+                .copied()
+                .try_fold(effective.skill_levels[&node.node_id], u8::checked_add)
                 .ok_or_else(|| ConversionError(format!("技能 {skill_id} 的生效等级溢出")))?;
             if skill_levels.insert(skill_id.clone(), level).is_some() {
                 return Err(ConversionError(format!(
@@ -449,4 +452,56 @@ fn add_owned_relic(
         *values.entry((*attribute).into()).or_default() += value;
     }
     Ok(())
+}
+
+#[test]
+fn synthetic_trace_bonuses_reject_overflow_before_the_effective_level_wraps() {
+    use crate::reference::{TraceNode, TraceTemplate, TrialRelics};
+
+    let mut binding = TraceBinding {
+        character_id: "test".into(),
+        ability_version: 0,
+        skills: BTreeMap::from([(
+            "basic".into(),
+            TraceNode {
+                node_id: "1".into(),
+                max_level: 1,
+                skill_ids: vec!["7".into()],
+            },
+        )]),
+        nodes: BTreeMap::new(),
+        rank_bonuses: BTreeMap::from([
+            (1, BTreeMap::from([("7".into(), 200)])),
+            (2, BTreeMap::from([("7".into(), 54)])),
+            (3, BTreeMap::from([("7".into(), 1)])),
+            (4, BTreeMap::from([("7".into(), 1)])),
+        ]),
+    };
+    let catalog = TraceCatalog {
+        snapshot_id: "test".into(),
+        characters: vec![],
+    };
+    let trial = TrialTemplate {
+        character_id: "test".into(),
+        eidolons: 0,
+        traces: Some(TraceTemplate {
+            base_levels: BTreeMap::new(),
+            inactive_minor_nodes: vec![],
+        }),
+        light_cone_id: "test".into(),
+        relics: TrialRelics {
+            outer_set_id: "test".into(),
+            planar_set_id: "test".into(),
+            stats: AttributeValues::new(),
+        },
+    };
+    let levels = expand_traces(None, &trial, &binding, 2, &catalog).unwrap();
+    assert_eq!(levels.skill_levels["7"], 255);
+    for rank in [3, 4] {
+        let error = expand_traces(None, &trial, &binding, rank, &catalog).unwrap_err();
+        assert_eq!(error.0, "技能 7 的生效等级溢出");
+    }
+    binding.nodes.insert("stat_65535".into(), "test".into());
+    let error = expand_traces(None, &trial, &binding, 0, &catalog).unwrap_err();
+    assert_eq!(error.0, "无效的小行迹标签 stat_65535");
 }
