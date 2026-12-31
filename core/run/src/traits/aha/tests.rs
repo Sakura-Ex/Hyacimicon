@@ -393,6 +393,149 @@ fn aha_bonus_requires_activation_and_one_visible_template_choice() {
     assert!(!run.choose_aha_template(&options, 2));
 }
 
+fn prepare_delight() -> RunState {
+    use crate::effect::{Effect, Replacement};
+
+    let (mut run, _) = setup_pool(8, vec![1, 2, 3, 4, 5], vec![10, 11]);
+    run.grant_consumable(Consumable::AhaRemovalWrench);
+    assert!(run.use_aha_removal_wrench(run.consumables()[0].id));
+    run.bind_effects(
+        crate::InvestmentId::from_id(240901).unwrap().into(),
+        &[Effect::Replace(Replacement::AhaTemplates {
+            damage: 40,
+            choices: 4,
+        })],
+    );
+    run
+}
+
+#[test]
+fn delight_restores_a_starter_used_as_material_and_refunds_the_actual_base_once() {
+    let mut run = prepare_delight();
+    let original = run.aha_bag()[0];
+    let extra = run.add_aha_equipment(3).unwrap();
+    assert!(run.equip_aha(extra));
+    assert!(run.equip_aha(original.instance_id));
+    let combined = run.aha_slots()[0].unwrap();
+    assert_eq!((combined.instance_id, combined.definition_id), (extra, 10));
+    run.grant_consumable(Consumable::AhaPrivilegeCard);
+    assert!(run.use_aha_privilege_card(run.consumables()[0].id, extra));
+    assert!(run.equip_aha(extra));
+    let options = [1, 2, 3, 4].map(|id| [id; 3]);
+    assert!(!run.choose_aha_template(&options, 4));
+    assert_eq!(run.aha_slots()[0].unwrap().definition_id, 12);
+    assert!(run.choose_aha_template(&options, 3));
+    let restored = run.aha_slots()[0].unwrap();
+    assert_eq!(
+        (restored.instance_id, restored.definition_id),
+        (original.instance_id, 4)
+    );
+    assert!(!run.choose_aha_template(&options, 1));
+    assert_eq!(run.aha_bag().len(), 3);
+    assert_eq!(
+        run.aha_bag()
+            .iter()
+            .filter(|x| x.definition_id == 4)
+            .count(),
+        2
+    );
+    assert_eq!(
+        run.aha_bag()
+            .iter()
+            .filter(|x| x.instance_id == extra && x.definition_id == 3)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn delight_updates_an_unprocessed_loan_and_the_piece_returned_by_the_wrench() {
+    use crate::effect::{Effect, Modifier};
+    let mut run = prepare_delight();
+    run.bind_effects(
+        crate::InvestmentId::from_id(340401).unwrap().into(),
+        &[Effect::Modify(Modifier::SharedAha(1))],
+    );
+    let original = run.aha_bag()[0];
+    let unit = run.field()[0].unwrap();
+    assert!(run.equip_aha_on_character(original.instance_id, unit));
+    let loan = run.equipment()[0];
+    let options = [1, 2, 3, 4].map(|id| [id; 3]);
+    assert!(run.choose_aha_template(&options, 3));
+    assert_eq!(run.equipment().len(), 1);
+    assert_eq!(run.equipment()[0].instance_id, loan.instance_id);
+    assert_eq!(run.equipment()[0].location, loan.location);
+    assert_eq!(run.equipment()[0].definition_id, 4);
+    run.grant_consumable(Consumable::RemovalWrench);
+    assert!(run.use_removal_wrench(unit));
+    assert!(run.equipment().is_empty());
+    assert_eq!(run.aha_bag().len(), 3);
+    assert!(run.aha_bag().iter().all(|x| x.definition_id == 4));
+    assert!(
+        run.aha_bag()
+            .iter()
+            .any(|x| x.instance_id == original.instance_id)
+    );
+}
+
+#[test]
+fn delight_restores_both_starters_in_template_order_after_combining_them() {
+    let catalog = std::sync::Arc::new(EquipmentCatalog::new(
+        [(1, 2, 10)],
+        ReforgePool::new(vec![1, 2, 3, 4], vec![10, 11], vec![12], vec![], [13, 14]),
+        Default::default(),
+    ));
+    for (first, second) in [(0, 1), (1, 0)] {
+        let mut run = prepare_delight().with_equipment_catalog(catalog.clone());
+        let originals = run.aha_bag().to_vec();
+        assert!(run.equip_aha(originals[first].instance_id));
+        assert!(run.equip_aha(originals[second].instance_id));
+        assert_eq!(run.aha_slots()[0].unwrap().definition_id, 10);
+        let options = [[2, 3, 4], [1, 2, 3], [3, 2, 1], [4, 1, 2]];
+        assert!(run.choose_aha_template(&options, 0));
+        let mut pieces = run.aha_bag().to_vec();
+        pieces.extend(run.aha_slots().iter().flatten().copied());
+        assert_eq!(pieces.len(), 3);
+        for (original, expected) in originals.into_iter().zip(options[0]) {
+            assert!(
+                pieces
+                    .iter()
+                    .any(|piece| piece.instance_id == original.instance_id
+                        && piece.definition_id == expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn delight_does_not_recreate_a_piece_consumed_by_ordinary_crafting() {
+    use crate::effect::{Effect, Modifier};
+    let mut run = prepare_delight();
+    run.bind_effects(
+        crate::InvestmentId::from_id(340401).unwrap().into(),
+        &[Effect::Modify(Modifier::SharedAha(1))],
+    );
+    let original = run.aha_bag()[0];
+    let unit = run.field()[0].unwrap();
+    assert!(run.equip_aha_on_character(original.instance_id, unit));
+    let component = run.add_equipment(3);
+    assert!(run.equip_from_bag(component, unit));
+    assert_eq!(run.equipment()[0].definition_id, 10);
+    let options = [1, 2, 3, 4].map(|id| [id; 3]);
+    assert!(run.choose_aha_template(&options, 3));
+    run.grant_consumable(Consumable::RemovalWrench);
+    assert!(run.use_removal_wrench(unit));
+    assert_eq!(run.equipment().len(), 1);
+    assert_eq!(run.equipment()[0].definition_id, 10);
+    assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
+    assert_eq!(run.aha_bag().len(), 2);
+    assert!(
+        run.aha_bag()
+            .iter()
+            .all(|piece| piece.definition_id == 4 && piece.instance_id != original.instance_id)
+    );
+}
+
 #[test]
 fn delight_splits_original_gear_even_after_upgrading_and_keeps_the_bonus_slot() {
     use crate::session::{Action, Decision, MatchSession};

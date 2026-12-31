@@ -129,10 +129,21 @@ impl RunState {
             None => return false,
             Some(crate::items::AhaWear::Equipped) => {}
             Some(crate::items::AhaWear::Combined { base, material }) => {
-                if !aha.template_chosen
-                    && let Some((_, extra)) = aha.initial.iter_mut().find(|(id, _)| *id == base)
-                {
-                    *extra = Some(material);
+                if !aha.template_chosen {
+                    // 两件都为初始件时，沿用成品保留的编号作为主件。
+                    if let Some((_, extra)) = aha
+                        .initial
+                        .iter_mut()
+                        .find(|(id, _)| *id == base.instance_id)
+                    {
+                        *extra = Some(material);
+                    } else if let Some((_, extra)) = aha
+                        .initial
+                        .iter_mut()
+                        .find(|(id, _)| *id == material.instance_id)
+                    {
+                        *extra = Some(base);
+                    }
                 }
                 self.dispatch(RunEvent::EquipmentCrafted(1));
             }

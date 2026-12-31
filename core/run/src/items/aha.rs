@@ -29,7 +29,7 @@ pub struct AhaEquipment {
 pub(crate) enum AhaWear {
     Equipped,
     Combined {
-        base: AhaEquipmentId,
+        base: AhaEquipment,
         material: AhaEquipment,
     },
 }
@@ -197,11 +197,12 @@ impl Items {
                     && let Some(product) = self.catalog.product(held.definition_id, incoming)
                     && self.catalog.kind(product) == Some(EquipmentKind::Advanced)
                 {
+                    let base = *held;
                     held.definition_id = product;
                     self.aha_reforges
                         .retain(|r| r.target != held.instance_id && r.target != id);
                     return Some(AhaWear::Combined {
-                        base: held.instance_id,
+                        base,
                         material: self.aha_bag.remove(index),
                     });
                 }
@@ -212,31 +213,66 @@ impl Items {
         Some(AhaWear::Equipped)
     }
 
-    // 初始件升级或被扳手拆下时沿用实例编号。只退实际投入的材料，避免把重铸后的配方当作原材料。
+    // 原件可以位于任一阿哈栏，也可以作为未再加工的借件穿在普通角色身上。
+    fn replace_aha_piece(
+        &mut self,
+        slots: &mut [Option<AhaEquipment>],
+        current: AhaEquipmentId,
+        replacement: AhaEquipment,
+    ) -> bool {
+        if let Some(piece) = slots
+            .iter_mut()
+            .flatten()
+            .chain(&mut self.aha_bag)
+            .find(|item| item.instance_id == current)
+        {
+            *piece = replacement;
+        } else {
+            let Some(loan) = self
+                .shared_aha
+                .iter_mut()
+                .find(|item| item.instance_id == current)
+            else {
+                return false;
+            };
+            let Some(worn) = self.equipment.iter_mut().find(|item| {
+                item.instance_id == current.0 && item.definition_id == loan.definition_id
+            }) else {
+                return false;
+            };
+            *loan = replacement;
+            worn.instance_id = replacement.instance_id.0;
+            worn.definition_id = replacement.definition_id;
+        }
+        self.aha_reforges.retain(|r| r.target != current);
+        true
+    }
+
+    // 先穿的部件保留合成后的编号。初始件后穿时，先按额外部件的编号找回成品，再拆回原实例。
     pub(crate) fn replace_aha_starters(
         &mut self,
         slots: &mut [Option<AhaEquipment>],
         initial: [(AhaEquipmentId, Option<AhaEquipment>); 3],
         definitions: [u32; 3],
     ) {
-        for (base, extra) in initial {
-            if let Some(extra) = extra
-                && slots
+        for ((instance_id, extra), definition_id) in initial.into_iter().zip(definitions) {
+            let replacement = AhaEquipment {
+                instance_id,
+                definition_id,
+            };
+            let found = self.replace_aha_piece(slots, instance_id, replacement)
+                || extra.is_some_and(|e| self.replace_aha_piece(slots, e.instance_id, replacement));
+            if found && let Some(mut material) = extra {
+                // 两件初始件互相合成时，被拆回背包的那件也要按自己的模板位置替换。
+                if let Some(i) = initial
                     .iter()
-                    .flatten()
-                    .chain(&self.aha_bag)
-                    .any(|item| item.instance_id == base)
-            {
-                self.aha_bag.push(extra);
+                    .position(|&(id, _)| id == material.instance_id)
+                {
+                    material.definition_id = definitions[i];
+                }
+                self.aha_bag.push(material);
             }
         }
-        for item in slots.iter_mut().flatten().chain(&mut self.aha_bag) {
-            if let Some(i) = initial.iter().position(|&(id, _)| id == item.instance_id) {
-                item.definition_id = definitions[i];
-            }
-        }
-        self.aha_reforges
-            .retain(|r| !initial.iter().any(|&(id, _)| r.target == id));
     }
 
     pub(crate) fn strip_aha(
