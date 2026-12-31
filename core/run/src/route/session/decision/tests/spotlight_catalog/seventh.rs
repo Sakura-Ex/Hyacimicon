@@ -273,6 +273,50 @@ fn retreat_blocks_new_shop_draws_without_consuming_stock() {
 }
 
 #[test]
+fn social_guarantee_uses_the_shop_tier_but_charges_the_seven_cost_form() {
+    for light in [100101, 120102] {
+        let (mut g, [one, two, _, hero, five]) = setup_with_first(1);
+        let r = &mut g.session.run;
+        let aha = r.unit(hero).character;
+        let holder = r.unit(one).character;
+        let mut rules = crate::MoonLordRules::new(
+            aha,
+            r.catalog.s2_trait(200202).unwrap(),
+            r.catalog.s2_trait(100502).unwrap(),
+        );
+        rules.moon_required = 1;
+        assert!(r.enable_moon_lord(rules));
+        for _ in 0..4 {
+            r.grant_reward_character(aha);
+        }
+        assert_eq!(r.character_cost(aha), 7);
+        for id in [two, five] {
+            let ch = r.unit(id).character;
+            r.pool.as_mut().unwrap().set_role_locked(ch, true);
+        }
+        choose(&mut g, SpotlightMode::Boss, light, one);
+        let r = &mut g.session.run;
+        let stock = r.card_pool().unwrap().remaining(aha);
+        for (level, available) in [(5, false), (8, true)] {
+            assert!(r.set_shop_progress(level, 0));
+            assert_eq!(r.shop_cost_odds()[4] > 0, available);
+            r.buy_shop_refresh(|_| 0).unwrap();
+            assert_eq!(r.offers(), &[Some(holder)]);
+            r.buy_shop_refresh(|_| 0).unwrap();
+            assert_eq!(r.spotlight_history()[0].progress, 0);
+            if available {
+                assert_eq!(r.offers(), &[Some(aha)]);
+                assert_eq!(r.shop_unit_price(0), Some(7));
+                assert_eq!(r.card_pool().unwrap().remaining(aha), stock - 1);
+            } else {
+                assert_eq!(r.offers(), &[Some(holder)]);
+                assert_eq!(r.card_pool().unwrap().remaining(aha), stock);
+            }
+        }
+    }
+}
+
+#[test]
 fn seven_cost_aha_uses_twenty_entries_but_procures_five_cost_offers() {
     use crate::effect::{Effect, Trigger};
     let (mut g, [_, _, _, hero, _]) = setup();

@@ -61,9 +61,12 @@ impl RunState {
                 continue;
             };
             let odds = self.odds_at_level(level);
-            let candidates = (1..=5u8)
-                .filter(|&cost| odds[usize::from(cost - 1)] > 0)
-                .flat_map(|cost| self.characters_at_cost(cost))
+            // 保底沿用商店概率档，七费阿哈与五费同档，定价仍按实际费用。
+            let candidates = [1, 2, 3, 4, 5, 7]
+                .into_iter()
+                .filter_map(crate::CharacterCost::new)
+                .filter(|cost| odds[cost.shop_tier().index()] > 0)
+                .flat_map(|cost| self.characters_at_cost(cost.number()))
                 .filter(|&ch| pool.drawable(ch) > 0 && matches(ch));
             if let Some(ch) = crate::sampling::pick(candidates, below) {
                 self.set_offer(slot, Some(ch));
