@@ -258,6 +258,7 @@ fn expand_traces(
         .traces
         .as_ref()
         .ok_or_else(|| ConversionError(format!("缺少角色 {} 的试用行迹", trial.character_id)))?;
+    binding.validate_unlock_nodes().map_err(ConversionError)?;
     for suffix in &template.inactive_minor_nodes {
         if !MINOR_SUFFIXES.contains(suffix) {
             return Err(ConversionError(format!(
@@ -319,6 +320,9 @@ fn expand_traces(
                     character.character_id
                 ))
             })?;
+        if source.nodes != binding.nodes {
+            source.validate_unlock_nodes().map_err(ConversionError)?;
+        }
         let mut rebased = TraceConfig {
             skill_levels: BTreeMap::new(),
             node_unlocks: BTreeMap::new(),
@@ -522,6 +526,65 @@ fn synthetic_trace_bonuses_reject_overflow_before_the_effective_level_wraps() {
         let error = expand_traces(None, &trial, &binding, rank, &catalog).unwrap_err();
         assert_eq!(error.0, "技能 7 的生效等级溢出");
     }
+}
+
+#[test]
+fn synthetic_trace_labels_cannot_share_a_trial_unlock() {
+    let (mut target, catalog, mut trial) = synthetic_traces();
+    target.nodes = BTreeMap::from([
+        ("stat_1".into(), "same".into()),
+        ("stat_2".into(), "same".into()),
+    ]);
+    trial.traces.as_mut().unwrap().inactive_minor_nodes = vec![201];
+    let error = expand_traces(None, &trial, &target, 0, &catalog).unwrap_err();
+    assert_eq!(
+        error.0,
+        "角色 test 的能力版本 0 中 stat_1 和 stat_2 重复绑定行迹节点 same"
+    );
+}
+
+#[test]
+fn synthetic_trace_labels_cannot_reuse_an_older_unlock_twice() {
+    let (mut target, mut catalog, mut trial) = synthetic_traces();
+    trial.traces.as_mut().unwrap().inactive_minor_nodes = vec![201];
+    let (mut source, ..) = synthetic_traces();
+    source.nodes = BTreeMap::from([
+        ("stat_1".into(), "same".into()),
+        ("stat_2".into(), "same".into()),
+    ]);
+    catalog.characters.push(source);
+    target.nodes = BTreeMap::from([
+        ("stat_1".into(), "left".into()),
+        ("stat_2".into(), "right".into()),
+    ]);
+    let owned = CharacterConfig {
+        character_id: "test".into(),
+        level: 80,
+        promotion: 6,
+        eidolons: 0,
+        ability_version: Some(0),
+        traces: TraceConfig {
+            skill_levels: BTreeMap::new(),
+            node_unlocks: BTreeMap::from([("same".into(), true), ("different".into(), false)]),
+        },
+        light_cone_instance_id: None,
+        relic_instance_ids: BTreeMap::new(),
+    };
+    // 直接构造的资料可能同版本有两份绑定，按最新版本和指定版本分别查到不同记录。
+    for version in [0, 1] {
+        target.ability_version = version;
+        let error = expand_traces(Some(&owned), &trial, &target, 0, &catalog).unwrap_err();
+        assert_eq!(
+            error.0,
+            "角色 test 的能力版本 0 中 stat_1 和 stat_2 重复绑定行迹节点 same"
+        );
+    }
+    catalog.characters[0]
+        .nodes
+        .insert("stat_1".into(), "different".into());
+    let valid = expand_traces(Some(&owned), &trial, &target, 0, &catalog).unwrap();
+    assert!(!valid.node_unlocks["left"]);
+    assert!(valid.node_unlocks["right"]);
 }
 
 #[test]

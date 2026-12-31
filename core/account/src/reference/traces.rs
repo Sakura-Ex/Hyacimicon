@@ -31,6 +31,22 @@ pub struct TraceBinding {
     pub rank_bonuses: BTreeMap<u8, BTreeMap<String, u8>>,
 }
 
+impl TraceBinding {
+    // 一次性行迹的存档按节点编号索引，两种标签共用一个编号会覆盖解锁状态。
+    pub(crate) fn validate_unlock_nodes(&self) -> Result<(), String> {
+        let mut seen = BTreeMap::new();
+        for (label, node) in &self.nodes {
+            if let Some(previous) = seen.insert(node, label) {
+                return Err(format!(
+                    "角色 {} 的能力版本 {} 中 {previous} 和 {label} 重复绑定行迹节点 {node}",
+                    self.character_id, self.ability_version
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// 调用方提供的版本化行迹资料。
 #[derive(Debug, Deserialize)]
 pub struct TraceCatalog {

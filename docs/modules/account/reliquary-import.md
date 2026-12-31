@@ -64,6 +64,8 @@ let imported = import_reliquary_archive(&source_json, "account-config-001", &cat
 
 来源标签 `basic/skill/ult/talent` 分别对应 `Point01`～`Point04`，`ability_1`～`ability_3` 对应 `Point06`～`Point08`，`stat_1`～`stat_10` 对应 `Point09`～`Point18`；忆灵技能对应 `Point19/Point20`，`special` 对应 `Point21`，欢愉技对应 `Point22`。
 
+同一角色和能力版本内，每个一次性行迹节点只对应一个解锁标签。若 `stat_1` 和 `stat_2` 绑定到同一节点，导入会在对应角色的 `traces` 字段报错。转换为玩法配置时也会核对本体和试用版本的绑定，避免一次解锁被用于两项属性。
+
 来源省略了秘技等级。资料中 `Point05` 明确为默认解锁、固定一级时，导入器据此记录一级。导出器为无 `special` 节点的角色也写出 `special=false`，导入器跳过该格式占位；存在节点时保留真实布尔状态。
 
 更新绑定资料时，从固定提交的节点与星魂配置提取所需字段，核对角色与版本组合的唯一性、节点标签、默认一级技能条件和技能加级引用，再运行相关回归用例。游戏资料按仓库分工维护，crate 内保留运行所需的精简快照。

@@ -31,6 +31,9 @@ impl Catalog {
                     ),
                 )
             })?;
+        binding
+            .validate_unlock_nodes()
+            .map_err(|message| invalid(format!("{path}.traces"), message))?;
         let mut skill_levels: BTreeMap<_, _> = binding
             .skills
             .values()

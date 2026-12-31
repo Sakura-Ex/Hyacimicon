@@ -333,9 +333,13 @@ fn import_with_catalog(input: &str, id: &str) -> Result<ReliquaryImport, ImportE
     import_reliquary_archive(input, id, &support::trace_catalog())
 }
 
-// 为公开样例分配虚构节点。绑定取自未经测试修改的原始样例。
 #[cfg(not(feature = "private-data-tests"))]
 fn import_with_catalog(input: &str, id: &str) -> Result<ReliquaryImport, ImportError> {
+    import_reliquary_archive(input, id, &synthetic_catalog())
+}
+
+// 为公开样例分配虚构节点。绑定取自未经测试修改的原始样例。
+fn synthetic_catalog() -> account_core::reference::TraceCatalog {
     use account_core::reference::{TraceBinding, TraceCatalog, TraceNode};
     let characters = fixture()["characters"]
         .as_array()
@@ -380,14 +384,25 @@ fn import_with_catalog(input: &str, id: &str) -> Result<ReliquaryImport, ImportE
             }
         })
         .collect();
-    import_reliquary_archive(
-        input,
-        id,
-        &TraceCatalog {
-            snapshot_id: "synthetic".into(),
-            characters,
-        },
-    )
+    TraceCatalog {
+        snapshot_id: "synthetic".into(),
+        characters,
+    }
+}
+
+#[test]
+fn import_rejects_two_unlock_labels_for_one_node() {
+    let mut catalog = synthetic_catalog();
+    let nodes = &mut catalog.characters[0].nodes;
+    let first = nodes["stat_1"].clone();
+    nodes.insert("stat_2".into(), first.clone());
+    let error = import_reliquary_archive(EXPORT, "fixture", &catalog).unwrap_err();
+    let ImportError::Field { path, message } = error else {
+        panic!("{error}");
+    };
+    assert_eq!(path, "characters[0].traces");
+    assert!(message.contains(&first));
+    assert!(message.contains("重复"));
 }
 
 #[test]
