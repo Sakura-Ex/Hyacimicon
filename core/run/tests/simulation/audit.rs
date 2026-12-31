@@ -189,6 +189,37 @@ fn bag_board_shop_and_item_candidates_match_actual_transactions() {
 }
 
 #[test]
+fn invalid_swaps_keep_the_step_and_respect_paused_movement() {
+    use run_core::{PositionError, session::ActionError};
+
+    let mut game = super::opening(135);
+    for paused in [false, true] {
+        if paused {
+            step(&mut game, Op::Start);
+            step(&mut game, Op::Pause);
+        }
+        let actions = game.legal_actions();
+        for (other, error) in [
+            (Position::Field(usize::MAX), PositionError::LockedFieldSlot),
+            (Position::Bench(usize::MAX), PositionError::InvalidSlot),
+            (Position::Overflow(usize::MAX), PositionError::InvalidSlot),
+        ] {
+            let op = Op::Swap(Position::Field(0), other);
+            let expected = if paused && !matches!(other, Position::Field(_)) {
+                PositionError::MovementLocked
+            } else {
+                error
+            };
+            assert_eq!(
+                game.validate_action(actions.step, &op),
+                Err(Error::Action(ActionError::Position(expected)))
+            );
+            check(&game, &actions, op);
+        }
+    }
+}
+
+#[test]
 fn opening_menu_and_pause_reject_actions_outside_their_scope() {
     let mut g = RunSession::new(42);
     for _ in 0..2 {

@@ -226,27 +226,22 @@ impl RunState {
         }
     }
 
-    pub(crate) fn reposition_field(&mut self, i: usize, j: usize) -> Result<(), PositionError> {
-        for (from, to) in [(i, j), (j, i)] {
-            if let Some(id) = *self
-                .field()
-                .get(from)
-                .ok_or(PositionError::LockedFieldSlot)?
-            {
-                self.check_row(to, id)?;
-            }
-        }
-        self.board.swap(Position::Field(i), Position::Field(j))?;
-        if self.field().len() > self.field_slot_limit() {
-            self.sync_field_slots();
-        }
-        Ok(())
-    }
-    pub fn swap_positions(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
+    pub(crate) fn check_swap_positions(
+        &self,
+        a: Position,
+        b: Position,
+    ) -> Result<(), PositionError> {
         if let (Position::Field(i), Position::Field(j)) = (a, b) {
-            self.reposition_field(i, j)?;
-            self.refresh_companion();
-            return Ok(());
+            for (from, to) in [(i, j), (j, i)] {
+                if let Some(id) = *self
+                    .field()
+                    .get(from)
+                    .ok_or(PositionError::LockedFieldSlot)?
+                {
+                    self.check_row(to, id)?;
+                }
+            }
+            return self.board.check_swap(a, b);
         }
         self.board.check_slot(a)?;
         self.board.check_slot(b)?;
@@ -275,13 +270,33 @@ impl RunState {
             let id = incoming.unit().ok_or(PositionError::BoxOnField)?;
             self.check_field_entry(slot, id)?;
         }
-        self.board.swap(a, b)?;
-        if let Some((_, outgoing, incoming)) = field_change {
-            self.dispatch(RunEvent::FormationChanged {
-                outgoing: outgoing.and_then(BenchOccupant::unit),
-                incoming: incoming.and_then(BenchOccupant::unit),
-            });
+        self.board.check_swap(a, b)
+    }
+
+    pub(crate) fn swap_checked(&mut self, a: Position, b: Position, paused: bool) {
+        self.board.swap_checked(a, b);
+        match (a, b) {
+            (Position::Field(_), Position::Field(_)) => {
+                if self.field().len() > self.field_slot_limit() {
+                    self.sync_field_slots();
+                }
+                if !paused {
+                    self.refresh_companion();
+                }
+            }
+            (field @ Position::Field(_), other) | (other, field @ Position::Field(_)) => {
+                self.dispatch(RunEvent::FormationChanged {
+                    outgoing: self.board.unit_at(other),
+                    incoming: self.board.unit_at(field),
+                });
+            }
+            _ => {}
         }
+    }
+
+    pub fn swap_positions(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
+        self.check_swap_positions(a, b)?;
+        self.swap_checked(a, b, false);
         Ok(())
     }
 }

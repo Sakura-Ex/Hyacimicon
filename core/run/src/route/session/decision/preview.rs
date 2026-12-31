@@ -72,6 +72,9 @@ impl DecisionSession {
                 run.validate_spotlight_pick(option, unit)
                     .map_err(E::Spotlight)
             }
+            (view, A::Swap(a, b)) if view.can_swap(a, b) => {
+                game.check_reposition(a, b).map_err(E::Position)
+            }
             (view, A::OpenCrystal(id)) if view.can_open_crystal() => run
                 .openable_crystal_index(id)
                 .map(|_| ())
@@ -105,7 +108,7 @@ impl DecisionSession {
                 .then_some(())
                 .ok_or(E::CannotUseProjector),
             (_, action) => {
-                // 合成、换位、装备等复合操作沿用实际事务的所有检查。局部副本不执行
+                // 合成、装备等复合操作沿用实际事务的所有检查。局部副本不执行
                 // step 的后续发牌与招聘。需要占位结果时固定取首项，局面和结果均就地丢弃。
                 let mut scratch = Self {
                     session: game.clone(),

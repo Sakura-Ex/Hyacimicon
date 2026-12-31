@@ -202,9 +202,8 @@ impl Board {
         Ok(old.and_then(BenchOccupant::unit))
     }
 
-    pub(super) fn swap(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
-        self.check_slot(a)?;
-        self.check_slot(b)?;
+    /// 调用方已核对两个位置的下标。
+    pub(super) fn check_swap(&self, a: Position, b: Position) -> Result<(), PositionError> {
         if a == b {
             return Ok(());
         }
@@ -214,7 +213,6 @@ impl Board {
             {
                 return Err(PositionError::MovementLocked);
             }
-            self.swap_fields(i, j);
             return Ok(());
         }
         if self.has_npc(a) || self.has_npc(b) {
@@ -231,9 +229,20 @@ impl Board {
                 }
             }
         }
-        self.put(a, second);
-        self.put(b, first);
         Ok(())
+    }
+
+    pub(super) fn swap_checked(&mut self, a: Position, b: Position) {
+        if a == b {
+            return;
+        }
+        if let (Position::Field(i), Position::Field(j)) = (a, b) {
+            self.swap_fields(i, j);
+        } else {
+            let first = self.occupant(a);
+            self.put(a, self.occupant(b));
+            self.put(b, first);
+        }
     }
 
     pub(crate) fn set_box(&mut self, pos: Position, item: Option<EquipmentBox>) {

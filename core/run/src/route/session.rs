@@ -879,15 +879,22 @@ impl MatchSession {
         self.route.pause_attempt()
     }
 
-    /// 暂离仅允许场内换位，沿用开战时的阵容与羁绊选择。
-    pub fn reposition(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
+    fn check_reposition(&self, a: Position, b: Position) -> Result<(), PositionError> {
         match (self.route.stage(), a, b) {
-            (RouteStage::NodeEntered, _, _) => self.run.swap_positions(a, b),
-            (RouteStage::BattlePaused, Position::Field(i), Position::Field(j)) => {
-                self.run.reposition_field(i, j)
+            (RouteStage::NodeEntered, _, _)
+            | (RouteStage::BattlePaused, Position::Field(_), Position::Field(_)) => {
+                self.run.check_swap_positions(a, b)
             }
             _ => Err(PositionError::MovementLocked),
         }
+    }
+
+    /// 暂离仅允许场内换位，沿用开战时的阵容与羁绊选择。
+    pub fn reposition(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
+        self.check_reposition(a, b)?;
+        self.run
+            .swap_checked(a, b, self.route.stage() == RouteStage::BattlePaused);
+        Ok(())
     }
     pub fn reenter_battle(
         &mut self,

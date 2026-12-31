@@ -147,6 +147,18 @@ pub enum Decision<'a> {
 }
 
 impl Decision<'_> {
+    fn can_swap(self, a: Position, b: Position) -> bool {
+        matches!(
+            (self, a, b),
+            (Self::Preparation | Self::Paused, _, _)
+                | (
+                    Self::ChoicePreparation { can_move: true, .. },
+                    Position::Field(_) | Position::Bench(_),
+                    Position::Field(_) | Position::Bench(_),
+                )
+        )
+    }
+
     pub(crate) fn can_open_crystal(self) -> bool {
         matches!(
             self,
@@ -689,13 +701,7 @@ impl DecisionSession {
                 self.preparation_view = true;
             }
             (D::ChoicePreparation { .. }, A::ReturnToSelection) => self.preparation_view = false,
-            (
-                D::ChoicePreparation { can_move: true, .. },
-                A::Swap(
-                    a @ (Position::Field(_) | Position::Bench(_)),
-                    b @ (Position::Field(_) | Position::Bench(_)),
-                ),
-            ) => {
+            (view, A::Swap(a, b)) if view.can_swap(a, b) => {
                 self.session.reposition(a, b).map_err(E::Position)?;
             }
             (D::NeedInvestments { .. }, A::OfferInvestments { options, refreshes }) => {
@@ -836,9 +842,6 @@ impl DecisionSession {
             }
             (D::Preparation | D::Paused | D::Battle(_), A::EnemyDifficulty(value)) => {
                 self.session.set_base_enemy_difficulty(value);
-            }
-            (D::Preparation | D::Paused, A::Swap(a, b)) => {
-                self.session.reposition(a, b).map_err(E::Position)?
             }
             (D::Preparation, A::SkipBattle) => {
                 self.session.skip_battle(below).map_err(E::Start)?;
