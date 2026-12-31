@@ -839,7 +839,7 @@ mod tests {
             let cost = run
                 .actual_cost(run.shop_unit(i).unwrap().character)
                 .number();
-            run.buy_with_companion(i, &mut |_| 0).unwrap();
+            run.buy_shop_offer_with(i, |_| 0).unwrap();
             assert_eq!(
                 run.actual_cost(run.shop_unit(i).unwrap().character)
                     .number(),
@@ -848,6 +848,62 @@ mod tests {
             assert_eq!(run.black_hole_slot(), None);
         }
     }
+    #[test]
+    fn automatic_second_purchase_consumes_the_hole_only_when_its_slot_was_bought() {
+        use crate::{Position, Unit, simulation::s2_fixture};
+
+        for (effect, hole, clicked) in [(105003, 0, 1), (105004, 1, 0), (105003, 2, 0)] {
+            let mut run = s2_fixture();
+            run.companion
+                .init(CompanionRoll::fixture(effect).select(false));
+            run.companion.set_plane(1);
+            let target = run.catalog().character_id(2, 0);
+            let first = run.insert_unit(Unit {
+                character: target,
+                stars: 1,
+            });
+            run.set_position(Position::Field(0), Some(first)).unwrap();
+            for i in 0..run.bench().len() {
+                let unit = run.insert_unit(Unit {
+                    character: run.catalog().character_id(1, i),
+                    stars: 1,
+                });
+                run.set_position(Position::Bench(i), Some(unit)).unwrap();
+            }
+            for i in 0..3 {
+                run.set_offer(i, Some(target));
+            }
+            run.companion.hole = Some(hole);
+            run.set_coins(3);
+            let stock = run.card_pool().unwrap().remaining(target);
+            assert_eq!(
+                run.buy_shop_offer_with(clicked, |_| panic!()),
+                Err(crate::PurchaseError::InsufficientCoins)
+            );
+            assert_eq!(run.black_hole_slot(), Some(hole));
+            assert_eq!(run.card_pool().unwrap().remaining(target), stock);
+            assert_eq!(run.coins(), 3);
+            assert_eq!(&run.offers()[..3], &[Some(target); 3]);
+            run.set_coins(4);
+            let mut draws = 0;
+            run.buy_shop_offer_with(clicked, |_| {
+                draws += 1;
+                0
+            })
+            .unwrap();
+            assert_eq!(run.coins(), 0);
+            assert_eq!(run.unit(first).stars, 2);
+            assert_eq!(run.offers()[clicked], None);
+            assert_eq!(run.black_hole_slot(), (hole == 2).then_some(2));
+            assert_eq!(draws, usize::from(hole != 2));
+            let replacement = run.shop_unit(hole).unwrap();
+            assert_eq!(replacement.stars, 1);
+            let cost = run.actual_cost(replacement.character).number();
+            assert_eq!(cost, if effect == 105004 { 3 } else { 2 });
+            assert_eq!(run.offers()[2], Some(target));
+        }
+    }
+
     #[test]
     fn market_rolls_only_seven_times_at_its_reward_node() {
         let mut run = fixture(107002);

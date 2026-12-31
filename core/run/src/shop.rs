@@ -509,27 +509,22 @@ impl RunState {
             self.absorb_moon_lord();
             return Ok((body, 1));
         }
-        let empty = self.bench().iter().position(Option::is_none);
+        if let Some(slot) = self.bench().iter().position(Option::is_none) {
+            self.pay_for_units(cost, 1, price)?;
+            let bought = self.insert_reserved_unit(offer);
+            let position = Position::Bench(slot);
+            self.write_position(position, Some(bought));
+            self.shop.offers[index] = None;
+            // 直接购入的高星也参与最终实例检查。只有真实合成才发升星事件。
+            return Ok((self.finish_promotion((position, bought), character), 1));
+        }
+
         let (first, second) = if stars >= max_stars {
             (None, None)
         } else {
             let mut copies = self.positioned_copies(character, stars);
             (copies.next(), copies.next())
         };
-        if let Some(slot) = empty {
-            self.pay_for_units(cost, 1, price)?;
-            let bought = self.insert_reserved_unit(offer);
-            self.write_position(Position::Bench(slot), Some(bought));
-
-            self.shop.offers[index] = None;
-            let (Some(first), Some(second)) = (first, second) else {
-                return Ok((bought, 1));
-            };
-            // 新买的角色进入备战席后，三个位置共同决定保留实例。
-            let promoted = self.merge_three([first, second, (Position::Bench(slot), bought)]);
-            return Ok((self.finish_promotion(promoted, character), 1));
-        }
-
         // 满席的商店材料直接参与升星，没有临时站位或实例。
         let promoted = first.ok_or(PurchaseError::BenchFull)?;
         let (_, keep) = promoted;
@@ -778,22 +773,27 @@ impl RunState {
         i: usize,
         draw: crate::effect::Draw<'_>,
     ) -> Result<(), PurchaseError> {
-        let cost = self.shop_unit(i).map(|u| self.actual_cost(u.character));
+        // 满席时一次购买可能还会消耗另一格。按成交前后黑洞货位的变化补货。
+        let hole = self.companion.hole.and_then(|slot| {
+            self.shop_unit(slot)
+                .map(|unit| (slot, self.actual_cost(unit.character)))
+        });
         self.buy_shop_offer(i)?;
-        if self.companion.hole == Some(i) {
+        if let Some((slot, cost)) = hole
+            && self.shop.offers[slot].is_none()
+        {
             self.companion.hole = None;
             let tier = if self.companion.effect() == 105004 {
-                CharacterCost::new(self.companion.plane + 2)
+                CharacterCost::new(self.companion.plane + 2).expect("companion plane")
             } else {
                 cost
             };
-            let group = self.draw_group(DealTarget::ExactCost(tier.expect("purchased cost")));
+            let group = self.draw_group(DealTarget::ExactCost(tier));
             if let Some(pool) = &mut self.pool
                 && pool.available(group) > 0
-                && self.shop.offers[i].is_none()
             {
-                self.shop.offers[i] = Some(pool.draw_group(group, draw));
-                if let Some(stars) = self.shop.offer_stars.get_mut(i) {
+                self.shop.offers[slot] = Some(pool.draw_group(group, draw));
+                if let Some(stars) = self.shop.offer_stars.get_mut(slot) {
                     *stars = 1;
                 }
             }

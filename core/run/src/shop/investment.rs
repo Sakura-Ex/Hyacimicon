@@ -8,9 +8,9 @@ impl RunState {
     pub fn buy_shop_offer_with(
         &mut self,
         index: usize,
-        below: impl FnMut(usize) -> usize,
+        mut below: impl FnMut(usize) -> usize,
     ) -> Result<(), PurchaseError> {
-        self.buy_shop_offer(index)?;
+        self.buy_with_companion(index, &mut below)?;
         self.resolve_shop_rewards(below);
         Ok(())
     }

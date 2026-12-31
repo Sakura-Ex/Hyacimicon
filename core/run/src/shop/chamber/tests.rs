@@ -107,6 +107,67 @@ fn twelve_special_refreshes_are_once_per_run_and_only_manual() {
 }
 
 #[test]
+fn chamber_purchase_counts_the_final_stars_for_rookie_veterans() {
+    use crate::{
+        EffectSource, ProjectorKind,
+        effect::{Effect, Trigger},
+        environment::EnvironmentId,
+    };
+    let mut run = s2_fixture();
+    let chamber = run.catalog().s2_trait(100602).unwrap();
+    for i in 0..6 {
+        // 六档商会中仅有一张一费三星，直购后才满足第二张的条件。
+        let character = run
+            .catalog()
+            .character_id(if i == 0 { 1 } else { 2 }, i + 2);
+        run.add_extra_trait(character, chamber);
+        let unit = run.insert_unit(Unit {
+            character,
+            stars: 3,
+        });
+        run.set_position(Position::Field(i + 4), Some(unit))
+            .unwrap();
+    }
+    assert_eq!(run.chamber_rank(), 6);
+    run.set_coins(10);
+    run.bind_effects(
+        EffectSource::Environment(EnvironmentId {
+            season: 2,
+            portal_id: 152,
+        }),
+        &[Effect::On(Trigger::PromotionPair {
+            cost: 1,
+            stars: 3,
+            reward: Consumable::PerfectProjector,
+        })],
+    );
+    let [a, b] = [0, 1].map(|i| run.catalog().character_id(1, i));
+    run.set_offer(0, Some(a));
+    run.set_offer(1, Some(b));
+    let mut rolls = [0, 5].into_iter();
+    run.roll_chamber_stars(&mut |_| rolls.next().unwrap());
+    assert_eq!(run.shop_unit(0).unwrap().stars, 4);
+    assert_eq!(run.shop_unit(1).unwrap().stars, 3);
+    run.buy_shop_offer(0).unwrap();
+    assert_eq!(run.projector_uses(ProjectorKind::Perfect), 0);
+    run.set_coins(0);
+    assert_eq!(
+        run.buy_shop_offer(1),
+        Err(crate::PurchaseError::InsufficientCoins)
+    );
+    assert_eq!(run.projector_uses(ProjectorKind::Perfect), 0);
+    run.set_coins(10);
+    let bought = run.buy_shop_offer(1).unwrap();
+    assert_eq!(run.unit(bought).stars, 3);
+    assert_eq!(run.projector_uses(ProjectorKind::Perfect), 1);
+    run.sell_unit(bought);
+    run.set_offer(1, Some(b));
+    run.roll_chamber_stars(&mut |_| 5);
+    run.buy_shop_offer(1).unwrap();
+    assert_eq!(run.projector_uses(ProjectorKind::Perfect), 1);
+}
+
+#[test]
 fn four_stars_roll_at_single_price_and_return_the_full_reservation() {
     let mut run = setup(6);
     let two = run.catalog().s2_character(151202).unwrap();
