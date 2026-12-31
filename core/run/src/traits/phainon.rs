@@ -40,7 +40,7 @@ impl RunState {
     }
 
     fn sacrifice_value(&self, owner: UnitId, source: UnitId) -> Option<u32> {
-        if source == owner || self.is_summoned(source) || self.retreat_remaining(source).is_some() {
+        if source == owner || !self.can_sell_unit(source) {
             return None;
         }
         self.phainon_flame_value(source)
@@ -88,4 +88,47 @@ impl MatchSession {
     pub fn sacrifice_to_phainon(&mut self, owner: UnitId, source: UnitId) -> Option<u32> {
         self.preparation().ok()?.sacrifice_to_phainon(owner, source)
     }
+}
+
+#[test]
+fn retained_member_is_not_a_sacrifice_but_an_unlocked_copy_is() {
+    use crate::{
+        InvestmentId, Position, Unit,
+        effect::{Effect, Trigger},
+        simulation::s2_fixture,
+    };
+    let mut run = s2_fixture();
+    let owner = run.insert_unit(Unit {
+        character: run.catalog().s2_character(140802).unwrap(),
+        stars: 1,
+    });
+    let character = run.catalog().s2_character(100402).unwrap();
+    let source = run.insert_unit(Unit {
+        character,
+        stars: 1,
+    });
+    run.set_position(Position::Field(0), Some(owner)).unwrap();
+    run.set_position(Position::Field(1), Some(source)).unwrap();
+    run.bind_effects(
+        InvestmentId::from_id(253901).unwrap().into(),
+        &[Effect::On(Trigger::RetainParticipants)],
+    );
+    run.finish_member_battle(true, false, &mut |_| 0);
+    assert!(run.is_retained(source));
+    let copy = run.grant_reward_unit(Unit {
+        character,
+        stars: 1,
+    });
+    let amount = run.phainon_flame_value(copy).unwrap();
+    let stock = run.card_pool().unwrap().remaining(character);
+    assert_eq!(run.phainon_sacrifices(), [(owner, copy, amount)]);
+    assert_eq!(run.sacrifice_to_phainon(owner, source), None);
+    assert_eq!(run.field()[1], Some(source));
+    assert_eq!(run.card_pool().unwrap().remaining(character), stock);
+    assert_eq!(run.phainon_flame(), 0);
+    assert!(!run.phainon_sacrifice_used());
+    assert_eq!(run.sacrifice_to_phainon(owner, copy), Some(amount));
+    assert_eq!(run.phainon_flame(), amount);
+    assert_eq!(run.card_pool().unwrap().remaining(character), stock + 1);
+    assert!(run.is_retained(source));
 }
