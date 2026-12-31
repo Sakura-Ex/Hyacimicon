@@ -117,6 +117,15 @@ impl RunState {
         slot: usize,
         retiring: Option<crate::EffectHandle>,
     ) -> usize {
+        // 饮月在满员时可能还没有召出腾荒。撤下其他后台成员后，分身会立即占用
+        // 第一个可用后台格。若正是目标格，本次就无法原位升费。
+        if slot >= FRONT_SLOTS
+            && self.twin_dragons().is_none()
+            && self.fielded_imbibitor().is_some_and(|source| source != id)
+            && self.board.free_back_slot(slot).is_none()
+        {
+            return 0;
+        }
         let back = self
             .twin_dragons()
             .filter(|&(source, _)| source == id)

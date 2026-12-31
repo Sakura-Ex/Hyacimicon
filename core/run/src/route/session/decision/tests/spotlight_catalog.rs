@@ -467,6 +467,93 @@ fn start(g: &mut DecisionSession) -> super::BattleStart {
 }
 
 #[test]
+fn legacy_does_not_vacate_the_only_slot_for_a_pending_summon() {
+    // 满员时饮月的分身尚未出现。清空后台会让分身先占用此格。
+    let mut catalog =
+        CharacterCatalog::new([12, 2, 0, 0, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog
+        .bind_s2_roles(&[
+            100402, 111202, 120402, 121002, 122202, 122402, 122502, 130702, 131502, 140502, 141202,
+            141302, 110502, 121102, 121302, 141402,
+        ])
+        .unwrap();
+    let mut r = crate::RunState::empty(
+        Layout {
+            field: 13,
+            bench: 4,
+            offers: 5,
+        },
+        catalog.into(),
+    );
+    assert!(r.set_shop_progress(11, 0));
+    assert!(r.set_extra_population(2));
+    for i in 0..13 {
+        let character = if i == 12 {
+            r.catalog().character_id(5, 0)
+        } else {
+            r.catalog().character_id(1, i)
+        };
+        let id = r.insert_unit(Unit {
+            character,
+            stars: 1,
+        });
+        r.set_position(Position::Field(i), Some(id)).unwrap();
+    }
+    r.enable_spotlights(SpotlightRules::default());
+    let rear = r.field()[6].unwrap();
+    let front = r.field()[0].unwrap();
+    let original = *r.unit(rear);
+    assert!(r.twin_dragons().is_none());
+    let mut g = MatchSession::new(
+        r,
+        RouteProgress {
+            index: 8,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .into_decisions(|_| 0);
+    let options = [110002, 100900].map(|n| SpotlightOption::s2(n).unwrap());
+    submit(
+        &mut g,
+        Action::OfferSpotlights {
+            mode: SpotlightMode::Boss,
+            options,
+        },
+    );
+    let invalid = || Action::ChooseSpotlight {
+        index: 0,
+        unit: rear,
+    };
+    let id = g.decision().0;
+    let err = ActionError::Spotlight(SpotlightError::InvalidTarget);
+    assert_eq!(g.check_command(invalid()), Err(err));
+    assert_eq!(g.step(id, invalid(), |_| unreachable!()).unwrap_err(), err);
+    assert_eq!(g.decision().0, id);
+    assert!(g.session().run().spotlight_history().is_empty());
+    assert_eq!(g.session().run().field()[6], Some(rear));
+    assert_eq!(*g.session().run().unit(rear), original);
+    assert_eq!(
+        g.session()
+            .run()
+            .field_upgrade_targets(rear, 6, None)
+            .count(),
+        0
+    );
+    submit(
+        &mut g,
+        Action::ChooseSpotlight {
+            index: 0,
+            unit: front,
+        },
+    );
+    let r = g.session().run();
+    assert_eq!(r.field()[0], Some(front));
+    assert_eq!(r.character_cost(r.unit(front).character), 2);
+    assert!(r.twin_dragons().is_none());
+}
+
+#[test]
 fn holder_id_is_available_even_when_all_bonuses_are_static() {
     let (mut g, [one, two, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 100414, one);
