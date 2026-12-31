@@ -57,6 +57,31 @@ fn coins_and_flip_apply_once_after_affordability_check() {
 }
 
 #[test]
+fn miracle_refund_follows_payment_even_at_the_coin_limit() {
+    use crate::effect::{Effect, EntryAction, Trigger};
+    let mut run = setup(0, 5);
+    run.bind_effects(
+        crate::InvestmentId::from_id(100501).unwrap().into(),
+        &[Effect::On(Trigger::Entry(EntryAction::UnspentRolls(2)))],
+    );
+    run.set_coins(u32::MAX);
+    let product = offer(&mut run, 325);
+    assert_eq!(run.buy_aha_offer(|_| 0), Ok(product));
+    assert_eq!(run.coins(), u32::MAX);
+    run.enter_investment_node(&mut |_| panic!());
+    assert_eq!(run.free_shop_refreshes(), 0);
+    let unsupported = offer(&mut run, 313);
+    assert_eq!(
+        run.buy_aha_offer(|_| panic!()),
+        Err(PurchaseError::UnsupportedMiracle)
+    );
+    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(unsupported)));
+    assert_eq!(run.coins(), u32::MAX);
+    run.enter_investment_node(&mut |_| panic!());
+    assert_eq!(run.free_shop_refreshes(), 2);
+}
+
+#[test]
 fn free_refreshes_stack_and_only_replace_paid_rolls() {
     let mut run = setup(0, 5);
     run.set_coins(17);

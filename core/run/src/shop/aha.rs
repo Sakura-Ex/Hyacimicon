@@ -198,9 +198,29 @@ impl RunState {
         self.require_shop_ready()?;
         let product = self.shop.aha_offer.ok_or(PurchaseError::EmptyOffer)?;
         let price = self.aha_price(product);
-        if self.coins() < price {
+        let balance = self.coins();
+        let Some(remaining) = balance.checked_sub(price) else {
             return Err(PurchaseError::InsufficientCoins);
-        }
+        };
+        // 先为返金币的神迹腾出余额。商品发放失败时不记消费，保留原价款和货架。
+        self.set_coins(remaining);
+        let next_offer = match self.grant_aha_product(product, below) {
+            Ok(next) => next,
+            Err(error) => {
+                self.set_coins(balance);
+                return Err(error);
+            }
+        };
+        self.record_spending(price);
+        self.shop.aha_offer = next_offer;
+        Ok(product)
+    }
+
+    fn grant_aha_product(
+        &mut self,
+        product: AhaProduct,
+        below: impl FnMut(usize) -> usize,
+    ) -> Result<Option<AhaProduct>, PurchaseError> {
         let mut next_offer = None;
         match product {
             AhaProduct::Miracle(miracle) => {
@@ -226,9 +246,7 @@ impl RunState {
             AhaProduct::Furnace => self.grant_consumable(Consumable::AhaFurnace),
             AhaProduct::PrivilegeCard => self.grant_consumable(Consumable::AhaPrivilegeCard),
         }
-        self.pay_checked(price);
-        self.shop.aha_offer = next_offer;
-        Ok(product)
+        Ok(next_offer)
     }
 }
 
