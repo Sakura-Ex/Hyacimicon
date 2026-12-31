@@ -129,6 +129,63 @@ fn battle_uses_moved_template_and_physical_level_values() {
 }
 
 #[test]
+fn boss_armament_and_plane_entry_items_follow_unlocks_and_only_the_settled_attempt() {
+    use crate::NodeResult::{Loss, Win};
+    for (plane, result, armed, alloy, basics, tools) in [
+        (1, Win, true, true, 1, 1),
+        (1, Win, false, false, 0, 0),
+        (1, Loss, true, true, 0, 1),
+        (1, Win, true, false, 1, 0),
+        (2, Win, true, true, 1, 0),
+        (3, Win, true, true, 0, 0),
+    ] {
+        let index = ROUTE
+            .iter()
+            .position(|n| n.plane() == plane && n.kind == NodeKind::Boss)
+            .unwrap();
+        let mut run = crate::simulation::s2_fixture();
+        run.account.basic_armament = armed;
+        run.account.alloy_master = alloy;
+        let unit = run.insert_unit(Unit {
+            character: run.catalog().s2_character(100402).unwrap(),
+            stars: 1,
+        });
+        run.set_position(Position::Field(0), Some(unit)).unwrap();
+        let route = RouteProgress {
+            index,
+            ..Default::default()
+        };
+        assert_eq!(route.current().kind, NodeKind::Boss);
+        let mut game = MatchSession::new(run, route).unwrap();
+        let first = game.start_battle(|| 13).unwrap().id;
+        let current = game.restart_battle().unwrap().id;
+        let rewards = |game: &MatchSession| {
+            let run = game.run();
+            (
+                run.equipment().len(),
+                run.furnace_uses(),
+                run.removal_wrench_uses(),
+            )
+        };
+        let before = rewards(&game);
+        assert!(
+            game.finish_battle(first, result, 100., &mut vec![], |_| unreachable!())
+                .is_err()
+        );
+        assert_eq!(rewards(&game), before);
+        game.finish_battle(current, result, 100., &mut vec![], |_| 0)
+            .unwrap();
+        let expected = (before.0 + basics, before.1 + tools, before.2 + tools);
+        assert_eq!(rewards(&game), expected, "boss {index}, {result:?}");
+        assert!(
+            game.finish_battle(current, result, 100., &mut vec![], |_| unreachable!())
+                .is_err()
+        );
+        assert_eq!(rewards(&game), expected);
+    }
+}
+
+#[test]
 fn early_supply_pays_once_and_preserves_one_plane_entry_and_first_shop() {
     let (mut route, mut run) = tea(106009, TeaOption::Event);
     route.stage = RouteStage::InvestmentChoice;
