@@ -88,6 +88,8 @@ S2 的 298 项策略按 4.8.0 赛季表顺序注册。[投资环境](environment
 | 控制规模 | 获得 1 件财富宝钻和 32 金币。等级上限变为 7，超出时立即降级。开战前处理[超员](preparation.md#上阵与人口) |
 | 藏一手 | 每局可触发一次，在普通战斗保险之前结算 |
 
+选择「控制规模」前，先核对「终身雇佣」已经锁定的参战实例。若锁定 9 人，降到 7 级且只有本次赠送的一件财富宝钻，上限为 8 人。此时无法卖出或撤下锁定角色，开战返回 `OverflowOccupied`。已有另一件财富宝钻或能在备战时合成一件，就能容纳 9 人。缺少额外人口来源时，当前模拟可能无法继续。两项策略在游戏内是否限制同时出现仍待核实，见[人口回归](../../../core/run/src/route/investment/tests.rs)。
+
 ## 添加策略
 
 按品质在[白银](../../../core/run/src/route/investment/silver.rs)、[黄金](../../../core/run/src/route/investment/gold.rs)或[棱彩](../../../core/run/src/route/investment/prismatic.rs)中声明效果。不同品质复用的组合放在[共用定义](../../../core/run/src/route/investment/shared.rs)。编号、品质、位面限制和参数由 [codegen 生成](../../../core/run/src/route/investment/generated_investment.rs)。生成时逐行核对赛季表与注册表，缺项或顺序不符会报错。

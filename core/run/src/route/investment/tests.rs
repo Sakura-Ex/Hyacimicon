@@ -2483,6 +2483,63 @@ fn reward_route_starts_after_valid_battle_and_preserves_boss_and_supply() {
 }
 
 #[test]
+fn downsizing_with_retained_participants_preserves_locks_until_capacity_recovers() {
+    use crate::{Layout, Position, Unit, route::StartBattleError};
+    let mut run = RunState::empty(
+        Layout {
+            field: 10,
+            bench: 1,
+            offers: 0,
+        },
+        crate::tests::fixtures(),
+    );
+    assert!(run.set_shop_progress(9, 0));
+    for slot in 0..9 {
+        let id = run.insert_unit(Unit {
+            character: run.catalog().character_id(1, slot),
+            stars: 1,
+        });
+        run.set_position(Position::Field(slot), Some(id)).unwrap();
+    }
+    pick(&mut run, 2, [253901, 100101, 100201]);
+    run.finish_member_battle(true, false, &mut |_| 0);
+    let original = run.field()[..9].to_vec();
+    let mut spare = run.clone();
+    let [red, blue] = [350601, 350602].map(|item| run.add_equipment(item));
+    let mut route = pick(&mut run, 17, [302901, 100301, 100403]);
+    assert_eq!(
+        (
+            run.shop_level_cap(),
+            run.population_limit(),
+            run.field_overflow()
+        ),
+        (7, 8, 1)
+    );
+    for (slot, &unit) in original.iter().enumerate() {
+        let id = unit.unwrap();
+        assert!(run.is_retained(id));
+        assert!(!run.can_sell_unit(id));
+        assert_eq!(
+            run.swap_positions(Position::Field(slot), Position::Bench(0)),
+            Err(crate::PositionError::MovementLocked)
+        );
+    }
+    assert_eq!(
+        route.start_battle(&run),
+        Err(StartBattleError::OverflowOccupied)
+    );
+    assert_eq!(&run.field()[..9], original);
+    // 已有额外宝钻时，即使选了同一对策略也可正常开战。
+    spare.add_equipment(crate::items::WEALTH_DIAMOND);
+    let mut with_diamond = pick(&mut spare, 17, [302901, 100301, 100403]);
+    assert_eq!((spare.population_limit(), spare.field_overflow()), (9, 0));
+    with_diamond.start_battle(&spare).unwrap();
+    assert!(run.combine_in_bag(red, blue));
+    assert_eq!(run.field_overflow(), 0);
+    route.start_battle(&run).unwrap();
+}
+
+#[test]
 fn high_level_and_lethal_settlements_apply_replacements_before_rewards() {
     use crate::{BuyXpError, Health, Layout, NodeResult, Position, Unit};
     let mut run = RunState::empty(
