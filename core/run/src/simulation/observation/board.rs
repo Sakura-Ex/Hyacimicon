@@ -123,7 +123,7 @@ impl From<&RunState> for Board {
                 growth: run.growth_gains(id).unwrap_or_default().to_vec(),
                 evolution: run.evolution_boost(id),
                 reserve: run.reserve_boost(id),
-                battle_traits: run.battle_trait_ids(unit.character),
+                battle_traits: run.card_trait_ids(id),
             })
             .collect();
         Self {

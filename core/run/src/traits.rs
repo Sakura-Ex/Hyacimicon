@@ -315,6 +315,14 @@ impl RunState {
             .max()
     }
     pub(crate) fn battle_trait_ids(&self, character: CharacterId) -> Vec<u32> {
+        self.trait_ids_with_emblems(character, self.worn_emblems(character))
+    }
+
+    fn trait_ids_with_emblems(
+        &self,
+        character: CharacterId,
+        emblems: impl Iterator<Item = u32>,
+    ) -> Vec<u32> {
         let contribution = self.trait_contribution(character);
         if contribution == Contribution::Savior {
             return vec![contribution::SAVIOR];
@@ -334,7 +342,7 @@ impl RunState {
                 ids.push(number);
             }
         }
-        for number in self.worn_emblems(character) {
+        for number in emblems {
             if !ids.contains(&number) {
                 ids.push(number);
             }

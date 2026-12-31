@@ -34,11 +34,21 @@ impl RunState {
             .is_some_and(|number| self.worn_emblems(character).any(|n| n == number))
     }
 
+    // 观测和投影仪可指向备战席、溢出格的同名卡。只有上阵实例参与人数统计。
+    pub(crate) fn card_trait_ids(&self, unit: crate::UnitId) -> Vec<u32> {
+        let character = self.unit(unit).character;
+        if self.field().contains(&Some(unit)) {
+            return self.battle_trait_ids(character);
+        }
+        let numbers = self.equipped_emblems(FieldOccupant::Unit(unit));
+        self.trait_ids_with_emblems(character, numbers.into_iter().flatten())
+    }
+
     fn equipped_emblems(&self, owner: FieldOccupant) -> Numbers {
         let equipment = match owner {
             FieldOccupant::Npc(id) => self.board.npc_equipment(id),
             FieldOccupant::Unit(unit) => {
-                if self.equipment().is_empty() || !self.field().contains(&Some(unit)) {
+                if self.equipment().is_empty() {
                     return [None; 3];
                 }
                 let mut slots = [None; 3];
@@ -65,7 +75,10 @@ impl RunState {
 
     // 上下阵和装备变动都只核对本次变化的成员。换槽或移走一枚重复星徽时保留原有贡献。
     pub(super) fn update_emblems(&mut self, owner: FieldOccupant) -> bool {
-        let next = self.equipped_emblems(owner);
+        let next = match owner {
+            FieldOccupant::Unit(unit) if !self.field().contains(&Some(unit)) => [None; 3],
+            _ => self.equipped_emblems(owner),
+        };
         let sets = &mut self.traits.emblems;
         let previous = if let Some(index) = sets.iter().position(|set| set.owner == owner) {
             if next == [None; 3] {

@@ -75,7 +75,7 @@ impl RunState {
                 ProjectorKind::Trailblaze
                     | ProjectorKind::PerfectTrailblaze
                     | ProjectorKind::InternTrailblaze
-            ) && !self.battle_trait_ids(character).contains(&100502))
+            ) && !self.card_trait_ids(target).contains(&100502))
         {
             return None;
         }
@@ -174,6 +174,56 @@ mod tests {
         );
         run.open_crystal(crystal).unwrap();
         (run, character)
+    }
+
+    #[test]
+    fn trailblaze_projectors_and_observed_cards_follow_the_badge_wearer() {
+        use crate::simulation::observation::Board;
+        let mut r = crate::simulation::s2_fixture();
+        let trail = r.catalog().s2_trait(100502).unwrap();
+        let character = r.catalog().s2_character(111202).unwrap();
+        let [wearer, copy] = [1, 1].map(|stars| r.insert_unit(Unit { character, stars }));
+        r.set_position(Position::Field(0), Some(copy)).unwrap();
+        r.set_position(Position::Bench(0), Some(wearer)).unwrap();
+        let badge = r.add_equipment(355100502);
+        assert!(r.equip_from_bag(badge, wearer));
+
+        for on_field in [false, true] {
+            if on_field {
+                r.swap_positions(Position::Field(0), Position::Bench(0))
+                    .unwrap();
+            }
+            assert_eq!(r.trait_status(trail).members, usize::from(on_field));
+            let board = Board::from(&r);
+            for id in [wearer, copy] {
+                let card = board.cards.iter().find(|card| card.id == id).unwrap();
+                assert_eq!(card.battle_traits.contains(&100502), id == wearer);
+            }
+            for (kind, item) in [
+                (
+                    ProjectorKind::InternTrailblaze,
+                    Consumable::InternTrailblazeProjector,
+                ),
+                (ProjectorKind::Trailblaze, Consumable::TrailblazeProjector),
+                (
+                    ProjectorKind::PerfectTrailblaze,
+                    Consumable::PerfectTrailblazeProjector,
+                ),
+            ] {
+                let mut game = r.clone();
+                game.grant_consumable(item);
+                assert!(!game.can_use_projector(kind, copy));
+                assert!(!game.use_projector(kind, copy));
+                assert_eq!(game.projector_uses(kind), 1);
+                assert!(game.can_use_projector(kind, wearer));
+                let mut shared = game.clone();
+                shared.add_extra_trait(character, trail);
+                assert!(shared.can_use_projector(kind, copy));
+                assert!(shared.can_use_projector(kind, wearer));
+                assert!(game.use_projector(kind, wearer));
+                assert_eq!(game.projector_uses(kind), 0);
+            }
+        }
     }
 
     #[test]
