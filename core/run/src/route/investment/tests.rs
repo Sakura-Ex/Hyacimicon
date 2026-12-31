@@ -551,6 +551,63 @@ fn report_rewards_only_use_final_attempt_and_known_statistics() {
 }
 
 #[test]
+fn hiring_books_require_four_distinct_roles_before_accepting_a_strategy() {
+    use crate::{Layout, Position, environment::InvestmentChoiceError};
+    for (id, cost, index, a, b) in [
+        (103101, 3, 2, 100101, 100201),
+        (103102, 4, 17, 100301, 100403),
+        (203301, 5, 10, 100102, 100301),
+        (203302, 5, 17, 100301, 100403),
+    ] {
+        let strategy = InvestmentId::from_id(id).unwrap();
+        for size in [3, 4] {
+            let mut counts = [5; 5];
+            counts[usize::from(cost - 1)] = size;
+            let mut run = RunState::empty(
+                Layout {
+                    offers: 0,
+                    field: 1,
+                    bench: 1,
+                },
+                crate::tests::catalog(counts, 3),
+            );
+            let mut route = RouteProgress {
+                index,
+                stage: RouteStage::InvestmentChoice,
+                ..Default::default()
+            };
+            let candidates = run
+                .investment_candidates(route.plane(), strategy.quality())
+                .any(|option| option == strategy);
+            let options = [id, a, b].map(|n| InvestmentId::from_id(n).unwrap());
+            if size == 3 {
+                assert_eq!(
+                    route.take_investment(&mut run, options, 0, |_| panic!()),
+                    Err(InvestmentChoiceError::NoRecruit(cost))
+                );
+                assert!(!candidates);
+                assert!(run.investments().is_empty());
+                assert_eq!(run.coins(), 0);
+                assert!(!run.has_overflow_occupants());
+                assert_eq!(run.bench(), &[None]);
+                assert_eq!(route.stage(), RouteStage::InvestmentChoice);
+            } else {
+                assert!(candidates);
+                route.take_investment(&mut run, options, 0, |_| 0).unwrap();
+                for pos in [Position::Bench(0), Position::Overflow(0)] {
+                    let roles = run.view_hiring(pos, |_| 0).unwrap();
+                    for (i, role) in roles.iter().enumerate() {
+                        assert_eq!(run.character_cost(*role), cost);
+                        assert!(!roles[..i].contains(role));
+                    }
+                    assert_eq!(run.hire_character(pos, 0), Some(roles[0]));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn recruitment_books_keep_candidates_and_field_promotions_preserve_instances() {
     use crate::{Layout, Position, Unit};
     let mut run = RunState::empty(

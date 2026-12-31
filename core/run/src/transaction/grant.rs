@@ -117,6 +117,12 @@ impl GrantPlan {
                 {
                     return Err(NoTalentPack);
                 }
+                // 聘用书必须能展示四名不同的当前费用角色，尤其是小目录和阿哈变费后。
+                Effect::Grant(Reward::Boxes(crate::EquipmentBoxKind::Hiring(cost), count))
+                    if count > 0 && run.characters_at_cost(cost).nth(3).is_none() =>
+                {
+                    return Err(NoRecruit(cost));
+                }
                 Effect::Grant(Reward::RandomCharacters { cost, .. })
                     if run.recruitable(cost, 1).next().is_none() =>
                 {
