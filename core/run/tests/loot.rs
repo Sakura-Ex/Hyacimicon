@@ -308,6 +308,17 @@ fn receipts_select_only_issued_drops() {
     };
     let id = rules[split].id;
     assert_eq!(op(&[id, id]), Err(Error::InvalidDropReceipt));
+    // 一次退场、同一生命档不能拆领。降到 30% 也必须经过前三档。
+    assert!(split > 1);
+    for bad in [
+        vec![rules[0].id],
+        vec![id, rules[split + 1].id],
+        rules[split + 7..split + 10].iter().map(|r| r.id).collect(),
+    ] {
+        assert_eq!(op(&bad), Err(Error::InvalidDropReceipt));
+    }
+    let to_75: Vec<_> = rules[split..split + 4].iter().rev().map(|r| r.id).collect();
+    assert!(matches!(op(&to_75), Ok(Op::Finish { drops, .. }) if drops.len() == 4));
     assert_eq!(op(&[DropId(u16::MAX)]), Err(Error::InvalidDropReceipt));
     assert!(matches!(op(&[]),Ok(Op::Finish{drops,..}) if drops.is_empty()));
     assert_eq!(
@@ -519,6 +530,23 @@ fn fantastic_animals_kill_is_separate_from_the_reward_wave() {
         };
         assert_eq!(receipt(&[ids[0], ids[0]]), Err(Error::InvalidDropReceipt));
         assert_eq!(receipt(&ids[..1]), Err(Error::InvalidDropReceipt));
+        let with_kills = |kills| {
+            game.finish_with_receipt(
+                reentry.id,
+                NodeResult::Win,
+                100.,
+                BattleReport {
+                    stats: Some(run_core::session::BattleStats {
+                        kills,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                &ids,
+            )
+        };
+        assert_eq!(with_kills(0), Err(Error::InvalidDropReceipt));
+        assert!(with_kills(1).is_ok());
         let mut escaped = game.fork().unwrap();
         let before = pending(&game);
         step(&mut escaped, receipt(&[]).unwrap());

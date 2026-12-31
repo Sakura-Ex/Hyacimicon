@@ -495,7 +495,7 @@ impl RunSession {
         ids: &[DropId],
     ) -> Result<Operation, Error> {
         self.finish_plan(attempt, result, progress, report, |_, plan, settled| {
-            receipt_drops(plan, ids, settled)
+            receipt_drops(plan, ids, settled, report.stats.map(|stats| stats.kills))
         })
     }
 
@@ -586,8 +586,11 @@ fn receipt_drops(
     plan: Vec<(DropRule, CrystalDrop)>,
     ids: &[DropId],
     progress: f64,
+    kills: Option<u16>,
 ) -> Result<Vec<CrystalDrop>, Error> {
+    use DropTrigger::*;
     let mut seen = vec![false; plan.len()];
+    let mut triggers = Vec::new();
     for id in ids {
         let i = usize::from(id.0);
         if i >= plan.len()
@@ -597,14 +600,35 @@ fn receipt_drops(
             return Err(Error::InvalidDropReceipt);
         }
         seen[i] = true;
+        let trigger = plan[i].0.trigger;
+        if !triggers.contains(&trigger) {
+            triggers.push(trigger);
+        }
     }
-    // 同一只扑满只有一个击败事件，双矿必须一同领取或一同放弃。
-    if plan.windows(2).zip(seen.windows(2)).any(|(rules, hits)| {
-        matches!(rules[0].0.trigger, DropTrigger::Defeat(_))
-            && rules[0].0.trigger == rules[1].0.trigger
-            && hits[0] != hits[1]
+    // 同一出场实例的多枚击败矿只证明一次击败。没有掉落的敌人也可能计入统计。
+    if kills.is_some_and(|count| {
+        triggers.iter().filter(|t| matches!(t, Defeat(_))).count() > usize::from(count)
     }) {
         return Err(Error::InvalidDropReceipt);
+    }
+    // 一次事件可以触发不相邻的多条规则。低血量档还必须包含此前经过的所有档位。
+    for ((rule, _), &hit) in plan.iter().zip(&seen) {
+        if hit {
+            continue;
+        }
+        let missing = match rule.trigger {
+            Exit(id) => triggers.contains(&Exit(id)) || triggers.contains(&Defeat(id)),
+            Defeat(id) => triggers.contains(&Defeat(id)),
+            HpAtMost(id, hp) => triggers.iter().any(|&reported| match reported {
+                HpAtMost(other, low) => other == id && low <= hp,
+                Defeat(other) => other == id,
+                _ => false,
+            }),
+            Replaced(_) | ProgressAtLeast(_) => false,
+        };
+        if missing {
+            return Err(Error::InvalidDropReceipt);
+        }
     }
     let drops = plan
         .into_iter()
@@ -647,10 +671,10 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let original = receipt_drops(bundle(), &[], 0.).unwrap();
+        let original = receipt_drops(bundle(), &[], 0., None).unwrap();
         assert_eq!(original.len(), 11);
         assert_eq!(
-            receipt_drops(bundle(), &[DropId(3)], 100.).unwrap(),
+            receipt_drops(bundle(), &[DropId(3)], 100., None).unwrap(),
             original
         );
         for (end, count) in [
@@ -684,7 +708,8 @@ mod tests {
     #[test]
     fn independent_trotters_can_be_claimed_separately_but_each_bundle_is_atomic() {
         let plan = || {
-            [4, 4, 1, 1]
+            // 同一个出场事件的掉落可以穿插在其他编号之间。
+            [4, 1, 4, 1]
                 .into_iter()
                 .enumerate()
                 .map(|(i, spawn)| {
@@ -699,19 +724,28 @@ mod tests {
                 })
                 .collect()
         };
-        for offset in [0, 2] {
-            let ids = [DropId(offset), DropId(offset + 1)];
+        for offset in [0, 1] {
+            let ids = [DropId(offset), DropId(offset + 2)];
             assert_eq!(
-                receipt_drops(plan(), &ids, 100.).unwrap(),
+                receipt_drops(plan(), &ids, 100., None).unwrap(),
                 ids.map(|d| single(Q::Blue, R::Coins(d.0.into())))
             );
             assert_eq!(
-                receipt_drops(plan(), &ids[..1], 100.),
+                receipt_drops(plan(), &ids[..1], 100., None),
                 Err(Error::InvalidDropReceipt)
             );
         }
+        let both = [DropId(2), DropId(1), DropId(0), DropId(3)];
         assert_eq!(
-            receipt_drops(plan(), &[DropId(0), DropId(3)], 100.),
+            receipt_drops(plan(), &both, 100., Some(1)),
+            Err(Error::InvalidDropReceipt)
+        );
+        assert_eq!(
+            receipt_drops(plan(), &both, 100., Some(2)).unwrap().len(),
+            4
+        );
+        assert_eq!(
+            receipt_drops(plan(), &[DropId(0), DropId(3)], 100., None),
             Err(Error::InvalidDropReceipt)
         );
     }
@@ -731,14 +765,14 @@ mod tests {
                 })
                 .to_vec()
         };
-        assert!(receipt_drops(plan(), &[], 100.).unwrap().is_empty());
+        assert!(receipt_drops(plan(), &[], 100., None).unwrap().is_empty());
         for i in 0..2 {
             assert_eq!(
-                receipt_drops(plan(), &[DropId(i)], 100.),
+                receipt_drops(plan(), &[DropId(i)], 100., None),
                 Err(Error::InvalidDropReceipt)
             );
         }
-        let drops = receipt_drops(plan(), &[DropId(1), DropId(0)], 0.).unwrap();
+        let drops = receipt_drops(plan(), &[DropId(1), DropId(0)], 0., None).unwrap();
         assert_eq!(
             drops,
             vec![single(Q::Gold, R::Coins(1)), single(Q::Gold, R::Coins(2))]
