@@ -267,12 +267,14 @@ impl GrantPlan {
     }
 }
 impl RunState {
-    pub(crate) fn sellable_units(&self) -> impl Iterator<Item = crate::UnitId> + '_ {
-        self.field()
-            .iter()
-            .flatten()
-            .copied()
+    pub(crate) fn field_and_bench_units(&self) -> impl Iterator<Item = crate::UnitId> + '_ {
+        self.board
+            .fielded_units()
             .chain(self.bench().iter().flatten().filter_map(|e| e.unit()))
+    }
+
+    pub(crate) fn sellable_units(&self) -> impl Iterator<Item = crate::UnitId> + '_ {
+        self.field_and_bench_units()
             .filter(|&unit| self.can_sell_unit(unit))
     }
 

@@ -65,6 +65,26 @@ fn pick(run: &mut RunState, index: usize, ids: [u32; 3]) -> RouteProgress {
     route
 }
 #[test]
+fn extraction_values_retained_participants_without_selling_them() {
+    let mut run = state();
+    crate::tests::place_front(&mut run);
+    let member = run.field()[0].unwrap();
+    pick(&mut run, 2, [253901, 100101, 100201]);
+    run.finish_member_battle(true, false, &mut |_| 0);
+    assert!(run.is_retained(member));
+    assert!(!run.can_sell_unit(member));
+    pick(&mut run, 10, [303701, 100102, 100301]);
+    let value = run.sale_price(member);
+    assert!(value > 0);
+    let boss = crate::CompletedNode::Boss(crate::NodeResult::Win);
+    assert_eq!(run.preview_node(boss, 0).gold.investment_gold, value);
+    assert_eq!(run.settle_node(boss, 0).gold.investment_gold, value);
+    assert_eq!(run.settle_node(boss, 0).gold.investment_gold, 0);
+    assert_eq!(run.field()[0], Some(member));
+    assert!(run.is_retained(member));
+}
+
+#[test]
 fn passive_income_tracks_the_same_aha_through_all_three_forms() {
     use crate::{
         CharacterCatalog, CharacterSpec, Layout, MoonLordRules, Position, TraitKind, Unit,

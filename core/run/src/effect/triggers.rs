@@ -413,7 +413,8 @@ impl RunState {
         {
             return 0;
         }
-        self.sellable_units()
+        // 搜打撤按售价估值，不出售角色。锁定实例仍有售价，召唤物为零。
+        self.field_and_bench_units()
             .map(|id| self.sale_price(id))
             .fold(0u32, u32::saturating_add)
     }
