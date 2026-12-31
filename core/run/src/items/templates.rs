@@ -1,6 +1,6 @@
 //! 4.8 GridFightTraitEquipTemplate、TraitEffectLayerPa 和 TraitConstValueS2。
 //! 本局各抽一套。借用件在稳定的备战局面按实例增减，和玩家自己的同名件分开。
-use super::{Equipment, EquipmentLocation, Items};
+use super::{EquipmentLocation, Items};
 use crate::{RunState, UnitId, generated_run_catalog::s2_privilege, session::BattleMember};
 
 #[cfg(test)]
@@ -220,19 +220,22 @@ impl RunState {
             match (enabled, current) {
                 (true, None) => view.issued[slot] = Some(self.items.add_equipment(definition)),
                 (true, Some(index)) => {
-                    let item = self.items.equipment[index];
-                    let location = if let EquipmentLocation::Implant { unit } = item.location
-                        && !self.can_install_implant(unit, definition)
-                    {
-                        EquipmentLocation::Bag
-                    } else {
-                        item.location
+                    let mut item = self.items.equipment[index];
+                    let changed = item.definition_id != definition;
+                    item.definition_id = definition;
+                    let compatible = match item.location {
+                        EquipmentLocation::Equipped { unit, .. } if changed => {
+                            self.can_wear(unit, item)
+                        }
+                        EquipmentLocation::Implant { unit } => {
+                            self.can_install_implant(unit, definition)
+                        }
+                        _ => true,
                     };
-                    self.items.equipment[index] = Equipment {
-                        definition_id: definition,
-                        location,
-                        ..item
-                    };
+                    if !compatible {
+                        item.location = EquipmentLocation::Bag;
+                    }
+                    self.items.equipment[index] = item;
                 }
                 (false, Some(index)) => {
                     self.remove_equipment(index);

@@ -51,6 +51,48 @@ fn all_weighted_templates_are_reachable_and_have_valid_ids() {
 }
 
 #[test]
+fn changing_script_tiers_keeps_the_owned_unique_item_equipped() {
+    for upgrade in [true, false] {
+        let mut run = lineup(HUNTERS, 7, 0);
+        let wearer = run.field()[0].unwrap();
+        let last = run.field()[7];
+        if upgrade {
+            run.set_position(Field(7), None).unwrap();
+            run.sync_templates();
+        }
+        let target = if upgrade { 47040108 } else { 47030108 };
+        let borrowed = run.trait_equipment().unwrap().issued[2].unwrap();
+        let owned = run.add_equipment(target);
+        assert!(run.equip_from_bag(owned, wearer));
+        assert!(run.equip_from_bag(borrowed, wearer));
+        run.set_position(Field(7), if upgrade { last } else { None })
+            .unwrap();
+        run.sync_templates();
+        let pieces = || {
+            run.equipment()
+                .iter()
+                .filter(|piece| piece.definition_id == target)
+        };
+        assert_eq!(pieces().count(), 2);
+        assert!(pieces().any(|piece| piece.instance_id == owned && piece.worn_by(wearer)));
+        assert!(
+            pieces()
+                .any(|piece| piece.instance_id == borrowed
+                    && piece.location == EquipmentLocation::Bag)
+        );
+        assert_eq!(run.trait_equipment().unwrap().issued[2], Some(borrowed));
+        assert!(!run.equip_from_bag(borrowed, wearer));
+        assert!(run.equip_from_bag(borrowed, run.field()[1].unwrap()));
+        run.sync_templates();
+        assert!(
+            run.equipment().iter().any(
+                |piece| piece.instance_id == borrowed && piece.worn_by(run.field()[1].unwrap())
+            )
+        );
+    }
+}
+
+#[test]
 fn script_items_follow_the_threshold_and_owned_copies_are_independent() {
     let mut r = lineup(HUNTERS, 7, 0);
     let first = r.trait_equipment().unwrap();
