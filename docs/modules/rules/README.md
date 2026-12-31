@@ -11,7 +11,7 @@
 | `DamagePercent` | 表示造成与承受伤害倍率，两者均以 100 为基准值。 |
 | `LineupTrait`、`ImbibitorLunaePath` | 由运营侧提供羁绊人数、激活门槛与生效分支，战斗侧据此应用对应效果。 |
 
-角色表沿用 4.7 版本数据，具体来源表名见源码注释。现有测试覆盖部分边界条件，游戏实测依据按[规则验证约定](../../project/game-rules.md)维护。
+银狼控制台、史瓦罗强化和白厄薪火等玩法规则按 4.8 配置实现，来源表名见[源码注释](../../../core/rules/src/lib.rs)。[账号转换](../account/playable-configuration.md)使用独立的 4.7 角色养成快照。现有测试覆盖部分边界条件，游戏实测依据按[规则验证约定](../../project/game-rules.md)维护。
 
 ## 扩展与验证
 
