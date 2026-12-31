@@ -74,10 +74,7 @@ impl RouteProgress {
         refreshed: Option<[InvestmentQuality; 3]>,
     ) -> Result<(), InvestmentChoiceError> {
         self.check_investment_options(run, options, refreshed)?;
-        for (index, id) in options.into_iter().enumerate() {
-            if options[..index].contains(&id) {
-                return Err(InvestmentChoiceError::Duplicate(id));
-            }
+        for id in options {
             id.check_grant(run)?;
         }
         Ok(())
@@ -116,6 +113,9 @@ impl RouteProgress {
                 }
             } else {
                 self.check_quality(index, option.quality())?;
+            }
+            if options[..index].contains(&option) {
+                return Err(Duplicate(option));
             }
         }
         Ok(())

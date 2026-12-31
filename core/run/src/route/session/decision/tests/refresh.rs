@@ -504,6 +504,84 @@ fn after_battle(index: usize) -> DecisionSession {
 }
 
 #[test]
+fn replay_rejects_duplicate_options_before_choosing_another_slot() {
+    let game = after_battle(1);
+    let mut replay = game.session().clone();
+    let before = replay.run().coins();
+    let [first, second, third] =
+        [100201, 100101, 100501].map(|id| InvestmentId::from_id(id).unwrap());
+    assert_eq!(
+        replay.take_investment([first, second, second], 0, |_| panic!()),
+        Err(InvestmentChoiceError::Duplicate(second))
+    );
+    assert_eq!(replay.run().coins(), before);
+    assert!(replay.run().investments().is_empty());
+    replay
+        .take_investment([first, second, third], 0, |_| 0)
+        .unwrap();
+    assert_eq!(replay.run().investments(), [first]);
+}
+
+#[test]
+fn replacement_draw_requires_the_two_unchanged_slots_to_remain_eligible() {
+    let mut game = after_battle(16);
+    game.session.run.set_coins(0);
+    // 合成目录中没有四费角色。开矿后大规模招聘要实际招聘一人，故无法领取。
+    let crystal = game.session.run.add_crystal(
+        crate::CrystalQuality::White,
+        vec![crate::CrystalReward::Coins(4)],
+    );
+    let options = [203101, 201302, 202201].map(|n| InvestmentId::from_id(n).unwrap());
+    submit(
+        &mut game,
+        Action::OfferInvestmentSlots {
+            options,
+            base_refreshes_per_slot: 1,
+        },
+    );
+    assert!(game.draw_investment_replacement(1, |_| 1, |_| 0).is_ok());
+    submit(&mut game, Action::ReturnToPreparation);
+    submit(&mut game, Action::OpenCrystal(crystal));
+    submit(&mut game, Action::ReturnToSelection);
+    let id = game.decision().0;
+    assert_eq!(
+        game.draw_investment_replacement(1, |_| panic!(), |_| panic!()),
+        Err(InvestmentDrawError::SlotUnavailable)
+    );
+    let replacement = game.draw_investment_replacement(0, |_| 1, |_| 0).unwrap();
+    assert_eq!(
+        game.step(
+            id,
+            Action::RefreshInvestmentSlot {
+                index: 1,
+                replacement
+            },
+            |_| panic!()
+        )
+        .unwrap_err(),
+        ActionError::Investment(InvestmentChoiceError::NoRecruit(4))
+    );
+    assert_eq!(
+        game.decision(),
+        (
+            id,
+            Decision::InvestmentSlots {
+                options,
+                refreshes: [1; 3]
+            }
+        )
+    );
+    submit(
+        &mut game,
+        Action::RefreshInvestmentSlot {
+            index: 0,
+            replacement,
+        },
+    );
+    assert!(game.draw_investment_replacement(1, |_| 1, |_| 0).is_ok());
+}
+
+#[test]
 fn slots_keep_quality_and_reject_stale_or_group_actions() {
     let mut game = after_battle(16);
     let [a, b, c, d] = [302901, 100301, 303001, 302701].map(|n| InvestmentId::from_id(n).unwrap());

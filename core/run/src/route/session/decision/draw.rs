@@ -10,7 +10,7 @@ use crate::{
 pub enum InvestmentDrawError {
     /// 当前阶段不接受对应的候选。
     WrongDecision,
-    /// 单格下标越界或该格刷新额度已用尽。
+    /// 单格下标越界、刷新额度已用尽，或保留的其他候选已无法领取。
     SlotUnavailable,
     /// 整组刷新额度已用尽。
     GroupUnavailable,
@@ -112,17 +112,21 @@ impl DecisionSession {
         let Decision::InvestmentSlots { options, refreshes } = self.decision().1 else {
             return Err(InvestmentDrawError::WrongDecision);
         };
-        if refreshes.get(index).is_none_or(|&n| n == 0) {
+        // 在选择中途开矿可能改变余额等领取条件。提交时会复核整组，试抽也须先核对保留格。
+        let run = self.session().run();
+        if refreshes.get(index).is_none_or(|&n| n == 0)
+            || options
+                .iter()
+                .enumerate()
+                .any(|(i, id)| i != index && id.check_grant(run).is_err())
+        {
             return Err(InvestmentDrawError::SlotUnavailable);
         }
         let Some(super::Menu::Slots(_, removed) | super::Menu::Deferred(_, removed)) = &self.menu
         else {
             return Err(InvestmentDrawError::WrongDecision);
         };
-        let quality = self
-            .session()
-            .run()
-            .investment_refresh_quality(options[index].quality());
+        let quality = run.investment_refresh_quality(options[index].quality());
         let mut pool = self.investment_pool(self.session().route().plane(), quality, |id| {
             if options.contains(&id) || removed.contains(&id) {
                 0
