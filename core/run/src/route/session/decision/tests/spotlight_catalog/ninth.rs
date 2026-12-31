@@ -603,13 +603,35 @@ fn all_s2_lights_can_be_selected_and_issued_on_a_valid_lineup() {
         assert!(r.effect_active(r.spotlight_history()[0].handle));
         let battle = start(&mut g);
         let roster = g.session().battle_roster(battle.id).unwrap();
+        let input = g.session().battle_input(battle.id).unwrap();
         assert!(!roster.members.is_empty());
-        for member in roster.members {
-            if let Some(payload) = member.spotlight_payload() {
+        assert_eq!(roster.members.len(), input.roster.members.len());
+        // 闭关使原卡离场。其余光环必须签发持有者编号，其中 34 项还需要动态战斗参数。
+        let dynamic = [
+            100204, 100205, 100206, 100207, 100208, 100209, 100300, 100301, 100302, 100303, 100304,
+            100305, 100306, 100307, 100401, 100403, 100404, 100410, 100411, 100412, 100413, 100600,
+            100705, 100800, 100900, 110202, 110301, 110302, 110303, 120201, 120401, 120901, 120902,
+            130501,
+        ];
+        let mut holders = 0;
+        for (member, signed) in roster.members.iter().zip(&input.roster.members) {
+            let holder = member.unit == hero;
+            holders += usize::from(holder);
+            assert_eq!(signed.unit, member.unit);
+            assert_eq!(member.spotlight_id, holder.then_some(opt.key()), "{opt:?}");
+            assert_eq!(signed.spotlight_id, member.spotlight_id);
+            assert_eq!(signed.spotlight, member.spotlight_payload());
+            assert_eq!(
+                signed.spotlight.is_some(),
+                holder && dynamic.contains(&opt.id),
+                "{opt:?}"
+            );
+            if let Some(payload) = signed.spotlight {
                 assert_eq!(payload.source.number(), opt.id);
                 assert_eq!(payload.holder, hero);
             }
         }
+        assert_eq!(holders, usize::from(opt.id != 110102), "{opt:?}");
         submit(
             &mut g,
             Action::Finish {

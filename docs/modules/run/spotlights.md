@@ -13,7 +13,7 @@
 - [选择与替换](../../../core/run/src/spotlight/selection.rs)校验费用和目标，按角色定义覆盖或恢复。每次确认用一个效果句柄登记[固定属性和参战奖励](../../../core/run/src/spotlight/register.rs)。
 - [成员条件](../../../core/run/src/effect/conditions.rs)供投资和光环共用。三项条件按星级、费用、普通装备件数分别计分。材料统计按实际穿戴者归属，借用的装备不重复计数。强度每 100 基点为 1%，进阶刷新每层 150 基点。
 - [正式入场与战果](../../../core/run/src/spotlight/events.rs)和[商店事件](../../../core/run/src/spotlight/shop.rs)按当前光环与启用状态分发。连胜、复制、炼金和手刷保底的进度随各自记录保留。
-- [穿戴和锁定](../../../core/run/src/spotlight/gear.rs)负责共生战衣、赠品和锁定改件。[战斗名单](../../../core/run/src/spotlight/combat.rs)在签发时展开动态参数。通过[战斗输入](README.md#按运营场格组装战斗)的 `member.spotlight` 读取光环编号、携带者实例与战斗规则。静态属性统一计入 `member.bonuses`。
+- [穿戴和锁定](../../../core/run/src/spotlight/gear.rs)负责共生战衣、赠品和锁定改件。[战斗名单](../../../core/run/src/spotlight/combat.rs)在签发时展开动态参数。通过[战斗输入](README.md#按运营场格组装战斗)的 `member.spotlight_id` 读取生效光环编号。静态属性计入 `member.bonuses`。当前有 34 项光环在满足触发条件时通过 `member.spotlight` 额外提供动态规则和携带者实例。仅凭此字段为空无法判断角色是否持有光环，见[82 项签发回归](../../../core/run/src/route/session/decision/tests/spotlight_catalog/ninth.rs)。
 
 ## 改件位
 
