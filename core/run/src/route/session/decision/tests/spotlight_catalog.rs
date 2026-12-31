@@ -1024,6 +1024,60 @@ fn invitation_grants_one_matching_emblem() {
     assert_eq!(gear[0].location, crate::EquipmentLocation::Bag);
 }
 #[test]
+fn nano_dice_issue_two_privilege_items_without_replacing_the_node_roll() {
+    use crate::{
+        EquipmentCatalog, ReforgePool,
+        generated_run_catalog::{DICE, PRIVILEGE_DICE},
+    };
+    let (mut g, [one, ..]) = setup();
+    let catalog = EquipmentCatalog::new(
+        [],
+        ReforgePool::new(
+            vec![],
+            vec![DICE, 35030104],
+            vec![PRIVILEGE_DICE, 35040104],
+            vec![],
+            [10, 11],
+        ),
+        [(DICE, PRIVILEGE_DICE)].into(),
+    );
+    let run = &mut g.session.run;
+    *run = run.clone().with_equipment_catalog(catalog.into());
+    let instance = run.add_equipment(DICE);
+    assert!(run.equip_from_bag(instance, one));
+    run.roll_dice_gear(|_| 0);
+    let original = run.battle_equipment(one);
+    assert_eq!(
+        original.iter().map(|e| e.definition_id).collect::<Vec<_>>(),
+        [DICE, 35030104, 35030104]
+    );
+    choose(&mut g, SpotlightMode::Boss, 100201, one);
+    let first = start(&mut g);
+    let roster = g.session().battle_roster(first.id).unwrap();
+    let gear = &roster.members[0].equipment;
+    assert_eq!(
+        gear.iter().map(|e| e.definition_id).collect::<Vec<_>>(),
+        [PRIVILEGE_DICE, 35040104, 35040104]
+    );
+    assert_eq!(gear[0].instance_id, instance);
+    assert_ne!(gear[1].instance_id, gear[2].instance_id);
+    assert_eq!(g.session.run.equipment().len(), 1);
+    assert_eq!(g.session.run.battle_equipment(one), original);
+    let mut fork = g.clone();
+    for branch in [&mut g, &mut fork] {
+        let ActionResult::Battle(retry) = submit(branch, Action::Restart) else {
+            panic!()
+        };
+        assert_eq!(
+            branch.session().battle_roster(retry.id).unwrap().members[0].equipment,
+            *gear
+        );
+        submit(branch, Action::Pause);
+        assert_eq!(branch.session.run.battle_equipment(one), original);
+    }
+}
+
+#[test]
 fn nano_reuses_one_upgrade_on_restart_without_changing_inventory() {
     let (mut g, [one, ..]) = setup();
     for item in [35030104, 35030107] {

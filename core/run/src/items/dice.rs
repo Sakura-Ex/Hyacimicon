@@ -32,45 +32,47 @@ impl RunState {
     }
 
     pub(super) fn roll_new_dice(&mut self, mut draw: impl FnMut(usize) -> usize) {
-        let custom = self.effects.recommended_dice();
-        let items = &mut self.items;
-        for i in 0..items.equipment.len() {
-            let item = items.equipment[i];
-            let definition = item.definition_id;
-            let kind = match definition {
-                DICE => EquipmentKind::Advanced,
-                PRIVILEGE_DICE => EquipmentKind::Privilege,
-                _ => continue,
-            };
-            if items
-                .dice
-                .iter()
-                .any(|r| r.owner == item.instance_id && r.definition == definition)
-            {
-                continue;
-            }
-            let result = if custom && definition == DICE {
-                Roll::Recommended(crate::sampling::distinct_indices(6, &mut draw))
-            } else {
-                let pool = items.catalog.reforge_pool.definitions(kind);
-                let excluded = pool.iter().position(|&id| id == definition);
-                let eligible = pool.len() - usize::from(excluded.is_some());
-                if eligible == 0 {
-                    continue;
-                }
-                Roll::Gear(std::array::from_fn(|_| {
-                    let n = draw(eligible);
-                    pool[n + usize::from(excluded.is_some_and(|index| n >= index))]
-                }))
-            };
-            let instances = std::array::from_fn(|_| items.next_equipment_id());
-            items.dice.push(DiceRoll {
-                owner: item.instance_id,
-                definition,
-                instances,
-                result,
-            });
+        for i in 0..self.items.equipment.len() {
+            self.roll_die(self.items.equipment[i], &mut draw);
         }
+    }
+
+    pub(super) fn roll_die(&mut self, item: Equipment, draw: crate::effect::Draw<'_>) {
+        let definition = item.definition_id;
+        let kind = match definition {
+            DICE => EquipmentKind::Advanced,
+            PRIVILEGE_DICE => EquipmentKind::Privilege,
+            _ => return,
+        };
+        let items = &mut self.items;
+        if items
+            .dice
+            .iter()
+            .any(|r| r.owner == item.instance_id && r.definition == definition)
+        {
+            return;
+        }
+        let result = if definition == DICE && self.effects.recommended_dice() {
+            Roll::Recommended(crate::sampling::distinct_indices(6, draw))
+        } else {
+            let pool = items.catalog.reforge_pool.definitions(kind);
+            let excluded = pool.iter().position(|&id| id == definition);
+            let eligible = pool.len() - usize::from(excluded.is_some());
+            if eligible == 0 {
+                return;
+            }
+            Roll::Gear(std::array::from_fn(|_| {
+                let n = draw(eligible);
+                pool[n + usize::from(excluded.is_some_and(|index| n >= index))]
+            }))
+        };
+        let instances = std::array::from_fn(|_| items.next_equipment_id());
+        items.dice.push(DiceRoll {
+            owner: item.instance_id,
+            definition,
+            instances,
+            result,
+        });
     }
 
     pub(crate) fn append_dice_gear(&self, ordered: &mut Vec<Equipment>) {

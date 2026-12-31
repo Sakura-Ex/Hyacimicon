@@ -21,11 +21,15 @@ impl RunState {
     }
 
     pub(crate) fn prepare_nano_gear(
-        &self,
+        &mut self,
         below: crate::effect::Draw<'_>,
         temporary: &mut Vec<Equipment>,
     ) {
         self.upgrade_worn_gear(None, below, temporary);
+        // 临时升档沿用实装编号，按本场最终定义另存点数，保留原骰子的节点结果。
+        for &item in temporary.iter() {
+            self.roll_die(item, below);
+        }
     }
 
     // 全舰队共用转换名额。只抽穿戴中的真实简易装备，重开、卸装和回收均沿用原实例。
