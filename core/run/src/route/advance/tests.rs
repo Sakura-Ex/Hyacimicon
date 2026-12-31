@@ -157,8 +157,6 @@ fn boss_armament_and_plane_entry_items_follow_unlocks_and_only_the_settled_attem
         };
         assert_eq!(route.current().kind, NodeKind::Boss);
         let mut game = MatchSession::new(run, route).unwrap();
-        let first = game.start_battle(|| 13).unwrap().id;
-        let current = game.restart_battle().unwrap().id;
         let rewards = |game: &MatchSession| {
             let run = game.run();
             (
@@ -168,18 +166,22 @@ fn boss_armament_and_plane_entry_items_follow_unlocks_and_only_the_settled_attem
             )
         };
         let before = rewards(&game);
-        assert!(
-            game.finish_battle(first, result, 100., &mut vec![], |_| unreachable!())
-                .is_err()
+        let first = game.start_battle(|| 13).unwrap().id;
+        assert_eq!(rewards(&game), before);
+        let current = game.restart_battle().unwrap().id;
+        assert_eq!(rewards(&game), before);
+        assert_eq!(
+            game.finish_battle(first, result, 100., &mut vec![], |_| unreachable!()),
+            Err(crate::route::FinishNodeError::StaleAttempt)
         );
         assert_eq!(rewards(&game), before);
         game.finish_battle(current, result, 100., &mut vec![], |_| 0)
             .unwrap();
         let expected = (before.0 + basics, before.1 + tools, before.2 + tools);
         assert_eq!(rewards(&game), expected, "boss {index}, {result:?}");
-        assert!(
-            game.finish_battle(current, result, 100., &mut vec![], |_| unreachable!())
-                .is_err()
+        assert_eq!(
+            game.finish_battle(current, result, 100., &mut vec![], |_| unreachable!()),
+            Err(crate::route::FinishNodeError::StaleAttempt)
         );
         assert_eq!(rewards(&game), expected);
     }
