@@ -1258,16 +1258,56 @@ fn trace_is_optional_and_replay_mismatch_is_retryable() {
     }
 }
 
+const ENABLED_ENVIRONMENTS: [u32; 72] = [
+    101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119,
+    120, 121, 122, 123, 124, 131, 132, 133, 134, 135, 136, 137, 138, 144, 145, 146, 147, 149, 150,
+    151, 152, 2101, 2102, 2103, 2104, 2105, 2107, 2108, 2109, 2110, 2111, 2112, 2113, 2114, 2115,
+    2116, 2117, 2118, 2119, 2201, 2202, 2203, 2204, 2205, 2206, 2207, 2208, 2209, 2210, 2211, 2212,
+    2213, 2214,
+];
+
 #[test]
 fn every_environment_can_reach_the_final_boss() {
-    for portal in [
-        101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118,
-        119, 120, 121, 122, 123, 124, 131, 132, 133, 134, 135, 136, 137, 138, 144, 145, 146, 147,
-        149, 150, 151, 152, 2101, 2102, 2103, 2104, 2105, 2107, 2108, 2109, 2110, 2111, 2112, 2113,
-        2114, 2115, 2116, 2117, 2118, 2119, 2201, 2202, 2203, 2204, 2205, 2206, 2207, 2208, 2209,
-        2210, 2211, 2212, 2213, 2214,
-    ] {
+    for portal in ENABLED_ENVIRONMENTS {
         play_to_end(portal, opening(portal));
+    }
+}
+
+#[test]
+fn account_and_difficulty_matrix_crosses_all_enabled_openings() {
+    use run_core::Difficulty;
+    for (account, stage) in [
+        (RunAccount::default(), Difficulty::A0.stage(1).unwrap()),
+        (
+            RunAccount::fully_unlocked(true),
+            Difficulty::A8.stage(21).unwrap(),
+        ),
+    ] {
+        let mut remaining = std::collections::BTreeSet::from(ENABLED_ENVIRONMENTS);
+        assert_eq!(remaining.len(), ENABLED_ENVIRONMENTS.len());
+        for seed in 0..10000 {
+            #[cfg(feature = "diagnostics")]
+            let mut game = RunSession::with_account_trace(seed, account, true);
+            #[cfg(not(feature = "diagnostics"))]
+            let mut game = RunSession::with_account(seed, account);
+            let View::Environments { options, .. } = game.decision().1 else {
+                unreachable!()
+            };
+            let Some(index) = options.iter().position(|p| remaining.contains(&p.number())) else {
+                continue;
+            };
+            let portal = options[index].number();
+            step(&mut game, Op::SetDifficulty(stage));
+            step(&mut game, Op::Choose(index));
+            assert_eq!(game.account(), account);
+            assert_eq!(game.difficulty_stage(), stage);
+            play_to_end(portal, game);
+            remaining.remove(&portal);
+            if remaining.is_empty() {
+                break;
+            }
+        }
+        assert!(remaining.is_empty(), "{stage:?} missing {remaining:?}");
     }
 }
 
@@ -1459,6 +1499,7 @@ fn play_to_end(portal: u32, mut g: RunSession) {
             Decision::Finished => break,
             Decision::NeedInvestments { .. }
             | Decision::NeedSupply { .. }
+            | Decision::NeedSpotlightReselection(_)
             | Decision::InvestmentCrystal(_)
             | Decision::Loot { .. }
             | Decision::Mining { .. } => Op::Reveal,
@@ -1467,7 +1508,10 @@ fn play_to_end(portal: u32, mut g: RunSession) {
             | Decision::Supply(_)
             | Decision::RefreshableSupply(_)
             | Decision::Encounters { .. } => Op::Choose(0),
-            Decision::SilverWolf { .. } | Decision::AhaTemplates(_) => Op::Choose(0),
+            Decision::SilverWolf { .. } | Decision::AhaTemplates(_) | Decision::Chimeras(_) => {
+                Op::Choose(0)
+            }
+            Decision::ChamberTreasury(_) => Op::ClaimTreasury,
             Decision::Svarog(_) => g
                 .legal_actions()
                 .operations
@@ -1477,7 +1521,7 @@ fn play_to_end(portal: u32, mut g: RunSession) {
             Decision::Preparation if session.can_offer_spotlights(SpotlightMode::Boss) => {
                 Op::OpenSpotlight(SpotlightMode::Boss)
             }
-            Decision::Spotlights { options, .. } => {
+            Decision::Spotlights { mode, options, .. } => {
                 let run = session.run();
                 options
                     .iter()
@@ -1487,7 +1531,9 @@ fn play_to_end(portal: u32, mut g: RunSession) {
                             .iter()
                             .flatten()
                             .copied()
-                            .find(|&unit| run.validate_spotlight_pick(option, unit).is_ok())
+                            .find(|&unit| {
+                                run.validate_spotlight_pick_in(mode, option, unit).is_ok()
+                            })
                             .map(|unit| Op::ChooseSpotlight { index, unit })
                     })
                     .expect("至少有一组合法的光环和场上角色")
