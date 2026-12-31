@@ -23,6 +23,63 @@ fn setup(rank: usize) -> RunState {
 }
 
 #[test]
+fn promotion_from_an_upgrade_reward_unlocks_chamber_benefits_in_the_same_step() {
+    use crate::{
+        EffectSource, InvestmentId,
+        effect::{Effect, Trigger},
+    };
+    // 3 → 4 开宝库，4 → 5 发商会卡。恢复局面和当步升级都在下一次决策前结算。
+    for (rank, pending) in [(3, false), (3, true), (4, false), (4, true)] {
+        let mut run = setup(rank);
+        if rank == 4 {
+            run.sync_chamber(&mut |_| 0);
+            assert!(run.claim_chamber());
+        }
+        let character = run.catalog().s2_character(150202).unwrap();
+        for pos in [Position::Field(4), Position::Bench(0)] {
+            let unit = run.insert_unit(Unit {
+                character,
+                stars: 2,
+            });
+            run.set_position(pos, Some(unit)).unwrap();
+        }
+        assert!(run.set_shop_progress(6, 0));
+        assert!(run.set_shop_progress(6, run.shop_xp_to_next().unwrap() - 1));
+        run.bind_effects(
+            EffectSource::Investment(InvestmentId::from_id(301101).unwrap()),
+            &[Effect::On(Trigger::LevelRecruit {
+                gold: 1,
+                offset: 4,
+                stars: 2,
+            })],
+        );
+        assert_eq!(run.chamber().rank, rank as u8);
+        let draw = |n| if n == 12 { 9 } else { 0 };
+        let mut state = run;
+        if pending {
+            state.buy_shop_xp().unwrap();
+        }
+        let mut g = MatchSession::new(state, RouteProgress::default())
+            .unwrap()
+            .into_decisions(draw);
+        if !pending {
+            g.step(g.decision().0, Action::BuyXp, draw).unwrap();
+        }
+        let chamber = g.session().run().chamber();
+        assert_eq!(chamber.rank, rank as u8 + 1);
+        assert!(chamber.vault_unlocked);
+        if rank == 3 {
+            assert!(matches!(g.decision().1, Decision::ChamberTreasury(_)));
+            g.step(g.decision().0, Action::ClaimChamber, |_| 0).unwrap();
+        } else {
+            assert!(chamber.card_issued);
+            assert_eq!(chamber.charges, 1);
+        }
+        assert!(g.session().run().chamber().vault.is_none());
+    }
+}
+
+#[test]
 fn ranks_separate_bodies_from_stars_and_manual_from_automatic() {
     for rank in 0..=5 {
         let mut run = setup(rank);

@@ -433,6 +433,18 @@ impl Clone for DecisionSession {
     }
 }
 
+// 升级招募和额外副本可能当场合成。将新阵容触发的奖励放在下一次决策前结清。
+fn settle_offers(run: &mut crate::RunState, mut below: impl FnMut(usize) -> usize) {
+    if run.has_pending_shop_rewards() {
+        run.resolve_shop_rewards(&mut below);
+        run.sync_templates();
+        run.sync_chamber(&mut below);
+        run.check_contract(false);
+    }
+    run.open_character_offers(&mut below);
+    run.open_recruitment(below);
+}
+
 impl MatchSession {
     /// 结清恢复局面时已触发的商店奖励，开始按当前决策推进。
     ///
@@ -452,9 +464,7 @@ impl MatchSession {
     pub fn into_decisions(mut self, mut below: impl FnMut(usize) -> usize) -> DecisionSession {
         if let Some(run) = self.between_battles() {
             run.sync_chamber(&mut below);
-            run.resolve_shop_rewards(&mut below);
-            run.open_character_offers(&mut below);
-            run.open_recruitment(below);
+            settle_offers(run, below);
         }
         DecisionSession {
             session: self,
@@ -597,9 +607,7 @@ impl DecisionSession {
             run.sync_templates();
             run.sync_chamber(&mut below);
             run.check_contract(false);
-            run.resolve_shop_rewards(&mut below);
-            run.open_character_offers(&mut below);
-            run.open_recruitment(below);
+            settle_offers(run, below);
         }
         self.id.step += 1;
         Ok(result)

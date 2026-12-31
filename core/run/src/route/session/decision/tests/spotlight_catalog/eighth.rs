@@ -285,6 +285,36 @@ fn rescue_is_not_a_perfect_victory_and_requires_participation() {
 }
 
 #[test]
+fn overload_pays_the_completed_promotion_contract_in_the_purchase_step() {
+    for roll in [29, 30] {
+        let (mut g, [_, two, ..]) = setup();
+        let r = &mut g.session.run;
+        r.companion
+            .init(crate::companion::CompanionRoll::fixture(108001).select(false));
+        r.begin_contract(&mut |_| 0);
+        let ch = r.unit(two).character;
+        r.grant_reward_character(ch);
+        r.set_offer(0, Some(ch));
+        choose(&mut g, SpotlightMode::Boss, 120101, two);
+        g.step(g.decision().0, Action::Buy(0), |n| {
+            assert_eq!(n, 100);
+            roll
+        })
+        .unwrap();
+        let r = g.session().run();
+        let hit = roll == 29;
+        assert_eq!(r.positioned_copies(ch, 2).count(), 1 + usize::from(hit));
+        let contract = r.companion_contract().unwrap();
+        assert_eq!(contract.progress, u32::from(hit));
+        assert_eq!(contract.complete, hit);
+        let balance = if hit { 106 } else { 98 };
+        assert_eq!(r.coins(), balance);
+        submit(&mut g, Action::LockShop(true));
+        assert_eq!(g.session().run().coins(), balance);
+    }
+}
+
+#[test]
 fn overload_checks_real_acquisitions_once_even_on_bench_and_in_forks() {
     let (mut g, [_, two, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 120101, two);
