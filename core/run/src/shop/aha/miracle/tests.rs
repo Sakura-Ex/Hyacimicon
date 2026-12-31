@@ -160,14 +160,24 @@ fn reward_boxes_overflow_and_paid_card_includes_aha_box() {
 
 #[test]
 fn pending_effects_leave_coins_and_offer_intact() {
-    let mut run = setup(0, 5);
-    let product = offer(&mut run, 313);
-    assert_eq!(
-        run.buy_aha_offer(|_| unreachable!()),
-        Err(PurchaseError::UnsupportedMiracle)
-    );
-    assert_eq!(run.coins(), 10);
-    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
+    // 覆盖普通与升格两套目录中尚未接入效果的全部商品，含零价商品。
+    for id in [
+        313, 315, 316, 319, 322, 323, 324, 336, 348, 349, 353, 354, 355, 356, 357, 413, 415, 416,
+        419, 422, 423, 424, 436, 448, 449, 453, 454, 455, 456, 457, 460,
+    ] {
+        let mut run = setup(0, 5);
+        run.set_coins(100);
+        let product = offer(&mut run, id);
+        let before = run.aha_offer_price();
+        assert_eq!(
+            run.buy_aha_offer(|_| unreachable!()),
+            Err(PurchaseError::UnsupportedMiracle),
+            "{id}"
+        );
+        assert_eq!(run.coins(), 100);
+        assert_eq!(run.aha_offer_price(), before);
+        assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
+    }
 }
 
 #[test]

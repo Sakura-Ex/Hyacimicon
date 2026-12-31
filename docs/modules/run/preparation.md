@@ -105,6 +105,12 @@ A8 的小难度可以继续向上模拟。战斗使用的敌人难度由基础�
 | [奇兽花园](../../../core/run/src/traits/garden.rs) | 待招聘时按 `Chimeras` 的候选提交 `Choose(i)`，允许时可用 `Refresh`。用 `UseGardenItem` 给专属奇美拉使用投影仪或零食。`BattleRoster.garden` 给出当前小队的攻击、速度和逐星加成，`promised_gold()` 查看画饼王的剩余节点和金币 |
 | [幻月游戏](../../../core/run/src/traits/wish.rs) | 整局自动决定[愿力、经验或唱名](#幻月游戏)，`observe().run.traits.moon_game` 给出路线、档位、商店等级和专属进度。底层回放可用 `enable_wish` 绑定 3/5/7/9 档与十份矿内奖励 |
 
+### 阿哈神迹
+
+[固定模拟](../../../core/run/src/simulation/opening.rs)使用 `MoonLordRules::new`，神迹概率默认为 0。满足角色上场等条件后，仍需在自定义规则中设置 `miracle_chance` 才可能上架。实际概率待核实。
+
+[商品目录](../../../core/run/src/shop/aha/miracle.rs)列出 57 个普通和 65 个升格神迹的编号与价格，其中 42 个普通、49 个升格商品有对应处理分支。其余 31 个商品在余额充足时返回 `UnsupportedMiracle`，保留原货架和余额，见[购买回归](../../../core/run/src/shop/aha/miracle/tests.rs)。已接入的商品仍受各自的角色、库存和材料条件限制。
+
 ## 奇美拉招聘
 
 [花园](../../../core/run/src/traits/garden.rs)在首次达到 3、5、7、10 人时各送一次招聘，入场时能量达到当前门槛也可招聘。按 `Menu::Chimeras` 的 `RecruitmentChoice` 读取三格候选，`Choose(i)` 领取其中一格。只有居民会出现在 `visible_ids` 中。选择道具后再用 `UseGardenItem` 指定场内的专属奇美拉，投影仪复制一星，零食升一星。3 金币直接入账。
