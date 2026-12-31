@@ -55,6 +55,26 @@ fn fixture() -> RunSession {
             step(&mut game, Op::Choose(0));
             continue;
         }
+        while game.game().unwrap().run().has_overflow_occupants() {
+            let run = game.game().unwrap().run();
+            let (slot, occupant) = run
+                .overflow()
+                .iter()
+                .enumerate()
+                .find_map(|(i, entry)| entry.map(|item| (i, item)))
+                .unwrap();
+            if let Some(unit) = occupant.unit() {
+                step(&mut game, Op::Sell(unit));
+            } else {
+                let pos = run_core::Position::Overflow(slot);
+                step(&mut game, Op::ViewBox(pos));
+                step(&mut game, Op::ChooseBox(pos, 0));
+            }
+        }
+        if game.game().unwrap().can_skip_battle() {
+            step(&mut game, Op::SkipBattle);
+            continue;
+        }
         if game
             .game()
             .unwrap()
@@ -77,9 +97,21 @@ fn fixture() -> RunSession {
                 return game;
             }
         }
+        if game.game().unwrap().route().tea_due() {
+            step(&mut game, Op::TeaBreak);
+            continue;
+        }
         if node.kind == NodeKind::Encounter {
             step(&mut game, Op::Reveal);
-            step(&mut game, Op::Refresh);
+            if matches!(
+                game.decision().1,
+                View::Playing(Decision::Encounters {
+                    refresh_available: true,
+                    ..
+                })
+            ) {
+                step(&mut game, Op::Refresh);
+            }
             step(&mut game, Op::Choose(0));
         } else {
             step(&mut game, Op::Start);
@@ -119,6 +151,13 @@ fn main() {
     });
     measure("fork", 5000, || {
         black_box(g.fork().unwrap());
+    });
+    println!("legal operations {}", g.legal_actions().operations.len());
+    measure("legal_actions", 200, || {
+        black_box(g.legal_actions());
+    });
+    measure("observe", 200, || {
+        black_box(g.observe());
     });
     let ActionResult::Battle(b) = step(&mut g, Op::Start) else {
         panic!()
