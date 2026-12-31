@@ -8,12 +8,7 @@ pub(crate) struct BasisPoints(pub(crate) u16);
 
 impl BasisPoints {
     pub(crate) fn power(self, stacks: u16) -> MemberBonuses {
-        let value = u32::from(self.0) * u32::from(stacks);
-        MemberBonuses {
-            power: (value / 100).min(u32::from(u16::MAX)) as u16,
-            power_basis_points: (value % 100) as u8,
-            ..MemberBonuses::ZERO
-        }
+        MemberBonuses::from_power_basis_points(u32::from(self.0) * u32::from(stacks))
     }
 }
 
@@ -64,4 +59,24 @@ impl RunState {
             })
             .sum()
     }
+}
+
+#[test]
+fn power_saturates_across_whole_percent_and_fractional_parts() {
+    let parts = |bonus: MemberBonuses| (bonus.power, bonus.power_basis_points);
+    let near = BasisPoints(150)
+        .power(43_690)
+        .saturating_add(BasisPoints(50).power(1));
+    assert_eq!(parts(near), (u16::MAX, 50));
+    assert_eq!(
+        parts(near.saturating_add(BasisPoints(49).power(1))),
+        (u16::MAX, 99)
+    );
+    assert_eq!(
+        parts(near.saturating_add(BasisPoints(50).power(1))),
+        (u16::MAX, 99)
+    );
+    assert_eq!(parts(BasisPoints(150).power(43_691)), (u16::MAX, 99));
+    assert_eq!(parts(BasisPoints(150).power(43_692)), (u16::MAX, 99));
+    assert_eq!(parts(BasisPoints(u16::MAX).power(u16::MAX)), (u16::MAX, 99));
 }

@@ -562,6 +562,26 @@ impl MemberBonuses {
         owned.saturating_add(self.eidolon_bonus).min(6)
     }
 
+    /// 按基点生成前后台共用强度。整数和余数一起在 65535.99% 封顶。
+    ///
+    /// ```
+    /// use currency_wars_rules::investment::MemberBonuses;
+    /// let power = MemberBonuses::from_power_basis_points(150);
+    /// assert_eq!((power.power, power.power_basis_points), (1, 50));
+    /// let capped = MemberBonuses::from_power_basis_points(u32::MAX);
+    /// assert_eq!((capped.power, capped.power_basis_points), (u16::MAX, 99));
+    /// assert_eq!(capped.saturating_add(power), capped);
+    /// ```
+    pub const fn from_power_basis_points(points: u32) -> Self {
+        const MAX: u32 = u16::MAX as u32 * 100 + 99;
+        let points = if points > MAX { MAX } else { points };
+        Self {
+            power: (points / 100) as u16,
+            power_basis_points: (points % 100) as u8,
+            ..Self::ZERO
+        }
+    }
+
     /// 合并成员加成。强度满 100 基点进位，减伤按独立来源乘算，其余数值做饱和加法。
     ///
     /// ```
@@ -576,13 +596,14 @@ impl MemberBonuses {
     /// assert_eq!((total.basic_damage, total.skill_damage), (12, 24));
     /// ```
     pub const fn saturating_add(self, other: Self) -> Self {
-        let remainder = self.power_basis_points as u16 + other.power_basis_points as u16;
+        let power = Self::from_power_basis_points(
+            (self.power as u32 + other.power as u32) * 100
+                + self.power_basis_points as u32
+                + other.power_basis_points as u32,
+        );
         Self {
             eidolon_bonus: self.eidolon_bonus.saturating_add(other.eidolon_bonus),
-            power: self
-                .power
-                .saturating_add(other.power)
-                .saturating_add(remainder / 100),
+            power: power.power,
             hp: self.hp.saturating_add(other.hp),
             ultimate_damage: self.ultimate_damage.saturating_add(other.ultimate_damage),
             basic_damage: self.basic_damage.saturating_add(other.basic_damage),
@@ -591,7 +612,7 @@ impl MemberBonuses {
             break_damage: self.break_damage.saturating_add(other.break_damage),
             healing: self.healing.saturating_add(other.healing),
             shield: self.shield.saturating_add(other.shield),
-            power_basis_points: (remainder % 100) as u8,
+            power_basis_points: power.power_basis_points,
             original_damage_bonus: self
                 .original_damage_bonus
                 .saturating_add(other.original_damage_bonus),
