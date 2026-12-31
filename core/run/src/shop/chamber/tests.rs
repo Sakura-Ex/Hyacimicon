@@ -128,6 +128,58 @@ fn two_and_three_star_contributions_apply_to_chamber_members_once() {
 }
 
 #[test]
+fn zero_price_and_chamber_refreshes_preserve_both_portal_and_permanent_credits() {
+    use crate::{
+        EffectSource, RefreshPayment,
+        effect::{Effect, Trigger},
+        environment::{EnvironmentId, UnusedRefreshes},
+    };
+    let mut run = setup(6);
+    run.bind_effects(
+        EffectSource::Environment(EnvironmentId {
+            season: 2,
+            portal_id: 150,
+        }),
+        &[Effect::On(Trigger::PlaneRefreshes {
+            grants: [2, 3, 4],
+            policy: UnusedRefreshes::Carry,
+        })],
+    );
+    run.effects.grant_plane_credits(0);
+    run.grant_free_refreshes(1);
+    run.set_coins(0);
+    assert_eq!(
+        run.preview_shop_refresh(0).unwrap().payment,
+        RefreshPayment::ZeroPrice
+    );
+    run.buy_shop_refresh_at(0, |_| 0).unwrap();
+    assert_eq!(run.chamber().boosted_refreshes, 12);
+    for _ in 0..12 {
+        assert_eq!(
+            run.preview_shop_refresh(2).unwrap().payment,
+            RefreshPayment::ChamberCredit
+        );
+        run.buy_shop_refresh(|_| 0).unwrap();
+        assert_eq!(run.free_shop_refreshes(), 3);
+    }
+    for remaining in [2, 1] {
+        assert_eq!(
+            run.preview_shop_refresh(2).unwrap().payment,
+            RefreshPayment::EnvironmentCredit
+        );
+        run.buy_shop_refresh(|_| 0).unwrap();
+        assert_eq!(run.free_shop_refreshes(), remaining);
+    }
+    assert_eq!(
+        run.preview_shop_refresh(2).unwrap().payment,
+        RefreshPayment::ShopCredit
+    );
+    run.buy_shop_refresh(|_| 0).unwrap();
+    assert_eq!(run.free_shop_refreshes(), 0);
+    assert!(run.preview_shop_refresh(2).is_err());
+}
+
+#[test]
 fn twelve_special_refreshes_are_once_per_run_and_only_manual() {
     let mut run = setup(6);
     run.set_coins(0);

@@ -63,7 +63,7 @@
 - 2101–2105、2107–2119 的 18 种邀请各给一枚对应星徽。4.8.0 的 `GridFightSeasonPortal` 和 `GridFightPortalBuff` 提供赛季与展示奖励。按 `ShowBonusIDList` 生成实际物品编号，并用 `PortalGameRefTrait` 校验归属。当前按进入 1-1 时发一次处理，可从部品栏穿戴。佩戴者上阵时计入对应羁绊，战斗技能待核对。
 - 138「成功经验」在商店升至 8 级后的三次正式入场各给 12 经验。例，1-1 结算升到 8 级后，奖励依次在 1-2、1-3 和 1-4 入账。1-3 展示投资时已记入本次经验。补给待选和重开战斗均不消耗次数。
 - 149「提前登场」将两次光环选择移至 1-6 和 2-4，原首领节点不再给。151「光环采购」的每轮光环选择各有 6 次免费刷新，用完后每次 1 金币，主动重选同样适用。2026-12-27 玩家确认，见[两位面回放](../../../core/run/tests/environment/decisions.rs)。两种环境默认开启光环，可在首次展示前用 `enable_spotlights` 配置账号解锁。
-- 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。有余额且其他优惠后的价格仍大于零时，手动刷新自动抵扣一次。自动发牌及另有优惠的零价手刷保留余额。与神迹或战斗奖励叠加时，试算优先消耗环境次数，再消耗常驻次数。玩家确认余额跨位面保留，多重优惠顺序待实测。回放通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
+- 150「刷刷刷」在 1-1、2-1 和 3-1 各发放 2、3、4 次免费手刷。用 `free_shop_refreshes()` 查看余额。自动发牌和传入零价的手刷保留次数。其他手刷暂按[商会强化、环境次数、常驻次数](../../../core/run/src/environment/refresh.rs)依次抵扣，每次只使用一种。商会强化次数由 `chamber().boosted_refreshes` 单独记录。玩家确认余额跨位面保留，多重优惠顺序待实测。回放通过 `unused_refreshes` 指定 `Carry` 保留余额或 `Expire` 清零后再发。
 - 152「青梅牛马」在 1-1 给两个实习生投影仪。首次同时持有两个三星一费角色时，给一个完美投影仪。卖掉的角色不累计，奖励用完后再次达标也不补发。用 `projector_uses` 查看次数，用 `use_projector` 传入 `ProjectorKind::Intern` 或 `ProjectorKind::Perfect` 和目标实例。
 
 ## 佩佩与星徽回放
@@ -90,13 +90,13 @@
 
 ## 扑满奖励战
 
-[105「经济过热」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49744)把全部奖励战换成次元扑满主题（`Normal`），掉落更多战利品。[119「经济严重过热」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49778)换成超级次元扑满（`Super`），文案提示掉落更多、逃离更快。
+[105「经济过热」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49744)把原有的五个奖励战模板换成次元扑满主题（`Normal`），掉落更多战利品。[119「经济严重过热」](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/TextMap/TextMapCHS.json#L49778)换成超级次元扑满（`Super`），文案提示掉落更多、逃离更快。
 
-1. 组装本场战斗时，调用 `game.route().trotter_encounter()` 读取 `theme` 和 `parameter`。当前固定路线的 1-1、1-2、1-8、2-6、3-6 分别对应[原节点模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNodeTemplate.json#L2-L218)参数 900–904。五处都保留 `Reward` 节点结算。其他节点或其他生效环境返回 `None`。
+1. 组装本场战斗时，调用 `game.route().trotter_encounter()` 读取 `theme` 和 `parameter`。当前固定路线的 1-1、1-2、1-8、2-6、3-6 分别对应[原节点模板](https://github.com/DimbreathBot/TurnBasedGameData/blob/dad9155eb00fdeda31fb8456507c53590d49071f/ExcelOutput/GridFightNodeTemplate.json#L2-L218)参数 900–904。五处都保留 `Reward` 节点结算。伙伴提前访问时按换入的模板判断。「决议：娱乐星球」把普通战斗或遭遇改成奖励战后，当前模拟仍用序列扑满 800205803，`trotter_encounter()` 返回 `None`。此组合待实测，见[战斗签发回归](../../../core/run/src/simulation/opening/fury.rs)。
 2. 直接重开和暂离再入沿用本关主题，尝试编号会变。只把最终一次尝试的实际胜负、进度和完整晶矿掉落列表交给 `MatchSession::finish_battle`。已知零掉落传空列表，缺少记录时等外层补齐。成功后列表清空，用 `open_crystal` 逐枚领取。迟到或重复的战果保留原列表。
 3. 若以茶歇替代奖励战，在备战时将茶歇的实际掉落交给 `claim_tea_break`。无伙伴的底层回放在 1-8、2-6、3-6 每局合计最多一次，整局模拟按[奇遇伙伴](companions.md)决定，经验为零。
 
-扑满逃离也可判胜。同为 60% 进度的胜局可以收到不同的晶矿。[回放测试](../../../core/run/tests/environment/trotter.rs)用显式掉落核对领取、愿力与过期回执。战斗端负责敌人和逃离行为，掉落来源负责确定本场实得内容。运营模块不按主题、胜负或进度生成掉落，也不追加普通奖励矿。扑满数量、逃离时点与掉落规则仍待实测。
+扑满逃离也可判胜。同为 60% 进度的胜局可以收到不同的晶矿。[回放测试](../../../core/run/tests/environment/trotter.rs)用显式掉落核对领取、愿力与过期回执。战斗端负责敌人和逃离行为，掉落来源负责确定本场实得内容。底层回放只接收调用方提供的晶矿。固定模拟在[逐怪掉落](loot.md)中核对本次签发的敌人与战果，再按对应规则结算。扑满数量、逃离时点与掉落规则仍待实测。
 
 ## 轮岗费用回放
 

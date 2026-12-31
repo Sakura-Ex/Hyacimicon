@@ -224,6 +224,43 @@ fn opening_sabotage_and_absorption_precede_allocation_but_regression_keeps_seven
 }
 
 #[test]
+fn converted_reward_battle_keeps_its_own_template_under_both_trotter_portals() {
+    for (portal, giant) in [(105, 800210901), (119, 800210902)] {
+        let mut game = game(portal, &[], None, false);
+        for parameter in [900, 901] {
+            assert_eq!(
+                game.route().trotter_encounter().unwrap().parameter,
+                parameter
+            );
+            let id = game.start_battle(|| 0).unwrap().id;
+            let group = game.battle_input(id).unwrap().opponents.unwrap();
+            assert!(
+                group
+                    .members
+                    .iter()
+                    .any(|m| Some(m.id) == group.giant_trotter && m.monster.0 == giant)
+            );
+            game.finish_battle(id, NodeResult::Win, 100., &mut vec![], |_| 0)
+                .unwrap();
+        }
+        let options = [302301, 100101, 100201].map(|n| InvestmentId::from_id(n).unwrap());
+        game.take_investment(options, 0, |_| 0).unwrap();
+        game.preparation().unwrap().set_coins(180);
+        let id = game.start_battle(|| 0).unwrap().id;
+        game.finish_battle(id, NodeResult::Win, 100., &mut vec![], |_| 0)
+            .unwrap();
+        assert_eq!(game.route().current().key, NodeId(1, 4));
+        assert_eq!(game.route().current().kind, NodeKind::Reward);
+        assert_eq!(game.route().trotter_encounter(), None);
+        let id = game.start_battle(|| 0).unwrap().id;
+        let group = game.battle_input(id).unwrap().opponents.unwrap();
+        assert_eq!(group.giant_trotter, None);
+        assert_eq!(group.members.len(), 3);
+        assert!(group.members.iter().all(|m| m.monster.0 == 800205803));
+    }
+}
+
+#[test]
 fn entertainment_planet_preserves_original_fury_on_converted_battles_and_encounters() {
     let ids = [1001, 4009, 4013, 4036];
     for high_roll in [false, true] {
