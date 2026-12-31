@@ -205,24 +205,19 @@ fn stage_emblem_promotion(r: &mut RunState, role: u32, slot: usize, level: u8) -
     holder
 }
 
-#[test]
-fn promotion_from_a_shop_reward_resumes_calling_before_the_next_decision() {
+fn promoted_calling(light: u32, slot: usize) -> (crate::session::DecisionSession, crate::UnitId) {
     let mut r = moon(MoonRoute::Calling, 5);
-    let hero = r.field()[0].unwrap();
-    let id = r.catalog().s2_trait(100302).unwrap();
     let holder = stage_emblem_promotion(&mut r, 150202, 5, 6);
+    let unit = r.field()[slot].unwrap();
     let mut g = MatchSession::new(r, RouteProgress::default())
         .unwrap()
         .into_decisions(|_| 0);
     for action in [
         Action::OfferSpotlights {
             mode: SpotlightMode::Moon,
-            options: [100105, 100400].map(|n| SpotlightOption::s2(n).unwrap()),
+            options: [light, 100400].map(|n| SpotlightOption::s2(n).unwrap()),
         },
-        Action::ChooseSpotlight {
-            index: 0,
-            unit: hero,
-        },
+        Action::ChooseSpotlight { index: 0, unit },
         Action::Swap(Position::Field(4), Position::Bench(1)),
     ] {
         g.step(g.decision().0, action, |_| 0).unwrap();
@@ -235,41 +230,103 @@ fn promotion_from_a_shop_reward_resumes_calling_before_the_next_decision() {
         |n| if n == 12 { 9 } else { 0 },
     )
     .unwrap();
+    assert_eq!(g.session().run().unit(holder).stars, 3);
+    (g, holder)
+}
+
+#[test]
+fn promotion_from_a_shop_reward_resumes_calling_before_the_next_decision() {
+    for slot in [0, 5] {
+        let (g, _) = promoted_calling(100105, slot);
+        let r = g.session().run();
+        let id = r.catalog().s2_trait(100302).unwrap();
+        assert_eq!(r.trait_status(id).members, 5);
+        assert!(r.effect_active(r.moon_spotlight().unwrap().handle));
+        assert_eq!(r.spotlight_difficulty(), 5);
+    }
+}
+
+#[test]
+fn calling_rechecks_the_suit_before_issuing_a_promoted_holder() {
+    let (g, holder) = promoted_calling(100203, 5);
+    let issued = |mut game: crate::session::DecisionSession| {
+        let crate::session::ActionResult::Battle(battle) = game
+            .step(game.decision().0, Action::Start { seed: 3 }, |_| 0)
+            .unwrap()
+        else {
+            panic!()
+        };
+        game.session()
+            .battle_roster(battle.id)
+            .unwrap()
+            .members
+            .into_iter()
+            .find(|m| m.unit == holder)
+            .unwrap()
+            .equipment
+    };
+    let mut same = g.clone();
+    same.step(
+        same.decision().0,
+        Action::EnemyDifficulty(None),
+        |_| unreachable!(),
+    )
+    .unwrap();
     let r = g.session().run();
-    assert_eq!(r.unit(holder).stars, 3);
-    assert_eq!(r.trait_status(id).members, 5);
-    assert!(r.effect_active(handle));
-    assert_eq!(r.spotlight_difficulty(), 5);
+    let id = r.catalog().s2_trait(100302).unwrap();
+    assert_eq!(r.trait_status(id).members, 4);
+    assert!(!r.effect_active(r.moon_spotlight().unwrap().handle));
+    assert_eq!(r.spotlight_difficulty(), 0);
+    assert!(
+        r.equipment()
+            .iter()
+            .any(|item| item.definition_id == 355100302
+                && item.location == crate::EquipmentLocation::Bag)
+    );
+    let direct = issued(g);
+    assert_eq!(direct, issued(same));
+    assert!(direct.is_empty());
 }
 
 #[test]
 fn promotion_from_a_shop_reward_settles_the_last_level_recruit_immediately() {
-    let mut r = moon(MoonRoute::Experience, 9);
-    assert!(r.set_extra_population(1));
-    let holder = stage_emblem_promotion(&mut r, 100502, 9, 9);
-    assert!(!r.moon_game().unwrap().ascended);
-    r.buy_shop_xp().unwrap();
-    let before = r.coins();
-    assert_eq!(r.shop_level(), 10);
-    let mut draws = 0;
-    let g = MatchSession::new(r, RouteProgress::default())
-        .unwrap()
-        .into_decisions(|_| {
+    for resolved in [false, true] {
+        let mut r = moon(MoonRoute::Experience, 9);
+        assert!(r.set_extra_population(1));
+        let holder = stage_emblem_promotion(&mut r, 100502, 9, 9);
+        assert!(!r.moon_game().unwrap().ascended);
+        let mut draws = 0;
+        let mut draw = |_| {
             draws += 1;
             draws - 1
-        });
-    let r = g.session().run();
-    assert_eq!(r.unit(holder).stars, 3);
-    assert!(r.moon_game().unwrap().ascended);
-    assert_eq!(r.shop_level(), 11);
-    assert_eq!(r.coins(), before + 99 + 1);
-    assert!(!r.has_pending_shop_rewards());
-    assert_eq!(draws, 2);
-    let bonus = r.bench()[0].unwrap().unit().unwrap();
-    assert_eq!(
-        r.unit(bonus).character,
-        r.catalog().s2_character(110702).unwrap()
-    );
+        };
+        if resolved {
+            r.buy_shop_xp_with(&mut draw).unwrap();
+        } else {
+            r.buy_shop_xp().unwrap();
+        }
+        let before = r.coins();
+        assert_eq!(r.shop_level(), 10);
+        assert_eq!(r.has_pending_shop_rewards(), !resolved);
+        let g = MatchSession::new(r, RouteProgress::default())
+            .unwrap()
+            .into_decisions(draw);
+        let r = g.session().run();
+        assert_eq!(r.unit(holder).stars, 3);
+        assert!(
+            r.moon_game().unwrap().ascended,
+            "already resolved: {resolved}"
+        );
+        assert_eq!(r.shop_level(), 11);
+        assert_eq!(r.coins(), before + 99 + 1);
+        assert!(!r.has_pending_shop_rewards());
+        assert_eq!(draws, 2);
+        let bonus = r.bench()[0].unwrap().unit().unwrap();
+        assert_eq!(
+            r.unit(bonus).character,
+            r.catalog().s2_character(110702).unwrap()
+        );
+    }
 }
 
 #[test]

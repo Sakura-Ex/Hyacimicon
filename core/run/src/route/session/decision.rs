@@ -439,15 +439,20 @@ fn settle_offers(
     freeze_spotlights: bool,
     mut below: impl FnMut(usize) -> usize,
 ) {
-    while run.has_pending_shop_rewards() {
-        run.resolve_shop_rewards(&mut below);
-        // 合成可能把星徽移给场上角色。经验线只突破一次，突破触发的升级奖励也在本步结清。
+    // 接管局面时，调用方可能已经结清了发牌。先按当前阵容同步，再检查是否还有新奖励。
+    loop {
+        // 已经打开的光环轮锁定原槽位，确认或取消后再按人数暂停。
         if !freeze_spotlights {
             run.sync_moon_game();
         }
         run.sync_templates();
         run.sync_chamber(&mut below);
         run.check_contract(false);
+        if !run.has_pending_shop_rewards() {
+            break;
+        }
+        // 合成可能转移星徽，触发仅一次的幻月经验突破和新一轮升级招募。
+        run.resolve_shop_rewards(&mut below);
     }
     run.open_character_offers(&mut below);
     run.open_recruitment(below);
@@ -469,9 +474,8 @@ impl MatchSession {
     /// assert!(game.session().run().shop_locked());
     /// assert!(matches!(game.step(id, Action::LockShop(false), |_| 0), Err(ActionError::StaleDecision)));
     /// ```
-    pub fn into_decisions(mut self, mut below: impl FnMut(usize) -> usize) -> DecisionSession {
+    pub fn into_decisions(mut self, below: impl FnMut(usize) -> usize) -> DecisionSession {
         if let Some(run) = self.between_battles() {
-            run.sync_chamber(&mut below);
             settle_offers(run, false, below);
         }
         DecisionSession {
@@ -608,14 +612,7 @@ impl DecisionSession {
         }
         let result = self.apply(action, &mut below)?;
         if let Some(run) = self.session.between_battles() {
-            // 已经打开的光环轮锁定原槽位，允许待选时换人；确认或取消后再按人数暂停。
             let freeze_spotlights = matches!(self.menu, Some(Menu::Spotlights(_)));
-            if !freeze_spotlights {
-                run.sync_moon_game();
-            }
-            run.sync_templates();
-            run.sync_chamber(&mut below);
-            run.check_contract(false);
             settle_offers(run, freeze_spotlights, below);
         }
         self.id.step += 1;

@@ -49,21 +49,32 @@ impl RunState {
         }
     }
 
-    // 唱名额外槽覆盖同名光环时，试算移除额外槽会恢复的原贡献，不改动绑定或计数。
-    pub(crate) fn contribution_before_calling(&self) -> Option<(crate::CharacterId, Contribution)> {
+    // 试算移除唱名额外槽会恢复的原贡献和共生战衣，不改动绑定、装备或计数。
+    pub(crate) fn contribution_before_calling(
+        &self,
+    ) -> Option<(crate::CharacterId, Contribution, bool)> {
+        use crate::EffectStatus::{Active, Expired, Suspended};
+
         let moon = self.moon_spotlight()?;
         // 同名的召唤腾荒不持有普通角色绑定的光环。
         let ch = self.field_character(moon.target)?;
-        if !self.effect_active(moon.handle) {
+        // 闭关到期或手动暂停仍占着原槽位，继续覆盖早先选中的光环。
+        if !matches!(
+            self.effect_status(moon.handle),
+            Some(Active | Expired | Suspended)
+        ) {
             return None;
         }
         let previous = self
             .owned_spotlights()
             .filter(|r| r.target == moon.target && r.handle != moon.handle)
             .last()
-            .filter(|r| self.active_if_uncovered(r.handle))
-            .map_or(Contribution::Normal, |r| r.rule().contribution());
-        Some((ch, previous))
+            .filter(|r| self.active_if_uncovered(r.handle));
+        Some((
+            ch,
+            previous.map_or(Contribution::Normal, |r| r.rule().contribution()),
+            previous.is_some_and(|r| r.rule() == Rule::Suit),
+        ))
     }
 
     pub(crate) fn trait_contribution(&self, ch: crate::CharacterId) -> Contribution {

@@ -209,11 +209,14 @@ impl RunState {
         book.history.get(book.moon?)
     }
 
-    pub(crate) fn sync_moon_spotlight(&mut self, enabled: bool) {
-        let Some(book) = &self.spotlights else { return };
-        let Some(index) = book.moon else { return };
+    // 返回额外槽是否实际切换，避免在无变化的决策中重复试算资格。
+    pub(crate) fn sync_moon_spotlight(&mut self, enabled: bool) -> bool {
+        let Some(book) = &self.spotlights else {
+            return false;
+        };
+        let Some(index) = book.moon else { return false };
         if book.dormant != enabled {
-            return;
+            return false;
         }
         let record = book.history[index];
         // 同目标只允许最新一枚生效。暂停和恢复时，变更绑定必须能读到相应的记录。
@@ -234,6 +237,7 @@ impl RunState {
         } else if !enabled && let Some(h) = earlier {
             self.suppress_effect(h, false);
         }
+        true
     }
 
     /// 11100101 的强力光环暂按 GridFightSpotLight.EnemyDiffLvAdd 非零识别。

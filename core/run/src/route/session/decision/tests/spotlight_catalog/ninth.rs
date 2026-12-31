@@ -304,6 +304,96 @@ fn calling_does_not_restore_a_regular_holders_spotlight_on_a_summon() {
 }
 
 #[test]
+fn calling_still_covers_destiny_after_retreat_expires() {
+    let r = calling_lineup(6);
+    let moon = r.catalog().s2_trait(100302).unwrap();
+    let hero = r.field()[0].unwrap();
+    let mut g = calling_decisions(r);
+    choose(&mut g, SpotlightMode::Boss, 130101, hero);
+    let destiny = g.session().run().spotlight_history()[0].handle;
+    choose(&mut g, SpotlightMode::Moon, 110102, hero);
+    let retreat = g.session().run().moon_spotlight().unwrap().handle;
+    assert_eq!(g.session().run().retreat_remaining(hero), Some(2));
+    for _ in 0..2 {
+        g.session.run.enter_member_node();
+    }
+    assert_eq!(g.session().run().retreat_remaining(hero), None);
+    for (slot, bench) in [(0, 0), (5, 0), (4, 1)] {
+        submit(
+            &mut g,
+            Action::Swap(Position::Field(slot), Position::Bench(bench)),
+        );
+    }
+    // 试算撤掉闭关时，命定主角能凑齐五人。实际仍是四人，原光环保持被覆盖。
+    let states = [(); 3].map(|()| {
+        let r = g.session().run();
+        assert_eq!(r.field()[0], Some(hero));
+        let state = (
+            r.trait_status(moon).members,
+            r.effect_status(retreat),
+            r.effect_status(destiny),
+        );
+        submit(&mut g, Action::EnemyDifficulty(None));
+        state
+    });
+    assert_eq!(
+        states,
+        [(
+            4,
+            Some(crate::EffectStatus::Expired),
+            Some(crate::EffectStatus::Suppressed)
+        ); 3]
+    );
+}
+
+#[test]
+fn manually_suspended_calling_keeps_covering_destiny() {
+    let r = calling_lineup(4);
+    let hero = r.field()[0].unwrap();
+    let mut g = calling_decisions(r);
+    choose(&mut g, SpotlightMode::Boss, 130101, hero);
+    choose(&mut g, SpotlightMode::Moon, 100105, hero);
+    let extra = g.session().run().moon_spotlight().unwrap().handle;
+    assert!(g.session.run.set_effect_active(extra, false));
+    for _ in 0..2 {
+        submit(&mut g, Action::EnemyDifficulty(None));
+        let r = g.session().run();
+        assert_eq!(r.effect_status(extra), Some(crate::EffectStatus::Suspended));
+        assert_eq!(r.owned_spotlights().count(), 2);
+    }
+}
+
+#[test]
+fn calling_cannot_use_an_emblem_that_the_covered_suit_would_return() {
+    for light in [120902, 100105] {
+        let mut r = calling_lineup(5);
+        let moon = r.catalog().s2_trait(100302).unwrap();
+        let unit = r.insert_unit(Unit {
+            character: r.catalog().s2_character(150202).unwrap(),
+            stars: 1,
+        });
+        r.set_position(Position::Field(5), Some(unit)).unwrap();
+        let mut g = calling_decisions(r);
+        choose(&mut g, SpotlightMode::Boss, 100203, unit);
+        choose(&mut g, SpotlightMode::Moon, light, unit);
+        let extra = g.session().run().moon_spotlight().unwrap().handle;
+        let instance = g.session.run.add_equipment(355100302);
+        submit(&mut g, Action::Equip { instance, unit });
+        assert!(g.session().run().effect_active(extra));
+        submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
+        for _ in 0..2 {
+            let r = g.session().run();
+            assert!(!r.effect_active(extra), "{light}");
+            assert!(r.suit_instances(unit).is_some());
+            assert_eq!(r.trait_status(moon).members, 4);
+            assert!(r.equipment().iter().any(|item| item.instance_id == instance
+                && item.location == crate::EquipmentLocation::Bag));
+            submit(&mut g, Action::EnemyDifficulty(None));
+        }
+    }
+}
+
+#[test]
 fn calling_restores_the_contribution_of_a_covered_spotlight_for_qualification() {
     let r = calling_lineup(4);
     let moon = r.catalog().s2_trait(100302).unwrap();

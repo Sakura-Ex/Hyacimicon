@@ -61,18 +61,23 @@ impl RunState {
         let status = self.trait_status(id);
         // 额外槽不能靠自己凑齐五人，也不应因自身暂停原羁绊而反复开关。
         // 仅试算开槽资格，战斗和档位查询仍用生效后的实际人数。
-        if let Some((ch, previous)) = self.contribution_before_calling() {
+        if let Some((ch, previous, restores_suit)) = self.contribution_before_calling() {
             let current = self.trait_contribution(ch);
-            if current == previous {
+            if current == previous && !restores_suit {
                 return status.active_threshold >= 5;
             }
             let members = self.members_after_apprentice_choice(id, |group| {
                 let count = self.trait_status(group).members;
-                if self.has_non_emblem_trait(ch, group) || self.wears_trait(ch, group) {
-                    count.saturating_sub(current.members(&self.catalog, group))
-                        + previous.members(&self.catalog, group)
+                let intrinsic = self.has_non_emblem_trait(ch, group);
+                if !intrinsic && !self.wears_trait(ch, group) {
+                    return count;
+                }
+                let others = count.saturating_sub(current.members(&self.catalog, group));
+                // 共生战衣恢复时退回实装，只有星徽提供的羁绊随之消失。
+                if restores_suit && !intrinsic {
+                    others
                 } else {
-                    count
+                    others + previous.members(&self.catalog, group)
                 }
             });
             return self
@@ -86,7 +91,14 @@ impl RunState {
 
     pub(crate) fn sync_moon_game(&mut self) {
         match self.traits.moon {
-            Some(MoonRoute::Calling) => self.sync_moon_spotlight(self.has_calling()),
+            Some(MoonRoute::Calling) => {
+                let enabled = self.has_calling();
+                let changed = self.sync_moon_spotlight(enabled);
+                // 恢复额外槽的共生战衣可能退回刚凑足五人的星徽。退装不会在暂停时撤销。
+                if enabled && changed && !self.has_calling() {
+                    self.sync_moon_spotlight(false);
+                }
+            }
             Some(MoonRoute::Experience) if !self.traits.ascended && self.s2_tier(MOON) >= 10 => {
                 self.traits.ascended = true;
                 self.ascend_shop();
