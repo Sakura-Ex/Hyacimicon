@@ -1359,6 +1359,17 @@ fn all_enabled_companions_finish_and_replay() {
 }
 
 fn play_to_end(portal: u32, mut g: RunSession) {
+    let run = g.game().unwrap().run();
+    let selected = run.selected_environment().unwrap();
+    assert_eq!((selected.season, selected.portal_id), (2, portal));
+    let active = run.environment().unwrap();
+    if portal == 113 {
+        assert_eq!(active.season, 2);
+        assert_ne!(active.portal_id, 113);
+        assert!(ENABLED_ENVIRONMENTS.contains(&active.portal_id));
+    } else {
+        assert_eq!(active, selected);
+    }
     let mut tea = 0;
     for _ in 0..180 {
         let (id, View::Playing(view)) = g.decision() else {
