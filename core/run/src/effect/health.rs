@@ -14,7 +14,8 @@ pub(super) struct Protection {
 #[derive(Clone, Copy)]
 pub(crate) struct CombatHealth {
     pub remaining: u32,
-    lost: u32,
+    /// 以扣血前生命为上限，未扣除战后回复和致死保护返还的生命。
+    pub lost: u32,
     insurance: bool,
     protection: Option<Protection>,
 }

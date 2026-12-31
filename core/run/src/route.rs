@@ -857,7 +857,8 @@ impl RouteProgress {
             change.add_rewards(&mut settlement);
         }
         let remaining = health.map(|change| change.remaining);
-        let loss = remaining.map_or(0, |hp| run.health.current.saturating_sub(hp));
+        // 保险、招财狗和累计扣血读取同一次实际损失，战后回血不撤销扣血事件。
+        let loss = health.map_or(0, |change| change.lost);
         if matches!(
             outcome,
             NodeOutcome::Combat {
@@ -2136,6 +2137,143 @@ mod settlement_tests {
         assert_eq!(run.preview_combat_health(1, 5, 0).commit(&mut run), 5);
         assert_eq!(run.health().current, 54);
         assert_eq!(run.preview_combat_health(6, 0, 0).commit(&mut run), 0);
+    }
+
+    fn first_silver(run: &mut RunState, selected: u32) -> RouteProgress {
+        let mut route = RouteProgress {
+            index: 2,
+            stage: RouteStage::InvestmentChoice,
+            ..Default::default()
+        };
+        route.sync_version(run);
+        let options =
+            [selected, 100101, 100201].map(|id| crate::InvestmentId::from_id(id).unwrap());
+        route.take_investment(run, options, 0, |_| 0).unwrap();
+        route
+    }
+
+    fn insurance_run() -> RunState {
+        use crate::{EquipmentCatalog, Health, ReforgePool};
+
+        let mut run = crate::tests::state().with_equipment_catalog(
+            EquipmentCatalog::new(
+                [],
+                ReforgePool::new(vec![1, 2, 3, 4], vec![], vec![], vec![], [10, 11]),
+                Default::default(),
+            )
+            .into(),
+        );
+        run.set_health(Health {
+            current: 60,
+            maximum: 80,
+        });
+        run.set_health_bonuses(true, false);
+        crate::tests::place_front(&mut run);
+        run
+    }
+
+    #[test]
+    fn insurance_uses_actual_damage_capped_at_pre_hit_health_before_lethal_protection() {
+        use crate::{Health, NodeResult};
+        for (hp, gold) in [(19, 0), (20, 5)] {
+            let mut lethal = insurance_run();
+            lethal.set_health(Health {
+                current: hp,
+                maximum: 80,
+            });
+            lethal.set_health_bonuses(false, true);
+            lethal.set_investment_loss_multiplier(2);
+            let mut route = first_silver(&mut lethal, 130501);
+            route.start_battle(&lethal).unwrap();
+            let (settled, _) = route
+                .finish_combat_node(&mut lethal, NodeResult::Loss, 0., &mut vec![], |_| 0)
+                .unwrap();
+            assert_eq!(
+                (lethal.health().current, lethal.insurance_available()),
+                (1, false)
+            );
+            assert_eq!(lethal.cumulative_health_loss, hp);
+            assert_eq!(settled.gold.investment_gold, gold);
+            assert_eq!(lethal.equipment().len(), usize::from(gold != 0));
+        }
+    }
+
+    #[test]
+    fn insurance_counts_damage_before_long_campaign_and_does_not_pay_on_rejection() {
+        use crate::NodeResult;
+        let mut run = insurance_run();
+        let mut route = first_silver(&mut run, 130501);
+        for (hp, lost, gold) in [(52, 10, 0), (44, 20, 5)] {
+            route.start_battle(&run).unwrap();
+            let before = (run.health(), run.coins(), run.cumulative_health_loss);
+            assert!(
+                route
+                    .finish_combat_node(
+                        &mut run,
+                        NodeResult::Loss,
+                        101.,
+                        &mut vec![],
+                        |_| unreachable!()
+                    )
+                    .is_err()
+            );
+            assert_eq!(
+                (run.health(), run.coins(), run.cumulative_health_loss),
+                before
+            );
+            assert!(run.equipment().is_empty());
+            let (settled, _) = route
+                .finish_combat_node(&mut run, NodeResult::Loss, 50., &mut vec![], |_| 0)
+                .unwrap();
+            assert_eq!(run.health().current, hp);
+            assert_eq!(run.cumulative_health_loss, lost);
+            assert_eq!(settled.gold.investment_gold, gold);
+        }
+        assert_eq!(run.equipment().len(), 1);
+        assert_eq!(run.effects.loss_gold(19), 0);
+        assert_eq!(run.effects.loss_gold(20), 5);
+    }
+
+    #[test]
+    fn lucky_dog_requires_no_health_loss_even_if_a_victory_recovered_every_point() {
+        use crate::{Health, Layout, NodeResult, route::NodeOutcome, session::BattleStats};
+        for (progress_percent, lost, gold) in [(100., 0, 1), (50., 25, 0)] {
+            let mut run = RunState::empty(
+                Layout {
+                    field: 6,
+                    bench: 3,
+                    offers: 0,
+                },
+                crate::tests::fixtures(),
+            );
+            run.account.great_victory = true;
+            run.set_health(Health {
+                current: 80,
+                maximum: 80,
+            });
+            crate::tests::place_front(&mut run);
+            let mut route = first_silver(&mut run, 103501);
+            assert_eq!(run.peppy_count(), 1);
+            route.index = crate::route::ROUTE.len() - 1;
+            route.start_battle(&run).unwrap();
+            let (settled, _) = route
+                .finish_node_with_stats(
+                    &mut run,
+                    NodeOutcome::Combat {
+                        result: NodeResult::Win,
+                        progress_percent,
+                    },
+                    BattleStats {
+                        remaining_av: 100,
+                        ..Default::default()
+                    },
+                    |_| 0,
+                )
+                .unwrap();
+            assert_eq!(run.health().current, 80);
+            assert_eq!(run.cumulative_health_loss, lost);
+            assert_eq!(settled.gold.investment_gold, gold);
+        }
     }
 
     #[test]
