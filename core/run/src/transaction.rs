@@ -396,8 +396,9 @@ impl RunState {
         }
         // 按购买前的等级和付完标价后的余额计算。损失不计入购物支出，也不抵扣升级奖励。
         let loss = self.xp_coin_loss_at(price);
-        changes.prepare(self).commit(self);
-        self.economy.coins = self.economy.coins.saturating_sub(loss);
+        changes
+            .prepare_with_balance(self, self.coins() - loss)
+            .commit(self);
         if self.effects.shop().promote {
             self.effects.enqueue_shop(ShopReward::Promote);
         }

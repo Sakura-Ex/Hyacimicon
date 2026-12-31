@@ -246,6 +246,22 @@ fn growing_pains_can_take_only_coins_left_after_payment() {
 }
 
 #[test]
+fn growing_pains_applies_the_loss_before_capping_the_level_reward() {
+    use run_core::InvestmentId;
+    let mut game = start(120, &affixes(&[4018], 4018));
+    advance(&mut game);
+    advance(&mut game);
+    let ids = [101701, 100101, 100201].map(|id| InvestmentId::from_id(id).unwrap());
+    game.take_investment(ids, 0, |_| 0).unwrap();
+    let run = game.preparation().unwrap();
+    assert!(run.set_shop_progress(8, 68));
+    run.set_coins(u32::MAX);
+    assert_eq!(run.shop_xp_coin_loss(), 1);
+    assert_eq!(run.buy_shop_xp(), Ok((9, 0)));
+    assert_eq!(run.coins(), u32::MAX);
+}
+
+#[test]
 fn growing_pains_keeps_xp_discounts_and_accepts_health_at_zero_coins() {
     use run_core::{InvestmentId, ShopXpPrice};
     for (ids, price) in [
