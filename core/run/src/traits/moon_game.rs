@@ -155,10 +155,10 @@ impl MoonGame {
             for m in members {
                 let b = &mut m.trait_bonuses;
                 if Some(m.unit) == strongest {
-                    b.power = b.power.saturating_add(30);
+                    b.add_power_percent(30);
                 }
                 if self.tier >= 7 && run.holder_spotlight(m.unit).is_some() {
-                    b.power = b.power.saturating_add(100);
+                    b.add_power_percent(100);
                     b.speed = b.speed.saturating_add(50);
                 }
             }
@@ -170,7 +170,7 @@ impl MoonGame {
             [10, 20, 60, 200][tier] + [2, 4, 8, 16][tier] * u16::from(self.shop_level)
         };
         for m in members.iter_mut().filter(|m| m.receives_trait(MOON)) {
-            m.trait_bonuses.power = m.trait_bonuses.power.saturating_add(power);
+            m.trait_bonuses.add_power_percent(power);
         }
     }
 }

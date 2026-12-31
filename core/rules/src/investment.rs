@@ -582,6 +582,23 @@ impl MemberBonuses {
         }
     }
 
+    /// 追加整数百分点，保留已有基点并按共用强度上限封顶。
+    ///
+    /// ```
+    /// use currency_wars_rules::investment::MemberBonuses;
+    /// let mut bonuses = MemberBonuses::from_power_basis_points(6_553_450);
+    /// bonuses.add_power_percent(1);
+    /// assert_eq!((bonuses.power, bonuses.power_basis_points), (65535, 50));
+    /// bonuses.add_power_percent(1);
+    /// assert_eq!((bonuses.power, bonuses.power_basis_points), (65535, 99));
+    /// ```
+    pub const fn add_power_percent(&mut self, percent: u16) {
+        *self = self.saturating_add(Self {
+            power: percent,
+            ..Self::ZERO
+        });
+    }
+
     /// 合并成员加成。强度满 100 基点进位，减伤按独立来源乘算，其余数值做饱和加法。
     ///
     /// ```

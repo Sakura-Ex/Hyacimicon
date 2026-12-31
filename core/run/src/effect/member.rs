@@ -74,14 +74,14 @@ impl RunState {
                 }
                 MemberRule::Isolated { power, reduction } => {
                     if !self.has_active_group(character) {
-                        b.power = b.power.saturating_add(power.into());
+                        b.add_power_percent(power.into());
                         b.damage_reduction.add_source(reduction.into());
                     }
                 }
                 MemberRule::Triple { speed, power } => {
                     let n = self.triple_conditions(character, stars, gear);
                     b.speed = b.speed.saturating_add(n * u16::from(speed));
-                    b.power = b.power.saturating_add(n * u16::from(power));
+                    b.add_power_percent(n * u16::from(power));
                 }
                 MemberRule::WornBonus { item, bonuses } => {
                     for piece in gear {

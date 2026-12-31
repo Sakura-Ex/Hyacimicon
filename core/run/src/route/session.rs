@@ -460,15 +460,13 @@ impl RunState {
                 run.member_bonuses(id, stars, &equipment, &rolls.stars, &rolls.gear);
             let active = run.holder_spotlight(id);
             if let (Some(record), Some((difficulty, node))) = (active, context) {
-                investment.power = investment
-                    .power
-                    .saturating_add(record.challenge_power(difficulty));
+                investment.add_power_percent(record.challenge_power(difficulty));
                 investment.lucky_damage = investment
                     .lucky_damage
                     .saturating_add(record.node_lucky_damage(node));
             }
             if let Some(promotion) = promotion {
-                investment.power = investment.power.saturating_add(promotion.power);
+                investment.add_power_percent(promotion.power);
             }
             if let Some(&(_, power)) = rolls.row_power.iter().find(|&&(unit, _)| unit == id) {
                 let value = if field < run.front().len() {

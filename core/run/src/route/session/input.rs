@@ -262,7 +262,7 @@ impl BattleMember {
                 bonuses.damage = bonuses.damage.saturating_add(boost.damage_percent.into());
             }
             Some(EnvironmentBonus::Evolution(boost)) => {
-                bonuses.power = bonuses.power.saturating_add(boost.front_and_back_percent);
+                bonuses.add_power_percent(boost.front_and_back_percent);
                 bonuses.damage_reduction =
                     bonuses
                         .damage_reduction
@@ -478,6 +478,40 @@ mod tests {
         assert_eq!(rules.lucky_damage_on_entry(member, 10.), 70);
         assert_eq!(member.damage + u32::from(rules.damage_at(39.)), 250);
         assert_eq!(member.damage + u32::from(rules.damage_at(40.)), 255);
+    }
+
+    #[test]
+    fn evolution_power_saturates_across_the_whole_and_fractional_parts() {
+        use crate::{Position, Unit, environment::EvolutionBoost};
+        let mut run = crate::simulation::s2_fixture();
+        let id = run.insert_unit(Unit {
+            character: run.catalog().s2_character(100402).unwrap(),
+            stars: 1,
+        });
+        run.set_position(Position::Field(0), Some(id)).unwrap();
+        let mut session = MatchSession::new(run, crate::route::RouteProgress::default()).unwrap();
+        let start = session.start_battle(|| 123).unwrap();
+        for (power, expected) in [(u16::MAX - 4, 50), (u16::MAX - 3, 99), (u16::MAX, 99)] {
+            let mut member = session.battle_roster(start.id).unwrap().members.remove(0);
+            member.environment = Some(EnvironmentBonus::Evolution(EvolutionBoost {
+                stacks: 1,
+                front_and_back_percent: 4,
+                damage_reduction_percent: 2,
+            }));
+            let team = MemberBonuses {
+                power,
+                power_basis_points: 50,
+                ..MemberBonuses::ZERO
+            };
+            let result = member
+                .resolve(&start, team, None, CharacterCost::ONE)
+                .bonuses;
+            assert_eq!(
+                (result.power, result.power_basis_points),
+                (u16::MAX, expected)
+            );
+            assert_eq!(result.damage_reduction, DamageReduction::from_percent(2));
+        }
     }
 
     #[test]
