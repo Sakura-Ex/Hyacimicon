@@ -380,6 +380,45 @@ fn projectors_count_units_not_copies_and_leave_field_boxes_and_insurance_alone()
 }
 
 #[test]
+fn exchanging_reserves_for_projectors_keeps_nonbattle_loss_rewards() {
+    use crate::{
+        EquipmentCatalog, InvestmentId, ReforgePool,
+        effect::{Effect, Trigger},
+    };
+
+    for id in [345, 445] {
+        let mut run = game().with_equipment_catalog(
+            EquipmentCatalog::new(
+                [],
+                ReforgePool::new(vec![1, 2, 3, 4], vec![], vec![], vec![], [10, 11]),
+                Default::default(),
+            )
+            .into(),
+        );
+        run.set_health(Health {
+            current: 25,
+            maximum: 30,
+        });
+        run.bind_effects(
+            InvestmentId::from_id(130501).unwrap().into(),
+            &[Effect::On(Trigger::HealthLoss {
+                every: 20,
+                gold: 5,
+                items: 1,
+            })],
+        );
+        reserve(&mut run, 1, 1);
+        buy(&mut run, id);
+        run.resolve_shop_rewards(|_| 0);
+        assert_eq!(run.health().current, 1);
+        assert_eq!(run.coins(), 15);
+        assert_eq!(run.equipment().len(), 1);
+        assert_eq!(run.effects.loss_gold(15), 0);
+        assert_eq!(run.effects.loss_gold(16), 5);
+    }
+}
+
+#[test]
 fn no_target_keeps_health_and_the_offer() {
     let mut run = game();
     run.set_health(Health {

@@ -96,9 +96,7 @@ impl RunState {
         if !exchanged {
             return Err(PurchaseError::InsufficientCandidates);
         }
-        let claim = self.record_health_loss(self.health.current.saturating_sub(1), 1);
-        self.credit(claim);
-        self.health.current = 1;
+        self.spend_health(self.health.current.saturating_sub(1));
         Ok(())
     }
 

@@ -593,10 +593,7 @@ impl RunState {
             },
         }
         if cost > 0 {
-            let loss = self.health.lose_outside_battle(cost);
-            let claim = self.record_health_loss(loss, self.health.current);
-            self.credit(claim);
-            self.apply_loss_rewards(loss, draw);
+            self.spend_health(cost);
         }
     }
 }
@@ -829,6 +826,42 @@ mod tests {
         assert_eq!(run.coins(), before + 8);
         assert!(run.companion_contract().unwrap().complete);
     }
+    #[test]
+    fn coffee_gear_pays_the_crossed_insurance_threshold_once() {
+        use crate::{
+            InvestmentId,
+            effect::{Effect, Trigger},
+            simulation::s2_fixture,
+        };
+        for (effect, index) in [(104001, 7), (104002, 14)] {
+            let mut run = s2_fixture();
+            run.companion
+                .init(CompanionRoll::fixture(effect).select(false));
+            run.enter_companion(crate::route::ROUTE[index], &mut |n| {
+                if n == 5 { 2 } else { 0 }
+            });
+            assert!(run.tea_options().contains(&TeaOption::Gear));
+            run.bind_effects(
+                InvestmentId::from_id(130501).unwrap().into(),
+                &[Effect::On(Trigger::HealthLoss {
+                    every: 20,
+                    gold: 5,
+                    items: 1,
+                })],
+            );
+            run.spend_health(16);
+            assert_eq!(run.coins(), 0);
+            run.tea_event(TeaOption::Gear, &mut |_| 0);
+            run.resolve_shop_rewards(|_| 0);
+            assert_eq!(run.health.current, 80);
+            assert_eq!(run.coins(), 5);
+            assert_eq!(run.equipment().len(), 2);
+            assert_eq!(run.effects.loss_gold(19), 0);
+            run.resolve_shop_rewards(|_| panic!());
+            assert_eq!(run.coins(), 5);
+        }
+    }
+
     #[test]
     fn hole_replaces_exactly_one_purchase() {
         for effect in [105003, 105004] {
