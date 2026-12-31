@@ -432,6 +432,30 @@ fn retreat_uses_formal_entries_from_first_to_last_boss() {
 }
 
 #[test]
+fn retreat_reselection_can_displace_only_the_released_copy() {
+    let (mut g, [_, two, _, four, ..]) = setup();
+    g.session.run.board.resize_bench(1);
+    choose(&mut g, SpotlightMode::Boss, 110102, two);
+    g.session.route.index = 15;
+    let r = g.session().run();
+    let mode = SpotlightMode::Reselect(r.spotlight_history()[0].handle);
+    let option = SpotlightOption::s2(110102).unwrap();
+    assert_eq!(
+        r.validate_spotlight_pick(option, four),
+        Err(SpotlightError::InvalidTarget)
+    );
+    assert!(r.validate_spotlight_pick_in(mode, option, four).is_ok());
+    choose(&mut g, mode, 110102, four);
+    let r = g.session().run();
+    assert_eq!(r.retreat_remaining(two), None);
+    assert_eq!(r.retreat_remaining(four), Some(11));
+    assert_eq!(r.overflow()[0].unwrap().unit(), Some(two));
+    assert_eq!(r.bench()[0].unwrap().unit(), Some(four));
+    assert!(r.can_sell_unit(two));
+    assert!(!r.can_sell_unit(four));
+}
+
+#[test]
 fn retreat_makes_room_on_a_full_bench_and_survives_rotations() {
     let (mut g, [one, _, _, four, ..]) = setup();
     let r = &mut g.session.run;

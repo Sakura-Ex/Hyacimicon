@@ -5,8 +5,16 @@ use crate::{CharacterId, MemberTarget, Position, RunState, UnitId};
 impl RunState {
     /// 查询闭关剩余正式入场次数。只有入选的实例受保护，同名角色都暂停上场。
     pub fn retreat_remaining(&self, id: UnitId) -> Option<u8> {
+        self.retreat_remaining_after(id, None)
+    }
+
+    fn retreat_remaining_after(
+        &self,
+        id: UnitId,
+        retiring: Option<crate::EffectHandle>,
+    ) -> Option<u8> {
         self.occupied_spotlights()
-            .find(|r| r.retreat == Some(id) && r.progress > 0)
+            .find(|r| Some(r.handle) != retiring && r.retreat == Some(id) && r.progress > 0)
             .map(|r| r.progress)
     }
 
@@ -33,26 +41,32 @@ impl RunState {
             .filter(|&id| self.retreat_remaining(id).is_none())
     }
 
-    fn retreat_bench_slot(&self) -> Option<Position> {
+    fn retreat_bench_slot(&self, retiring: Option<crate::EffectHandle>) -> Option<Position> {
         let mut slots = 0..self.bench().len();
         slots
             .clone()
             .find(|&i| self.bench()[i].is_none())
-            .or_else(|| slots.find(|&i| self.available_reserve(Position::Bench(i)).is_some()))
+            .or_else(|| {
+                slots.find(|&i| {
+                    self.board
+                        .unit_at(Position::Bench(i))
+                        .is_some_and(|id| self.retreat_remaining_after(id, retiring).is_none())
+                })
+            })
             .map(Position::Bench)
     }
 
-    pub(super) fn can_retreat(&self, id: UnitId) -> bool {
+    pub(super) fn can_retreat(&self, id: UnitId, retiring: Option<crate::EffectHandle>) -> bool {
         let unit = self.unit(id);
         !self.is_retained(id)
             && unit.stars < 3
             && self.catalog.get(unit.character).max_stars == 3
             && self.moon_lord_body(unit.character).is_none()
-            && self.retreat_bench_slot().is_some()
+            && self.retreat_bench_slot(retiring).is_some()
     }
 
     pub(super) fn begin_retreat(&mut self, id: UnitId) {
-        let slot = self.retreat_bench_slot().expect("选取前已校验备战席");
+        let slot = self.retreat_bench_slot(None).expect("选取前已校验备战席");
         // 四费 11，五费 14，七费阿哈 20。低费暂按每档差 3 外推。
         let ch = self.unit(id).character;
         let wait = self.actual_cost(ch).number() * 3 - 1;

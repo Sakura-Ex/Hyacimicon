@@ -63,7 +63,7 @@ impl RunState {
             {
                 Err(InvalidTarget)
             }
-            Rule::Retreat if !self.can_retreat(unit) => Err(InvalidTarget),
+            Rule::Retreat if !self.can_retreat(unit, mode.replacing()) => Err(InvalidTarget),
             Rule::Scapegoat if !self.can_sell_after_battle(unit) => Err(InvalidTarget),
             Rule::FourD if self.character_cost(self.unit(unit).character) != 4 => {
                 Err(InvalidTarget)
