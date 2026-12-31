@@ -222,6 +222,98 @@ fn light_cone_base_speed_scales_with_percent_speed_only_when_its_path_matches() 
     }
 }
 
+/// 打乱账号持有顺序和映射模板顺序，检验本体、映射模板和试用角色按角色编号衔接。
+#[test]
+fn all_s2_owners_use_their_own_mapping_and_pom_pom_stays_on_trial() {
+    use std::collections::BTreeSet;
+    let mut data = support::playable_data();
+    data.mappings.rotate_left(1);
+    let mut raw = account();
+    raw.light_cones.clear();
+    raw.characters = data
+        .characters
+        .iter()
+        .rev()
+        .filter(|avatar| avatar.id != "6042")
+        .map(|avatar| {
+            let binding = data.traces.latest(&avatar.id).unwrap();
+            CharacterConfig {
+                character_id: avatar.id.clone(),
+                level: 1,
+                promotion: 0,
+                eidolons: 0,
+                ability_version: Some(binding.ability_version),
+                traces: TraceConfig {
+                    skill_levels: binding
+                        .skills
+                        .values()
+                        .map(|node| (node.node_id.clone(), 1))
+                        .collect(),
+                    node_unlocks: binding
+                        .nodes
+                        .values()
+                        .map(|id| (id.clone(), false))
+                        .collect(),
+                },
+                light_cone_instance_id: None,
+                relic_instance_ids: BTreeMap::new(),
+            }
+        })
+        .collect();
+    let owners: BTreeSet<_> = raw
+        .characters
+        .iter()
+        .map(|row| row.character_id.as_str())
+        .collect();
+    assert_eq!(owners.len(), 60);
+    let result = convert_playable_account(&raw, &data, &request()).unwrap();
+    let mut seen = BTreeSet::new();
+    for member in &result.characters {
+        let id = member.character_id.as_str();
+        assert!(seen.insert(id));
+        if id == "6042" {
+            assert_eq!(member.origin, CharacterOrigin::Trial);
+            assert_eq!(member.light_cone.origin, EquipmentOrigin::Trial);
+            assert!(matches!(
+                &member.relics,
+                PlayableRelics::TrialAggregate { .. }
+            ));
+            continue;
+        }
+        assert!(owners.contains(id));
+        assert_eq!(
+            member.origin,
+            CharacterOrigin::Owned {
+                raw_character_id: id.to_owned()
+            }
+        );
+        assert_eq!(member.light_cone.origin, EquipmentOrigin::Mapped);
+        let template = data
+            .mappings
+            .iter()
+            .find(|row| row.character_id == id)
+            .unwrap();
+        let PlayableRelics::Partitioned {
+            outer: PlayableRelicGroup::Mapped {
+                configuration: outer,
+            },
+            planar:
+                PlayableRelicGroup::Mapped {
+                    configuration: planar,
+                },
+        } = &member.relics
+        else {
+            panic!("missing mapping for {id}")
+        };
+        assert_eq!(outer.set_id, template.outer.set_id);
+        assert_eq!(planar.set_id, template.planar.set_id);
+        assert_eq!(outer.stats, template.outer.stats);
+        assert_eq!(planar.stats, template.planar.stats);
+    }
+    assert_eq!(seen.len(), 61);
+    assert!(seen.contains("6042"));
+}
+
 #[test]
 fn empty_owned_roster_is_filled_with_trial_eidolons_skills_and_equipment() {
     let mut raw = account();
@@ -600,3 +692,23 @@ fn rejects_panels_whose_finite_base_and_added_overflow_when_combined() {
 }
 
 mod support;
+
+#[test]
+fn run_unlocks_are_independent_of_trial_and_mapping() {
+    use account_core::currency_wars::{CurrencyWarsAccount, RunAccount};
+    let data = support::playable_data();
+    let raw = account();
+    let first =
+        CurrencyWarsAccount::from_raw(&raw, &data, &request(), RunAccount::default()).unwrap();
+    let second =
+        CurrencyWarsAccount::from_raw(&raw, &data, &request(), RunAccount::fully_unlocked(false))
+            .unwrap();
+    assert_eq!(
+        serde_json::to_value(&first.playable).unwrap(),
+        serde_json::to_value(&second.playable).unwrap()
+    );
+    let bytes = serde_json::to_vec(&second).unwrap();
+    let restored: CurrencyWarsAccount = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(restored.operations, second.operations);
+    assert_ne!(first.operations, second.operations);
+}

@@ -1,0 +1,147 @@
+//! 4.8 GridFightSubTraitBasicInfo 1003021..1003023。只在确认开局时选一次路线。
+use crate::{EquipmentKind, RunState, WishProgress, session::BattleMember};
+
+const MOON: u32 = 100302;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[repr(u32)]
+pub enum MoonRoute {
+    Wish = 1003021,
+    Experience = 1003022,
+    Calling = 1003023,
+}
+
+/// 本局可见的幻月规则。额外光环记录即使暂时失效仍可查询。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+pub struct MoonGame {
+    pub route: MoonRoute,
+    pub tier: usize,
+    pub shop_level: u8,
+    pub wish: Option<WishProgress>,
+    /// 经验十人档的首次奖励已结算。
+    pub ascended: bool,
+    /// (光环定义号, 绑定的角色编号)。具体进度见 [RunState::moon_spotlight]。
+    pub spotlight: Option<(u32, u32)>,
+}
+
+impl RunState {
+    pub(crate) fn enable_moon_game(&mut self, route: MoonRoute) {
+        self.traits.moon = Some(route);
+        self.sync_moon_game();
+    }
+
+    /// 与开战名单和当前观察使用同一份路线和进度。
+    pub fn moon_game(&self) -> Option<MoonGame> {
+        Some(MoonGame {
+            route: self.traits.moon?,
+            tier: self.s2_tier(MOON),
+            shop_level: self.shop_level(),
+            wish: self.wish_progress(),
+            ascended: self.traits.ascended,
+            spotlight: self
+                .moon_spotlight()
+                .and_then(|record| match record.target {
+                    crate::MemberTarget::Character(ch) => {
+                        Some((record.selected.id, self.battle_role(ch)?))
+                    }
+                    _ => None,
+                }),
+        })
+    }
+
+    pub(crate) fn has_calling(&self) -> bool {
+        self.traits.moon == Some(MoonRoute::Calling) && self.s2_tier(MOON) >= 5
+    }
+
+    pub(crate) fn sync_moon_game(&mut self) {
+        match self.traits.moon {
+            Some(MoonRoute::Calling) => self.sync_moon_spotlight(self.has_calling()),
+            Some(MoonRoute::Experience) if !self.traits.ascended && self.s2_tier(MOON) >= 10 => {
+                self.traits.ascended = true;
+                self.ascend_shop();
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn enter_moon_node(&mut self) {
+        self.sync_moon_game();
+        if self.traits.moon == Some(MoonRoute::Experience) {
+            let xp = match self.s2_tier(MOON) {
+                3 => 1,
+                5 => 2,
+                7 => 4,
+                10 => 12,
+                _ => return,
+            };
+            self.add_shop_xp(xp);
+        }
+    }
+
+    // 取 GridFightConstCommon 的星级、费用、装备和光环系数。相同时按场格次序。
+    fn calling_score(&self, m: &BattleMember) -> u64 {
+        let cost = self.character_cost(self.unit(m.unit).character).min(5);
+        let base = (1u64 << m.stars.min(4)) * (1 + u64::from(cost)) * 100000000;
+        let score = if self.holder_spotlight(m.unit).is_some() {
+            base * 14 / 10
+        } else {
+            base
+        };
+        m.equipment.iter().fold(score, |score, e| {
+            let weight = match self.items.kind(e.definition_id) {
+                Some(EquipmentKind::Privilege) => 180,
+                Some(EquipmentKind::Advanced) => 140,
+                Some(EquipmentKind::Basic) => 107,
+                _ => 100,
+            };
+            score * weight / 100
+        })
+    }
+}
+
+impl MoonGame {
+    /// 唱名十人档附加的战斗参数，按 1100302304 的后四个参数排列。
+    pub fn astral_parameters(self) -> Option<[u16; 4]> {
+        (self.route == MoonRoute::Calling && self.tier == 10).then_some([5, 2, 1, 1])
+    }
+
+    pub(crate) fn apply(self, run: &RunState, members: &mut [BattleMember]) {
+        if self.tier < 3 {
+            return;
+        }
+        let tier = match self.tier {
+            3 => 0,
+            5 => 1,
+            7 => 2,
+            9 | 10 => 3,
+            _ => return,
+        };
+        if self.route == MoonRoute::Calling {
+            let strongest = members
+                .iter()
+                .max_by_key(|m| (run.calling_score(m), std::cmp::Reverse(m.field)))
+                .map(|m| m.unit);
+            for m in members {
+                let b = &mut m.trait_bonuses;
+                if Some(m.unit) == strongest {
+                    b.power = b.power.saturating_add(30);
+                }
+                if self.tier >= 7 && run.holder_spotlight(m.unit).is_some() {
+                    b.power = b.power.saturating_add(100);
+                    b.speed = b.speed.saturating_add(50);
+                }
+            }
+            return;
+        }
+        let power = if self.route == MoonRoute::Wish {
+            [20, 40, 100, 300][tier]
+        } else {
+            [10, 20, 60, 200][tier] + [2, 4, 8, 16][tier] * u16::from(self.shop_level)
+        };
+        for m in members.iter_mut().filter(|m| m.receives_trait(MOON)) {
+            m.trait_bonuses.power = m.trait_bonuses.power.saturating_add(power);
+        }
+    }
+}

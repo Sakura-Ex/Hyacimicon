@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeMap;
 
-use crate::playable::{
+use crate::calculation::{
     BASE_CRIT_RATE,
     attributes::{Attribute, AttributeBonus},
 };

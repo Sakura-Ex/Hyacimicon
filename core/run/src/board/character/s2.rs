@@ -1,0 +1,109 @@
+use super::{CharacterCatalog, CharacterId};
+use crate::catalog::S2RoleId;
+use crate::generated_run_catalog::{ROLE_COUNT, role_info};
+use crate::{RunState, TraitId, TraitKind};
+
+impl RunState {
+    /// 幻乐之主升费沿用原卡牌，参战和薪火转化按当前形态结算。
+    pub(crate) fn battle_role(&self, character: CharacterId) -> Option<u32> {
+        self.character_form(character).role.map(S2RoleId::number)
+    }
+}
+
+/// 本局目录可按费用重排或只取赛季子集，正反两向在绑定时一次建好。
+#[derive(Debug)]
+pub(super) struct RoleBindings {
+    by_character: Box<[S2RoleId]>,
+    by_role: [Option<CharacterId>; ROLE_COUNT],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum S2RoleError {
+    AlreadyBound,
+    WrongCount { expected: usize, actual: usize },
+    OutsidePool(u32),
+    DuplicateRole(u32),
+    WrongCost { role: u32, character: CharacterId },
+}
+
+impl CharacterCatalog {
+    pub(crate) fn s2_trait(&self, number: u32) -> Option<TraitId> {
+        self.traits
+            .iter()
+            .position(|t| t.s2_id == Some(number))
+            .map(TraitId::from_index)
+    }
+
+    /// 建目录时同时登记 GridFightTraitBasicInfo 编号、类别与人数门槛。
+    pub fn define_s2_trait(
+        &mut self,
+        number: u32,
+        kind: TraitKind,
+        thresholds: impl Into<Box<[usize]>>,
+    ) -> Result<TraitId, String> {
+        let range = match kind {
+            TraitKind::Style => 200102..=201102,
+            TraitKind::Faction => 100102..=101202,
+            TraitKind::Unique => 300102..=300602,
+            TraitKind::Spotlight => 400102..=400502,
+        };
+        if number % 100 != 2 || !range.contains(&number) {
+            return Err(format!("invalid S2 trait {number} for {:?}", kind));
+        }
+        if self.s2_trait(number).is_some() {
+            return Err(format!("duplicate S2 trait {number}"));
+        }
+        let id = self.define_trait(kind, thresholds);
+        self.traits[id.index()].s2_id = Some(number);
+        Ok(id)
+    }
+    /// 目录提供方在共享前按本地行顺序绑定一次。可取赛季子集，须覆盖当前目录。
+    pub fn bind_s2_roles(&mut self, roles: &[u32]) -> Result<(), S2RoleError> {
+        use S2RoleError::*;
+        if self.s2_roles.is_some() {
+            return Err(AlreadyBound);
+        }
+        if roles.len() != self.definitions.len() {
+            return Err(WrongCount {
+                expected: self.definitions.len(),
+                actual: roles.len(),
+            });
+        }
+        let mut by_role = [None; ROLE_COUNT];
+        for (index, &role) in roles.iter().enumerate() {
+            let (slot, cost) = role_info(S2RoleId(role)).ok_or(OutsidePool(role))?;
+            let character = self.id_at(index);
+            if by_role[slot].replace(character).is_some() {
+                return Err(DuplicateRole(role));
+            }
+            if self.definitions[index].base_cost != cost {
+                return Err(WrongCost { role, character });
+            }
+        }
+        self.s2_roles = Some(Box::new(RoleBindings {
+            by_character: roles.iter().copied().map(S2RoleId).collect(),
+            by_role,
+        }));
+        // GridFightRoleStar 4.8 中白厄是唯一有四星配置的五费角色。
+        if let Some(character) = self.s2_character(currency_wars_rules::PHAINON_ROLE) {
+            self.definitions[character.index()].max_stars = 4;
+        }
+        Ok(())
+    }
+
+    /// 根据本地目录下标查询绑定的 4.8 S2 角色定义编号。
+    pub fn s2_role(&self, character: CharacterId) -> Option<u32> {
+        self.s2_roles
+            .as_ref()?
+            .by_character
+            .get(character.index())
+            .map(|id| id.0)
+    }
+
+    /// 按赛季角色定义编号查找本地角色。未绑定或不在本目录时返回 None。
+    pub fn s2_character(&self, role: u32) -> Option<CharacterId> {
+        let bindings = self.s2_roles.as_ref()?;
+        let (slot, _) = role_info(S2RoleId(role))?;
+        bindings.by_role[slot]
+    }
+}

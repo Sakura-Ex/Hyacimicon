@@ -9,7 +9,8 @@ description = "Shared Currency Wars rules for preparation and battle"
 
 [features]
 default = []
-diagnostics = ["dep:serde"]
+diagnostics = ["serialization"]
+serialization = ["dep:serde"]
 
 [dependencies]
 serde = { workspace = true, optional = true }

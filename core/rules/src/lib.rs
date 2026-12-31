@@ -1,6 +1,10 @@
 //! 运营与战斗共用的货币战争规则和输入类型。
 
-/// 4.7 GridFightSPSilverWolfChoose 按解锁星级分组。
+mod account;
+pub use account::RunAccount;
+pub mod investment;
+
+/// 4.8 GridFightSPSilverWolfChoose 按解锁星级分组。
 pub fn silver_wolf_console_star(id: u32) -> Option<u8> {
     match id {
         353301..=353304 => Some(1),
@@ -48,7 +52,7 @@ pub struct LineupTrait {
     pub active_threshold: usize,
 }
 
-/// 4.7 GridFightClaraEnhance 的已选条目。运营端传入实际选择，保留重复战备升级。
+/// 4.8 GridFightClaraEnhance 的已选条目。运营端传入实际选择，保留重复战备升级。
 #[derive(Clone, Debug, Default)]
 pub struct SvarogBuild {
     pub enhancements: Vec<u32>,
@@ -80,7 +84,7 @@ impl SvarogBuild {
 /// 白厄在货币战争中的角色编号。
 pub const PHAINON_ROLE: u32 = 140802;
 
-/// 4.7 GridFightRoleBasicInfo、GridFightTraitConstValueS2 的黄金裔名单和
+/// 4.8 GridFightRoleBasicInfo、GridFightTraitConstValueS2 的黄金裔名单和
 /// GridFightPhanionUniqueTrait。特殊表已含加成，直接查表保留高星特例。
 pub fn phainon_flame_value(role: u32, stars: u8) -> Option<u32> {
     let values: &[u32] =

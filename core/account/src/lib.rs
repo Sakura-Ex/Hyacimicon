@@ -7,8 +7,11 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod calculation;
+pub mod currency_wars;
 pub mod import;
-pub mod playable;
+/// 兼容原有的账号转换路径。
+pub use currency_wars as playable;
 pub mod raw;
 pub mod reference;
 
