@@ -6,7 +6,7 @@
 
 `SpotlightId` 对应图鉴编号，目录每行声明抽样位置、诊断名、规则和难度。选择后缓存规则枚举。仅启用 `diagnostics` 时编译名称查询。
 
-当前持有的两枚光环按确认顺序索引历史记录。覆盖保留原进度，重选移除旧索引并追加新记录。事件和难度查询最多访问两枚光环，历史查询保留全部记录。
+两枚常规光环和[唱名](preparation.md#幻月游戏)的一枚额外光环按确认顺序索引历史记录。覆盖保留原进度，重选移除旧索引并追加新记录。事件和难度查询最多访问三枚光环，唱名暂停时保留额外槽的记录和进度。
 
 ## 规则入口
 
@@ -117,7 +117,7 @@
 - 双数跃迁、领猎人或替罪羊触发 `Decision::NeedSpotlightReselection(handle)` 后，用 `Operation::Reveal` 打开菜单。显式调用 `Operation::OpenSpotlight` 时，合成用 `SpotlightMode::Promotion(handle)`，战败用 `SpotlightMode::Defeat(handle)`，再用 `Operation::ChooseSpotlight { index, unit }` 选定光环和场上角色。可换人，保留第二位面的主动重选次数。
 - `member_investment_bonuses` 可预览加成。开战读取 `battle_input` 导出的 `member.stars` 和 `member.bonuses`。临时星级保留原卡与库存，合成用原星级。`BattleStart.temporary_stars` 按场上角色合并投资和光环的提拔结果。战斗适配留给胶水 crate。
 - `MemberBonuses` 用 `power` 保存整数强度百分比，`power_basis_points` 保存余数，50 基点为 0.5%。`original_damage_bonus` 表示原伤害额外百分比，高傲巨人填 100，独立于 `damage`。
-- [闭关](../../../core/run/src/spotlight/retreat.rs)用 `retreat_remaining(unit)` 查询剩余正式入场次数，`can_sell_unit(unit)` 查询能否出售。重开和暂离不推进。重选取消闭关后原卡保留原星级。倒计时结束时，登记状态变为 `Expired`，释放同名角色的商店限制。光环仍占原位，允许按原条件主动重选。完成倒计时后仍有持续加成的炼金术继续生效。
+- [闭关](../../../core/run/src/spotlight/retreat.rs)用 `retreat_remaining(unit)` 查询剩余正式入场次数，`can_sell_unit(unit)` 查询能否出售。重开和暂离不推进。闭关来自唱名额外槽时，人数不足暂按冻结倒计时处理，原卡禁止出售，同名角色仍禁止上阵和抽取，恢复后继续倒计时。这一组合待实测。重选取消闭关后原卡保留原星级。倒计时结束时，登记状态变为 `Expired`，释放同名角色的商店限制。光环仍占原位，允许按原条件主动重选。完成倒计时后仍有持续加成的炼金术继续生效。
 - 替罪羊只在有效的最终战报提交后出售。「终身雇佣」从首次参战起阻止这笔出售，战败照常结算，已有的替罪羊也不触发重选。若卖完后场上没有主角候选，先回到备战。有可选目标后自动要求重选。失败重选仍可换人。
 - 幸运勇者的静态幸运一击率已计入名单。战斗端调用 `BattleSpotlight::extra_lucky_damage`，传入实时百分点，每次更新替换上次结果。
 - 富翁的梦泡在实际结息后排入[商店奖励](../../../core/run/src/shop/investment.rs)，由决策会话使用本局随机源结清。低层调用者在结算后调用 `resolve_shop_rewards`。预览不抽取。禁息优先，多个利息上限取最高。
