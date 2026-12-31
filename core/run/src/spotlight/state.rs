@@ -84,7 +84,7 @@ impl RunState {
                 .find(|r| r.handle == old)
                 .ok_or(SpotlightError::InvalidTarget)?
                 .target;
-            self.retire_effect(old);
+            self.retire_spotlight(old);
             if original != target {
                 let restore = self
                     .owned_spotlights()
@@ -134,6 +134,21 @@ impl RunState {
         }
     }
 
+    fn retire_spotlight(&mut self, handle: EffectHandle) {
+        self.release_retreat(handle);
+        self.retire_effect(handle);
+    }
+
+    // 暂停的唱名光环仍占据原槽位，闭关中的原卡和商店锁定随槽位保留。
+    pub(super) fn occupied_spotlights(&self) -> impl Iterator<Item = &SpotlightRecord> {
+        self.spotlights.iter().flat_map(|book| {
+            book.current
+                .into_iter()
+                .flatten()
+                .map(|index| &book.history[index])
+        })
+    }
+
     pub(crate) fn dismiss_spotlights(&mut self) {
         // 撤销时仍能由持有记录找回目标和羁绊。旧记录留在历史里供回放。
         let Some(book) = &self.spotlights else {
@@ -144,7 +159,7 @@ impl RunState {
             .current
             .map(|entry| entry.map(|i| book.history[i].handle));
         for handle in handles.into_iter().flatten() {
-            self.retire_effect(handle);
+            self.retire_spotlight(handle);
         }
         if let Some(book) = &mut self.spotlights {
             book.current = [None; 3];

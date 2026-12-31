@@ -166,11 +166,20 @@ impl RunState {
 
     /// 查询本局来源的具体状态。其他分支独立登记的编号返回 None。
     pub fn effect_status(&self, handle: EffectHandle) -> Option<EffectStatus> {
+        self.registration(handle).map(Registration::status)
+    }
+
+    fn registration(&self, handle: EffectHandle) -> Option<&Registration> {
         self.effects
             .sources
             .get(handle.index)
             .filter(|entry| entry.handle == handle)
-            .map(Registration::status)
+    }
+
+    // 被覆盖时保留原有的暂停或到期状态。只读试算恢复覆盖后的效果。
+    pub(crate) fn active_if_uncovered(&self, handle: EffectHandle) -> bool {
+        self.registration(handle)
+            .is_some_and(|entry| entry.lifetime == Lifetime::Active)
     }
 
     pub(crate) fn retire_effect(&mut self, handle: EffectHandle) {

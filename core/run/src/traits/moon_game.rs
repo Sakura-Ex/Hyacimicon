@@ -52,7 +52,31 @@ impl RunState {
     }
 
     pub(crate) fn has_calling(&self) -> bool {
-        self.traits.moon == Some(MoonRoute::Calling) && self.s2_tier(MOON) >= 5
+        if self.traits.moon != Some(MoonRoute::Calling) {
+            return false;
+        }
+        let Some(id) = self.catalog.s2_trait(MOON) else {
+            return false;
+        };
+        let status = self.trait_status(id);
+        // 额外槽不能靠自己凑齐五人，也不应因自身暂停原羁绊而反复开关。
+        // 仅试算开槽资格，战斗和档位查询仍用生效后的实际人数。
+        if let Some((ch, previous)) = self.contribution_before_calling()
+            && self.character_is_fielded(ch)
+            && (self.has_non_emblem_trait(ch, id) || self.wears_trait(ch, id))
+        {
+            let current = self.trait_contribution(ch);
+            let members = status
+                .members
+                .saturating_sub(current.members(&self.catalog, id))
+                + previous.members(&self.catalog, id);
+            return self
+                .catalog
+                .trait_definition(id)
+                .active_threshold(members, self.effects.trait_cap())
+                >= 5;
+        }
+        status.active_threshold >= 5
     }
 
     pub(crate) fn sync_moon_game(&mut self) {

@@ -26,18 +26,13 @@ impl Rule {
 
 impl RunState {
     pub(super) fn sync_spotlight_membership(&mut self, handle: EffectHandle, active: bool) {
-        let Some((MemberTarget::Character(ch), rule, retreat)) = self
+        let Some((MemberTarget::Character(ch), rule)) = self
             .owned_spotlights()
             .find(|r| r.handle == handle)
-            .map(|r| (r.target, r.rule(), r.retreat))
+            .map(|r| (r.target, r.rule()))
         else {
             return;
         };
-        if retreat.is_some()
-            && let Some(pool) = &mut self.pool
-        {
-            pool.set_retreating(ch, active);
-        }
         self.change_contribution(ch, rule.contribution(), active);
         if let Some(id) = rule.bond().and_then(|n| self.catalog.s2_trait(n)) {
             if active {
@@ -52,6 +47,24 @@ impl RunState {
         {
             self.return_incompatible_equipment(unit, ch);
         }
+    }
+
+    // 唱名额外槽覆盖同名光环时，试算移除额外槽会恢复的原贡献，不改动绑定或计数。
+    pub(crate) fn contribution_before_calling(&self) -> Option<(crate::CharacterId, Contribution)> {
+        let moon = self.moon_spotlight()?;
+        let MemberTarget::Character(ch) = moon.target else {
+            return None;
+        };
+        if !self.effect_active(moon.handle) {
+            return None;
+        }
+        let previous = self
+            .owned_spotlights()
+            .filter(|r| r.target == moon.target && r.handle != moon.handle)
+            .last()
+            .filter(|r| self.active_if_uncovered(r.handle))
+            .map_or(Contribution::Normal, |r| r.rule().contribution());
+        Some((ch, previous))
     }
 
     pub(crate) fn trait_contribution(&self, ch: crate::CharacterId) -> Contribution {

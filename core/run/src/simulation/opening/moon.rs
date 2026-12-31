@@ -156,8 +156,7 @@ fn experience_grants_entry_xp_and_ascends_only_once() {
     assert!(roster.members.iter().all(|m| m.trait_bonuses.power >= 376));
 }
 
-#[test]
-fn calling_uses_a_separate_slot_and_pauses_across_swaps() {
+fn calling_with_light(id: u32) -> (crate::session::DecisionSession, crate::UnitId) {
     let run = moon(MoonRoute::Calling, 5);
     let unit = run.field()[0].unwrap();
     let mut game = MatchSession::new(run, RouteProgress::default())
@@ -165,7 +164,7 @@ fn calling_uses_a_separate_slot_and_pauses_across_swaps() {
         .into_decisions(|_| 0);
     let offer = Action::OfferSpotlights {
         mode: SpotlightMode::Moon,
-        options: [100105, 100400].map(|id| SpotlightOption::s2(id).unwrap()),
+        options: [id, 100400].map(|n| SpotlightOption::s2(n).unwrap()),
     };
     game.step(game.decision().0, offer, |_| 0).unwrap();
     game.step(
@@ -174,6 +173,94 @@ fn calling_uses_a_separate_slot_and_pauses_across_swaps() {
         |_| 0,
     )
     .unwrap();
+    (game, unit)
+}
+
+#[test]
+fn calling_qualification_does_not_oscillate_with_its_own_trait_changes() {
+    for (id, members, difficulty) in [(120902, 4, 5), (130101, 6, 8)] {
+        let (mut game, _) = calling_with_light(id);
+        let run = game.session().run();
+        let moon = run.catalog().s2_trait(100302).unwrap();
+        let handle = run.moon_spotlight().unwrap().handle;
+        for (swaps, active) in [(false, true), (true, false), (true, true)] {
+            if swaps {
+                game.step(
+                    game.decision().0,
+                    Action::Swap(Position::Field(4), Position::Bench(0)),
+                    |_| 0,
+                )
+                .unwrap();
+            }
+            for _ in 0..3 {
+                let run = game.session().run();
+                assert_eq!(run.effect_active(handle), active);
+                assert_eq!(
+                    run.trait_status(moon).members,
+                    if active { members } else { 4 }
+                );
+                assert_eq!(
+                    run.spotlight_difficulty(),
+                    if active { difficulty } else { 0 }
+                );
+                game.step(
+                    game.decision().0,
+                    Action::EnemyDifficulty(None),
+                    |_| panic!(),
+                )
+                .unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn paused_calling_retreat_keeps_the_card_and_shop_locked_until_release() {
+    let (game, unit) = calling_with_light(110102);
+    let mut r = game.session().run().clone();
+    let ch = r.unit(unit).character;
+    let handle = r.moon_spotlight().unwrap().handle;
+    assert!(!r.effect_active(handle));
+    assert_eq!(r.retreat_remaining(unit), Some(2));
+    assert_eq!(r.card_pool().unwrap().drawable(ch), 0);
+    let mut dismissed = r.clone();
+    dismissed.dismiss_spotlights();
+    assert!(dismissed.can_sell_unit(unit));
+    assert!(dismissed.card_pool().unwrap().drawable(ch) > 0);
+    let copy = r.insert_unit(Unit {
+        character: ch,
+        stars: 1,
+    });
+    r.set_position(Position::Bench(1), Some(copy)).unwrap();
+    for i in [0, 1] {
+        assert_eq!(
+            r.swap_positions(Position::Bench(i), Position::Field(0)),
+            Err(crate::PositionError::WaitingForDebut)
+        );
+    }
+    assert!(r.can_sell_unit(copy));
+    assert_eq!(r.sell_unit(unit), 0);
+    r.enter_member_node();
+    assert_eq!(r.retreat_remaining(unit), Some(2));
+    let other = r.catalog().s2_character(150102).unwrap();
+    field(&mut r, 0, other, 1);
+    r.sync_moon_game();
+    assert!(r.effect_active(handle));
+    r.enter_member_node();
+    assert_eq!(r.retreat_remaining(unit), Some(1));
+    r.enter_member_node();
+    assert_eq!(r.retreat_remaining(unit), None);
+    assert_eq!(r.unit(unit).stars, 3);
+    // 三星满九张仍受常规持有上限限制，卖出后才可再次抽取。
+    assert_eq!(r.card_pool().unwrap().drawable(ch), 0);
+    assert!(r.can_sell_unit(unit));
+    assert!(r.sell_unit(unit) > 0);
+    assert!(r.card_pool().unwrap().drawable(ch) > 0);
+}
+
+#[test]
+fn calling_uses_a_separate_slot_and_pauses_across_swaps() {
+    let (mut game, _) = calling_with_light(100105);
     let handle = game.session().run().moon_spotlight().unwrap().handle;
     for enabled in [false, true, false, true] {
         game.step(

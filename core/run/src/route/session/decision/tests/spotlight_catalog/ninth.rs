@@ -168,6 +168,94 @@ fn destiny_doubles_each_eligible_trait_once_across_equipment_and_other_sources()
     assert_eq!(r.spotlight_difficulty(), 8);
 }
 
+fn calling_lineup(count: usize) -> crate::RunState {
+    let mut r = crate::simulation::s2_fixture();
+    let moon = r.catalog().s2_trait(100302).unwrap();
+    for i in 0..count {
+        let character = r.catalog().character_id(1, i);
+        r.add_extra_trait(character, moon);
+        let unit = r.insert_unit(Unit {
+            character,
+            stars: 1,
+        });
+        r.set_position(Position::Field(i), Some(unit)).unwrap();
+    }
+    r.enable_spotlights(SpotlightRules::default());
+    r.enable_moon_game(crate::MoonRoute::Calling);
+
+    r
+}
+
+#[test]
+fn calling_restores_the_contribution_of_a_covered_spotlight_for_qualification() {
+    let r = calling_lineup(4);
+    let moon = r.catalog().s2_trait(100302).unwrap();
+    let hero = r.field()[0].unwrap();
+    let mut g = MatchSession::new(
+        r,
+        RouteProgress {
+            index: 8,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .into_decisions(|_| 0);
+    choose(&mut g, SpotlightMode::Boss, 130101, hero);
+    let destiny = g.session().run().spotlight_history()[0].handle;
+    assert_eq!(g.session().run().trait_status(moon).members, 5);
+    choose(&mut g, SpotlightMode::Moon, 120902, hero);
+    let savior = g.session().run().moon_spotlight().unwrap().handle;
+    for (swap, enabled) in [(false, true), (true, false), (true, true)] {
+        if swap {
+            submit(&mut g, Action::Swap(Position::Field(3), Position::Bench(0)));
+        }
+        submit(&mut g, Action::EnemyDifficulty(None));
+        let run = g.session().run();
+        assert_eq!(run.effect_active(savior), enabled);
+        assert_eq!(run.effect_active(destiny), !enabled);
+        assert_eq!(run.trait_status(moon).members, if enabled { 3 } else { 4 });
+    }
+}
+
+#[test]
+fn calling_rechecks_the_post_battle_team_before_entry_listeners() {
+    for count in [5, 6] {
+        let r = calling_lineup(count);
+        let moon = r.catalog().s2_trait(100302).unwrap();
+        let copy = r.field()[0].unwrap();
+        let ch = r.unit(copy).character;
+        let source = r.field()[4].unwrap();
+        let mut g = MatchSession::new(
+            r,
+            RouteProgress {
+                index: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .into_decisions(|_| 0);
+        choose(&mut g, SpotlightMode::Boss, 110902, source);
+        choose(&mut g, SpotlightMode::Moon, 100104, copy);
+        let b = start(&mut g);
+        submit(
+            &mut g,
+            Action::Finish {
+                attempt: b.id,
+                result: NodeResult::Loss,
+                progress: 0.,
+                report: BattleReport::default(),
+                drops: &mut vec![],
+            },
+        );
+        let r = g.session().run();
+        assert!(!r.has_unit(source));
+        assert_eq!(r.trait_status(moon).members, count - 1);
+        let active = count == 6;
+        assert_eq!(r.effect_active(r.moon_spotlight().unwrap().handle), active);
+        assert_eq!(r.positioned_copies(ch, 1).count(), 1 + usize::from(active));
+    }
+}
+
 #[test]
 fn overlapping_savior_and_destiny_restore_exact_counts_after_reselection() {
     for (early, late) in [(130101, 120902), (120902, 130101)] {

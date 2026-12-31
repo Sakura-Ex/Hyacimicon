@@ -5,13 +5,13 @@ use crate::{CharacterId, MemberTarget, Position, RunState, UnitId};
 impl RunState {
     /// 查询闭关剩余正式入场次数。只有入选的实例受保护，同名角色都暂停上场。
     pub fn retreat_remaining(&self, id: UnitId) -> Option<u8> {
-        self.active_lights()
+        self.occupied_spotlights()
             .find(|r| r.retreat == Some(id) && r.progress > 0)
             .map(|r| r.progress)
     }
 
     pub(crate) fn retreat_blocks(&self, character: CharacterId) -> bool {
-        self.active_lights().any(|r| {
+        self.occupied_spotlights().any(|r| {
             r.retreat.is_some() && r.progress > 0 && r.target == MemberTarget::Character(character)
         })
     }
@@ -68,6 +68,19 @@ impl RunState {
         }
     }
 
+    // 只有倒计时结束或撤销光环才释放锁定，暂停监听不释放。
+    pub(super) fn release_retreat(&mut self, handle: crate::EffectHandle) {
+        let target = self
+            .occupied_spotlights()
+            .find(|r| r.handle == handle && r.retreat.is_some())
+            .map(|r| r.target);
+        if let Some(MemberTarget::Character(ch)) = target
+            && let Some(pool) = &mut self.pool
+        {
+            pool.set_retreating(ch, false);
+        }
+    }
+
     pub(super) fn advance_retreat(&mut self, i: usize) {
         let r = &mut self.spotlights.as_mut().unwrap().history[i];
         let Some(id) = r.retreat else { return };
@@ -78,6 +91,7 @@ impl RunState {
         let target = r.target;
         let handle = r.handle;
         // 撤销时仍保留原实例，统一释放该角色的商店锁定。
+        self.release_retreat(handle);
         self.expire_effect(handle);
         self.spotlights.as_mut().unwrap().history[i].retreat = None;
         if !self.has_unit(id) {

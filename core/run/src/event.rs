@@ -228,6 +228,10 @@ impl RunState {
         if let NodeId(plane, 1) = node.key {
             self.enter_plane(plane, coin_blessing, draw);
         }
+        // 替罪羊等结算可使唱名降档，先暂停额外槽，再派发本节点的光环奖励。
+        if self.moon_spotlight().is_some() {
+            self.sync_moon_game();
+        }
         self.enter_member_node();
         self.spread_blue_stars(&mut draw);
         self.effects.reset_preparation();
