@@ -54,10 +54,16 @@ impl RunState {
         self.traits.wish.as_ref().map(|wish| wish.progress)
     }
 
+    #[cfg(test)]
     pub(crate) fn settle_wish(&mut self, perfect: bool) {
-        if self.traits.wish.is_none() {
-            return;
-        }
+        self.grant_wish(self.wish_gain(perfect));
+    }
+
+    // 结算奖励、出售替罪羊等操作会改变阵容。先按参战成员确定本场愿力。
+    pub(crate) fn wish_gain(&self, perfect: bool) -> u16 {
+        let Some(wish) = &self.traits.wish else {
+            return 0;
+        };
         // 1505029701。绯英的个人奖励与羁绊分别结算，完胜只翻倍羁绊部分。
         let bonus = if self.traits.moon == Some(crate::MoonRoute::Wish) {
             self.field()
@@ -69,20 +75,23 @@ impl RunState {
         } else {
             0
         };
-        let wish = self.traits.wish.as_mut().unwrap();
-        let points = match self.traits.counts[wish.trait_id.index()].active_threshold {
+        let points = match self.trait_status(wish.trait_id).active_threshold {
             3 => 3,
             5 => 10,
             7 => 20,
             9 => 60,
             _ => 0,
         };
+        bonus + if perfect { points * 2 } else { points }
+    }
+
+    pub(crate) fn grant_wish(&mut self, points: u16) {
+        let Some(wish) = &mut self.traits.wish else {
+            return;
+        };
         let progress = &mut wish.progress;
         let first = usize::from(progress.level) - 1;
-        progress.points = progress
-            .points
-            .saturating_add(if perfect { points * 2 } else { points })
-            .saturating_add(bonus);
+        progress.points = progress.points.saturating_add(points);
         while let Some(required) = progress.required() {
             if progress.points < required {
                 break;

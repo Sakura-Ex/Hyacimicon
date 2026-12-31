@@ -127,6 +127,75 @@ fn loss(attempt: AttemptId, progress: f64, drops: &mut Vec<CrystalDrop>) -> Acti
 }
 
 #[test]
+fn wish_uses_the_fighting_lineup_before_scapegoat_is_sold() {
+    let mut catalog =
+        CharacterCatalog::new([2, 1, 0, 0, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    catalog.bind_s2_roles(&[150102, 150302, 150502]).unwrap();
+    let moon = catalog
+        .define_s2_trait(100302, TraitKind::Faction, [3, 5, 7, 9])
+        .unwrap();
+    let roles = [150102, 150302, 150502].map(|id| catalog.s2_character(id).unwrap());
+    for ch in roles {
+        catalog.set_innate_traits(ch, [moon]);
+    }
+    let mut run = crate::RunState::empty(
+        Layout {
+            offers: 0,
+            field: 5,
+            bench: 2,
+        },
+        catalog.into(),
+    );
+    run.set_health(Health {
+        current: 100,
+        maximum: 100,
+    });
+    assert!(run.set_shop_progress(3, 0));
+    for (i, character) in roles.into_iter().enumerate() {
+        let unit = run.insert_unit(Unit {
+            character,
+            stars: 1,
+        });
+        run.set_position(Position::Field(i), Some(unit)).unwrap();
+    }
+    run.enable_spotlights(SpotlightRules::default());
+    assert!(run.enable_wish(moon, Default::default()));
+    run.enable_moon_game(crate::MoonRoute::Wish);
+    let source = run.field()[2].unwrap();
+    let mut g = MatchSession::new(
+        run,
+        RouteProgress {
+            index: 8,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .into_decisions(|_| 0);
+    choose(&mut g, SpotlightMode::Boss, 110902, source);
+    let first = start(&mut g);
+    let ActionResult::Battle(retry) = submit(&mut g, Action::Restart) else {
+        panic!()
+    };
+    assert!(
+        g.step(
+            g.decision().0,
+            loss(first.id, 0., &mut vec![]),
+            |_| panic!()
+        )
+        .is_err()
+    );
+    assert_eq!(g.session().run().wish_progress().unwrap().points, 0);
+    let mut won = g.clone();
+    submit(&mut won, win(retry.id, &mut vec![]));
+    assert_eq!(won.session().run().wish_progress().unwrap().points, 7);
+    submit(&mut g, loss(retry.id, 0., &mut vec![]));
+    let r = g.session().run();
+    assert!(!r.has_unit(source));
+    assert_eq!(r.trait_status(moon).members, 2);
+    assert_eq!(r.wish_progress().unwrap().points, 4);
+}
+
+#[test]
 fn scapegoat_only_sells_on_valid_final_defeat_and_reselects_for_free() {
     let (mut g, [one, two, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 110902, two);

@@ -813,6 +813,7 @@ impl RouteProgress {
             };
         let steps = 1 + u8::from(perfect_battle);
         let perfect = perfect_battle || matches!(outcome, NodeOutcome::RewardClaimed { .. });
+        let wish = (outcome != NodeOutcome::TeaBreakClaimed).then(|| run.wish_gain(perfect));
         let counters = report.map(|r| r.counters);
         let stats = report.and_then(|r| r.stats);
         let mut settlement = run.preview_with_perfect(event, opening_coins, perfect);
@@ -915,8 +916,8 @@ impl RouteProgress {
         {
             run.grant_basic_items(1, &mut below);
         }
-        if outcome != NodeOutcome::TeaBreakClaimed {
-            run.settle_wish(perfect);
+        if let Some(points) = wish {
+            run.grant_wish(points);
         }
         if let Some(gift) = gift {
             run.grant_bundle(gift);
