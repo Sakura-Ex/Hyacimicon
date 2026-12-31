@@ -256,6 +256,28 @@ impl RunState {
         total
     }
 
+    // 撤下后同名的上一枚光环可能恢复。暂停或已到期的巨人不加人口。
+    pub(crate) fn population_after_reselection(
+        &self,
+        id: UnitId,
+        retiring: Option<crate::EffectHandle>,
+    ) -> usize {
+        let Some(old) = retiring else {
+            return self.spotlight_population(id);
+        };
+        let giant = self
+            .owned_spotlights()
+            .filter(|r| r.handle != old && r.target.matches(id, self))
+            .last()
+            .is_some_and(|r| r.rule() == Rule::Giant && self.active_if_uncovered(r.handle));
+        1 + usize::from(giant)
+    }
+
+    pub(crate) fn has_giant_spotlight(&self, ch: crate::CharacterId) -> bool {
+        self.active_lights()
+            .any(|r| r.rule() == Rule::Giant && r.target == crate::MemberTarget::Character(ch))
+    }
+
     pub(crate) fn spotlight_population(&self, id: UnitId) -> usize {
         1 + usize::from(
             self.active_lights()

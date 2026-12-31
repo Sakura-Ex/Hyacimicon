@@ -424,6 +424,156 @@ fn summoned_twin_never_inherits_regular_copies_contribution_or_battle_rule() {
 }
 
 #[test]
+fn field_upgrade_checks_the_slot_that_remains_after_dismissing_a_twin() {
+    let (mut g, source, ..) = dragons();
+    let r = &mut g.session.run;
+    assert_eq!(r.field().len(), 7);
+    assert_eq!(r.field_upgrade_room(source, 0, None), 6);
+    r.swap_positions(Position::Field(0), Position::Field(6))
+        .unwrap();
+    assert_eq!(r.field_upgrade_room(source, 6, None), 0);
+    r.swap_positions(Position::Field(6), Position::Bench(0))
+        .unwrap();
+    assert_eq!(r.field().len(), 6);
+}
+
+#[test]
+fn legacy_requires_room_after_reselection_and_never_benches_the_target() {
+    for (replacing, giant_on_source, valid) in
+        [(0, false, false), (1, false, true), (0, true, true)]
+    {
+        let (mut g, [one, two, three, four, ..]) = setup();
+        submit(&mut g, Action::Swap(Position::Field(2), Position::Bench(0)));
+        choose(&mut g, SpotlightMode::Boss, 100400, one);
+        g.session.route.index = 15;
+        assert!(g.session.run.set_shop_progress(4, 0));
+        choose(
+            &mut g,
+            SpotlightMode::Boss,
+            100110,
+            if giant_on_source { two } else { four },
+        );
+        let r = &g.session.run;
+        assert_eq!(r.field_overflow(), 1);
+        let promoted = r.unit(three).character;
+        let before = *r.unit(two);
+        let available = r.card_pool().unwrap().remaining(promoted);
+        let handle = r.spotlight_history()[replacing].handle;
+        let options = [110002, 100900].map(|id| SpotlightOption::s2(id).unwrap());
+        submit(
+            &mut g,
+            Action::OfferSpotlights {
+                mode: SpotlightMode::Reselect(handle),
+                options,
+            },
+        );
+        let action = || Action::ChooseSpotlight {
+            index: 0,
+            unit: two,
+        };
+        if valid {
+            assert_eq!(g.check_command(action()), Ok(()));
+            submit(&mut g, action());
+            let r = &g.session.run;
+            assert_eq!(r.field()[1], Some(two));
+            assert_eq!(r.field_overflow(), 0);
+            assert_eq!(r.unit(two).character, promoted);
+        } else {
+            let id = g.decision().0;
+            let err = ActionError::Spotlight(SpotlightError::InvalidTarget);
+            assert_eq!(g.check_command(action()), Err(err));
+            assert_eq!(g.step(id, action(), |_| unreachable!()).unwrap_err(), err);
+            assert_eq!(g.decision().0, id);
+            assert!(
+                matches!(g.decision().1, Decision::Spotlights { options: current, .. } if current == options)
+            );
+            let r = &g.session.run;
+            assert_eq!(r.field()[1], Some(two));
+            assert_eq!(*r.unit(two), before);
+            assert_eq!(r.card_pool().unwrap().remaining(promoted), available);
+            assert_eq!(r.spotlight_history().len(), 2);
+            submit(
+                &mut g,
+                Action::ChooseSpotlight {
+                    index: 1,
+                    unit: one,
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_checks_the_giant_restored_by_reselection() {
+    let (mut g, [_, two, _, four, ..]) = setup();
+    submit(&mut g, Action::Swap(Position::Field(2), Position::Bench(0)));
+    choose(&mut g, SpotlightMode::Boss, 100110, four);
+    g.session.route.index = 15;
+    choose(&mut g, SpotlightMode::Boss, 100400, four);
+    let r = &mut g.session.run;
+    assert!(r.set_shop_progress(4, 0));
+    let mode = SpotlightMode::Reselect(r.spotlight_history()[1].handle);
+    let option = SpotlightOption::s2(110002).unwrap();
+    assert_eq!(r.field_overflow(), 0);
+    assert!(r.validate_spotlight_pick(option, two).is_ok());
+    assert_eq!(
+        r.validate_spotlight_pick_in(mode, option, two),
+        Err(SpotlightError::InvalidTarget)
+    );
+    assert!(!r.can_pick_spotlight(mode, option, r.coins()));
+    assert!(r.set_shop_progress(5, 0));
+    choose(&mut g, mode, 110002, two);
+    let r = &g.session.run;
+    assert_eq!(r.field()[1], Some(two));
+    assert_eq!(r.spotlight_population(four), 2);
+    assert_eq!(r.field_overflow(), 0);
+}
+
+#[test]
+fn legacy_can_replace_a_retreat_and_unlock_its_name_in_the_same_choice() {
+    let (mut g, [one, two, ..]) = setup_with_first(1);
+    choose(&mut g, SpotlightMode::Boss, 110102, two);
+    g.session.route.index = 15;
+    let r = &g.session.run;
+    let next = r.unit(two).character;
+    assert!(r.retreat_remaining(two).is_some());
+    let mode = SpotlightMode::Reselect(r.spotlight_history()[0].handle);
+    let option = SpotlightOption::s2(110002).unwrap();
+    assert_eq!(
+        r.validate_spotlight_pick(option, one),
+        Err(SpotlightError::InvalidTarget)
+    );
+    assert!(r.validate_spotlight_pick_in(mode, option, one).is_ok());
+    choose(&mut g, mode, 110002, one);
+    let r = &g.session.run;
+    assert_eq!(r.field()[0], Some(one));
+    assert_eq!(r.unit(one).character, next);
+    assert_eq!(r.retreat_remaining(two), None);
+    assert!(!r.retreat_blocks(next));
+}
+
+#[test]
+fn only_legacy_covers_the_giant_on_an_upgrade_candidate() {
+    let (mut g, [_, two, three, ..]) = setup();
+    choose(&mut g, SpotlightMode::Boss, 100110, three);
+    submit(&mut g, Action::Swap(Position::Field(2), Position::Bench(0)));
+    g.session.route.index = 15;
+    let r = &mut g.session.run;
+    assert!(r.set_shop_progress(4, 0));
+    let before = *r.unit(two);
+    let new = r.unit(three).character;
+    r.promote_field_costs(|_| unreachable!());
+    assert_eq!(r.field()[1], Some(two));
+    assert_eq!(*r.unit(two), before);
+    choose(&mut g, SpotlightMode::Boss, 110002, two);
+    let r = &g.session.run;
+    assert_eq!(r.field()[1], Some(two));
+    assert_eq!(r.unit(two).character, new);
+    assert_eq!(r.spotlight_population(two), 1);
+    assert_eq!(r.field_overflow(), 0);
+}
+
+#[test]
 fn all_s2_lights_can_be_selected_and_issued_on_a_valid_lineup() {
     let (mut base, [one, two, _, four, ..]) = setup_with_first(1);
     let r = &mut base.session.run;

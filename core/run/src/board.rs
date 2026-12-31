@@ -96,14 +96,56 @@ impl RunState {
 
     /// 当前允许的总上阵人数，包含特殊单位和腾荒本人。
     pub fn population_limit(&self) -> usize {
-        self.field_slot_limit().min(
+        self.population_at(self.field_slot_limit(), self.twin_dragons.is_some())
+    }
+
+    fn population_at(&self, slots: usize, paired: bool) -> usize {
+        slots.min(
             usize::from(self.shop_level())
                 + usize::from(self.extra_population)
                 + self.effects.population_bonus()
-                + usize::from(self.twin_dragons.is_some())
+                + usize::from(paired)
                 + self.diamond_population()
                 + self.npcs().len(),
         )
+    }
+
+    // 原位升费先撤下旧角色。饮月离场时同步撤下分身并回收后台格。
+    pub(crate) fn field_upgrade_room(
+        &self,
+        id: UnitId,
+        slot: usize,
+        retiring: Option<crate::EffectHandle>,
+    ) -> usize {
+        let back = self
+            .twin_dragons()
+            .filter(|&(source, _)| source == id)
+            .map(|(_, back)| back);
+        let paired = self.twin_dragons().is_some() && back.is_none();
+        let limit =
+            self.board
+                .capacity(self.slot_bonus(self.shop_level(), self.extra_population, paired));
+        let shrink = self.field().len().saturating_sub(limit);
+        if shrink > 0 && slot >= FRONT_SLOTS {
+            // resize 从最右侧回收空格。右边空位不足时，目标原格会消失或被后面的成员占据。
+            let spare = (slot + 1..self.field().len())
+                .filter(|&i| {
+                    self.board.npc_at(i).is_none()
+                        && (self.field()[i].is_none() || self.field()[i] == back)
+                })
+                .count();
+            if spare < shrink {
+                return 0;
+            }
+        }
+        let others = self
+            .board
+            .fielded_units()
+            .filter(|&other| other != id && Some(other) != back)
+            .map(|other| self.population_after_reselection(other, retiring))
+            .sum::<usize>();
+        self.population_at(limit, paired)
+            .saturating_sub(others + self.npcs().len())
     }
 
     /// 容量改变时保留场上单位，只收回空格。移走成员或恢复容量后重新检查。

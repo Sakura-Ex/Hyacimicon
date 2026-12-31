@@ -23,7 +23,7 @@ impl SpotlightMode {
         matches!(self, Self::Recast | Self::Reselect(_))
     }
 
-    pub(super) fn replacing(self) -> Option<EffectHandle> {
+    pub(crate) fn replacing(self) -> Option<EffectHandle> {
         match self {
             Self::Boss | Self::Moon | Self::Recast => None,
             Self::Promotion(h) | Self::Defeat(h) | Self::Reselect(h) => Some(h),

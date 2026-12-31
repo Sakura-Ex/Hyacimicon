@@ -11,8 +11,19 @@ impl RunState {
     }
 
     pub(crate) fn retreat_blocks(&self, character: CharacterId) -> bool {
+        self.retreat_blocks_after(character, None)
+    }
+
+    pub(crate) fn retreat_blocks_after(
+        &self,
+        character: CharacterId,
+        retiring: Option<crate::EffectHandle>,
+    ) -> bool {
         self.occupied_spotlights().any(|r| {
-            r.retreat.is_some() && r.progress > 0 && r.target == MemberTarget::Character(character)
+            Some(r.handle) != retiring
+                && r.retreat.is_some()
+                && r.progress > 0
+                && r.target == MemberTarget::Character(character)
         })
     }
 

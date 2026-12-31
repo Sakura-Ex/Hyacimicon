@@ -131,7 +131,8 @@ impl RunState {
             let Some(Position::Field(slot)) = self.board.position_of(id) else {
                 continue;
             };
-            let Some(character) = pick(self.field_upgrade_targets(id, slot), &mut below) else {
+            let Some(character) = pick(self.field_upgrade_targets(id, slot, None), &mut below)
+            else {
                 continue;
             };
             self.upgrade_field_unit(id, slot, character);
@@ -143,14 +144,20 @@ impl RunState {
         &self,
         id: UnitId,
         slot: usize,
+        spotlight: Option<crate::spotlight::SpotlightMode>,
     ) -> impl Iterator<Item = CharacterId> + Clone + '_ {
+        let retiring = spotlight.and_then(crate::spotlight::SpotlightMode::replacing);
+        let room = self.field_upgrade_room(id, slot, retiring);
         let old = *self.unit(id);
         let cost = self.character_cost(old.character);
         self.recruitable(cost.saturating_add(1).min(5), old.stars)
             .filter(move |&ch| {
+                // 意志传承会覆盖新角色的原光环。普通全员升费仍须为高傲巨人多留一人口。
                 cost < 5
+                    && room > 0
+                    && (room > 1 || spotlight.is_some() || !self.has_giant_spotlight(ch))
                     && self.moon_lord_body(ch).is_none()
-                    && !self.retreat_blocks(ch)
+                    && !self.retreat_blocks_after(ch, retiring)
                     && !(slot < crate::FRONT_SLOTS
                         && self
                             .catalog

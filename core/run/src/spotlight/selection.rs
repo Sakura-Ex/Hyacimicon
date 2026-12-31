@@ -189,15 +189,18 @@ impl Round {
             .options()
             .get(index)
             .ok_or(SpotlightError::InvalidChoice)?;
-        run.validate_spotlight_pick(selected, unit)?;
+        run.validate_spotlight_pick_in(self.mode, selected, unit)?;
         let upgrade = if selected.rule() == catalog::Rule::Legacy {
             let slot = run
                 .field()
                 .iter()
                 .position(|u| *u == Some(unit))
                 .ok_or(SpotlightError::InvalidTarget)?;
-            let ch = crate::sampling::pick(run.field_upgrade_targets(unit, slot), below)
-                .ok_or(SpotlightError::InvalidTarget)?;
+            let ch = crate::sampling::pick(
+                run.field_upgrade_targets(unit, slot, Some(self.mode)),
+                below,
+            )
+            .ok_or(SpotlightError::InvalidTarget)?;
             Some((slot, ch))
         } else {
             None

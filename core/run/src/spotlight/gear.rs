@@ -1,6 +1,6 @@
 //! 选择时校验、赠品、共生战衣与锁定改件。
-use super::SpotlightOption;
 use super::catalog::Rule;
+use super::{SpotlightMode, SpotlightOption};
 use crate::{EffectHandle, RunState, UnitId};
 impl RunState {
     /// 校验可见候选的目标与当前金币。选择前可据此筛选场上角色，菜单和余额保持不变。
@@ -9,19 +9,34 @@ impl RunState {
         option: SpotlightOption,
         unit: UnitId,
     ) -> Result<(), super::SpotlightError> {
+        self.validate_spotlight_pick_in(SpotlightMode::Boss, option, unit)
+    }
+
+    /// 重选时把即将撤下的光环也计入目标校验。
+    pub fn validate_spotlight_pick_in(
+        &self,
+        mode: SpotlightMode,
+        option: SpotlightOption,
+        unit: UnitId,
+    ) -> Result<(), super::SpotlightError> {
         let slot = self
             .field()
             .iter()
             .position(|&position| position == Some(unit))
             .ok_or(super::SpotlightError::InvalidTarget)?;
-        self.check_spotlight_target(option.rule(), slot, unit, self.coins())
+        self.check_spotlight_target(mode, option.rule(), slot, unit, self.coins())
     }
 
-    pub(crate) fn can_pick_spotlight(&self, option: SpotlightOption, balance: u32) -> bool {
+    pub(crate) fn can_pick_spotlight(
+        &self,
+        mode: SpotlightMode,
+        option: SpotlightOption,
+        balance: u32,
+    ) -> bool {
         let rule = option.rule();
         self.field().iter().enumerate().any(|(slot, member)| {
             member.is_some_and(|unit| {
-                self.check_spotlight_target(rule, slot, unit, balance)
+                self.check_spotlight_target(mode, rule, slot, unit, balance)
                     .is_ok()
             })
         })
@@ -29,6 +44,7 @@ impl RunState {
 
     fn check_spotlight_target(
         &self,
+        mode: SpotlightMode,
         rule: Rule,
         slot: usize,
         unit: UnitId,
@@ -39,7 +55,12 @@ impl RunState {
             return Err(InvalidTarget);
         }
         match rule {
-            Rule::Legacy if self.field_upgrade_targets(unit, slot).next().is_none() => {
+            Rule::Legacy
+                if self
+                    .field_upgrade_targets(unit, slot, Some(mode))
+                    .next()
+                    .is_none() =>
+            {
                 Err(InvalidTarget)
             }
             Rule::Retreat if !self.can_retreat(unit) => Err(InvalidTarget),

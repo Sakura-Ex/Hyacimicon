@@ -66,11 +66,11 @@ impl DecisionSession {
                     .map(|_| ())
                     .map_err(E::Finish)
             }
-            (D::Spotlights { options, .. }, A::ChooseSpotlight { index, unit }) => {
+            (D::Spotlights { mode, options, .. }, A::ChooseSpotlight { index, unit }) => {
                 let &option = options.get(index).ok_or(E::Spotlight(
                     crate::spotlight::SpotlightError::InvalidChoice,
                 ))?;
-                run.validate_spotlight_pick(option, unit)
+                run.validate_spotlight_pick_in(mode, option, unit)
                     .map_err(E::Spotlight)
             }
             (view, A::Swap(a, b)) if view.can_swap(a, b) => {

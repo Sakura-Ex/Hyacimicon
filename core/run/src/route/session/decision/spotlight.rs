@@ -40,10 +40,11 @@ impl DecisionSession {
                     .with_credits(0, run.free_spotlight_refreshes())
             && pair
                 .iter()
-                .all(|&o| !run.can_pick_spotlight(o, run.coins()))
+                .all(|&o| !run.can_pick_spotlight(mode, o, run.coins()))
         {
-            let feasible = candidates(run)
-                .filter(|(o, _)| o.id != pair[0].id && run.can_pick_spotlight(*o, run.coins()));
+            let feasible = candidates(run).filter(|(o, _)| {
+                o.id != pair[0].id && run.can_pick_spotlight(mode, *o, run.coins())
+            });
             let mut pool =
                 CandidatePool::by_key(feasible, |item| item.id).map_err(SpotlightError::Pool)?;
             pair[1] = pool.draw(below).map_err(SpotlightError::Pool)?;
@@ -74,15 +75,15 @@ impl DecisionSession {
         let coins = run.coins() - price;
         if !mode.is_voluntary()
             && coins < round.price_after_refresh()
-            && !run.can_pick_spotlight(options[1 - index], coins)
-            && !run.can_pick_spotlight(candidate, coins)
+            && !run.can_pick_spotlight(mode, options[1 - index], coins)
+            && !run.can_pick_spotlight(mode, candidate, coins)
         {
             if !run.has_spotlight_target() {
                 return Err(SpotlightError::InvalidTarget);
             }
             return self.draw_spotlight_replacement(
                 index,
-                candidates(run).filter(|(o, _)| run.can_pick_spotlight(*o, coins)),
+                candidates(run).filter(|(o, _)| run.can_pick_spotlight(mode, *o, coins)),
                 below,
             );
         }
