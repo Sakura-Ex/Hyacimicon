@@ -324,7 +324,9 @@ pub(super) fn start(
     };
     let (mut run, mut route) = if id.0 == 144 {
         let opening = lineup::<3>(rng.distinct(TIERS[2]), account, moon);
-        selection.choose_inner(action, &opening, &input, Some(stage), |n| rng.below(n))
+        selection.choose_inner(action, &opening, &input, Some((stage, moon)), |n| {
+            rng.below(n)
+        })
     } else {
         let roles = if let Some((pack, _)) = data::concept_pack(id.0) {
             let [a, b] = pack.roles;
@@ -347,7 +349,7 @@ pub(super) fn start(
             action,
             &lineup(roles, account, moon),
             &input,
-            Some(stage),
+            Some((stage, moon)),
             |n| rng.below(n),
         )
     }
@@ -415,7 +417,9 @@ pub(super) fn start(
     }
     run.begin_contract(&mut |n| rng.below(n));
     run.draw_templates(&mut |n| rng.below(n));
-    enable_moon(&mut run, moon, &mut |n| rng.below(n));
+    if moon != crate::MoonRoute::Experience {
+        enable_moon(&mut run, moon, &mut |n| rng.below(n));
+    }
     Ok(MatchSession::new(run, route)
         .map_err(Error::Route)?
         .into_decisions(|n| rng.below(n)))
@@ -573,6 +577,64 @@ mod tests {
         }
         assert_eq!(seen, [true, true]);
     }
+    #[test]
+    fn opening_moon_experience_starts_at_the_first_formal_entry() {
+        use crate::{MoonRoute, NodeResult};
+        let play = |seed, moon| {
+            let mut rng = super::super::Streams::new(seed).begin(
+                super::super::Stream::Opening,
+                #[cfg(feature = "diagnostics")]
+                false,
+            );
+            start(
+                super::super::StepKey::next(),
+                crate::Difficulty::A5.first_stage(),
+                ([PortalId(2203), PortalId(101), PortalId(102)], 0),
+                super::super::RunAccount::STANDARD,
+                (Arc::new(crate::opponents::Plan::draw(false, |_| 0)), moon),
+                &[1001, 2002],
+                &mut rng,
+            )
+            .unwrap()
+            .session()
+            .clone()
+        };
+        let seed = (0..64)
+            .find(|&seed| {
+                play(seed, MoonRoute::Experience)
+                    .run()
+                    .moon_game()
+                    .unwrap()
+                    .tier
+                    == 3
+            })
+            .unwrap();
+        let mut experience = play(seed, MoonRoute::Experience);
+        let mut control = play(seed, MoonRoute::Calling);
+        assert_eq!(experience.run().field(), control.run().field());
+        assert_eq!(control.run().moon_game().unwrap().tier, 3);
+        for node in [1, 2] {
+            assert_eq!(experience.route().entered_nodes(), node);
+            let mut expected = control.run().clone();
+            expected.add_shop_xp(node as u32);
+            assert_eq!(
+                (
+                    experience.run().shop_level(),
+                    experience.run().shop_experience()
+                ),
+                (expected.shop_level(), expected.shop_experience())
+            );
+            if node == 1 {
+                for game in [&mut experience, &mut control] {
+                    let _first = game.start_battle(|| 42).unwrap();
+                    let retry = game.restart_battle().unwrap();
+                    game.finish_battle(retry.id, NodeResult::Win, 100., &mut vec![], |_| 0)
+                        .unwrap();
+                }
+            }
+        }
+    }
+
     #[test]
     fn all_openings() {
         assert_eq!(GEAR.advanced.len(), 36);

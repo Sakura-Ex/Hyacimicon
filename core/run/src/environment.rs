@@ -360,12 +360,12 @@ impl EnvironmentSelection {
         action: EnvironmentAction,
         opening: &StandardOpening<N>,
         inputs: &EnvironmentInputs,
-        stage: Option<crate::DifficultyStage>,
+        simulation: Option<(crate::DifficultyStage, crate::MoonRoute)>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(RunState, RouteProgress), EnvironmentError> {
         let (menu, slot) = self.option(action)?;
         let id = menu.options()[slot].environment;
-        let mut active = ActiveEnvironment::resolve(id, opening, inputs, stage.is_some())?;
+        let mut active = ActiveEnvironment::resolve(id, opening, inputs, simulation.is_some())?;
         let expected = if matches!(active.effect, Effect::TalentReserve) {
             3
         } else {
@@ -381,8 +381,12 @@ impl EnvironmentSelection {
             .prepare()
             .map_err(EnvironmentError::Opening)?
             .with_equipment_catalog(Arc::clone(&inputs.equipment));
-        if let Some(stage) = stage {
+        if let Some((stage, moon)) = simulation {
             assert!(run.set_difficulty_stage(stage));
+            // 经验路线从 1-1 起响应正式入场，在首刷前结算。其余路线仍在开局抽取后启用。
+            if moon == crate::MoonRoute::Experience {
+                run.enable_moon_game(moon);
+            }
             let rank = stage.difficulty();
             // DivisionStage 20601：初始生命值独立于后续词缀扣血和累计损失。
             if rank.at_least(crate::Difficulty::A5) {

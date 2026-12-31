@@ -29,7 +29,9 @@ fn game(portal: u32, affixes: &[u32], disabled: Option<u32>, high_roll: bool) ->
             },
             &opening,
             &input,
-            Difficulty::A8.stage(1),
+            Difficulty::A8
+                .stage(1)
+                .map(|stage| (stage, crate::MoonRoute::Experience)),
             |n| if high_roll { n - 1 } else { 0 },
         )
         .unwrap();
