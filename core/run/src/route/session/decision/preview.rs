@@ -51,13 +51,14 @@ impl DecisionSession {
             (D::Preparation, A::RevealMimic) => route.check_mimic(run).map_err(E::Finish),
             (D::Preparation, A::TeaOption(option, drops)) => {
                 self.validate_drops(drops)?;
-                route.check_tea(run, option).map_err(E::Finish)
+                route.check_tea(run, option).map(|_| ()).map_err(E::Finish)
             }
             (D::Preparation, A::TeaBreak(drops)) => {
                 self.validate_drops(drops)?;
                 if route.tea_due() {
                     return route
                         .check_tea(run, run.tea_options()[0])
+                        .map(|_| ())
                         .map_err(E::Finish);
                 }
                 route

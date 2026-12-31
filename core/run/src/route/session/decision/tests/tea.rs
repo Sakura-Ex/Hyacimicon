@@ -21,6 +21,88 @@ fn tea(effect: u32) -> DecisionSession {
 }
 
 #[test]
+fn portrait_promotion_keeps_the_next_choice_without_reopening_tea() {
+    use crate::{Position, Unit, spotlight::SpotlightRules};
+
+    let mut g = tea(112001);
+    g.session.route.index = 8;
+    let run = &mut g.session.run;
+    run.enable_spotlights(SpotlightRules::default());
+    let character = run.catalog().character_id(2, 0);
+    let lead = run.insert_unit(Unit {
+        character,
+        stars: 2,
+    });
+    run.set_position(Position::Field(0), Some(lead)).unwrap();
+    for (i, stars) in [2, 1, 1].into_iter().enumerate() {
+        let unit = run.insert_unit(Unit { character, stars });
+        run.set_position(Position::Bench(i), Some(unit)).unwrap();
+    }
+    submit(
+        &mut g,
+        Action::OfferSpotlights {
+            mode: SpotlightMode::Boss,
+            options: [100002, 100900].map(|id| SpotlightOption::s2(id).unwrap()),
+        },
+    );
+    submit(
+        &mut g,
+        Action::ChooseSpotlight {
+            index: 0,
+            unit: lead,
+        },
+    );
+    g.session.route.index = 14;
+    let route = &mut g.session.route;
+    route.sync_version(&g.session.run);
+    g.session.run.enter_companion(route.current(), &mut |_| 0);
+    assert!(route.tea_due());
+    let step = g.decision().0;
+    let mut drops = vec![crate::CrystalDrop {
+        quality: crate::CrystalQuality::White,
+        contents: Box::new([CrystalReward::Coins(2)]),
+    }];
+    g.check_command(Action::TeaBreak(&mut drops)).unwrap();
+    assert_eq!(g.session().run().unit(lead).stars, 2);
+    assert_eq!(drops.len(), 1);
+    let result = g.step(step, Action::TeaBreak(&mut drops), |_| 0).unwrap();
+    assert!(matches!(result, ActionResult::Settlement(_)));
+    assert!(drops.is_empty());
+    let run = g.session().run();
+    assert_eq!(run.unit(lead).stars, 3);
+    assert!(run.bench().iter().all(Option::is_none));
+    assert_eq!(run.pending_crystals().len(), 1);
+    assert_eq!(g.session().route().current().key, NodeId(2, 7));
+    let next = g.decision().0;
+    assert_ne!(step, next);
+    assert!(matches!(
+        g.decision().1,
+        Decision::NeedSpotlightReselection(_)
+    ));
+    assert!(
+        g.step(step, Action::TeaBreak(&mut drops), |_| panic!())
+            .is_err()
+    );
+    assert_eq!(g.decision().0, next);
+    assert_eq!(g.session().run().pending_crystals().len(), 1);
+}
+
+#[test]
+fn coffee_coins_count_towards_the_same_settlements_interest() {
+    let mut g = tea(104001);
+    g.session.run.set_coins(9);
+    let node = g.session.route.current();
+    g.session.run.enter_companion(node, &mut |n| n - 1);
+    assert!(g.session().run().tea_options().contains(&Coins));
+    let ActionResult::Settlement(settlement) =
+        submit(&mut g, Action::TeaOption(Coins, &mut vec![]))
+    else {
+        panic!()
+    };
+    assert_eq!(settlement.gold.interest, 1);
+}
+
+#[test]
 fn morph_can_unlock_bubble_waves_without_changing_the_original_companion() {
     for (choice, active) in [(Event, true), (Heal, false)] {
         let mut g = tea(107001);

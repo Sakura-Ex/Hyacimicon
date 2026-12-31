@@ -752,8 +752,21 @@ impl RouteProgress {
         report: Option<session::BattleReport>,
         kill_loot: Option<&crate::event::KillLoot>,
         drops: &mut Vec<crate::CrystalDrop>,
-        mut below: impl FnMut(usize) -> usize,
+        below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
+        let checked = self.check_outcome(run, outcome, report)?;
+        Ok(self.settle_checked(run, checked, report, kill_loot, drops, below))
+    }
+
+    fn settle_checked(
+        &mut self,
+        run: &mut RunState,
+        checked: CheckedOutcome,
+        report: Option<session::BattleReport>,
+        kill_loot: Option<&crate::event::KillLoot>,
+        drops: &mut Vec<crate::CrystalDrop>,
+        mut below: impl FnMut(usize) -> usize,
+    ) -> (NodeSettlement, RouteChange) {
         let CheckedOutcome {
             event,
             opening_coins,
@@ -761,7 +774,7 @@ impl RouteProgress {
             outcome,
             protected,
             rescue,
-        } = self.check_outcome(run, outcome, report)?;
+        } = checked;
         let node = self.current();
         let lost_battle = matches!(
             outcome,
@@ -922,7 +935,7 @@ impl RouteProgress {
         } else {
             self.advance(run, below)
         };
-        Ok((settlement, next))
+        (settlement, next)
     }
 
     /// 结算普通战斗、遭遇或首领战，并将调用方传入的晶矿加入待开列表。
@@ -974,7 +987,7 @@ impl RouteProgress {
         &self,
         run: &RunState,
         option: crate::companion::TeaOption,
-    ) -> Result<(), FinishNodeError> {
+    ) -> Result<CheckedOutcome, FinishNodeError> {
         self.require_stage(RouteStage::NodeEntered)
             .map_err(FinishNodeError::WrongStage)?;
         if !self.tea_due()
@@ -984,7 +997,6 @@ impl RouteProgress {
             return Err(FinishNodeError::InvalidOutcome);
         }
         self.check_outcome(run, NodeOutcome::TeaBreakClaimed, None)
-            .map(|_| ())
     }
 
     fn take_tea(
@@ -994,7 +1006,7 @@ impl RouteProgress {
         drops: &mut Vec<crate::CrystalDrop>,
         mut below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.check_tea(run, option)?;
+        let mut checked = self.check_tea(run, option)?;
         if matches!(run.companion.effect(), 111006 | 111007)
             && option == crate::companion::TeaOption::Event
         {
@@ -1012,7 +1024,9 @@ impl RouteProgress {
         }
         run.tea_event(option, &mut below);
         run.resolve_shop_rewards(&mut below);
-        self.settle_valid_stage(run, NodeOutcome::TeaBreakClaimed, None, None, drops, below)
+        // 茶歇新触发的主角重选属于下一步。利息仍取领完茶歇奖励时的余额。
+        checked.opening_coins = run.coins();
+        Ok(self.settle_checked(run, checked, None, None, drops, below))
     }
 
     pub fn finish_reward_battle(
