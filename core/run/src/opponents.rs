@@ -24,6 +24,8 @@ pub struct RivalId(pub u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MonsterId(pub u32);
 
+pub(crate) const SQUAD_ASSASSIN_MONSTER: MonsterId = MonsterId(403202801);
+
 /// 一个位面开局就可见的候选。各类别内部按赛季名单顺序排列。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rival {
@@ -259,7 +261,7 @@ impl Plan {
                             .rev()
                             .zip(affixes.iter().filter_map(|id| match id {
                                 4013 => Some(MonsterId(4032028)),
-                                4035 => Some(MonsterId(403202801)),
+                                4035 => Some(SQUAD_ASSASSIN_MONSTER),
                                 _ => None,
                             }))
                     {

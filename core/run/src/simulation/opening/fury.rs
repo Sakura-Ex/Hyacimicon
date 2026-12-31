@@ -37,6 +37,80 @@ fn game(portal: u32, affixes: &[u32], disabled: Option<u32>, high_roll: bool) ->
     MatchSession::new(run, route).unwrap()
 }
 
+#[test]
+fn console_replacement_disallows_attacks_from_the_missing_assassin() {
+    use crate::{
+        Unit,
+        route::FinishNodeError,
+        session::{BattleReport, BattleStats},
+    };
+
+    let mut game = game(135, &[4035], None, false);
+    for _ in 0..2 {
+        let id = game.start_battle(|| 0).unwrap().id;
+        game.finish_battle(id, NodeResult::Win, 100., &mut vec![], |_| 0)
+            .unwrap();
+    }
+    let qualities = game.route().investment_requirements().unwrap().qualities;
+    game.complete_quality_investment(qualities, 0, |_| 0)
+        .unwrap();
+    assert_eq!(game.route().current().key, NodeId(1, 3));
+    let run = game.preparation().unwrap();
+    let slot = run.field().iter().position(Option::is_some).unwrap();
+    run.swap_positions(Position::Field(slot), Position::Bench(1))
+        .unwrap();
+    let wolf = run.insert_unit(Unit {
+        character: run.catalog().s2_character(150602).unwrap(),
+        stars: 3,
+    });
+    run.set_position(Position::Field(slot), Some(wolf)).unwrap();
+    for id in [353303, 353405, 353505] {
+        run.choose_silver_wolf_console(id).unwrap();
+    }
+    let mut id = game.start_battle(|| 0).unwrap().id;
+    for seed in 1..=64 {
+        let input = game.battle_input(id).unwrap();
+        assert!(input.required_stats.assassin_attacks);
+        if input
+            .opponents
+            .unwrap()
+            .members
+            .iter()
+            .all(|m| m.monster.0 != 403202801)
+        {
+            let health = game.run().health();
+            let report = |assassin_attacks| BattleReport {
+                stats: Some(BattleStats {
+                    assassin_attacks,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let mut drops = vec![];
+            assert!(matches!(
+                game.finish_battle_with_report(
+                    id,
+                    NodeResult::Win,
+                    100.,
+                    report(3),
+                    &mut drops,
+                    |_| panic!()
+                ),
+                Err(FinishNodeError::InvalidOutcome)
+            ));
+            assert_eq!(game.run().health(), health);
+            game.require_attempt(id).unwrap();
+            game.finish_battle_with_report(id, NodeResult::Win, 100., report(0), &mut drops, |_| 0)
+                .unwrap();
+            assert_eq!(game.run().health(), health);
+            return;
+        }
+        game.leave_battle().unwrap();
+        id = game.reenter_battle(|| seed).unwrap().id;
+    }
+    panic!("expected a console replacement");
+}
+
 // 关闭自动光环选择，沿正式路线逐节点核对每次签发。记录各位面最早公开的地图。
 fn walk(mut game: MatchSession, first_investment: Option<u32>) -> Vec<(NodeId, NodeKind)> {
     let mut previous = Vec::new();

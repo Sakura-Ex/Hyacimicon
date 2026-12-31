@@ -992,11 +992,27 @@ impl MatchSession {
         result: NodeResult,
         report: BattleReport,
     ) -> Result<(), FinishNodeError> {
-        self.active_attempt(id)?;
-        if let (Some(plan), Some(stats)) = (&self.rolls.kill_loot, report.stats)
-            && stats.kills > plan.enemies
-        {
-            return Err(FinishNodeError::InvalidOutcome);
+        let start = self.active_attempt(id)?;
+        if let Some(stats) = report.stats {
+            if self
+                .rolls
+                .kill_loot
+                .as_ref()
+                .is_some_and(|plan| stats.kills > plan.enemies)
+            {
+                return Err(FinishNodeError::InvalidOutcome);
+            }
+            // 控制台可以替换词缀刺客。无签发名单的手工回放仍按词缀检查。
+            if stats.assassin_attacks != 0
+                && self.lineup(start).is_some_and(|group| {
+                    !group
+                        .members
+                        .iter()
+                        .any(|m| m.monster == crate::opponents::SQUAD_ASSASSIN_MONSTER)
+                })
+            {
+                return Err(FinishNodeError::InvalidOutcome);
+            }
         }
         report.counters.check(&self.run, result)
     }
