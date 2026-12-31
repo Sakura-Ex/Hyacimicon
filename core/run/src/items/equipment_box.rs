@@ -91,7 +91,8 @@ impl RunState {
         Some(offers)
     }
 
-    /// 首次查看聘用书时抽取四名不同角色。重复查看和挪动保留候选。
+    /// 首次查看聘用书时按角色当前费用抽取四名不同角色。候选不足时返回 `None`，保留原件。
+    /// 已揭晓的候选在角色变费、重复查看或挪动后保持不变。
     pub fn view_hiring(
         &mut self,
         pos: Position,

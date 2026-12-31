@@ -608,6 +608,60 @@ fn hiring_books_require_four_distinct_roles_before_accepting_a_strategy() {
 }
 
 #[test]
+fn hiring_checks_current_cost_on_first_view_and_keeps_revealed_offers() {
+    use crate::{
+        CharacterCatalog, CharacterSpec, Layout, MoonLordRules, Position::Bench, TraitKind,
+    };
+    let mut catalog =
+        CharacterCatalog::new([1, 1, 1, 4, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
+    let aha = catalog.character_id(4, 0);
+    let elation = catalog.define_trait(TraitKind::Style, [3]);
+    let moon = catalog.define_trait(TraitKind::Faction, [3]);
+    let mut run = RunState::empty(
+        Layout {
+            field: 1,
+            bench: 3,
+            offers: 0,
+        },
+        catalog.into(),
+    );
+    assert!(run.enable_moon_lord(MoonLordRules::new(aha, elation, moon)));
+    for _ in 0..4 {
+        run.grant_reward_character(aha);
+    }
+    assert_eq!(run.moon_lord_progress().unwrap().power, 4);
+    let mut route = RouteProgress {
+        index: 17,
+        stage: RouteStage::InvestmentChoice,
+        ..Default::default()
+    };
+    let options = [103102, 100301, 100403].map(|n| InvestmentId::from_id(n).unwrap());
+    route.take_investment(&mut run, options, 0, |_| 0).unwrap();
+    let first = run.view_hiring(Bench(1), |_| 0).unwrap();
+    let choice = first.iter().position(|&ch| ch == aha).unwrap();
+    let mut previewed = run.clone();
+    let shown = previewed.view_hiring(Bench(2), |_| 0).unwrap();
+    for game in [&mut run, &mut previewed] {
+        assert_eq!(game.hire_character(Bench(1), choice), Some(aha));
+        assert_eq!(game.character_cost(aha), 5);
+    }
+    // 自定义小目录中，首本领走阿哈后只剩三个四费候选。不能缩减候选或改写已查看的书。
+    let book = run.bench()[2];
+    assert!(matches!(book, Some(crate::BenchOccupant::Box(_))));
+    assert_eq!(run.view_hiring(Bench(2), |_| unreachable!()), None);
+    assert_eq!(run.bench()[2], book);
+    assert_eq!(
+        previewed.view_hiring(Bench(2), |_| unreachable!()),
+        Some(shown)
+    );
+    let other = shown.iter().position(|&ch| ch != aha).unwrap();
+    assert_eq!(
+        previewed.hire_character(Bench(2), other),
+        Some(shown[other])
+    );
+}
+
+#[test]
 fn recruitment_books_keep_candidates_and_field_promotions_preserve_instances() {
     use crate::{Layout, Position, Unit};
     let mut run = RunState::empty(
