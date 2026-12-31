@@ -50,6 +50,9 @@ impl fmt::Display for ConversionError {
 
 impl Error for ConversionError {}
 
+// CharacterMinorTraces 和 TraceTemplate 使用节点 ID 后三位，行迹绑定用 stat_1 至 stat_10。
+const MINOR_SUFFIXES: std::ops::RangeInclusive<u16> = 201..=210;
+
 /// 展开全部玩法角色的行迹、光锥、遗器和静态面板，保留原始账号。
 pub fn convert_playable_account(
     raw: &RawAccount,
@@ -184,10 +187,12 @@ pub fn convert_playable_account(
                 .find(|entry| &entry.character_id == id)
                 .ok_or_else(|| ConversionError(format!("缺少角色 {id} 的小行迹属性")))?;
             for (suffix, bonus) in &minors.nodes {
-                let index = suffix.checked_sub(200).ok_or_else(|| {
-                    ConversionError(format!("角色 {id} 的小行迹编号 {suffix} 无效"))
-                })?;
-                let label = format!("stat_{index}");
+                if !MINOR_SUFFIXES.contains(suffix) {
+                    return Err(ConversionError(format!(
+                        "角色 {id} 的小行迹编号 {suffix} 无效"
+                    )));
+                }
+                let label = format!("stat_{}", suffix - 200);
                 let node = binding.nodes.get(&label).ok_or_else(|| {
                     ConversionError(format!("缺少角色 {id} 的小行迹 {suffix} 绑定"))
                 })?;
@@ -253,6 +258,14 @@ fn expand_traces(
         .traces
         .as_ref()
         .ok_or_else(|| ConversionError(format!("缺少角色 {} 的试用行迹", trial.character_id)))?;
+    for suffix in &template.inactive_minor_nodes {
+        if !MINOR_SUFFIXES.contains(suffix) {
+            return Err(ConversionError(format!(
+                "角色 {} 的试用小行迹编号 {suffix} 无效",
+                trial.character_id
+            )));
+        }
+    }
     let mut floor = TraceConfig {
         skill_levels: BTreeMap::new(),
         node_unlocks: BTreeMap::new(),
@@ -284,7 +297,9 @@ fn expand_traces(
             let suffix = index
                 .parse::<u16>()
                 .ok()
+                .filter(|v| v.to_string() == index)
                 .and_then(|v| v.checked_add(200))
+                .filter(|v| MINOR_SUFFIXES.contains(v))
                 .ok_or_else(|| ConversionError(format!("无效的小行迹标签 {label}")))?;
             !template.inactive_minor_nodes.contains(&suffix)
         } else {
@@ -454,11 +469,11 @@ fn add_owned_relic(
     Ok(())
 }
 
-#[test]
-fn synthetic_trace_bonuses_reject_overflow_before_the_effective_level_wraps() {
+#[cfg(test)]
+fn synthetic_traces() -> (TraceBinding, TraceCatalog, TrialTemplate) {
     use crate::reference::{TraceNode, TraceTemplate, TrialRelics};
 
-    let mut binding = TraceBinding {
+    let binding = TraceBinding {
         character_id: "test".into(),
         ability_version: 0,
         skills: BTreeMap::from([(
@@ -495,13 +510,39 @@ fn synthetic_trace_bonuses_reject_overflow_before_the_effective_level_wraps() {
             stats: AttributeValues::new(),
         },
     };
+    (binding, catalog, trial)
+}
+
+#[test]
+fn synthetic_trace_bonuses_reject_overflow_before_the_effective_level_wraps() {
+    let (binding, catalog, trial) = synthetic_traces();
     let levels = expand_traces(None, &trial, &binding, 2, &catalog).unwrap();
     assert_eq!(levels.skill_levels["7"], 255);
     for rank in [3, 4] {
         let error = expand_traces(None, &trial, &binding, rank, &catalog).unwrap_err();
         assert_eq!(error.0, "技能 7 的生效等级溢出");
     }
-    binding.nodes.insert("stat_65535".into(), "test".into());
-    let error = expand_traces(None, &trial, &binding, 0, &catalog).unwrap_err();
-    assert_eq!(error.0, "无效的小行迹标签 stat_65535");
+}
+
+#[test]
+fn synthetic_trace_labels_and_trial_exclusions_must_use_the_same_minor_node_range() {
+    let (mut binding, catalog, trial) = synthetic_traces();
+    for label in ["stat_65535", "stat_0", "stat_11", "stat_01", "stat_+1"] {
+        binding.nodes = BTreeMap::from([(label.into(), "test".into())]);
+        let error = expand_traces(None, &trial, &binding, 0, &catalog).unwrap_err();
+        assert_eq!(error.0, format!("无效的小行迹标签 {label}"));
+    }
+    binding.nodes = BTreeMap::from([
+        ("stat_1".into(), "left".into()),
+        ("stat_10".into(), "right".into()),
+    ]);
+    let mut trial = trial;
+    trial.traces.as_mut().unwrap().inactive_minor_nodes = vec![201];
+    let levels = expand_traces(None, &trial, &binding, 0, &catalog).unwrap();
+    assert!(!levels.node_unlocks["left"]);
+    assert!(levels.node_unlocks["right"]);
+    for invalid in [200, 211, u16::MAX] {
+        trial.traces.as_mut().unwrap().inactive_minor_nodes = vec![invalid];
+        assert!(expand_traces(None, &trial, &binding, 0, &catalog).is_err());
+    }
 }
