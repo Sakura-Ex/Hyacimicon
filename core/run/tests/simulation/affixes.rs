@@ -103,18 +103,41 @@ fn squad_assassin_reports_only_count_the_current_attempt_in_normal_battles() {
                     assert!(g.submit(g.decision().0, bad).is_err());
                     assert_eq!(g.observe().run.unwrap().health, before.health);
                 }
+                // 逐怪回执可区分仍未入场和已经退场。逆序提交，强制按出场编号核对。
+                use run_core::simulation::SpawnOutcome::{Active, Exited, Pending};
+                let lineup = g.battle_input(retry.id).unwrap().opponents.unwrap();
+                let receipt = |assassin, report| {
+                    let results: Vec<_> = lineup
+                        .members
+                        .iter()
+                        .rev()
+                        .map(|m| {
+                            let outcome = if m.monster.0 == 403202801 {
+                                assassin
+                            } else {
+                                Active { min_hp_ratio: 1. }
+                            };
+                            (m.id, outcome)
+                        })
+                        .collect();
+                    g.finish_with_spawns(retry.id, NodeResult::Win, 100., report, &results)
+                };
+                let at = g.decision().0;
+                assert!(matches!(
+                    receipt(Pending, report),
+                    Err(Error::InvalidDropReceipt)
+                ));
+                assert_eq!(g.decision().0, at);
+                assert_eq!(g.observe().run.unwrap().health, before.health);
+                let quiet = BattleReport {
+                    stats: Some(Default::default()),
+                    ..Default::default()
+                };
+                let corrected = receipt(Pending, quiet).unwrap();
+                let entered = receipt(Exited { min_hp_ratio: 0.5 }, report).unwrap();
                 let mut fork = g.fork().unwrap();
-                step(
-                    &mut fork,
-                    finish(
-                        retry.id,
-                        BattleReport {
-                            stats: Some(Default::default()),
-                            ..Default::default()
-                        },
-                    ),
-                );
-                step(&mut g, finish(retry.id, report));
+                step(&mut fork, corrected);
+                step(&mut g, entered);
                 let after = g.observe().run.unwrap();
                 assert_eq!(
                     after.health.current + 6,

@@ -24,7 +24,7 @@ pub struct RivalId(pub u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MonsterId(pub u32);
 
-pub(crate) const SQUAD_ASSASSIN_MONSTER: MonsterId = MonsterId(403202801);
+const SQUAD_ASSASSIN_MONSTER: MonsterId = MonsterId(403202801);
 
 /// 一个位面开局就可见的候选。各类别内部按赛季名单顺序排列。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +84,13 @@ pub struct EnemyLineup {
 const SEQUENCE_TROTTER: MonsterId = MonsterId(800205075);
 
 impl EnemyLineup {
+    pub(crate) fn squad_assassins(&self) -> impl Iterator<Item = SpawnId> + '_ {
+        self.members
+            .iter()
+            .filter(|m| m.monster == SQUAD_ASSASSIN_MONSTER)
+            .map(|m| m.id)
+    }
+
     // 4.8 改件 353405、353505。玩家在「经济严重过热」最后一场奖励战见过巨大扑满被替换。
     pub(crate) fn apply_console(
         &mut self,

@@ -1004,12 +1004,9 @@ impl MatchSession {
             }
             // 控制台可以替换词缀刺客。无签发名单的手工回放仍按词缀检查。
             if stats.assassin_attacks != 0
-                && self.lineup(start).is_some_and(|group| {
-                    !group
-                        .members
-                        .iter()
-                        .any(|m| m.monster == crate::opponents::SQUAD_ASSASSIN_MONSTER)
-                })
+                && self
+                    .lineup(start)
+                    .is_some_and(|group| group.squad_assassins().next().is_none())
             {
                 return Err(FinishNodeError::InvalidOutcome);
             }

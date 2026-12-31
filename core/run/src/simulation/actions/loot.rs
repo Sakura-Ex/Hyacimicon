@@ -502,6 +502,7 @@ impl RunSession {
     /// 从本次战斗的完整出场结果生成结算操作。击败、退场、生命阈值和进度分别判定。
     ///
     /// 按 `SpawnId` 关联战果，包含未出场的候补。缺项、重复、无效生命比例、统计击败数与名单不符或过期尝试会返回错误。
+    /// 生命刺客攻击次数大于零时，至少一名本次签发的刺客必须已入场。
     /// 生成操作不改变余额。用当前步凭证调用 [Self::submit] 完成结算。
     ///
     /// ```
@@ -532,10 +533,12 @@ impl RunSession {
             progress,
             report,
             |lineup, plan, settled| {
-                let receipt =
-                    receipt::SpawnReceipt::new(lineup.ok_or(Error::InvalidDropReceipt)?, enemies)?;
+                let lineup = lineup.ok_or(Error::InvalidDropReceipt)?;
+                let receipt = receipt::SpawnReceipt::new(lineup, enemies)?;
                 if let Some(stats) = report.stats
-                    && usize::from(stats.kills) != receipt.kills()
+                    && (usize::from(stats.kills) != receipt.kills()
+                        || stats.assassin_attacks != 0
+                            && !lineup.squad_assassins().any(|id| receipt.entered(id)))
                 {
                     return Err(Error::InvalidDropReceipt);
                 }

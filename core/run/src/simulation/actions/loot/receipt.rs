@@ -119,6 +119,10 @@ impl SpawnReceipt {
         Ok(Self(outcomes))
     }
 
+    pub(super) fn entered(&self, id: SpawnId) -> bool {
+        self.0[usize::from(id.0)] != SpawnOutcome::Pending
+    }
+
     pub(super) fn kills(&self) -> usize {
         self.0
             .iter()

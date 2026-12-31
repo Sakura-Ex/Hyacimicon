@@ -14,7 +14,7 @@
 
 战中用 [`BattleInput::crystal_snapshot`](../../../core/run/src/simulation/actions/loot/receipt.rs) 查询已触发的矿。`fixed` 返回预定掉落的编号、品质和条件，`investment` 返回触发「爆晶矿」的击败序号与品质。`dropped_crystals` 可单独取固定矿。直接重开或暂离后按新尝试重新记录。备战物品栏以最后一次战后结算为准，遭遇进度奖励也在这一步判定。
 
-战斗驱动优先调用 [`RunSession::finish_with_spawns`](../../../core/run/src/simulation/actions/loot.rs)。每个原始出场编号恰好交一次结果，包含尚未上场的 `Pending`。战斗中的召唤单位单独管理。普通退场与击败均触发 `Exit`，只有永久击败触发 `Defeat`。最低生命比例采用 0 到 1 的小数，一次伤害经过多个档位时按配置顺序发放全部命中奖励。首次保护改写遭遇进度时，退场和击败仍使用真实记录。
+战斗驱动优先调用 [`RunSession::finish_with_spawns`](../../../core/run/src/simulation/actions/loot.rs)。每个原始出场编号恰好交一次结果，包含尚未上场的 `Pending`。上报生命刺客攻击次数时，若次数大于零，本次签发的名单中至少要有一名已入场的生命刺客。退场和击败也算入过场。回执不符时保留当前尝试，可更正后重交。战斗中的召唤单位单独管理。普通退场与击败均触发 `Exit`，只有永久击败触发 `Defeat`。最低生命比例采用 0 到 1 的小数，一次伤害经过多个档位时按配置顺序发放全部命中奖励。首次保护改写遭遇进度时，退场和击败仍使用真实记录。
 
 进战时调用 `MatchSession::battle_input`，按 `opponents.members[].id` 绑定战斗实例。同种怪物重复出场也有独立的 `SpawnId`。`drop_rules` 仅供战斗扩展使用，包含编号、品质和触发条件，矿内物品留在运营侧。普通矿暂按每枚独立等概率分给小扑满，退场时触发。巨大扑满独立使用下表。遭遇矿按 `ProgressAtLeast` 标出的结算进度触发。A4 起需达到 25%，低档暂按 0%。首次失败保护按完胜计算，逐怪掉落仍看实际事件。
 
