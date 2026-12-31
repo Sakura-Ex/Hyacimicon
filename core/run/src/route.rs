@@ -1150,7 +1150,7 @@ impl RouteProgress {
             && let Some(quality) = run.effects.node().auto_investment
         {
             self.grant_random_investment(run, self.investment_quality(quality), &mut below);
-            return self.finish_choice(run, below);
+            return self.resume_after_investment(run, below);
         }
         if self.stage == RouteStage::NodeEntered {
             self.deal_shop(run, below);
@@ -1186,16 +1186,15 @@ impl RouteProgress {
             .quality_increase
             .saturating_add(points * rate);
     }
-    fn finish_choice(
-        &mut self,
-        run: &mut RunState,
-        below: impl FnMut(usize) -> usize,
-    ) -> RouteChange {
+    fn reward_acquisition(&mut self, run: &mut RunState, owned_count: Option<u32>) {
         if self.environment == EnvironmentRoute::StrategyMaster {
-            let known = u32::try_from(run.investments().len()).unwrap_or(u32::MAX);
-            self.reward_master(run, self.master_owned.saturating_add(1).max(known));
+            let count = owned_count.unwrap_or_else(|| {
+                let known = u32::try_from(run.investments().len()).unwrap_or(u32::MAX);
+                self.master_owned.saturating_add(1).max(known)
+            });
+            self.master_owned = count;
+            run.credit(count.saturating_mul(2));
         }
-        self.resume_after_investment(run, below)
     }
 
     fn resume_after_investment(
@@ -1271,7 +1270,8 @@ impl RouteProgress {
             }
         }
         self.record_quality(run, qualities[choice]);
-        Ok(self.finish_choice(run, below))
+        self.reward_acquisition(run, None);
+        Ok(self.resume_after_investment(run, below))
     }
 
     /// 外部已应用所选策略，继续本轮尚未完成的选择或发牌。
@@ -1294,22 +1294,8 @@ impl RouteProgress {
     ) -> Result<RouteChange, WrongRouteStage> {
         self.require_stage(RouteStage::InvestmentGrant)?;
         self.require_current(run)?;
-        Ok(self.finish_counted_investment(run, owned_count, below))
-    }
-
-    fn finish_counted_investment(
-        &mut self,
-        run: &mut RunState,
-        owned_count: u32,
-        below: impl FnMut(usize) -> usize,
-    ) -> RouteChange {
-        self.reward_master(run, owned_count);
-        self.resume_after_investment(run, below)
-    }
-
-    fn reward_master(&mut self, run: &mut RunState, owned_count: u32) {
-        self.master_owned = owned_count;
-        run.credit(owned_count.saturating_mul(2));
+        self.reward_acquisition(run, Some(owned_count));
+        Ok(self.resume_after_investment(run, below))
     }
 
     /// 传入已扣除投资减项的可见候选。发放所选组及投资追加的组后进入正式节点。

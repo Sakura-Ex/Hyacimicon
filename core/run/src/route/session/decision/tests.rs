@@ -163,6 +163,65 @@ fn replay_third_plane_with_reroll_gift_and_supply() {
 }
 
 #[test]
+fn strategy_master_pays_for_each_investment_in_an_immediate_grant() {
+    use crate::route::EnvironmentRoute;
+
+    for (environment, income) in [
+        (EnvironmentRoute::Standard, 19),
+        (EnvironmentRoute::StrategyMaster, 25),
+    ] {
+        let mut run = state();
+        place_front(&mut run);
+        run.set_health(Health {
+            current: 100,
+            maximum: 100,
+        });
+        let route = RouteProgress {
+            index: 1,
+            environment,
+            ..Default::default()
+        };
+        let mut game = MatchSession::new(run, route).unwrap().into_decisions(|_| 0);
+        let ActionResult::Battle(start) = submit(&mut game, Action::Start { seed: 7 }) else {
+            panic!()
+        };
+        submit(&mut game, win(start.id, &mut vec![]));
+        let before = game.session().run().coins();
+        let options = [303601, 100101, 100201].map(|id| InvestmentId::from_id(id).unwrap());
+        if environment == EnvironmentRoute::StrategyMaster {
+            // 外部回放可在本次领取时指定计奖持有数。局内追加的下一项接着计数。
+            let mut replay = game.session().clone();
+            replay
+                .take_counted_investment(options[0], 5, |_| 0)
+                .unwrap();
+            assert_eq!(replay.run().coins(), before + 19 + 10 + 12);
+        }
+        submit(
+            &mut game,
+            Action::OfferInvestmentSlots {
+                options,
+                base_refreshes_per_slot: 1,
+            },
+        );
+        let step = game.decision().0;
+        submit(&mut game, Action::Choose(0));
+        let run = game.session().run();
+        assert_eq!(
+            run.investments(),
+            &[options[0], InvestmentId::from_id(200101).unwrap()]
+        );
+        // 远见 15，黄金策略 4。策略大师分别按第 1 项和第 2 项给 2 和 4。
+        assert_eq!(run.coins(), before + income);
+        assert_eq!(
+            game.step(step, Action::Choose(0), |_| panic!())
+                .unwrap_err(),
+            ActionError::StaleDecision
+        );
+        assert_eq!(game.session().run().coins(), before + income);
+    }
+}
+
+#[test]
 fn strategy_master_grant_resumes_after_nested_gold_choice() {
     let mut run = state();
     place_front(&mut run);

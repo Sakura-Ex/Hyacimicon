@@ -61,9 +61,9 @@ impl RouteProgress {
             return Err(InvestmentChoiceError::WrongPlane(id));
         }
         self.check_quality(0, id.quality())?;
-        self.apply_investment(run, id, &mut below)?;
+        self.apply_investment(run, id, Some(owned_count), &mut below)?;
         self.record_quality(run, id.quality());
-        Ok(self.finish_counted_investment(run, owned_count, below))
+        Ok(self.resume_after_investment(run, below))
     }
 
     /// 外部提供整组三选一时，三格都须能被选中。
@@ -150,9 +150,9 @@ impl RouteProgress {
         id: InvestmentId,
         mut below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, InvestmentChoiceError> {
-        self.apply_investment(run, id, &mut below)?;
+        self.apply_investment(run, id, None, &mut below)?;
         self.record_quality(run, id.quality());
-        Ok(self.finish_choice(run, below))
+        Ok(self.resume_after_investment(run, below))
     }
 
     // 自动发放与玩家选择共用资格检查和奖励流程，省去三格候选和刷新。
@@ -165,7 +165,7 @@ impl RouteProgress {
         let chosen = crate::sampling::pick(run.investment_candidates(self.plane(), quality), below);
         if let Some(id) = chosen {
             // 抽取期间局面保持不变，候选已通过领取校验。
-            let result = self.apply_investment(run, id, below);
+            let result = self.apply_investment(run, id, None, below);
             debug_assert!(result.is_ok());
         }
     }
@@ -174,12 +174,15 @@ impl RouteProgress {
         &mut self,
         run: &mut RunState,
         id: InvestmentId,
+        owned_count: Option<u32>,
         below: crate::effect::Draw<'_>,
     ) -> Result<(), InvestmentChoiceError> {
         let effects = id.effects_for(run)?;
         use crate::transaction::ExtraChoice;
         let next = run.apply_effects(id, effects, below)?;
         run.investments.push(id);
+        // 远见等策略可立即追加发放。先结算当前一项，追加项通过同一入口独立计奖。
+        self.reward_acquisition(run, owned_count);
         match next {
             Some(ExtraChoice::Random(quality)) => self.grant_random_investment(run, quality, below),
             None => {}
