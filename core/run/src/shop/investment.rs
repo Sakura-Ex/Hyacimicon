@@ -4,7 +4,7 @@ use crate::effect::{CuratedShop, ShopReward};
 use crate::sampling::pick;
 
 impl RunState {
-    /// 购买角色，并结算购买经验奖励可能引起的合成和重新发牌。
+    /// 购买角色，按需补充杨叔的人才黑洞货位，再结算购买经验奖励可能引起的合成和重新发牌。
     pub fn buy_shop_offer_with(
         &mut self,
         index: usize,

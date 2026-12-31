@@ -445,7 +445,8 @@ impl RunState {
     }
 
     /// 购买指定货位的角色，返回合成后存活的实例。
-    /// 需要同时结算升级发牌时用 [Self::buy_shop_offer_with]，后续合成可能改变存活实例。
+    /// 这个入口不抽取新货。需要补充杨叔的人才黑洞货位或结算升级发牌时，
+    /// 用 [Self::buy_shop_offer_with]，后续合成可能改变存活实例。
     pub fn buy_shop_offer(&mut self, index: usize) -> Result<UnitId, PurchaseError> {
         self.require_shop_ready()?;
         if self.shop_actions_blocked() {
