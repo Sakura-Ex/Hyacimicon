@@ -186,6 +186,123 @@ fn calling_lineup(count: usize) -> crate::RunState {
     r
 }
 
+fn calling_with_apprentice(roles: &[u32]) -> crate::RunState {
+    let mut run = crate::simulation::s2_fixture();
+    run.companion
+        .init(crate::companion::CompanionRoll::fixture(103001).select(false));
+    run.start_apprentice();
+    for (i, &role) in roles.iter().enumerate() {
+        let unit = run.insert_unit(Unit {
+            character: run.catalog().s2_character(role).unwrap(),
+            stars: 1,
+        });
+        run.set_position(Position::Field(i), Some(unit)).unwrap();
+    }
+    run.enable_spotlights(SpotlightRules::default());
+    run.enable_moon_game(crate::MoonRoute::Calling);
+    run
+}
+
+fn calling_decisions(run: crate::RunState) -> DecisionSession {
+    MatchSession::new(
+        run,
+        RouteProgress {
+            index: 8,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .into_decisions(|_| 0)
+}
+
+#[test]
+fn calling_qualifies_with_the_apprentices_original_emblem() {
+    // 救世主压低幻月、命定主角抬高花园，都会让三月兔在光环生效后改选花园。
+    for (light, slot, members, difficulty) in [(120902, 3, 3, 5), (130101, 4, 4, 8)] {
+        let r = calling_with_apprentice(&[150102, 150302, 150402, 150502, 140202, 140402, 140602]);
+        let hero = r.field()[slot].unwrap();
+        let moon = r.catalog().s2_trait(100302).unwrap();
+        assert_eq!(r.npcs()[0].equipment[0], Some(355100302));
+        assert_eq!(r.trait_status(moon).members, 5);
+        let mut g = calling_decisions(r);
+        assert!(matches!(g.decision().1, Decision::Chimeras(_)));
+        submit(&mut g, Action::Choose(0));
+        choose(&mut g, SpotlightMode::Moon, light, hero);
+        if light == 130101 {
+            // 额外贡献和三月兔让花园达到五人，先处理这一档的招聘。
+            assert!(matches!(g.decision().1, Decision::Chimeras(_)));
+            submit(&mut g, Action::Choose(0));
+        }
+        for _ in 0..3 {
+            let r = g.session().run();
+            assert_eq!(r.npcs()[0].equipment[0], Some(355100202));
+            assert_eq!(r.trait_status(moon).members, members);
+            assert!(r.effect_active(r.moon_spotlight().unwrap().handle));
+            assert_eq!(r.spotlight_difficulty(), difficulty);
+            submit(&mut g, Action::EnemyDifficulty(None));
+        }
+    }
+}
+
+#[test]
+fn calling_does_not_qualify_by_lowering_a_competing_emblem_tier() {
+    let mut r = calling_with_apprentice(&[
+        150102, 150302, 150402, 150502, 150602, 121002, 121402, 121502,
+    ]);
+    let hero = r.field()[3].unwrap();
+    let emblem = r.add_equipment(355100102);
+    assert!(r.equip_from_bag(emblem, hero));
+    let moon = r.catalog().s2_trait(100302).unwrap();
+    let mut g = calling_decisions(r);
+    choose(&mut g, SpotlightMode::Moon, 120902, hero);
+    let handle = g.session().run().moon_spotlight().unwrap().handle;
+    for enabled in [false, true, false] {
+        submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
+        for _ in 0..2 {
+            let r = g.session().run();
+            assert_eq!(r.effect_active(handle), enabled);
+            assert_eq!(
+                r.npcs()[0].equipment[0],
+                Some(if enabled { 355100302 } else { 355100102 })
+            );
+            assert_eq!(r.trait_status(moon).members, if enabled { 5 } else { 4 });
+            submit(&mut g, Action::EnemyDifficulty(None));
+        }
+    }
+}
+
+#[test]
+fn calling_does_not_restore_a_regular_holders_spotlight_on_a_summon() {
+    let mut r = calling_lineup(5);
+    let moon = r.catalog().s2_trait(100302).unwrap();
+    let ordinary = r.insert_unit(Unit {
+        character: r.catalog().s2_character(141402).unwrap(),
+        stars: 1,
+    });
+    r.set_position(Position::Field(5), Some(ordinary)).unwrap();
+    let source = r.insert_unit(Unit {
+        character: r.catalog().s2_character(121302).unwrap(),
+        stars: 1,
+    });
+    r.set_position(Position::Bench(1), Some(source)).unwrap();
+    let mut g = calling_decisions(r);
+    choose(&mut g, SpotlightMode::Boss, 120902, ordinary);
+    choose(&mut g, SpotlightMode::Moon, 100105, ordinary);
+    submit(&mut g, Action::Swap(Position::Field(5), Position::Bench(1)));
+    let r = &mut g.session.run;
+    let (_, summoned) = r.twin_dragons().unwrap();
+    let emblem = r.add_equipment(355100302);
+    assert!(r.equip_from_bag(emblem, summoned));
+    submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
+    for _ in 0..3 {
+        let r = g.session().run();
+        assert_eq!(r.trait_status(moon).members, 5);
+        assert!(r.effect_active(r.moon_spotlight().unwrap().handle));
+        assert!(r.holder_spotlight(summoned).is_none());
+        submit(&mut g, Action::EnemyDifficulty(None));
+    }
+}
+
 #[test]
 fn calling_restores_the_contribution_of_a_covered_spotlight_for_qualification() {
     let r = calling_lineup(4);

@@ -61,15 +61,20 @@ impl RunState {
         let status = self.trait_status(id);
         // 额外槽不能靠自己凑齐五人，也不应因自身暂停原羁绊而反复开关。
         // 仅试算开槽资格，战斗和档位查询仍用生效后的实际人数。
-        if let Some((ch, previous)) = self.contribution_before_calling()
-            && self.character_is_fielded(ch)
-            && (self.has_non_emblem_trait(ch, id) || self.wears_trait(ch, id))
-        {
+        if let Some((ch, previous)) = self.contribution_before_calling() {
             let current = self.trait_contribution(ch);
-            let members = status
-                .members
-                .saturating_sub(current.members(&self.catalog, id))
-                + previous.members(&self.catalog, id);
+            if current == previous {
+                return status.active_threshold >= 5;
+            }
+            let members = self.members_after_apprentice_choice(id, |group| {
+                let count = self.trait_status(group).members;
+                if self.has_non_emblem_trait(ch, group) || self.wears_trait(ch, group) {
+                    count.saturating_sub(current.members(&self.catalog, group))
+                        + previous.members(&self.catalog, group)
+                } else {
+                    count
+                }
+            });
             return self
                 .catalog
                 .trait_definition(id)

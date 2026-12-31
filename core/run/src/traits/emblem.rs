@@ -144,27 +144,51 @@ impl RunState {
 
     // 4.8 103001 和 GridFightNpcConfig 201。先扣掉自己上一次的贡献，
     // 否则星徽能自行维持高档，其他羁绊追平后也无法切换。
-    pub(super) fn sync_apprentice(&mut self) {
+    fn apprentice_choice(
+        &self,
+        members: impl Fn(TraitId) -> usize,
+    ) -> Option<(&crate::Npc, Option<u32>)> {
         if self.companion.effect() != 103001 {
-            return;
+            return None;
         }
-        let Some(&npc) = self.npcs().iter().find(|n| n.npc_id == 201) else {
-            return;
-        };
+        let npc = self.npcs().iter().find(|n| n.npc_id == 201)?;
         let previous = npc.equipment[0];
         let best = (0..self.catalog.trait_count())
             .filter_map(|i| {
                 let id = TraitId::from_index(i);
                 let def = self.catalog.trait_definition(id);
                 let item = def.emblem()?;
-                let members = self.trait_status(id).members - usize::from(previous == Some(item));
+                let members = members(id) - usize::from(previous == Some(item));
                 let layer = def.active_threshold(members, self.effects.trait_cap());
-                // 暂以门槛、人数、较小编号依次决定最高层级。只调用一次 update_emblems。
+                // 暂以门槛、人数、较小编号依次决定最高层级。
                 (layer > 0).then_some((layer, members, std::cmp::Reverse(item)))
             })
             .max()
             .map(|(_, _, item)| item.0);
-        if best != previous {
+        Some((npc, best))
+    }
+
+    // 试算时也要从所有候选中择徽。保留真实的 NPC 装备和人数变更记录。
+    pub(super) fn members_after_apprentice_choice(
+        &self,
+        id: TraitId,
+        members: impl Fn(TraitId) -> usize,
+    ) -> usize {
+        let count = members(id);
+        if let Some(item) = self.catalog.trait_definition(id).emblem()
+            && let Some((npc, next)) = self.apprentice_choice(members)
+        {
+            return count - usize::from(npc.equipment[0] == Some(item))
+                + usize::from(next == Some(item));
+        }
+        count
+    }
+
+    pub(super) fn sync_apprentice(&mut self) {
+        let Some((&npc, best)) = self.apprentice_choice(|id| self.trait_status(id).members) else {
+            return;
+        };
+        if best != npc.equipment[0] {
             self.board.set_apprentice_emblem(npc.id, best);
             self.update_emblems(FieldOccupant::Npc(npc.id));
         }

@@ -52,9 +52,8 @@ impl RunState {
     // 唱名额外槽覆盖同名光环时，试算移除额外槽会恢复的原贡献，不改动绑定或计数。
     pub(crate) fn contribution_before_calling(&self) -> Option<(crate::CharacterId, Contribution)> {
         let moon = self.moon_spotlight()?;
-        let MemberTarget::Character(ch) = moon.target else {
-            return None;
-        };
+        // 同名的召唤腾荒不持有普通角色绑定的光环。
+        let ch = self.field_character(moon.target)?;
         if !self.effect_active(moon.handle) {
             return None;
         }
