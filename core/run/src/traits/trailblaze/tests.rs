@@ -48,11 +48,7 @@ fn setup(n: usize) -> (RunState, TraitId) {
     assert!(run.set_shop_progress(10, 0));
     for i in 0..n {
         let character = run.catalog().character_id(1, i);
-        let unit = run.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        run.set_position(Field(i), Some(unit)).unwrap();
+        crate::tests::place_unit(&mut run, Field(i), character, 1);
     }
     (run, id)
 }
@@ -255,11 +251,7 @@ fn changing_tiers_gates_mods_and_keeps_upgrade_history() {
     assert!(run.buy_trailblaze_offer(1));
     assert!(run.buy_trailblaze_offer(2));
     let extra = run.catalog().character_id(1, 10);
-    let unit = run.insert_unit(Unit {
-        character: extra,
-        stars: 1,
-    });
-    run.set_position(Field(5), Some(unit)).unwrap();
+    let unit = crate::tests::place_unit(&mut run, Field(5), extra, 1);
     let power = |r: &RunState| r.member_investment_bonuses(unit).unwrap().front_power;
     assert_eq!(power(&run), 0);
     run.add_extra_trait(extra, id);
@@ -329,11 +321,7 @@ fn rail(count: usize) -> RunState {
         .enumerate()
     {
         let character = run.catalog().s2_character(role).unwrap();
-        let id = run.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        run.set_position(Field(slot), Some(id)).unwrap();
+        crate::tests::place_unit(&mut run, Field(slot), character, 1);
     }
     run.traits.grant_trailblaze_power(1200);
     assert!(run.show_trailblaze_shop(&mut |_| 0));

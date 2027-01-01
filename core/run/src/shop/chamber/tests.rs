@@ -1,10 +1,9 @@
-use crate::route::session::LineupAction;
 use crate::{
     Position, RunState, Unit,
     items::Consumable,
     route::{
         RouteProgress,
-        session::{Action, Decision, MatchSession},
+        session::{Action, Decision, LineupAction, MatchSession},
     },
     simulation::s2_fixture,
 };

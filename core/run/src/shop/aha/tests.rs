@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Layout, Unit,
+    Layout,
     board::{CharacterCatalog, CharacterSpec},
     items::{EquipmentCatalog, ReforgePool},
     shop::CardPool,
@@ -37,11 +37,7 @@ pub(super) fn setup(members: usize, offers: usize) -> RunState {
     assert!(run.set_shop_progress(6, 0));
     for i in 0..members {
         let character = run.catalog().character_id(1, i);
-        let unit = run.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        run.set_position(Field(i), Some(unit)).unwrap();
+        crate::tests::place_unit(&mut run, Field(i), character, 1);
     }
     assert!(run.enable_aha(id, |_| 0));
     run.set_coins(10);

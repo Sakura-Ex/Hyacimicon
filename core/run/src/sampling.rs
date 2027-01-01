@@ -28,15 +28,36 @@ pub(crate) fn distinct_indices<const N: usize>(
 pub(crate) fn distinct_prefix<const N: usize>(
     count: usize,
     take: usize,
-    mut below: impl FnMut(usize) -> usize,
+    below: impl FnMut(usize) -> usize,
 ) -> [usize; N] {
-    debug_assert!(count >= take);
+    try_distinct_prefix(count, take, below)
+        .expect("预先校验过候选数量，局内随机源返回半开区间内的下标")
+}
+
+/// 交易在发放前检查外部抽取结果。失败时，调用方仍持有原商品和所有角色。
+pub(crate) fn try_distinct_prefix<const N: usize>(
+    count: usize,
+    take: usize,
+    mut below: impl FnMut(usize) -> usize,
+) -> Result<[usize; N], crate::choice::PoolError> {
+    use crate::choice::PoolError;
+    if count.min(N) < take {
+        return Err(PoolError::Insufficient {
+            required: take,
+            available: count.min(N),
+        });
+    }
     let mut offers = [0; N];
     let mut used = [0; N];
     for (i, offer) in offers[..take].iter_mut().enumerate() {
         let remaining = count - i;
         let mut index = if remaining == 1 { 0 } else { below(remaining) };
-        debug_assert!(index < remaining);
+        if index >= remaining {
+            return Err(PoolError::InvalidRoll {
+                upper: remaining,
+                actual: index,
+            });
+        }
         // 将剩余候选中的下标映射回原表，跳过之前抽中的位置。
         for &skip in &used[..i] {
             if index < skip {
@@ -48,7 +69,7 @@ pub(crate) fn distinct_prefix<const N: usize>(
         used[i] = index;
         used[..=i].sort_unstable();
     }
-    offers
+    Ok(offers)
 }
 
 pub(crate) fn weighted_index<T: Copy + Into<usize>>(weights: &[T], roll: usize) -> usize {

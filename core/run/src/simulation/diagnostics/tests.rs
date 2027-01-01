@@ -76,11 +76,7 @@ fn replay_binds_every_character_in_nested_battle_drops() {
     let mut run = s2_fixture();
     let character = run.catalog().character_id(1, 0);
     let role = run.catalog().s2_role(character).unwrap();
-    let unit = run.insert_unit(Unit {
-        character,
-        stars: 1,
-    });
-    run.set_position(Position::Field(0), Some(unit)).unwrap();
+    crate::tests::place_unit(&mut run, Position::Field(0), character, 1);
     let mut game = MatchSession::new(run, RouteProgress::default())
         .unwrap()
         .into_decisions(|_| 0);

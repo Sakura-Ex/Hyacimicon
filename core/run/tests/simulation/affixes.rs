@@ -1,8 +1,8 @@
 //! 4.8 S2 运营词缀。复用公开操作，先确认抽到的生效编号，再核对扣款和进度。
 use super::*;
-use run_core::route::session::{GearAction, ShopAction};
 use run_core::{
     items::{CrystalDrop, CrystalQuality, CrystalReward},
+    route::session::{GearAction, ShopAction},
     transaction::ShopXpPrice,
 };
 

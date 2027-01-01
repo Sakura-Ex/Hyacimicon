@@ -34,11 +34,7 @@ fn game_with_chance(chance: u8) -> RunState {
     assert!(run.enable_moon_lord(rules));
     assert!(run.set_shop_progress(10, 0));
     run.set_coins(10);
-    let body = run.insert_unit(Unit {
-        character: aha,
-        stars: 1,
-    });
-    run.set_position(Field(0), Some(body)).unwrap();
+    crate::tests::place_unit(&mut run, Field(0), aha, 1);
     run
 }
 
@@ -48,6 +44,29 @@ fn reserve(run: &mut RunState, cost: u8, stars: u8) -> UnitId {
     let pos = run.board.reward_position();
     run.set_position(pos, Some(id)).unwrap();
     id
+}
+
+#[test]
+fn invalid_transformation_draw_keeps_the_material_and_can_be_retried() {
+    use crate::choice::PoolError;
+    for (miracle, cost) in [(310, 1), (330, 3)] {
+        let mut run = game();
+        let material = reserve(&mut run, cost, 1);
+        let before = *run.unit(material);
+        let product = offer(&mut run, miracle);
+        assert_eq!(
+            run.buy_aha_offer(|_| usize::MAX),
+            Err(PurchaseError::Draw(PoolError::InvalidRoll {
+                upper: 2,
+                actual: usize::MAX
+            }))
+        );
+        assert_eq!(run.board.unit_at(Bench(0)), Some(material));
+        assert_eq!(*run.unit(material), before);
+        assert_eq!(run.economy.coins(), 10);
+        assert_eq!(run.shop.offer(4), Some(ShopOffer::Aha(product)));
+        assert_eq!(run.buy_aha_offer(|_| 0), Ok(product));
+    }
 }
 
 #[test]

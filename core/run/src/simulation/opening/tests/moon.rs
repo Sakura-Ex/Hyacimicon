@@ -1,21 +1,15 @@
 use super::*;
-use crate::route::session::{LineupAction, Offer};
 use crate::{
-    RunState, Unit,
+    RunState,
     items::{EquipmentBoxKind, GrantedCrystalReward as R},
-    route::{RouteProgress, session::Action},
+    route::{
+        RouteProgress,
+        session::{Action, LineupAction, Offer},
+    },
     spotlight::{SpotlightMode, SpotlightOption},
     traits::MoonRoute,
 };
 
-fn field(run: &mut RunState, slot: usize, ch: crate::CharacterId, stars: u8) -> crate::UnitId {
-    let id = run.insert_unit(Unit {
-        character: ch,
-        stars,
-    });
-    run.set_position(Position::Field(slot), Some(id)).unwrap();
-    id
-}
 fn moon(route: MoonRoute, count: usize) -> RunState {
     let mut run = fixture(if route == MoonRoute::Wish {
         &WISH_CATALOG
@@ -27,7 +21,7 @@ fn moon(route: MoonRoute, count: usize) -> RunState {
     for slot in 0..count {
         let ch = run.catalog().character_id(1, slot);
         run.add_extra_trait(ch, id);
-        field(&mut run, slot, ch, 1);
+        crate::tests::place_unit(&mut run, Position::Field(slot), ch, 1);
     }
     enable_moon(&mut run, route, &mut |_| 0);
     run
@@ -117,7 +111,7 @@ fn calling_counts_an_operational_spotlight_for_combat_bonuses() {
 fn adjudicator_keeps_personal_wish_below_three() {
     let mut run = moon(MoonRoute::Wish, 0);
     let ch = run.catalog().s2_character(150502).unwrap();
-    field(&mut run, 0, ch, 3);
+    crate::tests::place_unit(&mut run, Position::Field(0), ch, 3);
     run.settle_wish(true);
     assert_eq!(run.traits.wish_progress().unwrap().points, 4);
     run.swap_positions(Position::Field(0), Position::Bench(0))
@@ -136,7 +130,7 @@ fn experience_grants_entry_xp_and_ascends_only_once() {
     for i in 7..10 {
         let ch = run.catalog().character_id(1, i);
         run.add_extra_trait(ch, run.catalog().s2_trait(100302).unwrap());
-        field(&mut run, i, ch, 1);
+        crate::tests::place_unit(&mut run, Position::Field(i), ch, 1);
     }
     run.sync_moon_game();
     assert_eq!(

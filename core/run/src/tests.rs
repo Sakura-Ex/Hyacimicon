@@ -30,13 +30,36 @@ pub(super) fn place_equipment(
     id
 }
 
+/// 插入存活实例后放到目标格，保留签发的编号供后续换位、装备或出售。
+pub(super) fn place_unit(
+    run: &mut RunState,
+    pos: Position,
+    character: CharacterId,
+    stars: u8,
+) -> UnitId {
+    let unit = run.insert_unit(Unit { character, stars });
+    run.set_position(pos, Some(unit)).unwrap();
+    unit
+}
+
+pub(super) fn field_role(run: &mut RunState, slot: usize, role: u32, stars: u8) -> UnitId {
+    let character = run.catalog().s2_character(role).unwrap();
+    place_unit(run, Position::Field(slot), character, stars)
+}
+
+pub(super) fn battle_state() -> RunState {
+    let mut run = state();
+    place_front(&mut run);
+    run.set_health(Health {
+        current: 100,
+        maximum: 100,
+    });
+    run
+}
+
 pub(super) fn place_front(run: &mut RunState) {
     let character = run.catalog().character_id(2, 0);
-    let unit = run.insert_unit(Unit {
-        character,
-        stars: 1,
-    });
-    run.set_position(Position::Field(0), Some(unit)).unwrap();
+    place_unit(run, Position::Field(0), character, 1);
 }
 
 pub(super) fn state() -> RunState {
@@ -176,11 +199,7 @@ fn four_star_sale_returns_all_copies_and_credits_configured_gold() {
         },
         pool,
     );
-    let id = run.insert_unit(Unit {
-        character,
-        stars: 4,
-    });
-    run.set_position(Position::Bench(0), Some(id)).unwrap();
+    let id = crate::tests::place_unit(&mut run, Position::Bench(0), character, 4);
     run.set_coins(3);
     assert_eq!(run.sale_price(id), 132);
     assert_eq!(run.sell_unit(id), 132);
@@ -289,11 +308,7 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
         (Position::Bench(1), 1),
         (Position::Bench(2), 1),
     ] {
-        let unit = run.insert_unit(Unit {
-            character: id,
-            stars,
-        });
-        run.set_position(pos, Some(unit)).unwrap();
+        crate::tests::place_unit(&mut run, pos, id, stars);
     }
     verify(&run);
     run.refresh_shop(|_| 0);
@@ -417,8 +432,7 @@ fn field_silver_wolf(stars: u8) -> RunState {
         },
         catalog.into(),
     );
-    let wolf = run.insert_unit(Unit { character, stars });
-    run.set_position(Position::Field(0), Some(wolf)).unwrap();
+    crate::tests::place_unit(&mut run, Position::Field(0), character, stars);
     run
 }
 

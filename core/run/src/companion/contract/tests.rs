@@ -1,12 +1,11 @@
 use super::*;
-use crate::route::session::Offer;
 use crate::{
     Position::{Bench, Field},
     Unit,
     companion::{Companion, CompanionEffectId, CompanionId, TeaOption},
     route::{
         NodeResult, ROUTE, RouteProgress,
-        session::{Action, ActionResult, BattleReport, MatchSession},
+        session::{Action, ActionResult, BattleReport, MatchSession, Offer},
     },
     simulation::s2_fixture,
     spotlight::{SpotlightMode, SpotlightOption, SpotlightRules},
@@ -20,12 +19,7 @@ fn pal(effect: u32) -> RunState {
     });
     run
 }
-fn field(run: &mut RunState, slot: usize, role: u32, stars: u8) -> UnitId {
-    let character = run.catalog().s2_character(role).unwrap();
-    let id = run.insert_unit(Unit { character, stars });
-    run.set_position(Field(slot), Some(id)).unwrap();
-    id
-}
+
 fn complete(run: &RunState) -> bool {
     run.companion.contract().unwrap().complete
 }
@@ -112,7 +106,7 @@ fn gold_threshold_and_actual_battle_position() {
     run.companion.accept(ContractId(10800202));
     for i in 0..7 {
         let role = crate::generated_run_catalog::ROLES_BY_COST[0][i];
-        let id = field(&mut run, i, role, 1);
+        let id = crate::tests::field_role(&mut run, i, role, 1);
         run.add_extra_trait(run.unit(id).character, garden);
         run.check_contract(false);
         assert_eq!(complete(&run), i == 6);
@@ -135,7 +129,7 @@ fn entry_uses_equipped_advanced_only_and_static_luck_in_percentage_points() {
     let units = [100402, 111202, 120402]
         .into_iter()
         .enumerate()
-        .map(|(i, r)| field(&mut run, i, r, 1))
+        .map(|(i, r)| crate::tests::field_role(&mut run, i, r, 1))
         .collect::<Vec<_>>();
     let advanced = crate::generated_run_catalog::PRIVILEGE_UPGRADES[0].0;
     for i in 0..7 {
@@ -152,7 +146,7 @@ fn entry_uses_equipped_advanced_only_and_static_luck_in_percentage_points() {
 
     let mut run = pal(108003);
     run.companion.accept(ContractId(10800303));
-    let id = field(&mut run, 0, 100402, 1);
+    let id = crate::tests::field_role(&mut run, 0, 100402, 1);
     wear(&mut run, id, 35030204);
     wear(&mut run, id, 35030405);
     run.add_equipment(35040204);
@@ -218,8 +212,8 @@ fn encounter_grade_and_streaks_advance_only_for_committed_battles() {
 fn formation_goals_consume_only_the_last_attempt_and_include_promotions() {
     let mut r = pal(108005);
     r.companion.accept(ContractId(10800502));
-    field(&mut r, 0, 100402, 3);
-    let unit = field(&mut r, 1, 111202, 1);
+    crate::tests::field_role(&mut r, 0, 100402, 3);
+    let unit = crate::tests::field_role(&mut r, 1, 111202, 1);
     let promotion = BattlePromotion {
         unit,
         stars: 3,
@@ -244,7 +238,7 @@ fn three_star_spotlight_and_restart_require_successful_report() {
         .into_iter()
         .enumerate()
     {
-        let u = field(&mut r, i, role, if i == 0 { 3 } else { 1 });
+        let u = crate::tests::field_role(&mut r, i, role, if i == 0 { 3 } else { 1 });
         r.add_extra_trait(r.unit(u).character, moon);
     }
     r.enable_moon_game(crate::traits::MoonRoute::Calling);

@@ -54,10 +54,16 @@ pub(super) struct Draws {
     rng: ChaCha8Rng,
     stream: Stream,
     #[cfg(feature = "diagnostics")]
-    pub values: Option<Vec<super::diagnostics::Draw>>,
+    values: Option<Vec<super::diagnostics::Draw>>,
 }
 
 impl Draws {
+    /// 创建记录或核验回放时，每条流的抽取记录随事件取走一次。
+    #[cfg(feature = "diagnostics")]
+    pub(super) fn take_trace(&mut self) -> Vec<super::diagnostics::Draw> {
+        self.values.take().expect("已为当前操作启用抽取记录")
+    }
+
     /// 当前战斗的独立抽取，预览、直接重开与分叉不会消费整局操作流。
     pub(super) fn attempt(seed: u64, stream: Stream) -> Self {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
@@ -117,13 +123,5 @@ impl Draws {
     }
 }
 
-#[test]
-fn kill_rewards_use_the_attempt_seed_independently_of_settlement() {
-    let next = |seed| Draws::attempt(seed, Stream::KillLoot).below(1 << 24);
-    assert_eq!(next(35), next(35));
-    assert_ne!(next(35), next(36));
-    assert_ne!(
-        next(35),
-        Draws::attempt(35, Stream::Settlement).below(1 << 24)
-    );
-}
+#[cfg(test)]
+mod tests;

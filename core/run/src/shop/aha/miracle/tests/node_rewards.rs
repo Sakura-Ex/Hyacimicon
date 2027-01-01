@@ -195,12 +195,7 @@ fn recurring_aha_keeps_its_identity_after_ascending() {
     assert_eq!(run.economy.coins(), 5);
     for i in 0..3 {
         let ch = run.catalog().character_id(1, i);
-        let unit = run.insert_unit(crate::Unit {
-            character: ch,
-            stars: 3,
-        });
-        run.set_position(Position::Field(i + 1), Some(unit))
-            .unwrap();
+        crate::tests::place_unit(&mut run, Position::Field(i + 1), ch, 3);
     }
     assert_eq!(run.character_cost(rules.aha), 7);
     run.set_shop_locked(true);

@@ -1,3 +1,4 @@
+use super::draw_candidates;
 use crate::{
     CharacterId, Position, RunState, Unit, UnitId, items::Consumable, sampling::pick,
     shop::PurchaseError,
@@ -27,7 +28,7 @@ impl RunState {
         &mut self,
         mut below: impl FnMut(usize) -> usize,
     ) -> Result<(), PurchaseError> {
-        let pool = self.pool.as_ref().unwrap();
+        let pool = self.pool.as_ref().ok_or(PurchaseError::MissingCardPool)?;
         let candidates = self.board.reserve_positions().filter_map(|pos| {
             let unit = self.unit(self.available_reserve(pos)?);
             let ch = unit.character;
@@ -36,7 +37,7 @@ impl RunState {
                 && pool.can_offer_pair(ch, &self.shop))
             .then_some(ch)
         });
-        let ch = pick(candidates, &mut below).ok_or(PurchaseError::InsufficientCandidates)?;
+        let [ch] = draw_candidates(candidates, &mut below)?;
         // 本次购买已经成功，先关闭神迹再重发第五格。
         self.shop.miracle_ready = false;
         self.refresh_with_guaranteed(self.economy.level(), &[ch; 2], false, below);
@@ -65,14 +66,8 @@ impl RunState {
         // 发放可能令阿哈升费，因此先从同一份名单独立抽完三次。
         let selected: [_; 3] = {
             let candidates = self.characters_at_cost(cost);
-            let n = candidates.clone().count();
-            debug_assert!(n > 0);
-            std::array::from_fn(|_| {
-                candidates
-                    .clone()
-                    .nth(if n == 1 { 0 } else { below(n) })
-                    .unwrap()
-            })
+            let mut draw = || draw_candidates(candidates.clone(), &mut below).map(|[ch]| ch);
+            [draw()?, draw()?, draw()?]
         };
         self.retire_reserve(pos, id);
         for ch in selected {
@@ -221,8 +216,8 @@ impl RunState {
                 && self.transform_targets(old, cost + 1).next().is_some())
             .then_some((pos, id))
         });
-        let (pos, id) = pick(sources, &mut below).ok_or(PurchaseError::InsufficientCandidates)?;
-        let target = pick(self.transform_targets(*self.unit(id), cost + 1), &mut below).unwrap();
+        let [(pos, id)] = draw_candidates(sources, &mut below)?;
+        let [target] = draw_candidates(self.transform_targets(*self.unit(id), cost + 1), below)?;
         self.replace_reserve(
             id,
             Unit {

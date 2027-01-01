@@ -1,6 +1,8 @@
 use super::*;
-use crate::route::EnvironmentRoute;
-use crate::route::session::{Offer, Reroll};
+use crate::route::{
+    EnvironmentRoute,
+    session::{Offer, Reroll},
+};
 use EncounterPool::*;
 
 fn game(index: usize, environment: EnvironmentRoute, front: bool) -> DecisionSession {

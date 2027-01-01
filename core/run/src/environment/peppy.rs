@@ -116,7 +116,9 @@ impl Companion {
             let n = remaining.clone().count();
             // 4.8 试算，每次正式入场有 20% 概率掉一枚。
             if n > 0 && below(5) == 0 {
-                self.transfer_on_entry[remaining.nth(below(n)).unwrap()] = Some(entry);
+                self.transfer_on_entry[remaining
+                    .nth(below(n))
+                    .expect("整局抽取下标小于佩佩剩余装备数")] = Some(entry);
             }
         }
         let mut changed = false;

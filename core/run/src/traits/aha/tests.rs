@@ -2,7 +2,6 @@ use super::*;
 use crate::{
     Layout,
     Position::*,
-    Unit,
     board::{CharacterCatalog, CharacterSpec},
     items::{
         Consumable, CrystalQuality, CrystalReward, EquipmentCatalog, EquipmentLocation, ReforgePool,
@@ -44,11 +43,7 @@ fn setup_pool(n: usize, basic: Vec<u32>, advanced: Vec<u32>) -> (RunState, Trait
     assert!(run.set_shop_progress(8, 0));
     for i in 0..n {
         let character = run.catalog().character_id(1, i);
-        let unit = run.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        run.set_position(Field(i), Some(unit)).unwrap();
+        crate::tests::place_unit(&mut run, Field(i), character, 1);
     }
     let mut rolls = [0, 1, 0].into_iter();
     assert!(run.enable_aha(id, |bound| {
@@ -175,11 +170,7 @@ fn wrench_skips_unseen_slots_and_inactive_aha_preserves_inventory() {
     assert_eq!(low.items.aha_bag().len(), 1);
     for i in 3..5 {
         let character = low.catalog().character_id(1, i);
-        let unit = low.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        low.set_position(Field(i), Some(unit)).unwrap();
+        crate::tests::place_unit(&mut low, Field(i), character, 1);
     }
     assert_eq!(low.traits.aha_slots()[0], None);
     assert_eq!(low.traits.aha_slots()[1].unwrap().definition_id, 2);
@@ -382,11 +373,7 @@ fn aha_bonus_requires_activation_and_one_visible_template_choice() {
     assert_eq!(run.traits.aha_slots().len(), 1);
     for i in 3..6 {
         let character = run.catalog().character_id(1, i);
-        let unit = run.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        run.set_position(Field(i), Some(unit)).unwrap();
+        crate::tests::place_unit(&mut run, Field(i), character, 1);
     }
     assert_eq!(
         run.traits

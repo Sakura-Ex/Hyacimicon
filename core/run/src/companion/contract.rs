@@ -97,12 +97,14 @@ impl RunState {
 
     // 只看合成事件。购买或补给直接拿到二星不触发。
     pub(crate) fn contract_promoted(&mut self, unit: UnitId) {
-        if self.companion.pending() != Some(10800101) {
+        let Some(contract) = &mut self.companion.contract else {
             return;
-        }
-        let card = self.unit(unit);
-        if card.stars == 2 && self.actual_cost(card.character).number() == 2 {
-            self.companion.contract.as_mut().unwrap().progress = 1;
+        };
+        if !contract.complete && contract.id.0 == 10800101 {
+            let card = self.units.get(unit);
+            if card.stars == 2 && self.traits.cost(&self.catalog, card.character).number() == 2 {
+                contract.progress = 1;
+            }
         }
     }
 

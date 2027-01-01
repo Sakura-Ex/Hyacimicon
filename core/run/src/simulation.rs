@@ -30,7 +30,7 @@ pub use observation::{Observation, RunOutcome};
 
 pub(crate) use actions::loot::{battle_loot, kill_loot, roll_console};
 #[cfg(test)]
-pub(crate) use opening::s2_fixture;
+pub(crate) use opening::tests::s2_fixture;
 
 use crate::{
     environment::EnvironmentError,
@@ -202,15 +202,14 @@ impl RunSession {
             let mut log = diagnostics::Log::new(
                 seed,
                 account,
-                opponents.values.take().unwrap(),
+                opponents.take_trace(),
                 affixes.all,
                 plan.rivals,
                 plan.companion.select(false),
             );
-            log.trace.events.push(diagnostics::Event::opening(
-                options,
-                rng.values.take().unwrap(),
-            ));
+            log.trace
+                .events
+                .push(diagnostics::Event::opening(options, rng.take_trace()));
             log
         });
         streams.commit(rng);
@@ -390,7 +389,7 @@ impl RunSession {
                 id.0 + 1,
                 signature.expect("accepted operation references valid local IDs"),
                 stream,
-                draws.values.take().unwrap(),
+                draws.take_trace(),
                 state,
                 &result,
             ))?;

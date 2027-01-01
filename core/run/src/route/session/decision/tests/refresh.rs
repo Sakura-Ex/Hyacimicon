@@ -1,5 +1,8 @@
 use super::*;
-use crate::route::session::{LineupAction, Offer, Reroll};
+use crate::{
+    choice::ChoiceError,
+    route::session::{LineupAction, Offer, Reroll},
+};
 
 fn investment_session(
     effect: u32,
@@ -363,12 +366,7 @@ fn mixed_quality_preflights_every_pool_and_draws_in_slot_order() {
         environment::{InvestmentQuality::*, QualityRule},
         route::EnvironmentRoute,
     };
-    let mut run = state();
-    place_front(&mut run);
-    run.set_health(Health {
-        current: 100,
-        maximum: 100,
-    });
+    let run = crate::tests::battle_state();
     let route = RouteProgress {
         index: 16,
         environment: EnvironmentRoute::Quality(QualityRule::Mixed),
@@ -485,15 +483,9 @@ fn mixed_quality_preflights_every_pool_and_draws_in_slot_order() {
         }
     );
 }
-use crate::choice::ChoiceError;
 
 fn after_battle(index: usize) -> DecisionSession {
-    let mut run = state();
-    place_front(&mut run);
-    run.set_health(Health {
-        current: 100,
-        maximum: 100,
-    });
+    let run = crate::tests::battle_state();
     let route = RouteProgress {
         index,
         ..Default::default()

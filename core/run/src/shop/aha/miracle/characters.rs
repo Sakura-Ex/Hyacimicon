@@ -1,4 +1,4 @@
-use crate::{CharacterId, RunState, sampling::distinct_indices, shop::PurchaseError};
+use crate::{CharacterId, RunState, shop::PurchaseError};
 
 impl RunState {
     /// 四费及以上角色按 ID 等概率抽取，发放时再扣牌库份数。
@@ -9,17 +9,10 @@ impl RunState {
     ) -> Result<[CharacterId; N], PurchaseError> {
         // 先选齐所有人，再发奖，防止中途升星或升费改变本次候选。
         let range = self.catalog.tier_range(3).start..self.catalog.tier_range(4).end;
-        let candidates = || {
-            range
-                .clone()
-                .map(|i| self.catalog.id_at(i))
-                .filter(|&ch| eligible(self, ch))
-        };
-        let count = candidates().count();
-        if count < N {
-            return Err(PurchaseError::InsufficientCandidates);
-        }
-        Ok(distinct_indices::<N>(count, below).map(|i| candidates().nth(i).unwrap()))
+        let candidates = range
+            .map(|i| self.catalog.id_at(i))
+            .filter(|&ch| eligible(self, ch));
+        super::draw_candidates(candidates, below)
     }
 
     pub(super) fn grant_recruits<const N: usize>(

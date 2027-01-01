@@ -79,13 +79,12 @@ impl Items {
         let Some(index) = self.consumable_index(card, Consumable::AhaPrivilegeCard) else {
             return false;
         };
-        let Some(slot) = slots
-            .iter_mut()
-            .find(|s| s.is_some_and(|piece| piece.instance_id == target))
-        else {
+        let Some((slot, mut piece)) = slots.iter_mut().find_map(|slot| {
+            let piece = slot.filter(|piece| piece.instance_id == target)?;
+            Some((slot, piece))
+        }) else {
             return false;
         };
-        let mut piece = slot.unwrap();
         if self.catalog.kind(piece.definition_id) != Some(EquipmentKind::Advanced) {
             return false;
         }

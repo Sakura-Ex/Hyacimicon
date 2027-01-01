@@ -47,7 +47,11 @@ pub(super) struct MoonLord {
 impl super::Traits {
     /// 已上架的神迹在阿哈撤下后仍可购买。
     pub(crate) fn moon_lord_rules(&self) -> &MoonLordRules {
-        &self.moon_lord.as_ref().unwrap().rules
+        &self
+            .moon_lord
+            .as_ref()
+            .expect("上架神迹前已登记幻乐之主")
+            .rules
     }
 
     /// 升至七费前，阿哈只能以一星实例进入局面。
@@ -231,12 +235,20 @@ impl RunState {
         {
             progress.cost = 7;
         }
-        self.traits.moon_lord.as_mut().unwrap().progress = progress;
+        self.traits
+            .moon_lord
+            .as_mut()
+            .expect("统计场上星级期间保留幻乐之主")
+            .progress = progress;
     }
 
     /// 已有本体时，额外获取不占站位。只有商店货位已经从牌库预留了这张牌。
     pub(crate) fn absorb_moon_lord(&mut self) {
-        let lord = self.traits.moon_lord.as_mut().unwrap();
+        let lord = self
+            .traits
+            .moon_lord
+            .as_mut()
+            .expect("额外卡牌并入已登记的阿哈本体");
         debug_assert!(lord.body.is_some() && lord.progress.cost < 7);
         if lord.progress.cost == 5 {
             self.economy.credit(5);

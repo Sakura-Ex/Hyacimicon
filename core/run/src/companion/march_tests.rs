@@ -2,7 +2,6 @@
 use super::RunState;
 use crate::{
     Position::{Bench, Field},
-    Unit, UnitId,
     companion::{CompanionRoll, TeaOption},
     items::Consumable,
     simulation::s2_fixture,
@@ -16,16 +15,6 @@ fn start(number: u32) -> RunState {
     r
 }
 
-fn field(r: &mut RunState, number: u32, slot: usize) -> UnitId {
-    let character = r.catalog().s2_character(number).unwrap();
-    let id = r.insert_unit(Unit {
-        character,
-        stars: 1,
-    });
-    r.set_position(Field(slot), Some(id)).unwrap();
-    id
-}
-
 #[test]
 fn apprentice_switches_on_real_members_and_worn_emblems_without_feedback() {
     let mut r = start(103001);
@@ -34,14 +23,14 @@ fn apprentice_switches_on_real_members_and_worn_emblems_without_feedback() {
     let emblem = |r: &RunState| r.board.npcs()[0].equipment[0];
     assert_eq!(r.board.npcs()[0].npc_id, 201);
     assert!(r.board.npcs()[0].field >= crate::board::FRONT_SLOTS);
-    let member = field(&mut r, 100402, 0);
+    let member = crate::tests::field_role(&mut r, 0, 100402, 1);
     assert_eq!(emblem(&r), None);
-    field(&mut r, 122402, 1);
+    crate::tests::field_role(&mut r, 1, 122402, 1);
     assert_eq!(emblem(&r), Some(355100502));
     assert_eq!(r.traits.status(silver).members, 3);
-    field(&mut r, 131302, 2);
-    field(&mut r, 121002, 3);
-    field(&mut r, 121402, 4);
+    crate::tests::field_role(&mut r, 2, 131302, 1);
+    crate::tests::field_role(&mut r, 3, 121002, 1);
+    crate::tests::field_role(&mut r, 4, 121402, 1);
     assert_eq!(r.s2_tier(100502), 4);
     assert_eq!(r.s2_tier(100102), 2);
     r.drain_trait_changes().for_each(drop);
@@ -71,8 +60,8 @@ fn apprentice_switches_on_real_members_and_worn_emblems_without_feedback() {
 #[test]
 fn apprentice_ignores_unique_traits_and_starts_after_initial_lineup() {
     let mut r = s2_fixture();
-    field(&mut r, 131402, 0);
-    field(&mut r, 111202, 1);
+    crate::tests::field_role(&mut r, 0, 131402, 1);
+    crate::tests::field_role(&mut r, 1, 111202, 1);
     r.companion
         .init(CompanionRoll::fixture(103001).select(false));
     r.start_apprentice();

@@ -1,18 +1,16 @@
 use super::*;
-use crate::route::session::ShopAction;
 use crate::{
-    Position, Unit,
+    Position,
     route::{
         RouteProgress,
-        session::{Action, MatchSession},
+        session::{Action, MatchSession, ShopAction},
     },
     simulation::s2_fixture,
 };
 
 fn place(run: &mut RunState, stars: u8) {
     let character = run.catalog().s2_character(131402).unwrap();
-    let id = run.insert_unit(Unit { character, stars });
-    run.set_position(Position::Field(0), Some(id)).unwrap();
+    crate::tests::place_unit(run, Position::Field(0), character, stars);
 }
 fn market(stars: u8) -> RunState {
     let mut run = s2_fixture();

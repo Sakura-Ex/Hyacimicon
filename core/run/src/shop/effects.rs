@@ -1,5 +1,5 @@
 use super::{CardPool, Shop, aha::AHA_SLOT};
-use crate::{CharacterId, route::CompletedNode, sampling::distinct_indices};
+use crate::{CharacterId, route::CompletedNode, sampling::distinct_prefix};
 
 /// 三种神迹的剩余触发次数。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,20 +41,14 @@ impl Shop {
         };
         let count = available().count();
         let slots = (self.offers.len().min(AHA_SLOT) - start).min(count).min(2);
-        match slots {
-            0 => return 0,
-            1 => {
-                let [i] = distinct_indices(count, below);
-                let ch = available().nth(i).unwrap();
-                self.reserve_slot(start, ch, pool);
-            }
-            _ => {
-                let chosen =
-                    distinct_indices::<2>(count, below).map(|i| available().nth(i).unwrap());
-                for (i, ch) in chosen.into_iter().enumerate() {
-                    self.reserve_slot(start + i, ch, pool);
-                }
-            }
+        if slots == 0 {
+            return 0;
+        }
+        // 两格先一起抽完。预留第一格会改变牌库，不能再按旧下标找第二格。
+        let chosen = distinct_prefix::<2>(count, slots, below)
+            .map(|i| available().nth(i).expect("抽取下标属于扣库存前的上阵名单"));
+        for (i, ch) in chosen.into_iter().take(slots).enumerate() {
+            self.reserve_slot(start + i, ch, pool);
         }
         self.effects.lineup_refreshes = self.effects.lineup_refreshes.saturating_sub(1);
         slots

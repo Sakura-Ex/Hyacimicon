@@ -164,7 +164,7 @@ fn pending_effects_leave_coins_and_offer_intact() {
 #[test]
 fn gold_reuses_unsold_copies_before_falling_back_to_other_tiers() {
     use crate::{
-        Layout, Unit,
+        Layout,
         board::{CharacterCatalog, CharacterSpec},
         shop::CardPool,
     };
@@ -181,12 +181,7 @@ fn gold_reuses_unsold_copies_before_falling_back_to_other_tiers() {
         CardPool::new(catalog.into()),
     );
     for slot in 0..2 {
-        let unit = run.insert_unit(Unit {
-            character: five,
-            stars: 2,
-        });
-        run.set_position(crate::Position::Bench(slot), Some(unit))
-            .unwrap();
+        crate::tests::place_unit(&mut run, crate::Position::Bench(slot), five, 2);
     }
     for slot in 0..3 {
         run.set_offer(slot, Some(five));
@@ -245,6 +240,34 @@ fn reward_run_with_rail() -> (
     run.swap_positions(Position::Bench(0), Position::Field(0))
         .unwrap();
     (run, rules, rail)
+}
+
+#[test]
+fn rejected_second_recruit_keeps_the_first_card_and_original_stock() {
+    use crate::choice::PoolError;
+    let (mut run, _) = reward_run();
+    let first = run.catalog().character_id(4, 1);
+    let product = offer(&mut run, 311);
+    let mut bounds = Vec::new();
+    let result = run.buy_aha_offer(|upper| {
+        bounds.push(upper);
+        if bounds.len() == 1 { 0 } else { upper }
+    });
+    assert_eq!(bounds, [5, 4]);
+    assert_eq!(
+        result,
+        Err(PurchaseError::Draw(PoolError::InvalidRoll {
+            upper: 4,
+            actual: 4
+        }))
+    );
+    assert_eq!(run.economy.coins(), 100);
+    assert_eq!(run.shop.offer(4), Some(ShopOffer::Aha(product)));
+    assert_eq!(run.units().count(), 1);
+    assert_eq!(run.card_pool().unwrap().remaining(first), 10);
+    assert_eq!(run.buy_aha_offer(|_| 0), Ok(product));
+    assert_eq!(run.card_pool().unwrap().remaining(first), 9);
+    assert_eq!(run.units().count(), 3);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Position, Unit,
+    Position,
     companion::TeaOption,
     route::{
         EnvironmentRoute, InvestmentId, NodeFury, RouteStage, TrotterTheme, companion_tests::tea,
@@ -107,11 +107,7 @@ fn battle_uses_moved_template_and_physical_level_values() {
     ] {
         let (mut route, mut run) = tea(effect, TeaOption::Event);
         let character = run.catalog().s2_character(100402).unwrap();
-        let unit = run.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        run.set_position(Position::Field(0), Some(unit)).unwrap();
+        crate::tests::place_unit(&mut run, Position::Field(0), character, 1);
         route.index = index;
         route.sync_version(&run);
         let mut game = MatchSession::new(run, route).unwrap();
@@ -177,11 +173,7 @@ fn silver_wolf_replacements_use_the_attempt_not_the_preview() {
     use crate::simulation::DropTrigger;
     let (mut route, mut run) = tea(106008, TeaOption::Event);
     let character = run.catalog().s2_character(150602).unwrap();
-    let wolf = run.insert_unit(Unit {
-        character,
-        stars: 3,
-    });
-    run.set_position(Position::Field(0), Some(wolf)).unwrap();
+    crate::tests::place_unit(&mut run, Position::Field(0), character, 3);
     for id in [353303, 353405, 353505] {
         run.choose_silver_wolf_console(id).unwrap();
     }
@@ -223,11 +215,7 @@ fn virus_can_replace_the_last_super_trotter_after_a_route_swap() {
     for (option, index) in [(TeaOption::Heal, 21), (TeaOption::Event, 16)] {
         let (mut route, mut run) = tea(106003, option);
         let character = run.catalog().s2_character(150602).unwrap();
-        let wolf = run.insert_unit(Unit {
-            character,
-            stars: 3,
-        });
-        run.set_position(Position::Field(0), Some(wolf)).unwrap();
+        crate::tests::place_unit(&mut run, Position::Field(0), character, 3);
         for id in [353303, 353405, 353505] {
             run.choose_silver_wolf_console(id).unwrap();
         }
@@ -293,11 +281,7 @@ fn virus_can_replace_the_last_super_trotter_after_a_route_swap() {
 fn silver_wolf_targets_only_resolved_combat_slots() {
     let (mut route, mut run) = tea(106008, TeaOption::Event);
     let character = run.catalog().s2_character(150602).unwrap();
-    let wolf = run.insert_unit(Unit {
-        character,
-        stars: 1,
-    });
-    run.set_position(Position::Field(0), Some(wolf)).unwrap();
+    crate::tests::place_unit(&mut run, Position::Field(0), character, 1);
     run.choose_silver_wolf_console(353303).unwrap();
     route.index = 8;
     for _ in 0..2 {

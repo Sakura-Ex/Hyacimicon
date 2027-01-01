@@ -119,7 +119,9 @@ static WISH_CATALOG: LazyLock<Arc<CharacterCatalog>> = LazyLock::new(|| catalog(
 fn catalog(wish: bool) -> Arc<CharacterCatalog> {
     let mut catalog =
         CharacterCatalog::new(TIERS.map(|tier| vec![CharacterSpec { max_stars: 3 }; tier.len()]));
-    catalog.bind_s2_roles(&ROLES).unwrap();
+    catalog
+        .bind_s2_roles(&ROLES)
+        .expect("S2 角色目录与费用表一一对应");
     super::traits::register(&mut catalog, wish);
     Arc::new(catalog)
 }
@@ -192,7 +194,7 @@ fn inputs(selected: PortalId, id: PortalId, rng: &mut Draws) -> EnvironmentInput
         concept_balance: Some(ConceptBalance::AddToStandard),
         ..Default::default()
     };
-    let character = |role| CATALOG.s2_character(role).unwrap();
+    let character = |role| CATALOG.s2_character(role).expect("角色从 S2 费用表抽取");
     match id.0 {
         103 => {
             use CrystalQuality::*;
@@ -209,7 +211,7 @@ fn inputs(selected: PortalId, id: PortalId, rng: &mut Draws) -> EnvironmentInput
         118 => {
             let emblem = rng.pick(STAR_EMBLEMS);
             let members: Vec<_> = data::star_emblem(emblem)
-                .unwrap()
+                .expect("星徽目录包含已抽取的星徽")
                 .members
                 .iter()
                 .filter_map(|&r| CATALOG.s2_character(r))
@@ -302,7 +304,10 @@ fn lineup<const N: usize>(
                 Position::Field(front - 1)
             };
             index += 1;
-            (CATALOG.s2_character(role).unwrap(), pos)
+            (
+                CATALOG.s2_character(role).expect("角色从 S2 费用表抽取"),
+                pos,
+            )
         }),
     }
 }
@@ -386,7 +391,9 @@ pub(super) fn start(
     run.start_apprentice();
     run.traits.enable_character_offers();
     run.enable_s2_trailblaze_shop();
-    assert!(run.enable_aha(CATALOG.s2_trait(200702).unwrap(), |n| rng.below(n)));
+    let trait_id = |n| CATALOG.s2_trait(n).expect("开局羁绊已在 S2 目录登记");
+    let elation = trait_id(200702);
+    assert!(run.enable_aha(elation, |n| rng.below(n)));
     // 4.8 图鉴给出五、六欢愉的商品档位。第五格暂按以下相对权重抽取。
     let five = crate::shop::AhaShopWeights {
         character: 6,
@@ -408,14 +415,14 @@ pub(super) fn start(
         },
     );
     run.enable_imbibitor(
-        CATALOG.s2_character(121302).unwrap(),
-        [200602, 200402, 201002, 200802].map(|n| CATALOG.s2_trait(n).unwrap()),
+        CATALOG.s2_character(121302).expect("S2 目录包含饮月"),
+        [200602, 200402, 201002, 200802].map(trait_id),
     );
     // 幻乐之主只占一份库存，随升费切换实际角色和费用。
     assert!(run.enable_moon_lord(crate::traits::MoonLordRules::new(
-        CATALOG.s2_character(151112).unwrap(),
-        CATALOG.s2_trait(200702).unwrap(),
-        CATALOG.s2_trait(100302).unwrap(),
+        CATALOG.s2_character(151112).expect("S2 目录包含阿哈"),
+        elation,
+        trait_id(100302),
     )));
     run.enable_spotlights(SpotlightRules {
         extended_discount: account.extended_discount,
@@ -452,7 +459,11 @@ fn enable_moon(
                     .expect("S2 character tier"),
             )
         };
-        let aha = R::Character(run.catalog().s2_character(151112).unwrap());
+        let aha = R::Character(
+            run.catalog()
+                .s2_character(151112)
+                .expect("愿力目录包含阿哈"),
+        );
         let rewards: [Box<[R]>; 10] = [
             Box::new([R::Coins(3)]),
             Box::new([role(1), role(2), role(3)]),
@@ -475,182 +486,17 @@ fn enable_moon(
             Box::new([R::Coins(30), R::Box(BoxKind::Privilege)]),
             Box::new([R::Coins(99), aha.clone(), aha.clone(), aha]),
         ];
-        assert!(run.enable_wish(run.catalog().s2_trait(100302).unwrap(), rewards));
+        assert!(
+            run.enable_wish(
+                run.catalog()
+                    .s2_trait(100302)
+                    .expect("愿力目录包含幻月游戏"),
+                rewards
+            )
+        );
     }
     run.enable_moon_game(moon);
 }
 
 #[cfg(test)]
-pub(crate) fn s2_fixture() -> crate::RunState {
-    fixture(&CATALOG)
-}
-
-#[cfg(test)]
-fn fixture(catalog: &Arc<CharacterCatalog>) -> crate::RunState {
-    use crate::{Health, RunState, shop::CardPool};
-    let mut run = RunState::with_card_pool(
-        Layout {
-            field: 10,
-            bench: 9,
-            offers: 5,
-        },
-        CardPool::new(Arc::clone(catalog)),
-    )
-    .with_equipment_catalog(GEAR.catalog.clone());
-    run.set_health(Health {
-        current: 100,
-        maximum: 100,
-    });
-    assert!(run.set_shop_progress(10, 0));
-    run
-}
-
-#[cfg(test)]
-mod fury;
-#[cfg(test)]
-mod moon;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn fixed_rewards_follow_plane_limits_and_grant_whole_gifts() {
-        use crate::{
-            board::BenchOccupant,
-            items::{DICE, EquipmentBoxKind, ProjectorKind, WEALTH_DIAMOND},
-        };
-        use CrystalQuality::{Blue, Gold};
-        let mut seen = [false; 2];
-        for seed in 0..128 {
-            let mut rng = super::super::Streams::new(seed).begin(
-                super::super::Stream::Opening,
-                #[cfg(feature = "diagnostics")]
-                false,
-            );
-            let mut draw = |n| inputs(PortalId(n), PortalId(n), &mut rng);
-            assert_eq!(draw(103).crystal_qualities, Some([Blue, Blue, Gold]));
-            for id in [115, 116] {
-                let [a, b, c] = draw(id).peppy.unwrap().emblems;
-                assert!(a != b && b != c && a != c);
-            }
-            let contract = draw(118).contract.unwrap();
-            for (ch, cap) in contract.boss_recruits.into_iter().zip([3, 4, 5]) {
-                assert!(CATALOG.get(ch).base_cost <= cap);
-                assert!(
-                    data::star_emblem(contract.emblem)
-                        .unwrap()
-                        .members
-                        .contains(&CATALOG.s2_role(ch).unwrap())
-                );
-            }
-            let id = PortalId(134);
-            let game = start(
-                super::super::StepKey::next(),
-                crate::Difficulty::A5.first_stage(),
-                ([id, PortalId(101), PortalId(102)], 0),
-                super::super::RunAccount::STANDARD,
-                (
-                    Arc::new(crate::opponents::Plan::draw(false, |_| 0)),
-                    crate::traits::MoonRoute::Experience,
-                ),
-                &[1001, 2002],
-                &mut rng,
-            )
-            .unwrap();
-            let mut run = game.session().run().clone();
-            let before = run.economy.coins();
-            assert!(
-                run.environment
-                    .as_mut()
-                    .and_then(|env| env.advance_countdown(11))
-                    .is_none()
-            );
-            let gift = run
-                .environment
-                .as_mut()
-                .and_then(|env| env.advance_countdown(1))
-                .unwrap();
-            run.grant_bundle(gift);
-            assert!(
-                run.environment
-                    .as_mut()
-                    .and_then(|env| env.advance_countdown(1))
-                    .is_none()
-            );
-            let hiring=run.board.bench().iter().flatten().filter(|slot|matches!(slot,BenchOccupant::Box(b) if b.kind==EquipmentBoxKind::Hiring(5))).count();
-            assert_eq!(run.items.equipment().len(), 1);
-            match run.items.equipment()[0].definition_id {
-                WEALTH_DIAMOND => {
-                    seen[0] = true;
-                    assert_eq!(
-                        (
-                            run.economy.coins(),
-                            hiring,
-                            run.items.projector_uses(ProjectorKind::Perfect)
-                        ),
-                        (before + 20, 0, 0)
-                    );
-                }
-                DICE => {
-                    seen[1] = true;
-                    assert_eq!(
-                        (
-                            run.economy.coins(),
-                            hiring,
-                            run.items.projector_uses(ProjectorKind::Perfect)
-                        ),
-                        (before, 2, 1)
-                    );
-                }
-                _ => panic!(),
-            }
-        }
-        assert_eq!(seen, [true, true]);
-    }
-    #[test]
-    fn all_openings() {
-        assert!(
-            PORTALS
-                .windows(2)
-                .all(|pair| pair[0].number() < pair[1].number())
-        );
-        assert_eq!(GEAR.advanced.len(), 36);
-        assert_eq!(OTHER_AFFIXES.len(), 43);
-        for seed in 0..32 {
-            let mut rng = super::super::Streams::new(seed).begin(
-                super::super::Stream::Opening,
-                #[cfg(feature = "diagnostics")]
-                false,
-            );
-            for id in PORTALS {
-                let [a, b, _] = offer(&[id], &mut rng);
-                let game = start(
-                    super::super::StepKey::next(),
-                    crate::Difficulty::A5.first_stage(),
-                    ([id, a, b], 0),
-                    super::super::RunAccount::STANDARD,
-                    (
-                        Arc::new(crate::opponents::Plan::draw(false, |_| 0)),
-                        crate::traits::MoonRoute::Experience,
-                    ),
-                    &[1001, 2002],
-                    &mut rng,
-                )
-                .unwrap_or_else(|e| panic!("{seed} {id:?} {e:?}"));
-                assert!(game.session().run().traits.moon_lord_progress().is_some());
-                if let Some((pack, _)) = data::concept_pack(id.0) {
-                    assert_eq!(game.session().run().economy.coins(), 3 + pack.pack_coins);
-                }
-                assert_eq!(
-                    game.session()
-                        .run()
-                        .environment()
-                        .map(|env| env.selected)
-                        .unwrap()
-                        .portal_id,
-                    id.0
-                );
-            }
-        }
-    }
-}
+pub(super) mod tests;

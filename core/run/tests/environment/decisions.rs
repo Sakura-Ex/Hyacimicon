@@ -1,6 +1,5 @@
 //! 通过公开接口回放同一局的各类选择。战果、账号权限、候选权重和光环数值都是确定的测试输入。
 use super::*;
-use run_core::route::session::{Offer, Reroll};
 use run_core::{
     effect::EffectSource,
     environment::InvestmentQuality::{Gold, Prismatic, Silver},
@@ -8,7 +7,7 @@ use run_core::{
         InvestmentId, NodeKind, ROUTE,
         session::{
             Action, ActionResult, BattleReport, Decision, DecisionSession, EncounterPool,
-            MemberBonuses,
+            MemberBonuses, Offer, Reroll,
         },
     },
     spotlight::{SpotlightMode, SpotlightOption, SpotlightRules},

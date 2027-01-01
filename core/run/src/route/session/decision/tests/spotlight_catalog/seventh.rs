@@ -1,15 +1,16 @@
 //! 4.8 第七批，检验规则绑定、变换、闭关、经济分支和战斗参数。
 use super::*;
-use crate::route::session::LineupAction;
-use crate::spotlight::{BattleSpotlight, SpotlightError, SpotlightImplant};
+use crate::{
+    route::session::LineupAction,
+    spotlight::{BattleSpotlight, SpotlightError, SpotlightImplant},
+};
 
 #[test]
 fn gravity_and_action_effects_use_per_attempt_counts() {
     for n in [100900, 110301, 110302, 110303] {
         let (mut g, [one, ..]) = setup();
         choose(&mut g, SpotlightMode::Boss, n, one);
-        let first = start(&mut g);
-        let roster = g.session().battle_roster(first.id).unwrap();
+        let roster = signed_roster(&mut g);
         let m = &roster.members[0];
         let light = m.spotlight.unwrap();
         assert_eq!(m.spotlight_id.unwrap().number(), n);
@@ -188,11 +189,7 @@ fn retreat_locks_one_card_and_the_field_name_until_real_entries() {
     assert_eq!(turbulent.retreat_remaining(two), Some(5));
     assert_eq!(turbulent.unit(two).character, ch);
     assert_eq!(r.sell_unit(two), 0);
-    let other = r.insert_unit(Unit {
-        character: ch,
-        stars: 1,
-    });
-    r.set_position(Position::Bench(1), Some(other)).unwrap();
+    let other = crate::tests::place_unit(r, Position::Bench(1), ch, 1);
     for slot in 0..2 {
         assert_eq!(
             r.swap_positions(Position::Bench(slot), Position::Field(1)),
@@ -462,8 +459,7 @@ fn boots_replace_ordinary_implant_and_count_owned_materials_on_field() {
         Action::Lineup(LineupAction::Swap(Position::Field(4), Position::Bench(0))),
     );
     assert_eq!(bonus(&g, one).speed, 40);
-    let battle = start(&mut g);
-    let roster = g.session().battle_roster(battle.id).unwrap();
+    let roster = signed_roster(&mut g);
     assert_eq!(
         roster.members[0].spotlight,
         Some(BattleSpotlight::Boots {

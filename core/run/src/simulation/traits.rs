@@ -17,7 +17,9 @@ pub(super) fn register(catalog: &mut CharacterCatalog, wish: bool) {
         } else {
             steps
         };
-        catalog.define_s2_trait(number, kind, steps).unwrap();
+        catalog
+            .define_s2_trait(number, kind, steps)
+            .expect("S2 羁绊表编号唯一且档位有序");
     }
     use crate::traits::{DANCE, RANGER, TargetRule};
     for (number, rule) in [
@@ -33,14 +35,14 @@ pub(super) fn register(catalog: &mut CharacterCatalog, wish: bool) {
         };
         let ids: Vec<_> = numbers
             .iter()
-            .map(|&n| catalog.s2_trait(n).unwrap())
+            .map(|&n| catalog.s2_trait(n).expect("固有羁绊已在 S2 档位表登记"))
             .collect();
         catalog.set_innate_traits(character, ids);
     }
     let (ids, kinds): (Vec<_>, Vec<_>) = data::CHIMERAS.iter().copied().unzip();
     let (basic, extra) =
         kinds.split_at(kinds.partition_point(|&kind| kind == ChimeraKind::Exclusive));
-    let garden = catalog.s2_trait(100202).unwrap();
+    let garden = catalog.s2_trait(100202).expect("S2 目录包含奇美拉花园");
     assert!(catalog.set_garden(garden, basic, extra));
     assert!(catalog.bind_s2_chimeras(&ids));
 }

@@ -46,7 +46,7 @@ fn tea_with_animals(effect: u32, choice: TeaOption, animals: bool) -> (RouteProg
 #[test]
 fn hacked_wave_replaces_all_normals_and_keeps_separate_trotter_ids() {
     use crate::{
-        Position, Unit,
+        Position,
         opponents::{MonsterId, SpawnId},
         route::session::MatchSession,
         simulation::DropTrigger,
@@ -56,11 +56,7 @@ fn hacked_wave_replaces_all_normals_and_keeps_separate_trotter_ids() {
             let (mut route, mut run) = tea_with_animals(111003, choice, true);
             assert!(!run.companion.hacked_trotter);
             let character = run.catalog().s2_character(100402).unwrap();
-            let unit = run.insert_unit(Unit {
-                character,
-                stars: 1,
-            });
-            run.set_position(Position::Field(0), Some(unit)).unwrap();
+            crate::tests::place_unit(&mut run, Position::Field(0), character, 1);
             route.index = 9;
             route.sync_version(&run);
             assert_eq!(route.current().kind, NodeKind::Battle);

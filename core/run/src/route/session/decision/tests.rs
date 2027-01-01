@@ -1,4 +1,3 @@
-use crate::route::session::{Offer, Reroll};
 mod encounter;
 mod refresh;
 mod spotlight;
@@ -9,7 +8,10 @@ use super::*;
 use crate::{
     Health,
     items::CrystalReward,
-    route::RouteProgress,
+    route::{
+        RouteProgress,
+        session::{Offer, Reroll},
+    },
     tests::{place_front, state},
 };
 
@@ -29,12 +31,7 @@ fn win(attempt: AttemptId, drops: &mut Vec<CrystalDrop>) -> Action<'_> {
 
 #[test]
 fn replay_third_plane_with_reroll_gift_and_supply() {
-    let mut run = state();
-    place_front(&mut run);
-    run.set_health(Health {
-        current: 100,
-        maximum: 100,
-    });
+    let run = crate::tests::battle_state();
     let route = RouteProgress {
         index: 16,
         ..RouteProgress::default()
@@ -177,12 +174,7 @@ fn replay_third_plane_with_reroll_gift_and_supply() {
 
 #[test]
 fn strategy_master_grant_resumes_after_nested_gold_choice() {
-    let mut run = state();
-    place_front(&mut run);
-    run.set_health(Health {
-        current: 100,
-        maximum: 100,
-    });
+    let run = crate::tests::battle_state();
     let route = RouteProgress {
         index: 1,
         environment: crate::route::EnvironmentRoute::StrategyMaster,

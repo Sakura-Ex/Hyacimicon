@@ -1,7 +1,11 @@
 //! 110801 至 120202。战果通过真实操作提交，覆盖重复签发、结算校验和持有者离场。
 use super::*;
-use crate::route::session::{GearAction, LineupAction, ShopAction};
-use crate::{board::BenchOccupant, items::EquipmentBoxKind, spotlight::BattleSpotlight};
+use crate::{
+    board::BenchOccupant,
+    items::EquipmentBoxKind,
+    route::session::{GearAction, LineupAction, ShopAction},
+    spotlight::BattleSpotlight,
+};
 
 #[test]
 fn four_dimensional_bond_requires_cost_four_and_only_pays_once_per_entry() {
@@ -39,8 +43,7 @@ fn four_dimensional_bond_requires_cost_four_and_only_pays_once_per_entry() {
         .unwrap();
     r.enter_member_node();
     assert_eq!(books(r), 2);
-    let battle = start(&mut g);
-    let roster = g.session().battle_roster(battle.id).unwrap();
+    let roster = signed_roster(&mut g);
     assert!(roster.members[3].trait_ids.contains(&400202));
 }
 
@@ -75,11 +78,7 @@ fn blue_star_spreads_from_pre_entry_snapshot_and_keeps_marks_on_repurchase() {
     assert!(r.sell_unit(two) > 0);
     assert_eq!(bonus(&fork, one).power, 30);
     let r = &mut fork.session.run;
-    let other = r.insert_unit(Unit {
-        character: ch,
-        stars: 1,
-    });
-    r.set_position(Position::Field(1), Some(other)).unwrap();
+    let other = crate::tests::place_unit(r, Position::Field(1), ch, 1);
     assert_eq!(bonus(&fork, other).power, 15);
     submit(
         &mut fork,
@@ -395,8 +394,7 @@ fn lucky_hero_tracks_current_chance_not_only_its_passive() {
     choose(&mut g, SpotlightMode::Boss, 120201, one);
     let b = bonus(&g, one);
     assert_eq!((b.lucky_chance, b.lucky_damage), (20, 0));
-    let signed = start(&mut g);
-    let roster = g.session().battle_roster(signed.id).unwrap();
+    let roster = signed_roster(&mut g);
     let rule = roster.members[0].spotlight.unwrap();
     assert_eq!(rule, BattleSpotlight::LuckyHero);
     assert_eq!(rule.extra_lucky_damage(20.), 20.);

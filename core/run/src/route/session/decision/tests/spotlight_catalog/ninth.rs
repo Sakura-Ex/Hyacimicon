@@ -1,13 +1,14 @@
 //! 最后五项。角色的原始羁绊、有效人数与仅供战斗借用的效果分别核对。
 use super::*;
-use crate::route::session::LineupAction;
-use crate::spotlight::{BattleSpotlight, SitUpEffect};
+use crate::{
+    route::session::LineupAction,
+    spotlight::{BattleSpotlight, SitUpEffect},
+};
 
 fn sign(id: u32) -> (MemberBonuses, BattleSpotlight) {
     let (mut g, [one, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, id, one);
-    let b = start(&mut g);
-    let roster = g.session().battle_roster(b.id).unwrap();
+    let roster = signed_roster(&mut g);
     let m = &roster.members[0];
     assert_eq!(m.spotlight_id.unwrap().number(), id);
     (m.investment, m.spotlight.unwrap())
@@ -95,8 +96,7 @@ fn savior_removes_memberships_and_borrows_only_active_front_groups() {
     for i in 1..=3 {
         r.add_extra_trait(r.unit(r.board.field()[i].unwrap()).character, follow);
     }
-    let b = start(&mut g);
-    let roster = g.session().battle_roster(b.id).unwrap();
+    let roster = signed_roster(&mut g);
     assert_eq!(roster.members[0].trait_ids, [400402]);
     assert_eq!(
         roster.members[0].borrowed_traits(),
@@ -129,11 +129,7 @@ fn destiny_doubles_each_eligible_trait_once_across_equipment_and_other_sources()
     assert_eq!(r.traits.status(extra).members, 2);
     assert_eq!(r.battle_trait_ids(ch), [100502, 200202, 200102]);
     let first = r.spotlights.history()[0].handle;
-    let other = r.insert_unit(Unit {
-        character: ch,
-        stars: 1,
-    });
-    r.set_position(Position::Bench(1), Some(other)).unwrap();
+    crate::tests::place_unit(r, Position::Bench(1), ch, 1);
     r.swap_positions(Position::Field(0), Position::Bench(1))
         .unwrap();
     assert_eq!(r.traits.status(a).members, 5);
@@ -236,11 +232,7 @@ fn dragons() -> (
         current: 100,
         maximum: 100,
     });
-    let unit = run.insert_unit(Unit {
-        character: source,
-        stars: 1,
-    });
-    run.set_position(Position::Field(0), Some(unit)).unwrap();
+    let unit = crate::tests::place_unit(&mut run, Position::Field(0), source, 1);
     run.enable_spotlights(SpotlightRules {
         reselection: true,
         ..Default::default()
@@ -296,11 +288,7 @@ fn summoned_twin_never_inherits_regular_copies_contribution_or_battle_rule() {
         let r = &mut g.session.run;
         r.swap_positions(Position::Field(0), Position::Bench(0))
             .unwrap();
-        let standin = r.insert_unit(Unit {
-            character: other,
-            stars: 1,
-        });
-        r.set_position(Position::Field(4), Some(standin)).unwrap();
+        let standin = crate::tests::place_unit(r, Position::Field(4), other, 1);
         choose(&mut g, SpotlightMode::Boss, light, standin);
         let r = &mut g.session.run;
         let target = options[2];

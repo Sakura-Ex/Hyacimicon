@@ -142,30 +142,25 @@ impl RunState {
         let ceiling = lord.cost.min(5);
         let mut previous = None;
         for _ in 0..if lord.cost == 4 { 1 } else { 2 } {
-            let pool = self.pool.as_ref().unwrap();
-            let eligible = || {
-                self.shop
-                    .offers()
-                    .iter()
-                    .enumerate()
-                    .skip(protected)
-                    .filter_map(|(index, offer)| {
-                        let ch = (*offer)?;
-                        let next = self.actual_cost(ch).next_regular()?;
-                        let group = self.draw_group(super::DealTarget::ExactCost(next));
-                        (Some(index) != previous
-                            && next.number() <= ceiling
-                            && pool.available(group) > 0)
-                            .then_some((index, ch, group))
-                    })
-            };
-            let count = eligible().count();
-            if count == 0 {
+            let eligible = self
+                .shop
+                .offers()
+                .iter()
+                .enumerate()
+                .skip(protected)
+                .filter_map(|(index, offer)| {
+                    let ch = (*offer)?;
+                    let next = self.actual_cost(ch).next_regular()?;
+                    let group = self.draw_group(super::DealTarget::ExactCost(next));
+                    (Some(index) != previous
+                        && next.number() <= ceiling
+                        && self.pool.as_ref()?.available(group) > 0)
+                        .then_some((index, ch, group))
+                });
+            let Some((index, old, group)) = crate::sampling::pick(eligible, &mut below) else {
                 break;
-            }
-            let pick = if count == 1 { 0 } else { below(count) };
-            let (index, old, group) = eligible().nth(pick).unwrap();
-            let pool = self.pool.as_mut().unwrap();
+            };
+            let pool = self.pool.as_mut().expect("候选已通过本局牌库库存校验");
             let replacement = pool.draw_group(group, &mut below);
             pool.return_copies(old, self.shop.offered_unit(index, old).copies());
             if let Some(stars) = self.shop.offer_stars.get_mut(index) {

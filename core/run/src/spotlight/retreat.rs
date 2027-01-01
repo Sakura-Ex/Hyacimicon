@@ -53,7 +53,11 @@ impl RunState {
             self.write_position(overflow, Some(displaced));
         }
         self.write_position(slot, Some(id));
-        let record = self.spotlights.history.last_mut().unwrap();
+        let record = self
+            .spotlights
+            .history
+            .last_mut()
+            .expect("闭关光环已登记到选择历史");
         debug_assert_eq!(record.rule(), Rule::Retreat);
         record.retreat = Some(id);
         record.progress = wait;

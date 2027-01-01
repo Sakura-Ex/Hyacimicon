@@ -3,7 +3,6 @@ use crate::route::session::Reroll;
 use crate::{
     Layout,
     Position::*,
-    Unit,
     board::CharacterSpec,
     route::{NodeResult, session::MatchSession},
     traits::TraitKind,
@@ -43,11 +42,7 @@ fn fielded(n: usize) -> (RunState, TraitId) {
     assert!(run.set_shop_progress(10, 0));
     for i in 0..n {
         let character = run.catalog().character_id(1, i);
-        let unit = run.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        run.set_position(Field(i), Some(unit)).unwrap();
+        crate::tests::place_unit(&mut run, Field(i), character, 1);
     }
     (run, id)
 }
@@ -56,11 +51,7 @@ fn fielded(n: usize) -> (RunState, TraitId) {
 fn first_activation_and_reactivation_keep_pending_choices() {
     let (mut run, id) = fielded(2);
     let character = run.catalog().character_id(1, 10);
-    let unit = run.insert_unit(Unit {
-        character,
-        stars: 1,
-    });
-    run.set_position(Field(2), Some(unit)).unwrap();
+    crate::tests::place_unit(&mut run, Field(2), character, 1);
     assert!(run.traits.open_recruitment(|_| unreachable!()).is_none());
     run.add_extra_trait(character, id);
     let first = run.traits.open_recruitment(|_| 0).unwrap();
@@ -258,11 +249,7 @@ fn s2_rotation_includes_projector_snack_and_coins_without_making_fake_residents(
     for i in 0..5 {
         let character = run.catalog().character_id(1, i);
         run.add_extra_trait(character, trait_id);
-        let unit = run.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        run.set_position(Field(i), Some(unit)).unwrap();
+        crate::tests::place_unit(&mut run, Field(i), character, 1);
         if i == 2 {
             let offer = run.traits.open_recruitment(|n| n - 1).unwrap();
             assert!(!offer.can_refresh);
@@ -368,11 +355,7 @@ fn cat_thief_tracks_live_residents_after_merges_and_reactivation() {
     assert!(run.set_shop_progress(10, 0));
     for i in 0..3 {
         let character = run.catalog().character_id(1, i);
-        let unit = run.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        run.set_position(Field(i), Some(unit)).unwrap();
+        crate::tests::place_unit(&mut run, Field(i), character, 1);
     }
     for (qty, rate) in [(1, 0.1), (1, 0.2), (2, 0.3)] {
         for _ in 0..qty {
@@ -414,11 +397,7 @@ fn full_garden_keeps_gather_and_recruitment_effects_separate() {
     let odds = *run.shop_cost_odds();
     for i in 0..10 {
         let character = run.catalog().character_id(1, i);
-        let unit = run.insert_unit(Unit {
-            character,
-            stars: 1,
-        });
-        run.set_position(Field(i), Some(unit)).unwrap();
+        crate::tests::place_unit(&mut run, Field(i), character, 1);
     }
     assert_eq!((run.health().current, run.economy.coins()), (70, 7));
     let squad = run.traits.battle_garden(&[]).unwrap();

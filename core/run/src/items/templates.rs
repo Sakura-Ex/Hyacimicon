@@ -270,12 +270,12 @@ impl RunState {
     }
 
     pub(crate) fn enter_hotel(&mut self, reward: bool, draw: crate::effect::Draw<'_>) {
-        if self.items.templates.is_none() {
-            return;
-        }
         self.sync_templates();
         let eats = self.items.dish_holder(SWEET_POTATO).is_some();
-        let view = &mut self.items.templates.as_mut().unwrap().visible;
+        let Some(data) = &mut self.items.templates else {
+            return;
+        };
+        let view = &mut data.visible;
         if reward {
             view.bites_left = BITES
         }

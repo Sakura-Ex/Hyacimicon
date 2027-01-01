@@ -18,6 +18,25 @@ const ASCENDED: [u8; 65] = [
     1, 0, 0, 30,
 ];
 
+// 成交前确定全部候选。招募和变换共用检查，抽取失败时仍保留货架、原角色和余额。
+fn draw_candidates<const N: usize, T>(
+    candidates: impl Iterator<Item = T> + Clone,
+    below: impl FnMut(usize) -> usize,
+) -> Result<[T; N], PurchaseError> {
+    let count = candidates.clone().count();
+    let indices =
+        crate::sampling::try_distinct_prefix::<N>(count, N, below).map_err(|err| match err {
+            crate::choice::PoolError::Insufficient { .. } => PurchaseError::InsufficientCandidates,
+            error => PurchaseError::Draw(error),
+        })?;
+    Ok(indices.map(|i| {
+        candidates
+            .clone()
+            .nth(i)
+            .expect("抽取的是同一份候选中的有效下标")
+    }))
+}
+
 /// 上架时确定的神迹。ID 对应图鉴中该形态的 stages 条目。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Miracle {
@@ -131,7 +150,10 @@ impl Miracle {
             308 | 408 => run.grant_recruits::<1>(|run, ch| run.character_cost(ch) == 4, below)?,
             309 | 409 => run.grant_recruits::<1>(|run, ch| run.character_cost(ch) == 5, below)?,
             311 | 411 => run.grant_recruits::<2>(
-                |run, ch| run.character_cost(ch) == 4 && !run.pool.as_ref().unwrap().owns(ch),
+                |run, ch| {
+                    run.character_cost(ch) == 4
+                        && run.pool.as_ref().is_some_and(|pool| !pool.owns(ch))
+                },
                 below,
             )?,
             337 | 437 => run.grant_all_fives()?,

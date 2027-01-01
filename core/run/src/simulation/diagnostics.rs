@@ -191,7 +191,7 @@ impl RunSession {
     /// 重建首屏。用 [Self::replay_next] 或手动提交操作，逐步核验参数、随机流、候选和局面。
     pub fn replay(trace: Trace) -> Result<Self, Error> {
         let mut session = Self::with_account_trace(trace.seed, trace.account, true);
-        let log = session.log.as_mut().unwrap();
+        let log = session.log.as_mut().expect("回放创建时已启用记录");
         if trace.version != log.trace.version
             || trace.companion != log.trace.companion
             || trace.opponent_draws != log.trace.opponent_draws

@@ -205,7 +205,7 @@ impl super::Traits {
 
 impl RunState {
     pub(crate) fn enable_s2_trailblaze_shop(&mut self) {
-        let id = self.catalog.s2_trait(100502).unwrap();
+        let id = self.catalog.s2_trait(100502).expect("S2 目录包含开拓银轨");
         let goods = shelf::goods(&self.catalog);
         assert!(self.bind_trailblaze_shop(id, goods.into_boxed_slice(), true));
         let pam = self.catalog.s2_character(crate::items::PAM);

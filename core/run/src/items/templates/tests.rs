@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
     Position::*,
-    Unit,
     items::{Consumable, ReforgeTarget},
     route::RouteProgress,
     route::{
@@ -20,12 +19,12 @@ fn lineup(trait_number: u32, count: usize, dish_roll: usize) -> RunState {
     {
         let ch = run.catalog().s2_character(role).unwrap();
         run.add_extra_trait(ch, id);
-        let unit = run.insert_unit(Unit {
-            character: ch,
-            stars: 1 + u8::from(i == 0),
-        });
-        run.set_position(Field(if i < 3 { i } else { i + 1 }), Some(unit))
-            .unwrap();
+        crate::tests::place_unit(
+            &mut run,
+            Field(if i < 3 { i } else { i + 1 }),
+            ch,
+            1 + u8::from(i == 0),
+        );
     }
     run.draw_templates(&mut |n| match n {
         2800 => 0,
@@ -154,11 +153,7 @@ fn sweet_potato_bites_follow_the_menu_and_reset_on_rewards() {
     assert_eq!(r.trait_equipment().unwrap().bites_left, 2);
     let ch = r.catalog().s2_character(111202).unwrap();
     r.add_extra_trait(ch, r.catalog().s2_trait(HOTEL).unwrap());
-    let unit = r.insert_unit(Unit {
-        character: ch,
-        stars: 1,
-    });
-    r.set_position(Field(4), Some(unit)).unwrap();
+    crate::tests::place_unit(&mut r, Field(4), ch, 1);
     for _ in 0..4 {
         r.enter_hotel(false, &mut |_| panic!())
     }
