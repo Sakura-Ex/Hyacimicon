@@ -219,6 +219,7 @@ impl Book {
         self.current.iter().flatten().count() as u8 - u8::from(self.moon.is_some())
     }
 
+    #[inline]
     pub(super) fn visible(&self) -> [Option<usize>; 3] {
         self.current.map(|entry| {
             if self.dormant && entry == self.moon {
@@ -268,6 +269,7 @@ impl Book {
     }
 
     /// 同一角色的两枚光环都贡献难度，只有最后一枚提供成员加成。
+    #[inline]
     pub fn owned(&self) -> impl Iterator<Item = &SpotlightRecord> {
         self.current_indices().map(|i| &self.history[i])
     }
@@ -316,6 +318,7 @@ impl Book {
         }
     }
 
+    #[inline]
     pub(super) fn current_indices(&self) -> impl Iterator<Item = usize> + use<> {
         self.visible().into_iter().flatten()
     }
