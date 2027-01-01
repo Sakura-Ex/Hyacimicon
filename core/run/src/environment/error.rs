@@ -4,6 +4,10 @@ use super::{
 };
 
 /// 开局或刷新失败的具体原因。失败时保留菜单和版本，可修正输入后重试。
+///
+/// 用 [`Self::Selection`] 处理过期或耗尽的菜单，用 [`Self::Missing`] 找到还需补交的目录或回放输入。
+/// [`Self::Replay`] 和 [`Self::Affix`] 给出具体不一致的记录。[`Self::Opening`] 指向开局阵容。
+/// [`Self::Unsupported`] 表示该赛季关联尚无可调用的环境规则。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvironmentError {
     /// 开局选择的身份、候选或刷新次数不符。
@@ -78,7 +82,9 @@ pub enum RequiredInput {
     BoxOffers(EquipmentBoxKind),
     /// 装备定义缺失或类别与规则要求不符。
     Equipment {
+        /// 待核对的装备定义编号。
         definition: u32,
+        /// 该环境要求在装备目录中查到的类别。
         expected: EquipmentKind,
     },
 }
@@ -100,17 +106,32 @@ pub enum ReplayError {
     /// 发牌次数或货位越界。
     TwoStarTrial(TwoStarTrial),
     /// 轮换费用不在一至五费范围内。
-    RotationCost { entry: usize, cost: u8 },
+    RotationCost {
+        /// 从 1 起算的正式入场序号。
+        entry: usize,
+        /// 回放给出的费用档，合法范围为 `1..=5`。
+        cost: u8,
+    },
     /// 蓝海的目标又指向蓝海。
     RecursiveBlueOcean,
     /// 概念礼包中固定角色的赛季编号不匹配。
-    WrongConceptRole { expected: u32, actual: u32 },
+    WrongConceptRole {
+        /// 该礼包位置要求的 S2 角色编号。
+        expected: u32,
+        /// 开局角色目录中绑定的实际 S2 编号。
+        actual: u32,
+    },
     /// 角色不属于本次礼包的可选范围。
     ConceptDraw(CharacterId),
     /// 合约星徽没有对应的赛季成员表。
     ContractEmblem(u32),
     /// 该位面奖励的角色不属于合约星徽。
-    ContractMember { plane: u8, character: CharacterId },
+    ContractMember {
+        /// 奖励所属位面，第一位面记为 1。
+        plane: u8,
+        /// 与合约星徽不匹配的局内角色定义。
+        character: CharacterId,
+    },
     /// 佩佩携带的装备不属于可用星徽。
     PeppyEmblem(u32),
     /// 转移记录指向无效槽位。
@@ -120,9 +141,17 @@ pub enum ReplayError {
     /// 获赠角色的费用、星级上限或赛季定位不符合成长要求。
     GrowthRecruit(CharacterId),
     /// 增量数量与起算节点不符。
-    GrowthLength { expected: usize, actual: usize },
+    GrowthLength {
+        /// 根据起算点和非补给节点数推得的增量条数。
+        expected: usize,
+        /// 实际传入的增量条数。
+        actual: usize,
+    },
     /// 指定入场序号的属性增量为零。
-    EmptyGrowthGain { entry: usize },
+    EmptyGrowthGain {
+        /// 增量为零的正式入场序号，从 1-1 记作第 1 次。
+        entry: usize,
+    },
     /// 角色不满足五费及二星上限要求。
     Hero(CharacterId),
     /// 角色不在四费目录中。

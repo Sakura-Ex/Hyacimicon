@@ -1,4 +1,28 @@
 //! 装备与道具库存。上阵、出售或合成时由运营状态同步羁绊和人口。
+//!
+//! 通过 [`crate::RunState::items`] 查看已签发的装备和消耗品，按实例提交穿戴或使用操作。
+//! [`crate::RunState::crystals`] 保留待开晶矿的品质与编号，开启后才能取得实际奖励。
+//! [`AhaEquipmentId`] 对应专属装备，使用 [`crate::route::session::AhaAction`] 提交。
+//!
+//! # 穿戴后按实例查找位置
+//!
+//! ```
+//! use run_core::{Layout, Position, RunState, Unit, items::EquipmentLocation};
+//! # use run_core::board::{CharacterCatalog, CharacterSpec};
+//!
+//! # let card = CharacterSpec { max_stars: 3 };
+//! # let catalog = CharacterCatalog::new([vec![card], vec![], vec![], vec![], vec![]]);
+//! # let character = catalog.character_id(1, 0);
+//! # let mut run = RunState::empty(Layout { offers: 0, field: 1, bench: 1 }, catalog.into());
+//! let owner = run.insert_unit(Unit { character, stars: 1 });
+//! run.set_position(Position::Field(0), Some(owner))?;
+//! let id = run.add_equipment(350201);
+//! assert!(run.equip_from_bag(id, owner));
+//! let piece = run.items().equipment().iter().find(|e| e.instance_id == id).unwrap();
+//! assert_eq!(piece.location, EquipmentLocation::Equipped { unit: owner, slot: 0 });
+//! assert!(!run.equip_from_bag(id, owner));
+//! # Ok::<(), run_core::board::PositionError>(())
+//! ```
 mod aha;
 mod catalog;
 mod consumable;
@@ -35,23 +59,33 @@ use crate::{RunState, UnitId, event::RunEvent, generated_run_catalog::star_emble
 
 const EQUIPMENT_SLOTS: usize = 3;
 
+/// 普通装备实例在当前局面中的唯一位置。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EquipmentLocation {
+    /// 部品栏，可按实例编号选择。
     Bag,
     /// 场上角色独立的普通改件位。
     Implant {
+        /// 占用独立改件位的角色实例。
         unit: UnitId,
     },
+    /// 角色的常规装备槽，槽位按角色分别编号。
     Equipped {
+        /// 当前穿戴者的局内实例。
         unit: UnitId,
+        /// 从零起算的装备槽下标，受 [`crate::RunState::equipment_slot_count`] 限制。
         slot: usize,
     },
 }
 
+/// 一件普通装备的实例快照。移动后可用实例编号重新查询位置。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Equipment {
+    /// 本局内区分同类装备的编号。消耗或移除后失效。
     pub instance_id: u32,
+    /// 当前装备在定义表中的编号。重铸后可能改变。
     pub definition_id: u32,
+    /// 读取快照时的部品栏或穿戴位置。
     pub location: EquipmentLocation,
 }
 
@@ -62,6 +96,7 @@ impl Equipment {
     }
 }
 
+/// 本局的装备与道具库存。通过 [`crate::RunState::items`] 区分独立实例和按次数叠放的道具。
 #[derive(Clone, Debug, Default)]
 pub struct Items {
     catalog: std::sync::Arc<EquipmentCatalog>,
@@ -165,6 +200,7 @@ impl Items {
             .count()
     }
 
+    /// 返回全部普通装备，包括部品栏、已穿戴装备与独立改件。移除后，后方元素的下标随之前移。
     pub fn equipment(&self) -> &[Equipment] {
         &self.equipment
     }
@@ -276,6 +312,11 @@ impl RunState {
         Some(price)
     }
 
+    /// 从 [`Items::equipment`] 当前切片中按下标取走一件装备，按需同步钻石和星徽效果。出售时应使用 [`Self::sell_equipment`] 结算金币。
+    ///
+    /// # 可能的 panic
+    ///
+    /// 下标越界时触发 panic。传入切片下标，装备实例编号用于查找该下标。
     pub fn remove_equipment(&mut self, index: usize) -> Equipment {
         self.items.forget_shared_aha(index);
         let item = self.items.equipment.remove(index);

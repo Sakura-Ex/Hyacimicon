@@ -2,28 +2,45 @@
 use super::{GrantedCrystalReward, Items, ProjectorKind, projector::ProjectorPlacement};
 use crate::{Position, RunState, Unit, UnitId, event::RunEvent};
 
+/// 奖励与道具栏使用的道具种类。按次数叠放的道具通过 [`crate::items::Items`] 的相应计数查询。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum Consumable {
+    /// 消耗一次，按槽位顺序卸下目标的普通装备。
     RemovalWrench,
+    /// 阿哈专用拆装扳手。
     AhaRemovalWrench,
+    /// 打开阿哈装备重铸候选的冶金炉。
     AhaFurnace,
+    /// 阿哈装备专用特权卡。
     AhaPrivilegeCard,
+    /// 可重复使用的精密扳手，自动卸装时优先使用。
     PrecisionWrench,
+    /// 为指定角色抽取推荐装备，确认领取时扣除。
     LuckyToken,
+    /// 复制一名三费及以下的角色。
     EmployeeProjector,
+    /// 复制一名一费角色。
     InternProjector,
+    /// 复制任意费用的合格角色。
     PerfectProjector,
+    /// 复制三费及以下的开拓银轨成员。
     TrailblazeProjector,
     /// 350112，仅限一费开拓银轨成员。
     InternTrailblazeProjector,
+    /// 复制任意费用的开拓银轨成员。
     PerfectTrailblazeProjector,
+    /// 重铸部品栏中的一件装备或角色身上的装备。
     Furnace,
+    /// 将符合条件的装备升级为特权版。
     PrivilegeCard,
     /// 350110，千星商会的可充能特权卡。
     ChamberCard,
+    /// 为指定的专属奇美拉增加一星副本。
     ChimeraProjector,
+    /// 使指定的专属奇美拉升一星。
     ChimeraSnack,
+    /// 以原始物品编号保留的其他道具。
     Other(u32),
 }
 
@@ -38,9 +55,12 @@ impl ConsumableId {
     }
 }
 
+/// 按领取顺序保存在道具栏中的独立道具。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConsumableInstance {
+    /// 本局签发的实例编号。消耗后同类新道具会获得新编号。
     pub id: ConsumableId,
+    /// 决定可用目标与消耗方式的种类。
     pub kind: Consumable,
 }
 

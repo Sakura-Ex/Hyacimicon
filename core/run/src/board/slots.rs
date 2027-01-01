@@ -3,6 +3,7 @@ use super::{
     BenchOccupant, EquipmentBox, FRONT_SLOTS, MAX_FIELD_UNITS, Position, PositionError, UnitId,
 };
 
+/// 场上、备战席和溢出区的当前占位。读取完整场上名单用 [`Self::field_slots`]，调整阵容用 [`crate::RunState::swap_positions`]。
 #[derive(Clone, Debug)]
 pub struct Board {
     pub(super) field: Vec<Option<UnitId>>,
@@ -32,6 +33,7 @@ impl Board {
     pub fn field(&self) -> &[Option<UnitId>] {
         &self.field
     }
+    /// 读取前台角色格，最多四格。特殊单位另见 [`Self::field_slots`]。
     pub fn front(&self) -> &[Option<UnitId>] {
         &self.field[..self.initial_slots.min(FRONT_SLOTS)]
     }
@@ -39,9 +41,11 @@ impl Board {
     pub fn back(&self) -> &[Option<UnitId>] {
         &self.field[self.front().len()..]
     }
+    /// 按格位读取常规备战席，保留空格与箱典。
     pub fn bench(&self) -> &[Option<BenchOccupant>] {
         &self.bench
     }
+    /// 按原格位读取溢出区。即使切片非空，也要检查是否仍有占用物。
     pub fn overflow(&self) -> &[Option<BenchOccupant>] {
         &self.overflow
     }

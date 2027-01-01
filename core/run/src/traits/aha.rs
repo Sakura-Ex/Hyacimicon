@@ -34,6 +34,7 @@ impl super::Traits {
         self.aha.as_ref().map_or(0, |aha| aha.stars)
     }
 
+    /// 按槽位列出当前生效的阿哈装备栏。降档后隐藏未开放栏位，升档时恢复。
     pub fn aha_slots(&self) -> &[Option<AhaEquipment>] {
         let Some(aha) = &self.aha else {
             return &[];
@@ -131,6 +132,7 @@ impl RunState {
         true
     }
 
+    /// 从专属部品栏取指定实例，在当前生效栏位穿戴或合成。实例无效或无法放入时返回 `false`，保留库存。
     pub fn equip_aha(&mut self, id: AhaEquipmentId) -> bool {
         let Some(aha) = &mut self.traits.aha else {
             return false;

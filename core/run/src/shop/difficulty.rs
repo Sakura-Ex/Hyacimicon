@@ -27,14 +27,23 @@ impl TryFrom<u8> for Difficulty {
 }
 
 impl Difficulty {
+    /// 大难度 A0，包含 3 级进度。
     pub const A0: Self = Self(0);
+    /// 大难度 A1，包含 3 级进度。
     pub const A1: Self = Self(1);
+    /// 大难度 A2，包含 3 级进度。
     pub const A2: Self = Self(2);
+    /// 大难度 A3，包含 5 级进度。
     pub const A3: Self = Self(3);
+    /// 大难度 A4，包含 7 级进度。
     pub const A4: Self = Self(4);
+    /// 大难度 A5，包含 10 级进度，新局默认使用第 1 级。
     pub const A5: Self = Self(5);
+    /// 大难度 A6，包含 10 级进度。
     pub const A6: Self = Self(6);
+    /// 大难度 A7，包含 10 级进度。
     pub const A7: Self = Self(7);
+    /// 大难度 A8，第 20 级后继续按扩展曲线计算敌人难度。
     pub const A8: Self = Self(8);
 
     // 20601 的脚本缺失。增量按原高难度曲线与 4.8 基础表之差暂定。

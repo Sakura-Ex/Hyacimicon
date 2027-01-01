@@ -16,29 +16,40 @@ pub use battle::{BattleChimera, BattleGarden, ChimeraEffect, ChimeraTrigger};
 pub struct ChimeraId(usize);
 
 impl ChimeraId {
+    /// 返回本局居民定义池中的零基下标，基础池在前，扩展池在后。
     pub fn index(self) -> usize {
         self.0
     }
 }
 
+/// 决定居民能否合成和接受专属道具的类别。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChimeraKind {
+    /// 普通居民，保留各个独立个体。
     Ordinary,
+    /// 可合成并使用花园专属道具的角色专属居民。
     Exclusive,
 }
 
+/// 一只已入住的奇美拉。相同种类和星级可以同时存在。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chimera {
+    /// 本局花园内的居民种类编号。
     pub id: ChimeraId,
+    /// 当前星级，合成后最高三星。
     pub stars: u8,
 }
 
 /// 奇美拉商店的单格内容。道具和金币与居民共用一次招聘机会。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecruitmentChoice {
+    /// 选择指定种类的一星奇美拉入住。
     Chimera(ChimeraId),
+    /// 领取奇美拉投影仪，之后指定复制对象。
     Projector,
+    /// 领取奇巧零食，之后指定升星对象。
     Snack,
+    /// 选择后直接领取指定数量的金币。
     Coins(u32),
 }
 impl RecruitmentChoice {
@@ -64,9 +75,12 @@ impl RecruitmentChoice {
     }
 }
 
+/// 当前一次招聘的可见选项，三格共用一次领取机会。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recruitment {
+    /// 按显示位置排列的居民、道具或金币。
     pub choices: [RecruitmentChoice; 3],
+    /// 本轮是否还允许整组重抽。
     pub can_refresh: bool,
 }
 
@@ -78,6 +92,7 @@ pub(crate) struct GardenDefinition {
     basic_count: usize,
 }
 
+/// 本局奇兽花园的能量、待招聘次数、已展示候选与在住居民。
 #[derive(Clone, Debug)]
 pub struct Garden {
     definition: Arc<GardenDefinition>,
@@ -109,6 +124,7 @@ impl Garden {
         self.definition.s2_ids.as_ref()?.get(id.index()).copied()
     }
 
+    /// 当前累积且尚未兑换招聘机会的花园能量。
     pub fn energy(&self) -> u32 {
         self.energy
     }
@@ -116,9 +132,11 @@ impl Garden {
     pub fn pending(&self) -> u32 {
         self.pending
     }
+    /// 返回当前在住个体，合成消耗的居民会从列表中移除。
     pub fn residents(&self) -> &[Chimera] {
         &self.residents
     }
+    /// 返回已展开的本轮候选。待招聘次数为正时也可能尚未展开。
     pub fn offer(&self) -> Option<Recruitment> {
         self.offer
     }
@@ -263,6 +281,7 @@ impl CharacterCatalog {
 }
 
 impl super::Traits {
+    /// 返回已登记的奇兽花园。羁绊暂时失活时仍可查询保留的居民和进度。
     pub fn garden(&self) -> Option<&Garden> {
         self.garden.as_deref()
     }

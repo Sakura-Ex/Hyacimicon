@@ -23,6 +23,7 @@ pub(super) struct InvestmentRegistration {
 }
 
 impl InvestmentRegistration {
+    /// 生成目录按游戏编号登记品质、可选位面和效果。`planes` 的低三位依次代表三个位面，零表示全部可选。
     pub const fn new(
         id: u32,
         quality: InvestmentQuality,
@@ -43,7 +44,7 @@ impl InvestmentRegistration {
 /// ```
 /// use run_core::route::InvestmentId;
 /// let id = InvestmentId::from_id(100101).ok_or("unknown")?;
-/// assert_eq!(id.id(),100101);
+/// assert_eq!(id.id(), 100101);
 /// # Ok::<(), &'static str>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

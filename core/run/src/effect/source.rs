@@ -68,6 +68,7 @@ pub struct EffectRecord {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum EffectStatus {
+    /// 当前参与规则计算与事件监听，具体效果仍需满足各自的触发条件。
     Active,
     /// 手动暂停。恢复时沿用原计数。
     Suspended,

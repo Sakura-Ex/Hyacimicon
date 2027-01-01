@@ -1,3 +1,30 @@
+//! 按上阵成员统计羁绊，保存指定对象、角色成长和专属商店进度。
+//!
+//! 在 [`crate::board::CharacterCatalog`] 中登记门槛和固有羁绊，布阵后从 [`Traits::status`] 读取人数与档位。
+//! 需要跟踪每次操作产生的变化时，操作后读取 [`crate::RunState::drain_trait_changes`]。
+//! 战斗端使用 [`crate::route::session::BattleRoster`] 中已经计算的档位。
+//!
+//! # 换位时更新羁绊
+//!
+//! ```
+//! use run_core::{Layout, Position, RunState, Unit};
+//! use run_core::board::{CharacterCatalog, CharacterSpec};
+//! use run_core::traits::TraitKind;
+//!
+//! let card = CharacterSpec { max_stars: 3 };
+//! let mut catalog = CharacterCatalog::new([vec![card], vec![], vec![], vec![], vec![]]);
+//! let role = catalog.character_id(1, 0);
+//! let bond = catalog.define_trait(TraitKind::Unique, vec![1]);
+//! catalog.set_innate_traits(role, vec![bond]);
+//! let mut run = RunState::empty(Layout { offers: 0, field: 1, bench: 1 }, catalog.into());
+//! let id = run.insert_unit(Unit { character: role, stars: 1 });
+//! run.set_position(Position::Field(0), Some(id))?;
+//! assert_eq!(run.traits().status(bond).active_threshold, 1);
+//! run.swap_positions(Position::Field(0), Position::Bench(0))?;
+//! assert_eq!(run.traits().status(bond).active_threshold, 0);
+//! # Ok::<(), run_core::board::PositionError>(())
+//! ```
+
 mod aha;
 mod battle;
 mod chamber;
@@ -51,25 +78,33 @@ impl TraitId {
     pub(crate) fn from_index(index: usize) -> Self {
         Self(index)
     }
+    /// 返回本局羁绊定义表中的零基下标。跨目录识别请使用 [`TraitDefinition::s2_id`]。
     pub fn index(self) -> usize {
         self.0
     }
 }
 
+/// 角色参与的羁绊类别，用于区分成员计数和效果来源。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TraitKind {
+    /// 按战斗流派归类，例如召唤或连击。
     Style,
+    /// 按角色所属阵营归类。
     Faction,
+    /// 由特定角色提供的独有羁绊。
     Unique,
     /// 由主角光环提供的羁绊。
     Spotlight,
 }
 
+/// 角色目录中一项羁绊的类别、赛季编号和人数门槛。
 #[derive(Clone, Debug)]
 pub struct TraitDefinition {
     /// S2 游戏数据编号。本地自定义羁绊可省略。
     pub s2_id: Option<u32>,
+    /// 该羁绊的归类。
     pub kind: TraitKind,
+    /// 按升序排列的各档人数门槛。档位值直接使用门槛人数。
     pub thresholds: Box<[usize]>,
 }
 
@@ -91,20 +126,27 @@ impl TraitDefinition {
     }
 }
 
+/// 当前局面中一项羁绊的实际计数与生效档位。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct TraitStatus {
+    /// 计入星徽、额外贡献和人数修正后的成员数，可高于实际在场角色数。
     pub members: usize,
     /// 当前生效档位，0 表示未激活。少女乐队仅在人数等于门槛时生效。
     pub active_threshold: usize,
 }
 
+/// 两次读取之间同一羁绊的净档位变化。人数在同一档内变化时无需更新档位。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TraitThresholdChange {
+    /// 本次变化所属的局内羁绊。
     pub id: TraitId,
+    /// 变化前的生效门槛，零表示未激活。
     pub previous: usize,
+    /// 变化后的生效门槛，降为零表示已失活。
     pub current: usize,
 }
 
+/// 本局羁绊的人数、档位、指定对象和专属玩法进度。站位和装备变化由 [`crate::RunState`] 同步。
 #[derive(Clone, Debug)]
 pub struct Traits {
     moon_lord: Option<Box<moon_lord::MoonLord>>,
@@ -130,6 +172,7 @@ pub struct Traits {
 }
 
 impl Traits {
+    /// 返回指定羁绊当前的计数与档位。须传入本局目录签发的编号，下标越界时触发 panic。
     pub fn status(&self, id: TraitId) -> TraitStatus {
         self.counts[id.index()]
     }
@@ -414,6 +457,7 @@ impl RunState {
         }
     }
 
+    /// 撤销通过 [`Self::add_extra_trait`] 给同名角色登记的羁绊。其他来源仍在时保留贡献，未登记时保持原状。
     pub fn remove_extra_trait(&mut self, character: CharacterId, id: TraitId) {
         self.revoke_member_trait(character, id, None);
     }

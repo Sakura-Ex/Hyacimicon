@@ -13,72 +13,132 @@ use std::{fmt, sync::Arc};
 /// 4.7 GridFightRolePropertyConfig 的 PropertyType。只用来识别属性，不代表环境可抽池。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GrowthProperty {
+    /// 攻击力加成比例，配置分项 1。
     ExtraAttackAddedRatio1,
+    /// 攻击力加成比例，配置分项 2。
     ExtraAttackAddedRatio2,
+    /// 攻击力加成比例，配置分项 3。
     ExtraAttackAddedRatio3,
+    /// 攻击力加成比例，配置分项 4。
     ExtraAttackAddedRatio4,
+    /// 防御力加成比例，配置分项 1。
     ExtraDefenceAddedRatio1,
+    /// 防御力加成比例，配置分项 2。
     ExtraDefenceAddedRatio2,
+    /// 防御力加成比例，配置分项 3。
     ExtraDefenceAddedRatio3,
+    /// 防御力加成比例，配置分项 4。
     ExtraDefenceAddedRatio4,
+    /// 生命上限加成比例，配置分项 1。
     ExtraHPAddedRatio1,
+    /// 生命上限加成比例，配置分项 2。
     ExtraHPAddedRatio2,
+    /// 生命上限加成比例，配置分项 3。
     ExtraHPAddedRatio3,
+    /// 生命上限加成比例，配置分项 4。
     ExtraHPAddedRatio4,
+    /// 治疗量加成比例。
     ExtraHealAddedRatio,
+    /// 全属性伤害加成比例，配置分项 1。
     ExtraAllDamageTypeAddedRatio1,
+    /// 全属性伤害加成比例，配置分项 2。
     ExtraAllDamageTypeAddedRatio2,
+    /// 全属性伤害加成比例，配置分项 3。
     ExtraAllDamageTypeAddedRatio3,
+    /// 全属性伤害加成比例，配置分项 4。
     ExtraAllDamageTypeAddedRatio4,
+    /// 全伤害减免。
     ExtraAllDamageReduce,
+    /// 总伤害减免。
     ExtraTotalAllDamageReduce,
+    /// 护盾量加成比例。
     ExtraShieldAddedRatio,
+    /// 速度加成比例，配置分项 1。
     ExtraSpeedAddedRatio1,
+    /// 速度加成比例，配置分项 2。
     ExtraSpeedAddedRatio2,
+    /// 速度加成比例，配置分项 3。
     ExtraSpeedAddedRatio3,
+    /// 速度加成比例，配置分项 4。
     ExtraSpeedAddedRatio4,
+    /// 幸运一击率加成。
     ExtraLuckChance,
+    /// 幸运一击伤害加成。
     ExtraLuckDamage,
+    /// 前台强度基础值。
     ExtraFrontPowerBase,
+    /// 前台强度加成比例，配置分项 1。
     ExtraFrontPowerAddedRatio1,
+    /// 前台强度加成比例，配置分项 2。
     ExtraFrontPowerAddedRatio2,
+    /// 后台强度基础值。
     ExtraBackPowerBase,
+    /// 后台强度加成比例，配置分项 1。
     ExtraBackPowerAddedRatio1,
+    /// 后台强度加成比例，配置分项 2。
     ExtraBackPowerAddedRatio2,
+    /// 前台总强度。
     ExtraTotalFrontPower,
+    /// 后台总强度。
     ExtraTotalBackPower,
+    /// 击破特攻加成比例。
     StanceBreakAddedRatio,
+    /// 治疗量基础值。
     ExtraHealBase,
+    /// 护盾量基础值。
     ExtraShieldBase,
+    /// 总速度加成比例。
     ExtraTotalSpeedAddedRatio,
+    /// 总治疗强度。
     ExtraTotalHealPower,
+    /// 总护盾强度。
     ExtraTotalShieldPower,
+    /// 能量条增量。
     ExtraEnergyBar,
+    /// 初始战技点增量。
     ExtraInitSP,
+    /// 终结技伤害加成比例。
     ExtraUltraDamageAddedRatio1,
+    /// 战技伤害加成比例。
     ExtraSkillDamageAddedRatio1,
+    /// 普攻伤害加成比例。
     ExtraNormalDamageAddedRatio1,
+    /// 追加攻击伤害加成比例。
     ExtraInsertDamageAddedRatio1,
+    /// 持续伤害加成比例。
     ExtraDOTDamageAddedRatio1,
+    /// 属性伤害加成比例。
     ExtraElementDamageAddedRatio1,
+    /// 通用伤害加成比例。
     ExtraDamageAddedRatio1,
+    /// 幸运一击率基础值。
     ExtraLuckChanceBase,
+    /// 幸运一击伤害基础值。
     ExtraLuckDamageBase,
+    /// 总幸运一击率。
     ExtraTotalLuckChance,
+    /// 总幸运一击伤害。
     ExtraTotalLuckDamage,
+    /// 量子共鸣增量。
     ExtraQuantumResonance,
+    /// 欢愉伤害加成比例。
     ExtraElationDamageAddedRatio1,
+    /// 配置中的高度增量。
     ExtraHeight,
+    /// 连击率加成。
     ExtraComboRate,
 }
 
+/// 一次正式入场时记入原角色实例的永久属性增量。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GrowthGain {
+    /// 原始属性键。相同属性的不同编号分开记录。
     pub property: GrowthProperty,
     /// 本次增量，单位为原始属性值的百万分之一。比例值 1% 传 10_000。
     pub micros: u32,
 }
 
+/// 成长环境中首条增量对应的节点，影响回放所需条数。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GrowthStart {
     /// 将 1-1 计入第一次成长。
@@ -93,9 +153,12 @@ impl GrowthStart {
     }
 }
 
+/// 环境 136 或 137 的赠送角色和逐次成长记录。每个计入的非补给节点需要一条非零增量。
 #[derive(Clone)]
 pub struct GrowthReplay {
+    /// 开局获得的角色定义。136 要求一费且符合输出名单，137 要求二费，均须支持二星。
     pub recruit: CharacterId,
+    /// 选择是否将开局纳入成长，决定首条记录的消费时机。
     pub start: GrowthStart,
     /// 从指定时点开始，每次正式入场给原实例的一项已确定增量。
     pub gains: Box<[GrowthGain]>,

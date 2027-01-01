@@ -38,12 +38,12 @@ impl RunSession {
     /// 回放时也按游戏规则判断，记录匹配由 [Self::submit] 另行检查。
     ///
     /// ```
-    /// use run_core::simulation::{Error,Operation,RunSession};
-    /// let mut game=RunSession::new(28);
-    /// let id=game.decision().0;
-    /// game.validate_action(id,&Operation::Refresh).unwrap();
-    /// game.submit(id,Operation::Refresh).unwrap();
-    /// assert_eq!(game.validate_action(id,&Operation::Choose(0)),Err(Error::Stale));
+    /// use run_core::simulation::{Error, Operation, RunSession};
+    /// let mut game = RunSession::new(28);
+    /// let id = game.decision().0;
+    /// game.validate_action(id, &Operation::Refresh).unwrap();
+    /// game.submit(id, Operation::Refresh).unwrap();
+    /// assert_eq!(game.validate_action(id, &Operation::Choose(0)), Err(Error::Stale));
     /// ```
     pub fn validate_action(&self, step: StepId, operation: &Operation) -> Result<(), Error> {
         self.check_step(step)?;
@@ -68,13 +68,13 @@ impl RunSession {
     /// 枚举当前决策的可用操作。终局返回空表。隐藏候选须经展示操作才能选择。
     ///
     /// ```
-    /// use run_core::simulation::{Operation,ParameterizedAction,RunSession};
-    /// let mut game=RunSession::new(7);
-    /// let choices=game.legal_actions();
-    /// assert_eq!(choices.parameterized,Some(ParameterizedAction::SetDifficulty));
+    /// use run_core::simulation::{Operation, ParameterizedAction, RunSession};
+    /// let mut game = RunSession::new(7);
+    /// let choices = game.legal_actions();
+    /// assert_eq!(choices.parameterized, Some(ParameterizedAction::SetDifficulty));
     /// assert!(choices.operations.contains(&Operation::Refresh));
-    /// game.submit(choices.step,Operation::Refresh).unwrap();
-    /// assert_eq!(game.legal_actions().operations.len(),3);
+    /// game.submit(choices.step, Operation::Refresh).unwrap();
+    /// assert_eq!(game.legal_actions().operations.len(), 3);
     /// ```
     pub fn legal_actions(&self) -> LegalActions {
         let mut operations = Vec::new();

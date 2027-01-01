@@ -2,14 +2,16 @@
 
 通过 [`MatchSession::preparation()`](../../../core/run/src/route/session.rs) 取得可操作的局面。使用[决策会话](README.md#按当前决策推进)时，向 `step` 提交当前阶段允许的动作。
 
+决策会话与[整局模拟](simulation.md#备战指令)共用[四组指令](../../../core/run/src/route/session/decision/preparation.rs)。例如手动买第一格用 `Action::Shop(ShopAction::Buy(0))`，固定模拟用 `Operation::Shop(ShopAction::Buy(0))`。下文直接写组内指令。`run` 指当前 `RunState`，观察字段以 `observe()` 为起点。
+
 ## 上阵与人口
 
 `CharacterId` 标识角色定义，`UnitId` 标识本局实例。用 [`swap_positions`](../../../core/run/src/board.rs) 换位，满人口时也可以用备战席的同名角色换下场上角色。
 
-「终身雇佣」锁定的参战实例只能在场内换位。用 `is_retained(id)` 查看锁定状态，用 `can_sell_unit(id)` 判断能否出售。
+「终身雇佣」锁定的参战实例只能在场内换位。用 `run.effects().is_retained(id)` 查看锁定状态，用 `can_sell_unit(id)` 判断能否出售。
 
 - 标准布局有 4 个前台格和 6 个后台格。商店等级决定基础人口。普通角色最多占 13 格，其中后台最多 9 格。
-- 佩佩和叽米登场时各增加并占用一个普通后台格，初始站在末格。用 `field_slots()` 查看全部角色与特殊单位。特殊单位可在后台换位，装备锁定，不能出售。
+- 佩佩和叽米登场时各增加并占用一个普通后台格，初始站在末格。用 `run.board().field_slots()` 查看全部角色与特殊单位。特殊单位可在后台换位，装备锁定，不能出售。
 - 降级或失去人口加成时，后台先回收空格，后面的成员按原顺序前移。放不下的成员连同装备留在场上。用 `population_limit()` 查看人口上限，用 `field_overflow()` 查看超限数量。
 - 开战前让前台至少保留一名角色。若 `has_overflow_occupants()` 为真，先调整阵容、清空备战溢出格或恢复容量。
 
@@ -29,7 +31,7 @@
 
 | 操作 | 接口与结果 |
 | --- | --- |
-| 查看货架 | [`shop_offer(index)`](../../../core/run/src/shop/aha.rs) 包含角色和阿哈商品。用 `shop_unit_price(index)` 查角色价格，`aha_offer_price()` 查阿哈商品价格 |
+| 查看货架 | [`run.shop().offer(index)`](../../../core/run/src/shop/aha.rs) 区分角色、阿哈商品和售罄货位。用 `shop_unit_price(index)` 查角色价格，`aha_offer_price()` 查阿哈商品价格 |
 | 买角色 | [`buy_shop_offer_with(index, below)`](../../../core/run/src/shop/investment.rs) 自动结清奖励。需要取得连续升星后保留的实例时，用 `buy_shop_offer(index)` |
 | 卖角色 | [`sale_price(id)`](../../../core/run/src/board/unit.rs) 按当前费用和星级查售价。`sell_unit(id)` 结算金币，装备回部品栏，等价卡牌回库 |
 | 手动刷新 | 用 `preview_shop_refresh(price)` 看实付、返还、余额和利息，再用 `buy_shop_refresh_at(price, below)` 按同一标价刷新 |
@@ -37,7 +39,7 @@
 
 满席时只能购买可立即升星的角色。如果手上只有一张材料，还要从另一格补购一张同名同星的角色。此时需备足两格的总价，返还在付款后到账。
 
-[手动刷新](../../../core/run/src/environment/refresh.rs)需要本局牌库。普通标价为 2 金币，融资危机生效时按 3 金币报价。第 30 次手刷完成或升到 9 级后恢复原价。免费手刷计次，锁店、自动发牌和拒绝的操作保留进度。`financing_refreshes_left()` 可查剩余次数。零价时直接刷新。正价或折扣刷新优先使用环境免费次数，其次使用商店免费次数，最后才扣金币。用 `interest_for(coins)` 试算利息，用 `interest_cap()` 查看本局上限。
+[手动刷新](../../../core/run/src/shop/purchase.rs)需要本局牌库。普通标价为 2 金币，融资危机生效时按 3 金币报价。第 30 次手刷完成或升到 9 级后恢复原价。免费手刷计次，锁店、自动发牌和拒绝的操作保留进度。`financing_refreshes_left()` 可查剩余次数。零价时直接刷新。正价或折扣刷新依次尝试千星城专用次数、环境免费次数和商店免费次数。三者用完后按本次报价与效果修正扣金币。用 `run.effects().interest_for(coins)` 试算利息，用 `run.effects().interest_cap()` 查看本局上限。
 
 ## 商店经验
 
@@ -58,10 +60,10 @@ A8 的小难度可以继续向上模拟。战斗使用的敌人难度由基础�
 
 默认开局使用 S2 配方，材料顺序任意。[`EquipmentCatalog::s2`](../../../core/run/src/items/catalog.rs) 可另外配置重铸池和特权升级表。使用 `EquipmentCatalog::new` 时，合成按传入的配方表执行。
 
-[`combine_in_bag(first, second)`](../../../core/run/src/items.rs) 用部品栏内两件装备合成，成品沿用第一件的实例编号。穿戴时用 `equip_from_bag(instance_id, unit)`，从左到右找第一件能配对的装备。满槽也能合成。决策会话用 `CombineInBag(first, second)` 直接合成。
+[`combine_in_bag(first, second)`](../../../core/run/src/items/craft.rs) 用部品栏内两件装备合成，成品沿用第一件的实例编号。穿戴时用 `equip_from_bag(instance_id, unit)`，从左到右找第一件能配对的装备。满槽也能合成。决策会话用 `GearAction::CombineInBag(first, second)` 直接合成。
 
 - **垃圾袋**　用 `BattleMember::trash_bonuses()` 读取穿戴者的前后台强度、速度、伤害、幸运一击率和幸运一击伤害。每件普通垃圾袋各加 3%，金垃圾袋各加 30%。每获得一件金垃圾袋给 15 金币，整局累计获得第 3 件时额外给 333 金币。
-- **装备变现**　用 `equipment_sale_price(instance)` 查询部品栏报价，`SellEquipment(instance)` 出售。简易装备 7 金币，进阶装备和星徽 14 金币，特权装备和财富宝钻 28 金币。其他物品不可出售。售出宝钻同步收回人口。
+- **装备变现**　用 `equipment_sale_price(instance)` 查询部品栏报价，`GearAction::SellEquipment(instance)` 出售。简易装备 7 金币，进阶装备和星徽 14 金币，特权装备和财富宝钻 28 金币。其他物品不可出售。售出宝钻同步收回人口。
 - **直接穿戴**　已有对应羁绊的角色不能再穿同款星徽，可以穿其他羁绊的星徽。同款限穿的装备按物品编号判重，独占装备栏的装备需要所有槽位为空。
 - **身上合成**　消耗两件材料，成品沿用身上材料的实例编号。角色无法穿戴时，成品退回部品栏。
 - **角色升星**　依次处理前台、后台、备战席、溢出格的角色。每个区域从左到右，每名角色按装备槽顺序合装。按顺序穿回能用的装备，重复星徽和多余装备退回部品栏。
@@ -71,14 +73,14 @@ A8 的小难度可以继续向上模拟。战斗使用的敌人难度由基础�
 
 两枚红钻、两枚蓝钻或红蓝各一枚都能合成[财富宝钻](investments.md#常见组合)。合成后立即增加 1 人口和 1 个后台格，受场格上限限制。
 
-[星徽](../../../core/run/src/traits/emblem.rs)跟随穿戴实例。每只佩佩单独计一人，转走星徽后移除这只佩佩的贡献。用 `trait_status(id)` 读当前人数和档位，用 `drain_trait_changes()` 取出累计的档位净变化。
+[星徽](../../../core/run/src/traits/emblem.rs)跟随穿戴实例。每只佩佩单独计一人，转走星徽后移除这只佩佩的贡献。用 `run.traits().status(id)` 读当前人数和档位，用 `drain_trait_changes()` 取出累计的档位净变化。
 
 ## 道具与奖励
 
-- 用 [`pending_crystals()`](../../../core/run/src/items/crystal.rs) 查看可开的晶矿，`open_crystal(id)` 领取内容。可暂存晶矿，开矿时才结算内部奖励。
-- 用 `lucky_tokens()` 查余量，`UseLuckyToken(unit)` 从推荐装备中随机展示四件，`Choose(i)` 消耗一枚令牌并把所选装备放进部品栏。在场取实际站位，备战席和溢出格按角色位置取，双位置取前台。
+- 用 [`run.crystals().pending()`](../../../core/run/src/items/crystal.rs) 查看可开的晶矿，`open_crystal(id)` 领取内容。可暂存晶矿，开矿时才结算内部奖励。
+- 用 `run.items().lucky_tokens()` 查余量，`GearAction::UseLuckyToken(unit)` 从推荐装备中随机展示四件，`Choose(i)` 消耗一枚令牌并把所选装备放进部品栏。在场取实际站位，备战席和溢出格按角色位置取，双位置取前台。
 - 用 `view_equipment_box(position, below)` 查看武装箱或星徽秘典。候选随箱子保留。`open_equipment_box(position, choice)` 领取所选装备并腾空原格。
-- [投影仪](../../../core/run/src/items/projector.rs)用 `can_use_projector` 检查目标和席位。用 [`use_removal_wrench`](../../../core/run/src/items.rs) 卸装，用 [`use_furnace`](../../../core/run/src/items/reforge.rs) 重铸。
+- [投影仪](../../../core/run/src/items/projector.rs)用 `can_use_projector` 检查目标和席位。用 [`use_removal_wrench`](../../../core/run/src/items/consumable.rs) 卸装，用 [`use_furnace`](../../../core/run/src/items/reforge.rs) 重铸。
 
 ## 角色与羁绊
 
@@ -90,18 +92,18 @@ A8 的小难度可以继续向上模拟。战斗使用的敌人难度由基础�
 
 | 机制 | 操作 |
 | --- | --- |
-| [连击地格](../../../core/run/src/traits/combo.rs) | `run.combo_tiles()`、观测的 `board.combo_tiles` 和战斗的 `roster.combo_tiles` 共享场格下标。2 人档点亮前台第 1 格，4 人起再点亮后台第 1 格。空格保留，暂离换位后重算站格加成 |
+| [连击地格](../../../core/run/src/traits/combo.rs) | `ComboTiles::for_lineup(run)`、观测的 `board.combo_tiles` 和战斗的 `roster.combo_tiles` 共享场格下标。2 人档点亮前台第 1 格，4 人起再点亮后台第 1 格。空格保留，暂离换位后重算站格加成 |
 | 召唤、能量、反击 | 取 `rules = start.investment.traits`。`roster.summon_power(&rules, n)` 只需补战斗内新增成员数。每次终结技后用 `energy.activation_after(累计次数, &rules)` 取目标范围，再用 `select` 从可行动成员里选人。`counter_king` 给出反击王，`reflection_multiplier` 传入含本次在内的受击次数 |
 | [饮月](../../../core/run/src/traits/imbibitor.rs)与[腾荒](../../../core/run/src/board/twin_dragons.rs) | 用 `enable_imbibitor` 登记四项羁绊。一星和二星用 `choose_imbibitor_trait` 选择一项，三星获得全部四项。用 `twin_dragons()` 读取两名角色的实例 |
-| [舞伴、巡海游侠和从师](../../../core/run/src/traits/targets.rs) | 整局分别用 `ChooseDancePartners`、`ChooseRanger`、`ChooseMentor`。场上的同名实例换卡保留指定，舞伴与巡海游侠的本场实例从 `BattleRoster` 读取 |
-| [白厄](../../../core/run/src/traits/phainon.rs) | 从 `Observation` 的角色卡上查看可转化的薪火，按操作表提交 `SacrificeToPhainon { owner, source }`。底层用 `phainon_sacrifices` 预览，`sacrifice_to_phainon` 执行 |
+| [舞伴、巡海游侠和从师](../../../core/run/src/traits/targets.rs) | 整局分别用 `LineupAction::ChooseDancePartners`、`LineupAction::ChooseRanger`、`LineupAction::ChooseMentor`。场上的同名实例换卡保留指定，舞伴与巡海游侠的本场实例从 `BattleRoster` 读取 |
+| [白厄](../../../core/run/src/traits/phainon.rs) | 从 `Observation` 的角色卡上查看可转化的薪火，按操作表提交 `LineupAction::SacrificeToPhainon { owner, source }`。底层用 `phainon_sacrifices` 预览，`sacrifice_to_phainon` 执行 |
 | [银狼 LV.999](../../../core/run/src/traits/silver_wolf.rs) | 整局遇到 `Menu::SilverWolf` 后依次用 `Choose` 确认。逐项回放可按 `pending_silver_wolf_star()` 调用 `choose_silver_wolf_console` |
 | [机心巧匠](../../../core/run/src/traits/svarog.rs) | 用 `offer_svarog_enhancements` 提交可见选项，`svarog_choice_cost` 预览费用，`select_svarog_choice` 选定改造 |
-| [欢愉](../../../core/run/src/traits/aha.rs)与[幻乐之主](../../../core/run/src/traits/moon_lord.rs) | 用 `aha_bag()`、`equip_aha` 管理装备，`BattleRoster.aha_slots` 保留生效栏与空位。用 `shop_offer(4)` 查看第五格，用 `buy_aha_offer` 购买道具或[神迹](../../../core/run/src/shop/aha/miracle.rs) |
+| [欢愉](../../../core/run/src/traits/aha.rs)与[幻乐之主](../../../core/run/src/traits/moon_lord.rs) | 用 `run.items().aha_bag()`、`equip_aha` 管理装备，`BattleRoster.aha_slots` 保留生效栏与空位。用 `run.shop().offer(4)` 查看第五格，用 `buy_aha_offer` 购买道具或[神迹](../../../core/run/src/shop/aha/miracle.rs) |
 | 阿哈升费 | 固定模拟开局启用。四费和五费保留一星本体，重复获得时分别积攒力量、返还 5 金币。购买晋升留给同费的可晋升角色，同费重抽保留原星级。升到七费后按普通规则合成 |
-| 独乐乐不如众乐乐 | 从六名欢愉角色中随机招募三名。用 `EquipAhaOnCharacter` 穿给角色，合装沿用普通规则。卸下未加工的原件时退回阿哈栏。简易、进阶装备的购入价按 6、8 金币试算 |
+| 独乐乐不如众乐乐 | 从六名欢愉角色中随机招募三名。用 `AhaAction::EquipOnCharacter` 穿给角色，合装沿用普通规则。卸下未加工的原件时退回阿哈栏。简易、进阶装备的购入价按 6、8 金币试算 |
 | 仙舟舰队 | 2 人转一件简易装备，4 人转三件，6 人转全部，4 人起优先使用位置推荐。9 人必转特权，其他档的「舰装焕新」每件独立判定 |
-| [开拓银轨](../../../core/run/src/traits/trailblaze.rs) | 整局用 `OpenTrailblaze` 展示当前货位。按 `offers()` 给出的下标提交 `BuyTrailblaze(i)`，`CloseTrailblaze` 关店。购买后[原格补货或整组刷新](#开拓商店)，重新打开保留余货。属性商品只加给当前开拓银轨成员，转移星徽或换人后按新阵容计算。列车按前置顺序升级，`BattleRoster.train` 提供速度、累计消费、光轨和燃料参数，`input.rules.traits.train_multiplier(&train)` 给出包含全速开拓的撞击倍率。`member.implant_trigger` 给出改件的触发条件，改件常驻属性已计入成员，光轨上限已计入列车 |
+| [开拓银轨](../../../core/run/src/traits/trailblaze.rs) | 整局用 `ShopAction::OpenTrailblaze` 展示当前货位。按 `offers()` 给出的下标提交 `ShopAction::BuyTrailblaze(i)`，`ShopAction::CloseTrailblaze` 关店。购买后[原格补货或整组刷新](#开拓商店)，重新打开保留余货。属性商品只加给当前开拓银轨成员，转移星徽或换人后按新阵容计算。列车按前置顺序升级，`BattleRoster.train` 提供速度、累计消费、光轨和燃料参数，`input.rules.traits.train_multiplier(&train)` 给出包含全速开拓的撞击倍率。`member.implant_trigger` 给出改件的触发条件，改件常驻属性已计入成员，光轨上限已计入列车 |
 | [奇兽花园](../../../core/run/src/traits/garden.rs) | 待招聘时按 `Chimeras` 的候选提交 `Choose(i)`，允许时可用 `Refresh`。用 `UseGardenItem` 给专属奇美拉使用投影仪或零食。`BattleRoster.garden` 给出当前小队的攻击、速度和逐星加成，`promised_gold()` 查看画饼王的剩余节点和金币 |
 | [幻月游戏](../../../core/run/src/traits/wish.rs) | 整局自动决定[愿力、经验或唱名](#幻月游戏)，`observe().run.traits.moon_game` 给出路线、档位、商店等级和专属进度。底层回放可用 `enable_wish` 绑定 3/5/7/9 档与十份矿内奖励 |
 
@@ -113,10 +115,10 @@ A8 的小难度可以继续向上模拟。战斗使用的敌人难度由基础�
 
 ## 翡翠黑市
 
-翡翠 131402 上场后读取 `observe().run.shop.jade`，用 `BuyJade(offer.sku)` 购买当前一整组。价格、份数和售出状态随决策一同更新。金币计入消费。支付生命须保留至少 1 点，实际失血触发理赔、投资和光环累计。下场隐藏黑市，同节点重新上场保留售出记录。
+翡翠 131402 上场后读取 `observe().run.shop.jade`，用 `ShopAction::BuyJade(offer.sku)` 购买当前一整组。价格、份数和售出状态随决策一同更新。金币计入消费。支付生命须保留至少 1 点，实际失血触发理赔、投资和光环累计。下场隐藏黑市，同节点重新上场保留售出记录。
 
 - 4.8.0 `dde48a738` 的 `GridFightJadeUniqueTrait` 和 `GridFightBasicBonusPoolV2` 给出[40 项商品](../../../core/run/src/traits/jade.rs)的编号、价格和奖励种类。10001–10014 每局抽一项，可不限次购买。20001–30003 按本局已上场翡翠的最高星级显示一至三格，购买后空格，正式进入下一节点或首次达到更高星级整组补货。招牌简易装备按 4.8 的 8 金币，轮换按 6 金币。
-- [4.7 实战记录](https://note.com/dowaoshark/n/n3eceb2afffde)给出招牌、节点轮换、升星补货、30 金币两枚梦境星徽与 5 金币三颗星星。[三星实机玩法](https://game-tier.com/starrail/starrail15147/)支持三星后用 `RefreshJade` 无限重抽轮换区和 9 金币买三个完美投影仪。刷新与普通商店分别计数。[卖掉后再买回的玩家记录](https://jingxuan.douyin.com/m/video/7708271803973504298)用于三星权限保留。[冶金炉记录](https://www.reddit.com/r/CurrencyWarsHSR/comments/1y9vay3/psa_if_you_want_to_avoid_a_billion_playthroughs/)用于 20201 每组 20 个。
+- [4.7 实战记录](https://note.com/dowaoshark/n/n3eceb2afffde)给出招牌、节点轮换、升星补货、30 金币两枚梦境星徽与 5 金币三颗星星。[三星实机玩法](https://game-tier.com/starrail/starrail15147/)支持三星后用 `ShopAction::RefreshJade` 无限重抽轮换区和 9 金币买三个完美投影仪。刷新与普通商店分别计数。[卖掉后再买回的玩家记录](https://jingxuan.douyin.com/m/video/7708271803973504298)用于三星权限保留。[冶金炉记录](https://www.reddit.com/r/CurrencyWarsHSR/comments/1y9vay3/psa_if_you_want_to_avoid_a_billion_playthroughs/)用于 20201 每组 20 个。
 - 本地图鉴 `8f992be` 的 `data/encyclopedia/shops.json` 记录了 37 项。10001、10002 分别给两次手刷和 4 经验，20105、20106 各给三个对应投影仪，20201 的份数也与玩家记录一致。其余三项按 4.8 商品编号 30001–30003 对应。试算时两个池内均等权，同屏轮换互异。30002 的单值和列表分别指向特权与进阶武器大师，暂取列表 35030203 三件。二星降为一星暂沿用已解锁格数。上述份数、权重及保留规则待 4.8 复核。
 
 ## 千星商会
@@ -129,8 +131,8 @@ A8 的小难度可以继续向上模拟。战斗使用的敌人难度由基础�
 | 2 | 每次正式入场给 1 次免费刷新。|
 | 3 | 节点普通发牌提供一名商会角色，锁店、供不应求、定费货架和已耗尽的库存优先。手动和计时刷新不补这张牌。|
 | 4 | 首次达标展示千星城宝库 1001，`RefreshTreasury` 最多花 1 金币刷新一次，`ClaimTreasury` 直接领走当前四格的全部实物。领取后仍在同一节点，可继续处理珠珠鱼宝库。|
-| 5 | 首次取得 350110 千星特权卡。初始 1 次，另按本局每 15 次手动刷新加 1 次，免费手刷计入。用 `UsePrivilege` 选择具体装备，充能用完保留卡片。|
-| 6 | 本局共 12 次专用手刷，按 `RefreshShop` 优先扣除，自动刷新和其他刷新不占次数。专用手刷的角色有机会为二至四星，角色货位按一星标价，退回和出售按实际星级折算库存。四星范围取 `GridFightRoleStar` 中的一二费角色和白厄，保留常规合成上限。|
+| 5 | 首次取得 350110 千星特权卡。初始 1 次，另按本局每 15 次手动刷新加 1 次，免费手刷计入。用 `GearAction::UsePrivilege` 选择具体装备，充能用完保留卡片。|
+| 6 | 本局共 12 次专用手刷，按 `ShopAction::Refresh` 优先扣除，自动刷新和其他刷新不占次数。专用手刷的角色有机会为二至四星，角色货位按一星标价，退回和出售按实际星级折算库存。四星范围取 `GridFightRoleStar` 中的一二费角色和白厄，保留常规合成上限。|
 
 `observe().run.traits.chamber` 给出当前档位、手刷累计、充能和宝库状态。商会角色概率保护暂以每个费用在已达等级的历史最高概率为基础，乘档内可抽库存权重，剩余区间按当前商店概率分给普通角色。只保护自带羁绊的角色，概念股、闭关和阿哈升费先影响相应库存。商店费用栏显示保护前的基础概率。降档后已展示价格、宝库与卡片保留，重新达标不重复发放。
 
@@ -181,12 +183,12 @@ A8 的小难度可以继续向上模拟。战斗使用的敌人难度由基础�
 
 ## 开拓商店
 
-2026-12-29 按 4.8.0 `dde48a738` 与 S2 玩家实战资料核对。[货架](../../../core/run/src/traits/trailblaze/shelf.rs)只在开店时公开。使用 `observe().run.shop.train` 的 `offers` 按展示顺序查看价格，向 `BuyTrailblaze(i)` 传对应条目的第一个值。成交后用下一步观测选择商品。关店和进入新节点都保留未售商品。重新开店会替换缺货角色。羁绊降档时暂时隐藏高档商品，回到原档后恢复，防止换人免费重抽。
+2026-12-29 按 4.8.0 `dde48a738` 与 S2 玩家实战资料核对。[货架](../../../core/run/src/traits/trailblaze/shelf.rs)只在开店时公开。使用 `observe().run.shop.train` 的 `offers` 按展示顺序查看价格，向 `ShopAction::BuyTrailblaze(i)` 传对应条目的第一个值。成交后用下一步观测选择商品。关店和进入新节点都保留未售商品。重新开店会替换缺货角色。羁绊降档时暂时隐藏高档商品，回到原档后恢复，防止换人免费重抽。
 
 | 规则 | 依据与实现 |
 | --- | --- |
 | 开店和收入 | [开拓银轨图鉴](https://wiki.biligame.com/sr/货币战争/羁绊/开拓银轨)与 `GridFightTraitEffectLayerPa` 一致。2、4、6、8、10 人档每场战斗后依次给 20、45、75、125、225 开拓力。6 人起有改件，10 人开放列车进化 |
-| 启动与升级 | 初始列车 101 随羁绊启动，201 和 301 依次在普通货架以 10 开拓力出售。按 4.8 的 `FatherGoodID`，十人档且列车为 301 时，`offers` 单独显示 400，提交 `BuyTrailblaze(i)` 花 0 进化，恢复原货架。暂按领取前降档暂停供应，领取后永久保留。十人档跳过前置升级的情况待验证 |
+| 启动与升级 | 初始列车 101 随羁绊启动，201 和 301 依次在普通货架以 10 开拓力出售。按 4.8 的 `FatherGoodID`，十人档且列车为 301 时，`offers` 单独显示 400，提交 `ShopAction::BuyTrailblaze(i)` 花 0 进化，恢复原货架。暂按领取前降档暂停供应，领取后永久保留。十人档跳过前置升级的情况待验证 |
 | 列车强化 | 光轨 203、燃料 204、加速 205 任意顺序共用 40、80、120 三档价格。与改件、列车等级分别计价。`enhancement_price` 显示下一次价格，售罄后为 `None` |
 | 货架和补货 | `GridFightTraitConstValueS2` 给出 4 格与初始列车 101。`GridFightTrailblazeGoods` 的 999「全部刷新」售价 1。参照 [dowao 的 4.7 实战记录](https://note.com/dowaoshark/n/n3902e4497501)，它占一格，购买后四格重抽。普通商品成交后按当前羁绊补同一格。角色、属性和改件可再次出现。两人档可买开拓者，四人档可买姬子·启行 |
 | 价格和库存 | 一至五费角色依次花 15、35、50、75、100 开拓力。看货不消耗角色库存，购买后扣库并自动合成。改件起价 100，每买一件全类涨 60，已上架的其他改件同步涨价。刷新、买人和升级均计入累计消费，独立于金币商店刷新次数 |
@@ -207,4 +209,4 @@ S2 录像中可复核的购买过程如下。
 - [连续采购录像](https://www.bilibili.com/video/BV1N21Rz8EwT/?t=36)中两件改件同价 160。买下第一格后，余额从 2072 变为 1912，第二格改件原位涨至 220。[另一局同屏改件](https://www.bilibili.com/video/BV1MHs56QEPn/?t=6)也同价 220。[四件同价 220](https://www.bilibili.com/video/BV1XPyszQEuA/?t=3486)的画面中，买走第三格后，[其余三件都变为 280](https://www.bilibili.com/video/BV1XPyszQEuA/?t=3499)。
 - [四人档刷新](https://www.bilibili.com/video/BV1XPyszQEuA/?t=477)后有 I、II 级属性。[六人档](https://www.bilibili.com/video/BV1XPyszQEuA/?t=1422)已有 III 级和改件。[八人档买下改件](https://www.bilibili.com/video/BV1XPyszQEuA/?t=2474)补入速度增幅 III，[随后刷新](https://www.bilibili.com/video/BV1XPyszQEuA/?t=2684)能见到两件 II 级和星期日。[进化后连续刷新](https://www.bilibili.com/video/BV1N21Rz8EwT/?t=29)的样本只见 IV 级属性。
 
-[单元测试](../../../core/run/src/traits/trailblaze/tests.rs)覆盖相同角色连续补货、改件涨价、解锁门槛、库存，以及卸下开拓星徽前后签发的速度与光轨上限。[逐件购买测试](../../../core/run/src/traits/trailblaze/tests/catalog.rs)枚举首格，核对 7 名角色、22 项属性、6 件改件、2 种投影仪、2 次列车升级、3 种强化、2 种开拓力包和全部刷新各自的价格、支付失败与成交补货，另测免费进化与降档。[整局操作测试](../../../core/run/tests/simulation/preparation.rs)覆盖开关、购买、投影仪、分叉与回放。
+[单元测试](../../../core/run/src/traits/trailblaze/tests.rs)覆盖相同角色连续补货、改件涨价、解锁门槛、库存，以及卸下开拓星徽前后签发的速度与光轨上限。[逐件购买测试](../../../core/run/src/traits/trailblaze/tests/catalog.rs)枚举首格，核对 7 名角色、22 项属性、6 件改件、2 种投影仪、2 次列车升级、3 种强化、2 种开拓力包和全部刷新各自的价格、支付失败与成交补货，另测免费进化与降档。[整局操作测试](../../../core/run/tests/simulation/preparation/trade.rs)覆盖开关、购买、投影仪、分叉与回放。

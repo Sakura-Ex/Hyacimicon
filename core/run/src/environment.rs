@@ -1,5 +1,9 @@
 //! S2 开局投资环境。调用方提供本局实际出现的三个候选与整组刷新结果。
 //! 环境选择在路线开始前结束，和后续节点的投资策略待选分开。
+//!
+//! 还原一局记录时，将菜单输入 [`EnvironmentSelection`]，用 [`EnvironmentAction`] 指定
+//! 本次选择、版本和候选。确认前准备 [`crate::route::StandardOpening`] 和 [`EnvironmentInputs`]。
+//! 确认后通过 [`crate::RunState::environment`] 查询生效环境。固定种子试算可从 [`crate::simulation::RunSession`] 开始。
 mod concept;
 mod contract;
 mod growth;
@@ -29,16 +33,21 @@ use std::sync::Arc;
 /// 106 的两种手动刷新口径，均不计入场自动发牌。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CountedRefreshes {
+    /// 仅统计实际扣除金币的手动刷新。
     PaidOnly,
+    /// 统计所有手动刷新，包括免费和零价刷新。
     AllManual,
 }
 
 mod two_star;
 pub use two_star::{TwoStarTrial, TwoStarTrials};
 
+/// 赛季与环境配置编号的组合。构建候选时按赛季关联表检查。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnvironmentId {
+    /// 赛季编号，S2 传 `2`。
     pub season: u32,
+    /// 该赛季关联的 `PortalID`。蓝海揭晓前保留蓝海本身的编号。
     pub portal_id: u32,
 }
 
@@ -74,10 +83,13 @@ pub use error::{AffixError, EnvironmentError, ReplayError, RequiredInput, Select
 /// 150 的剩余次数在固定模拟中跨位面保留。回放可指定过期。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnusedRefreshes {
+    /// 进入下一位面时保留余下次数。
     Carry,
+    /// 位面结束时清除该来源剩余次数。
     Expire,
 }
 
+/// 环境指定的奖励战扑满类别，供战斗侧选择对应敌人。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrotterTheme {
     /// 105「经济过热」的次元扑满。
@@ -89,17 +101,22 @@ pub enum TrotterTheme {
 /// 奖励战的主题与原节点模板参数。掉落由本次战斗的实际结果提供。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrotterEncounter {
+    /// 本场替换使用的扑满种类。
     pub theme: TrotterTheme,
+    /// 原节点模板中的参数值，留给战斗侧解释。
     pub parameter: u32,
 }
 
 /// 146 已失效的词缀及其在原展示列表中的位置，slot 从 0 起算。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisabledAffix {
+    /// 本次失效的敌人词缀配置编号。
     pub id: u32,
+    /// 原展示顺序中的零基位置，含已被吸收的前置项。
     pub slot: usize,
 }
 
+/// 回放一次环境开局所需的目录和已确定抽取结果。先用 `Default` 构建，再补齐所选环境要求的字段。缺项时 [`EnvironmentError::Missing`] 指出要补充的输入。
 #[derive(Debug, Default)]
 pub struct EnvironmentInputs {
     /// 仅供 113 回放或试算，传入已揭晓的目标 PortalID，不从已支持集合抽样。
@@ -110,7 +127,9 @@ pub struct EnvironmentInputs {
     pub two_star_trials: Option<TwoStarTrials>,
     /// 115、116 已揭晓的三枚星徽和按槽位预置的转移记录。
     pub peppy: Option<PeppyReplay>,
+    /// 环境 150 在换位面时如何处理剩余免费次数。
     pub unused_refreshes: Option<UnusedRefreshes>,
+    /// 用于校验开局装备、星徽与箱子候选的共享目录。
     pub equipment: Arc<EquipmentCatalog>,
     /// 103 在三个正式位面依次发放的晶矿品质。金币数不决定品质。
     pub crystal_qualities: Option<[CrystalQuality; 3]>,
@@ -266,6 +285,7 @@ impl ActiveEnvironment {
         self.affixes = Some(values.into());
     }
 
+    /// 返回环境 146 实际禁用的词缀及原位置。没有禁用目标时返回 `None`。
     pub fn disabled_enemy_affix(&self) -> Option<DisabledAffix> {
         match self.effect {
             Effect::DisableAffix(affix) => Some(affix),
@@ -446,15 +466,20 @@ impl ActiveEnvironment {
 /// 145 按单个在场实例累计的环境修正。百分数以整数百分点表示，尚未计入战斗面板。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EvolutionBoost {
+    /// 该角色实例至今取得的成长层数。
     pub stacks: u8,
+    /// 当前层数提供的前台和后台强度加成，各以百分点表示。
     pub front_and_back_percent: u16,
+    /// 当前层数合计的减伤百分点。
     pub damage_reduction_percent: u16,
 }
 
 /// 144 的三费角色升星修正。读取当前星级，升到三星时替换二星的数值。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReserveBoost {
+    /// 当前星级对应的速度加成百分点。
     pub speed_percent: u8,
+    /// 当前星级对应的伤害加成百分点。
     pub damage_percent: u8,
 }
 
@@ -475,6 +500,7 @@ impl RunState {
         })
     }
 
+    /// 查询人才储备对该实例当前星级的加成。仅在环境生效且本局仍持有该二星或三星的原始三费角色时返回值。
     pub fn reserve_boost(&self, unit: UnitId) -> Option<ReserveBoost> {
         if !matches!(self.environment.as_ref()?.effect, Effect::TalentReserve)
             || !self.units.contains(unit)

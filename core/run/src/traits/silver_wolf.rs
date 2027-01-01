@@ -38,6 +38,7 @@ fn draw_console(star: u8, below: crate::effect::Draw<'_>) -> [ConsoleId; 2] {
 }
 
 impl super::Traits {
+    /// 按选取顺序返回银狼 LV.999 已安装的控制台改件编号。
     pub fn silver_wolf_console(&self) -> &[u32] {
         &self.console.choices
     }
@@ -85,6 +86,7 @@ impl RunState {
         self.console_owner().map_or(&[], |id| self.console_for(id))
     }
 
+    /// 返回下一次需要补选改件的星级。连续升星时逐次选择，完成或无有效目标时返回 `None`。
     pub fn pending_silver_wolf_star(&self) -> Option<u8> {
         let unit = self.console_owner()?;
         let next = self.traits.silver_wolf_console().len() as u8 + 1;
@@ -179,6 +181,7 @@ impl RunState {
         }
     }
 
+    /// 返回当前控制台在该类节点将敌人替换为扑满的概率百分数。首领与补给返回零。
     pub fn silver_wolf_trotter_percent(&self, kind: NodeKind) -> u8 {
         if matches!(kind, NodeKind::Boss | NodeKind::Supply) {
             return 0;
@@ -192,6 +195,7 @@ impl RunState {
         }
     }
 
+    /// 按 `位面-节点` 查询控制台削弱百分数，例如 `2-3`。没有对应记录时仅保留当前全局削弱。
     pub fn silver_wolf_weakening(&self, node: &str) -> u8 {
         let key = match node.as_bytes() {
             [plane, b'-', step] if plane.is_ascii_digit() && step.is_ascii_digit() => {

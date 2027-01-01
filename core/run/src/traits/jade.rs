@@ -11,37 +11,55 @@ use crate::{
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct JadeSku(u16);
 impl JadeSku {
+    /// 返回该黑市商品的配置编号。
     pub fn id(self) -> u16 {
         self.0
     }
 }
 
+/// 购买一整份黑市商品需要支付的资源和数量。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum JadePrice {
+    /// 消耗的金币数。
     Coins(u32),
+    /// 按战斗外规则支付的生命点数。
     Health(u32),
 }
 
+/// 黑市单份商品的产出类型，每次成交的数量由 [`JadeOffer::quantity`] 给出。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum JadeProduct {
+    /// 直接入账的金币。
     Coins,
+    /// 恢复生命，最多恢复至上限。
     Health,
+    /// 增加商店经验，可触发升级。
     Experience,
+    /// 增加普通商店免费手动刷新次数。
     ShopRefreshes,
+    /// 按指定定义编号发放装备。
     Equipment(u32),
+    /// 成交时从进阶装备池抽取。
     RandomAdvanced,
+    /// 按指定种类发放道具。
     Item(Consumable),
+    /// 按指定种类发放箱子。
     Box(EquipmentBoxKind),
 }
 
+/// 一格可购买的黑市商品。提交时使用当前货架中的 [`Self::sku`]。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct JadeOffer {
+    /// 标识该商品的编号，刷新后应重新查询。
     pub sku: JadeSku,
+    /// 一次购买的总价，包含全部份数。
     pub price: JadePrice,
+    /// 购买后发放的奖励类别。
     pub product: JadeProduct,
+    /// 按商品类别计量的一次购买所得点数、次数或件数。
     pub quantity: u8,
 }
 
@@ -49,14 +67,19 @@ pub struct JadeOffer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct JadeMarket {
+    /// 本局固定且允许重复购买的招牌商品。
     pub signature: JadeOffer,
+    /// 由已上阵翡翠的最高星级决定的轮换区开放格数。
     pub rank: u8,
+    /// 轮换区三格，售出和未开放的位置均为 `None`。
     pub rotating: [Option<JadeOffer>; 3],
 }
 impl JadeMarket {
+    /// 先返回招牌，再按货位返回尚未售出的轮换商品。
     pub fn offers(&self) -> impl Iterator<Item = JadeOffer> + '_ {
         std::iter::once(self.signature).chain(self.rotating.iter().flatten().copied())
     }
+    /// 三格全部开放时可手动重抽轮换区。
     pub fn can_refresh(&self) -> bool {
         self.rank == 3
     }

@@ -45,8 +45,11 @@ pub enum RefreshPrice {
     Fixed(u32),
     /// 前 `count` 次每次付 `initial` 金币，此后每次付 `later` 金币。
     Tiered {
+        /// 初始价格适用的刷新次数。
         count: u32,
+        /// 在前 `count` 次内每次需要的金币。
         initial: u32,
+        /// 初始次数用完后的单次金币价格。
         later: u32,
     },
 }
@@ -152,7 +155,12 @@ pub enum ChoiceError {
     /// 有偿刷新需要传入当前局面。
     MissingRun,
     /// 当前金币不足。
-    InsufficientCoins { price: u32, balance: u32 },
+    InsufficientCoins {
+        /// 此次刷新应付的金币。
+        price: u32,
+        /// 检查时可用于刷新的金币。
+        balance: u32,
+    },
 }
 
 /// 一份有限额度。追加选择在排程时确定次数，展示前后都由路线持有同一份额度。

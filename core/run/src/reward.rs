@@ -1,5 +1,8 @@
 //! 具体奖励在入账之前确定。数量、随机抽取次数和遭遇倍率分别在各自的来源计算。
 //! 入账接口没有随机源，重复发放保留原内容，每份物品和子矿独立签发实例号。
+//!
+//! [`ResolvedReward`] 描述发放前的奖励。[`crate::RunState::open_crystal`] 等入口逐件结算替换，
+//! 返回 [`RewardReceipt`]，其中子矿携带新签发的编号。
 use crate::{
     CharacterId, RunState, Unit,
     items::{Consumable, CrystalDrop, CrystalId},
@@ -10,18 +13,26 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum ResolvedReward<C = CrystalDrop, R = CharacterId> {
+    /// 一枚晶矿。待发放时携带完整内容，到账回执只保留新签发的实例编号。
     Crystal(C),
+    /// 增加的金币数。
     Coins(u32),
     /// 开矿后增加的普通商店免费手刷次数。
     ShopRefreshes(u32),
     /// 开矿后入账的光环重选与免费刷新次数。
     SpotlightCredits {
+        /// 可额外重选已持有光环的次数。
         changes: u8,
+        /// 可免费刷新光环候选的次数。
         refreshes: u8,
     },
+    /// 按角色定义发放一张角色牌，入手时参与合成。
     Character(R),
+    /// 按装备定义编号领取，实际到账结果受替换效果影响。
     Equipment(u32),
+    /// 按道具种类登记独立实例或叠加使用次数。
     Item(Consumable),
+    /// 按指定类别发放一个尚未展开候选的箱子。
     Box(crate::items::EquipmentBoxKind),
 }
 

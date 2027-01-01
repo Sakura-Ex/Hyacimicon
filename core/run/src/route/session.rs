@@ -41,6 +41,13 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// 将配对的局面与路线作为一场对局推进，并持有当前战斗尝试。
+///
+/// 用 [`Self::new`] 接管已备战的开局。要逐步提交菜单和玩家动作，可调用
+/// [`Self::into_decisions`]，由 [`DecisionSession`] 接管输入顺序。
+///
+/// 直接驱动一次战斗时，先用 [`Self::preparation`] 调整阵容，再用 [`Self::start_battle`] 取得编号。
+/// 按编号读取 [`Self::battle_input`]，最后用 [`Self::finish_battle_with_report`] 提交战报。
 #[derive(Clone, Debug)]
 pub struct MatchSession {
     run: RunState,
@@ -52,7 +59,13 @@ pub struct MatchSession {
 }
 
 impl MatchSession {
-    /// 接管标准开局或已进入备战的局面。
+    /// 接管来自同一次开局的局面和路线。通常将 [`crate::environment::EnvironmentSelection::choose`]
+    /// 或 [`RunState::start_standard`] 的两个返回值一起传入。
+    ///
+    /// # 错误
+    ///
+    /// 路线未进入 [`RouteStage::NodeEntered`] 或与局面进度不符时返回 [`WrongRouteStage`]。
+    /// 构造会取得两项输入的所有权。
     pub fn new(run: RunState, route: RouteProgress) -> Result<Self, WrongRouteStage> {
         route.require_stage(RouteStage::NodeEntered)?;
         route.require_current(&run)?;
@@ -65,9 +78,11 @@ impl MatchSession {
         })
     }
 
+    /// 返回当前局面的只读视图，供核对站位、资源和跨场计数。
     pub fn run(&self) -> &RunState {
         &self.run
     }
+    /// 返回配对的路线进度。结算后先检查当前阶段，再决定是处理选择还是继续备战。
     pub fn route(&self) -> &RouteProgress {
         &self.route
     }
@@ -103,6 +118,7 @@ impl MatchSession {
             .saturating_add(self.run.advance_refresh_timer(rest, &mut below))
             .saturating_add(self.run.market_timer(rest, &mut below)))
     }
+    /// 仅在 [`RouteStage::NodeEntered`] 阶段借出可变局面。其他阶段返回实际阶段，待路线恢复备战后再调整。
     pub fn preparation(&mut self) -> Result<&mut RunState, WrongRouteStage> {
         self.route.require_stage(RouteStage::NodeEntered)?;
         Ok(&mut self.run)
@@ -118,6 +134,7 @@ impl MatchSession {
             _ => None,
         }
     }
+    /// 在备战、普通或指定品质投资、策略大师发放及补给待选时开启一枚晶矿。成功后移除原矿，依次发放并返回实际到账内容。阶段或编号无效时返回 `None`。
     pub fn open_crystal(&mut self, id: CrystalId) -> Option<Box<[GrantedCrystalReward]>> {
         self.between_battles()?.open_crystal(id)
     }
@@ -171,6 +188,7 @@ impl MatchSession {
         self.route.take_endorsement(&mut self.run, index, below)
     }
 
+    /// 外部已经应用普通投资时继续本轮选择或自动发牌。仅接受普通投资待选阶段，需由会话发放时使用 [`Self::take_investment`]。
     pub fn complete_investment(
         &mut self,
         below: impl FnMut(usize) -> usize,
@@ -210,6 +228,7 @@ impl MatchSession {
             .complete_counted_investment(&mut self.run, owned_count, below)
     }
 
+    /// 用零基下标确认一组补给。先检查阶段和全部候选，成功后发放并推进路线。校验失败时保留待选阶段，可以修正输入后重试。
     pub fn take_supply(
         &mut self,
         options: &[SupplyOption<'_>],
@@ -321,6 +340,10 @@ impl MatchSession {
     }
 
     /// 奖励战、普通战、遭遇与首领战共用开战入口。校验通过后才取种子。
+    ///
+    /// 先完成强制选择，整理溢出区并安排前台。成功时关闭开拓商店、生成本次临时效果，
+    /// 将阶段置为 [`RouteStage::BattleStarted`]。检查失败保留备战状态和种子来源。
+    /// 需要按分支指定难度的遭遇，可从 [`DecisionSession`] 提交 [`Action::ChooseEncounter`]。
     pub fn start_battle(
         &mut self,
         seed: impl FnOnce() -> u64,
@@ -347,17 +370,20 @@ impl MatchSession {
         Ok(self.enter_battle(seed(), encounter))
     }
 
+    /// 在战斗中用原种子和已抽取的临时效果重新签发。返回的新编号立即替代旧编号，旧战报随之失效。其他阶段返回错误。
     pub fn restart_battle(&mut self) -> Result<BattleStart, WrongRouteStage> {
         self.route.require_stage(RouteStage::BattleStarted)?;
         let last = self.issued.as_deref().expect("战斗中已有签发参数");
         Ok(self.issue(last.seed, last.encounter_difficulty))
     }
 
+    /// 暂离当前战斗，使该次签发失效。随后可用 [`Self::reposition`] 场内换位，再用 [`Self::reenter_battle`] 重入。阶段不符时保留原状。
     pub fn leave_battle(&mut self) -> Result<(), WrongRouteStage> {
         self.route.pause_attempt()
     }
 
-    /// 暂离仅允许场内换位，沿用开战时的阵容与羁绊选择。
+    /// 在备战或暂离阶段调整位置。备战允许与备战席互换，暂离时限两个场格，沿用参战阵容和羁绊选择。
+    /// 其他阶段或暂离时触及场外位置返回 [`PositionError::MovementLocked`]。
     pub fn reposition(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
         match (self.route.stage(), a, b) {
             (RouteStage::NodeEntered, _, _) => self.run.swap_positions(a, b),
@@ -367,6 +393,7 @@ impl MatchSession {
             _ => Err(PositionError::MovementLocked),
         }
     }
+    /// 暂离后核对阵容，通过后调用一次 `seed`。保留已选遭遇分支，用新种子重抽本次战斗效果并签发新编号。检查失败时保留原阶段。
     pub fn reenter_battle(
         &mut self,
         seed: impl FnOnce() -> u64,
@@ -473,6 +500,15 @@ impl MatchSession {
     }
 
     /// 同一次提交核对尝试编号、跨战斗计数及本场统计，通过后才发奖。
+    ///
+    /// `progress` 使用实际百分数，范围为 `0.0..=100.0`。`report` 包含截至本场的累计值
+    /// 和本次尝试所需的统计。成功时按提供顺序接收晶矿、结算节点并返回收益和路线变化。
+    /// 后续发牌从 `below(n)` 取得 `0..n` 的下标。
+    ///
+    /// # 错误
+    ///
+    /// 过期战报返回 [`FinishNodeError::StaleAttempt`]。进度、计数或统计错误时保留当前尝试和传入的掉落，
+    /// 修正后可再次提交。成功后原编号失效。
     pub fn finish_battle_with_report(
         &mut self,
         id: AttemptId,

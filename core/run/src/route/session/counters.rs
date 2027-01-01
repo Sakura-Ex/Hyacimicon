@@ -45,12 +45,19 @@ impl CharacterGrowth {
 /// 本场能积累各项战斗数值的角色场格，按原始场格编号保留空位。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CounterFields {
+    /// 本场可增加战勋的前台飞霄所在场格。
     pub feixiao: Option<usize>,
+    /// 本场可增加翻飞之币充能的后台赛飞儿所在场格。
     pub cipher: Option<usize>,
+    /// 可结转优势口袋的前台波提欧所在场格。
     pub boothill: Option<usize>,
+    /// 可累计终结技次数的海瑟音所在场格。
     pub hysilens: Option<usize>,
+    /// 可累计魔术技巧的前台那刻夏所在场格。
     pub anaxa: Option<usize>,
+    /// 可累计增伤层数的绯英所在场格。
     pub evanescia: Option<usize>,
+    /// 可结转强度增量的后台巡猎三月七所在场格。
     pub march_7th_hunt: Option<usize>,
 }
 

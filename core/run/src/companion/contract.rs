@@ -7,6 +7,7 @@ use crate::{UnitId, event::BattleOutcome, items::EquipmentKind, route::session::
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct ContractId(pub(super) u32);
 impl ContractId {
+    /// 返回委托在 `GridFightPrayQuest` 中的编号。
     pub fn number(self) -> u32 {
         self.0
     }
@@ -22,6 +23,7 @@ impl ContractId {
             _ => 0,
         }
     }
+    /// 返回完成该委托需要达到的目标值，按任务对应的资源或事件次数计量。
     pub fn goal(self) -> u32 {
         match self.0 {
             10800102 => 50,
@@ -47,9 +49,13 @@ impl ContractId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Contract {
+    /// 接取时选中的委托编号。
     pub id: ContractId,
+    /// 最近一次检查时的状态值或已累计的事件数。
     pub progress: u32,
+    /// 当前委托的达标门槛。
     pub goal: u32,
+    /// 委托是否已结算奖励。达标后再次检查保留完成标记。
     pub complete: bool,
 }
 impl State {
@@ -74,6 +80,7 @@ impl State {
         }
     }
 
+    /// 返回已接取委托的进度快照，尚未接取时返回 `None`。
     pub fn contract(&self) -> Option<Contract> {
         self.contract
     }

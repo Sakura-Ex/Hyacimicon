@@ -11,13 +11,17 @@ impl UnitId {
     }
 }
 
+/// 一张角色卡的原卡与星级。插入局面后用 [`UnitId`] 区分同名实例。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unit {
+    /// 本局目录签发的原卡定义编号。
     pub character: CharacterId,
+    /// 当前星级，从 1 起算。
     pub stars: u8,
 }
 
 impl Unit {
+    /// 按三张同星牌合成的规则折算一星原卡份数，即 3 的 `stars - 1` 次幂，超出 `u32` 时封顶。
     pub fn copies(&self) -> u32 {
         3u32.saturating_pow(u32::from(self.stars.saturating_sub(1)))
     }
@@ -83,6 +87,9 @@ impl RunState {
         self.finish_promotion((pos, id), unit.character)
     }
 
+    /// 插入尚未放置的角色，返回稳定实例编号。存在牌库时按星级预留原卡。随后调用 [`Self::set_position`] 上场或进入备战席。
+    ///
+    /// 请使用本局目录的角色和有效星级。常规库存不足时预留会触发 panic，特殊高星超过总容量时按奖励超领记账。
     pub fn insert_unit(&mut self, unit: Unit) -> UnitId {
         debug_assert!((1..=self.catalog.special_star_cap(unit.character)).contains(&unit.stars));
         if let Some(pool) = &mut self.pool {
@@ -124,6 +131,7 @@ impl RunState {
             .filter_map(|(index, slot)| slot.as_ref().map(|unit| (UnitId(index), unit)))
     }
 
+    /// 按签发顺序查看实例槽。离场实例留下 `None`，只遍历存活实例可用 [`Self::units`]。
     pub fn unit_slots(&self) -> &[Option<Unit>] {
         &self.units.0
     }
@@ -132,6 +140,7 @@ impl RunState {
         self.units.get(id)
     }
 
+    /// 按星级和当前费用计算金币售价。失效实例和召唤物返回零，实际出售前还需检查 [`Self::can_sell_unit`]。
     pub fn sale_price(&self, id: UnitId) -> u32 {
         if !self.units.contains(id) || self.is_summoned(id) {
             return 0;

@@ -28,16 +28,23 @@ pub struct BattleMember {
     pub trait_bonuses: MemberBonuses,
     /// 来自本局实际环境的加成，与投资策略和光环分别传递。
     pub environment: Option<EnvironmentBonus>,
+    /// 运营局面中签发给这张角色牌的实例编号。
     pub unit: crate::UnitId,
+    /// 本场实际场格的零基下标，名单压缩空位后仍保留原值。
     pub field: usize,
+    /// 按当前形态解析得到的 S2 战斗角色编号。
     pub role: u32,
+    /// 本次实际参战星级，已合并临时提拔。
     pub stars: u8,
     /// 本局贡献的羁绊 S2 编号，按固有、额外、个人选择、星徽槽位的顺序保留首次出现的编号，包含未激活项。
     pub trait_ids: Vec<u32>,
     /// 从师和救世主借用的已激活羁绊。统一读取入口见 [Self::borrowed_traits]。
     pub mentor_traits: Vec<u32>,
+    /// 该成员享受的普通装备，含有效的临时替换与共享效果。共享件保留原穿戴者。
     pub equipment: Vec<crate::items::Equipment>,
+    /// 累计成长折算出的整数身高增量。
     pub extra_height: u32,
+    /// 本场作用于该成员的独立控制台改件编号。
     pub silver_wolf_console: Vec<u32>,
 }
 
@@ -80,6 +87,7 @@ impl BattleMember {
     }
 }
 
+/// 同一场战斗的成员与队伍规则。简要名单用 [`BattleMember`]，完整战斗输入用 [`crate::route::session::BattleUnitInput`]。按成员实际场格或实例建立战斗映射。
 #[derive(Debug)]
 pub struct BattleRoster<M = BattleMember> {
     /// 按阿哈星级截取已激活的装备栏，含空位。未激活时为空。
@@ -104,12 +112,15 @@ pub struct BattleRoster<M = BattleMember> {
     pub dissolution: Option<&'static Dissolution>,
     /// 场上的特殊单位，包含实际位置和可见装备。
     pub npcs: Vec<crate::board::Npc>,
+    /// 按实际场格升序排列的上阵成员，跳过空位。
     pub members: Vec<M>,
+    /// 运营端已结算的羁绊人数与生效档位。借用效果单独保存在成员上。
     pub traits: Vec<LineupTrait>,
     /// 梦境交织两位有效舞伴的本场实例。
     pub dance_partners: Option<[crate::UnitId; 2]>,
     /// 当前被任命且仍在前台的巡海游侠。
     pub ranger: Option<crate::UnitId>,
+    /// 本场开始前已积累的白厄永久薪火，战斗内转化另计。
     pub phainon_flame: u32,
     /// 本次尝试开始前已结算的飞霄战勋。
     pub feixiao_merit: u32,
@@ -119,8 +130,11 @@ pub struct BattleRoster<M = BattleMember> {
     pub growth: CharacterGrowth,
     /// 当前花园为后台赛飞儿提供的基础点数。暂离后换位重进时重新计算。
     pub cipher_bonus_coins: u32,
+    /// 饮月本场生效的路径，按召唤、连击、治疗、反击排序。
     pub imbibitor_paths: Vec<ImbibitorLunaePath>,
+    /// 双龙生效时的饮月实例和后台召唤实例，按此顺序配对。
     pub twin_dragons: Option<(crate::UnitId, crate::UnitId)>,
+    /// 本场生效的史瓦罗改装编号，保留实际选取顺序和重复升级。
     pub svarog: Vec<u32>,
 }
 

@@ -1,5 +1,12 @@
+//! 角色目录、实例与站位。先从 [`CharacterCatalog`] 取得 [`CharacterId`]，
+//! 再用 [`crate::RunState::insert_unit`] 为每张牌取得独立的 [`UnitId`]。
+//!
+//! 通过 [`crate::RunState::board`] 读取占位。[`Board::field_slots`] 同时列出角色和特殊单位。
+//! 要把场格关联到战斗成员，按 [`crate::route::session::BattleUnitInput::field`] 匹配。
+
 pub use crate::catalog::{EnhancementId, S2RoleId};
 pub(crate) use unit::Units;
+/// 标准前台占用的格数。更小的场地取实际格数。
 pub const FRONT_SLOTS: usize = 4;
 const MAX_FIELD_UNITS: usize = 13;
 mod character;
@@ -16,35 +23,54 @@ mod unit;
 use crate::{RunState, event::RunEvent, items::EquipmentBox};
 pub use unit::{Unit, UnitId};
 
+/// 当前局面的格位。三个区域分别从零编号，扩容或收起后请重新读取格位。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum Position {
+    /// 场上原始格位，前台在前，后台索引接续前台。
     Field(usize),
+    /// 常规备战席格位，可存放角色或箱典。
     Bench(usize),
+    /// 奖励溢出区格位，开战前需清理。
     Overflow(usize),
 }
 
+/// 放置或交换被拒绝的原因。失败后保持原站位，可调整目标再试。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionError {
+    /// 角色受留场、闭关、召唤或行列等限制，或直接放置时实例已有位置。
     MovementLocked,
+    /// 位置下标超出当前区域的格数。
     InvalidSlot,
+    /// 上阵后会有同名角色或与双龙召唤物重复。
     CharacterAlreadyFielded,
+    /// 新阵容超过当前可用人口。
     PopulationFull,
+    /// 饮月登场时，角色目录缺少配对的后台角色。
     MissingTwinDragon,
+    /// 该角色仍需满足首次登场条件。
     WaitingForDebut,
+    /// 目标场格已由特殊单位占用或受站位规则锁定。
     LockedFieldSlot,
+    /// 操作会把箱典移上场。
     BoxOnField,
+    /// 操作会把普通备战席中的箱典送入溢出区。
     BoxIntoOverflow,
+    /// 目标格有箱典，需要先处理箱典或用允许的换位操作。
     BoxOccupied,
 }
 
+/// 备战席或溢出区中实际占用一格的对象。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchOccupant {
+    /// 指向本局存活角色实例。
     Unit(UnitId),
+    /// 待选择的装备箱典或聘用书。
     Box(EquipmentBox),
 }
 
 impl BenchOccupant {
+    /// 取出角色实例编号。箱典返回 `None`。
     pub fn unit(self) -> Option<UnitId> {
         match self {
             Self::Unit(id) => Some(id),
@@ -230,6 +256,9 @@ impl RunState {
         }
         Ok(())
     }
+    /// 交换本局两个格位的占用物，空格也可作为目标。校验通过后同步上下场、羁绊和特殊单位。
+    ///
+    /// 格位无效或违反移动限制时返回 [`PositionError`]，原阵容保持不变。
     pub fn swap_positions(&mut self, a: Position, b: Position) -> Result<(), PositionError> {
         if let (Position::Field(i), Position::Field(j)) = (a, b) {
             self.reposition_field(i, j)?;

@@ -79,8 +79,11 @@ impl BattleRoster {
 /// 充能完成时可以激活终结技的对象。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UltimateTargets {
+    /// 从可激活的能量成员中无放回选取至多两人。
     TwoMembers,
+    /// 激活所有可行动的能量成员。
     Members,
+    /// 激活全队所有符合条件的成员。
     Team,
 }
 
@@ -113,6 +116,7 @@ pub struct EnergyRules {
     pub threshold: u16,
     /// 首次充满后持续到战斗结束的增伤百分数。
     pub damage: u16,
+    /// 充能完成时选择终结技受益者的范围。
     pub targets: UltimateTargets,
 }
 
@@ -148,6 +152,7 @@ pub(crate) struct CounterRules {
 /// 本场反击王及其反伤、挑衅参数。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CounterKing {
+    /// 本场被选为反击王的上阵实例。
     pub unit: UnitId,
     /// 反伤占基础反击伤害的百分数。
     pub reflection: u16,

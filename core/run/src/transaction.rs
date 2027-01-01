@@ -1,4 +1,8 @@
 //! 各类操作的预检与提交。
+//!
+//! 用 [`crate::RunState::economy`] 读取 [`Economy`]。准备购买经验时，先取
+//! [`crate::RunState::shop_xp_price`] 核对金币或生命成本，再调用 [`crate::RunState::buy_shop_xp`]。
+//! 买牌、手刷与经验购买以支付前的资源判断能否成交，发奖后再读取余额和等级。
 mod grant;
 use crate::{
     RunState,
@@ -12,12 +16,15 @@ pub(crate) use grant::ExtraChoice;
 /// 本次购买经验支付的资源和数量。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShopXpPrice {
+    /// 从余额支付指定数量的金币。
     Coins(u32),
+    /// 按战斗外扣血规则支付指定点数的生命。
     Health(u32),
 }
 
 const NORMAL_LEVEL_CAP: u8 = 10;
 
+/// 本局的金币、商店升级进度与普通刷新次数。跨来源的支付由 [`crate::RunState`] 合并结算。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Economy {
     coins: u32,
@@ -42,6 +49,7 @@ impl Economy {
         self.financing_left = self.financing_left.saturating_sub(1);
     }
 
+    /// 当前可用于交易的金币余额。
     pub fn coins(&self) -> u32 {
         self.coins
     }
@@ -50,10 +58,12 @@ impl Economy {
         self.coins = self.coins().saturating_add(gold);
     }
 
+    /// 当前商店等级，用于选择发牌概率与升级门槛。
     pub fn level(&self) -> u8 {
         self.level
     }
 
+    /// 当前等级已积累的经验。升级时扣除该级门槛，满级时清零。
     pub fn experience(&self) -> u32 {
         self.experience
     }
@@ -411,6 +421,7 @@ impl RunState {
         self.effects.clear_plane_credits();
     }
 
+    /// 合计常驻和当前位面的普通免费手刷次数。环境与商会的专用次数另行结算。
     pub fn free_shop_refreshes(&self) -> u32 {
         self.economy
             .refreshes

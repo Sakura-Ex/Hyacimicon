@@ -5,8 +5,8 @@
 | 模块 | 当前内容 |
 | --- | --- |
 | [货币战争共用规则](rules/README.md) | 运营与战斗共用的角色规则、站位限制和输入类型 |
-| [整局运营](run/README.md) | 备战、投资环境、路线推进与节点结算 |
-| [对局接口](match-interface/README.md) | 开局、备战、投资、特殊节点和战斗结算的局面与动作核对 |
+| [整局运营](run/README.md) | [会话与单局流程](run/architecture.md)、备战、路线结算、战斗输入和策略观察 |
+| [对局接口](match-interface/README.md) | 桌面原型与当前运营会话的字段对照、战斗交接及联调验收 |
 | [桌面原型归档](player/README.md) | 玩家版与研究版的职责、原型源码和恢复方法 |
 | [Python 模拟绑定](sim-native/README.md) | 规划中的战斗与局面模拟绑定，登记构建、安装和验证步骤 |
 | [账号生成器](account-generation/README.md) | 账号金数与统一配装、推荐关联和资源分配，角色及遗器生成接口与共用数据流 |

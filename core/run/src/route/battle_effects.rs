@@ -85,6 +85,7 @@ impl BattleEffects {
 }
 
 impl RunState {
+    /// 返回当前前台各格的造成和承受伤害倍率，含首格修正。开战后以本次签发值为准。
     pub fn front_damage(&self) -> FrontDamage {
         let mut damage = self.battle_effects.damage;
         damage.first.dealt = (u32::from(damage.first.dealt)

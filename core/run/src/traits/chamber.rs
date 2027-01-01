@@ -22,15 +22,23 @@ pub(super) struct Progress {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Chamber {
+    /// 千星商会是否已达到基础羁绊门槛。
     pub active: bool,
+    /// 当前上阵的三星及以上商会成员数，最高计六人。羁绊失活时为零。
     pub rank: u8,
+    /// 本局已完成的手动刷新次数，包含免费手刷。
     pub manual_refreshes: u32,
     /// 六档仍可用的免费高星手刷。降档时暂停。
     pub boosted_refreshes: u8,
+    /// 是否已经取得过千星特权卡。
     pub card_issued: bool,
+    /// 特权卡当前可用充能数，已扣除本局消耗。
     pub charges: u32,
+    /// 本局是否已经解锁千星城宝库。领取后仍保留解锁记录。
     pub vault_unlocked: bool,
+    /// 宝库当前仍有待领奖励且尚未用过整组刷新。
     pub refresh_available: bool,
+    /// 当前待领取的四格奖励，未开放或已经领取时为 `None`。
     pub vault: Option<ChamberVault>,
 }
 impl super::Traits {

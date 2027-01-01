@@ -1,6 +1,6 @@
 # 固定规则整局模拟
 
-开局同时揭晓[奇遇伙伴](companions.md)。调用 `RunSession::companion()` 获取本局伙伴与效果。奖励节点先查 `run.treasury()`，宝库可用 `RefreshTreasury` 刷新或用 `ClaimTreasury` 全领。再查 `route.tea_due()`，茶歇通过 `TeaBreak` 或 `TeaOption` 领取，战斗通过[逐怪回执](loot.md)结算。运营与战斗驱动的分工见[从运营进入战斗](battle-handoff.md)。
+开局同时揭晓[奇遇伙伴](companions.md)。调用 `RunSession::companion()` 获取本局伙伴与效果。奖励节点先查 `run.companion().treasury()`，宝库可用 `RefreshTreasury` 刷新或用 `ClaimTreasury` 全领。再查 `route.tea_due()`，茶歇通过 `TeaBreak` 或 `TeaOption` 领取，战斗通过[逐怪回执](loot.md)结算。运营与战斗驱动的分工见[从运营进入战斗](battle-handoff.md)。
 
 使用 [RunSession](../../../core/run/src/simulation.rs) 从一个种子开始。运营机制按 TurnBasedGameData 4.8.0 `dde48a738` 核对。标准路线沿用 S2 三个位面，23 个节点的位置和基础攻击与该版本一致。环境、选项刷新和战斗重试规则结合玩家实测。[整局检查](operations-audit.md)区分已核规则、暂定分布和未接入效果。
 
@@ -8,7 +8,9 @@
 
 ```rust
 use run_core::simulation::{RunAccount, RunSession};
-let fresh = RunSession::with_account(42, RunAccount::default());
+let account = RunAccount::default();
+let fresh = RunSession::with_account(42, account);
+assert_eq!(fresh.account(), account);
 let unlocked = RunSession::with_account(42, RunAccount::fully_unlocked(true));
 assert_eq!(unlocked.fork().unwrap().account(), unlocked.account());
 ```
@@ -31,6 +33,8 @@ assert_eq!(unlocked.fork().unwrap().account(), unlocked.account());
 
 ## 从开局推进到结算
 
+以下例子在同一份环境候选处分叉。主局选择第一项，副本整组刷新。
+
 ```rust
 use run_core::simulation::{Operation, RunSession, View};
 
@@ -41,23 +45,36 @@ let (step, View::Environments { options, .. }) = game.decision() else { unreacha
 let mut other = game.fork().unwrap();
 game.submit(step, Operation::Choose(0)).unwrap();
 other.submit(step, Operation::Refresh).unwrap();
-assert_eq!(game.game().unwrap().run().selected_environment().unwrap().portal_id, options[0].number());
+assert_eq!(game.game().unwrap().run().environment().unwrap().selected.portal_id, options[0].number());
 ```
 
 `difficulty_stage()` 返回当前难度。切换难度保留候选和刷新次数。用 `decision()` 读取当前序号和可见选择。重复读取保留候选。每次操作成功后重新取序号，过期或来自另一局的序号会被拒绝。分叉保留当前输入凭证、战斗、候选、持有物和随机进度。成功操作后，每个分支独立签发下一份 `StepId`，相同步骤数或相同操作也不能跨分支提交。`number()` 仅用于显示步骤数。终局拒绝继续分叉。
+
+### 备战指令
+
+`simulation::Operation` 与 `route::session::Action` 共享下列四组指令。模拟时从 `run_core::simulation` 导入指令类型，已知输入的回放从 `run_core::route::session` 导入。手动回放把示例中的 `Operation` 换为 `Action`。下文表中省略分组外层。
+
+| 目标 | 示例 | 参数来源 |
+| --- | --- | --- |
+| 商店 | `Operation::Shop(ShopAction::Buy(i))` | 当前货架下标。手刷用 `ShopAction::Refresh`，候选菜单刷新用 `Operation::Refresh` |
+| 阵容 | `Operation::Lineup(LineupAction::Swap(a, b))` | 两个当前可换位的 `Position` |
+| 装备与道具 | `Operation::Gear(GearAction::CombineInBag(a, b))` | 部品栏里两个实例号，顺序决定保留哪一件 |
+| 阿哈专属 | `Operation::Aha(AhaAction::ViewFurnace { furnace, target })` | 先查看炉内候选，再从新操作表选择 |
+
+### 按决策提交操作
 
 | 当前决策 | [可用操作](../../../core/run/src/simulation/actions.rs) |
 | --- | --- |
 | 开局 | `Choose(i)` 按零起算的格位确认，`Refresh` 整组替换一次 |
 | 投资或补给待展示 | `Reveal` 生成候选。投资用 `RefreshSlot(i)`，补给用 `Refresh`，再用 `Choose(i)` |
 | 独家代言 | `Choose(i)` 从已展示的三件进阶装备里选一件，随后继续本节点的投资或发牌 |
-| 装备合成与好运令牌 | 用 `CombineInBag(a, b)` 合成，用 `UseLuckyToken(unit)` 展示四件[推荐装备](preparation.md#道具与奖励)，再用 `Choose(i)` 领取 |
-| 备战 | 买卖、换位、购买经验、刷新或锁店、开矿、装备、`UseWrench` 卸装、`UseFurnace` 重铸、开箱、用 `UseProjector { kind, target }` 复制角色。溢出和前排要求由开战检查执行 |
-| 阿哈装备 | 用 `BuyAha` 购买，`EquipAha` 给阿哈穿戴。角色穿戴见[独乐乐不如众乐乐](preparation.md#角色与羁绊)。专属扳手、特权卡和冶金炉分别用 `UseAhaWrench`、`UseAhaPrivilege`、`ViewAhaFurnace` 和 `UseAhaFurnace` |
-| [开拓商店](preparation.md#开拓商店) | 用 `OpenTrailblaze`、`BuyTrailblaze(i)`、`CloseTrailblaze` 操作。`i` 取自当前 `offers` 的购买下标。购买 999 刷新全部，单独领取 400 后回到原货架，其他商品买后原格补货 |
-| [翡翠黑市](preparation.md#翡翠黑市) | 用 `BuyJade(offer.sku)` 购买一组商品，解锁三星权限后可用 `RefreshJade` 免费重抽轮换区 |
+| 装备合成与好运令牌 | 用 `GearAction::CombineInBag(a, b)` 合成，用 `GearAction::UseLuckyToken(unit)` 展示四件[推荐装备](preparation.md#道具与奖励)，再用 `Choose(i)` 领取 |
+| 备战 | 买卖、换位、购买经验、刷新或锁店、开矿、装备、`GearAction::UseWrench` 卸装、`GearAction::UseFurnace` 重铸、开箱、用 `GearAction::UseProjector { kind, target }` 复制角色。溢出和前排要求由开战检查执行 |
+| 阿哈装备 | 用 `ShopAction::BuyAha` 购买，`AhaAction::Equip` 给阿哈穿戴。角色穿戴见[独乐乐不如众乐乐](preparation.md#角色与羁绊)。专属扳手、特权卡和冶金炉分别用 `AhaAction::UseWrench`、`AhaAction::UsePrivilege`、`AhaAction::ViewFurnace` 和 `AhaAction::UseFurnace` |
+| [开拓商店](preparation.md#开拓商店) | 用 `ShopAction::OpenTrailblaze`、`ShopAction::BuyTrailblaze(i)`、`ShopAction::CloseTrailblaze` 操作。`i` 取自当前 `offers` 的购买下标。购买 999 刷新全部，单独领取 400 后回到原货架，其他商品买后原格补货 |
+| [翡翠黑市](preparation.md#翡翠黑市) | 用 `ShopAction::BuyJade(offer.sku)` 购买一组商品，解锁三星权限后可用 `ShopAction::RefreshJade` 免费重抽轮换区 |
 | [奇美拉招聘](preparation.md#奇美拉招聘) | 用 `Choose(i)` 领取、`Refresh` 换一组。`UseGardenItem { item, target }` 给已入住的专属奇美拉使用道具 |
-| 饮月和[幻月游戏](preparation.md#幻月游戏) | 备战可选饮月羁绊且 `run.traits.imbibitor_traits` 为空时，用 `ChooseImbibitorTrait(id)` 首选。之后可主动改选。唱名到五人档可用 `OpenSpotlight(SpotlightMode::Moon)` 选额外光环 |
+| 饮月和[幻月游戏](preparation.md#幻月游戏) | 备战可选饮月羁绊且 `run.traits.imbibitor_traits` 为空时，用 `LineupAction::ChooseImbibitorTrait(id)` 首选。之后可主动改选。唱名到五人档可用 `OpenSpotlight(SpotlightMode::Moon)` 选额外光环 |
 | [茶歇与伙伴](companions.md#操作) | 第一项用 `TeaBreak`，其余用 `TeaOption(option)`。菇菇兔确认变身后重读选项。市场混乱期间按 `run.shop.market` 的计时用 `Wait(ms)` 推进 |
 | [商会宝库](preparation.md#千星商会)和[珠珠鱼宝库](companions.md#珠珠鱼宝库) | 用 `RefreshTreasury` 刷新、`ClaimTreasury` 全领。商会宝库最多刷新一次，领取后继续当前节点。珠珠鱼宝库领取后结算茶歇 |
 | 主角光环 | `OpenSpotlight(mode)`、`RefreshSlot(i)`、`ChooseSpotlight { index, unit }`。可返回受限备战换位。双数跃迁、领猎人或替罪羊触发额外重选时用 `Reveal` 打开菜单 |
@@ -67,7 +84,7 @@ assert_eq!(game.game().unwrap().run().selected_environment().unwrap().portal_id,
 | [战斗统计](battle-handoff.md#回传与联调验收) | 根据 `required_stats` 在 `BattleStats` 填入最终尝试的奖券金币、列车撞击、生命刺客攻击和红烧狮子头成长次数等。每次列车全体攻击计一次撞击。`NodeSettlement.trailblaze_power` 合计羁绊收入和燃料，`garden_refreshes` 给出「看乐子」的免费刷新 |
 | 投资晶矿、战利品、矿工判定 | `Reveal` 处理队首请求，再读下一次决策 |
 
-用 `game.game().unwrap().battle_input(attempt)` 读取[当前尝试的战斗输入](README.md#按运营场格组装战斗)。`game()` 供战斗端和观测构造器读取。策略输入取可见信息。复现实测候选或记录时沿用[底层接口](environment.md)。
+用 `game.battle_input(attempt)` 读取[当前尝试的战斗输入](README.md#按运营场格组装战斗)。`game()` 供战斗端和观测构造器读取。策略输入取可见信息。复现实测候选或记录时沿用[底层接口](environment.md)。
 
 ## 查询当前操作
 
@@ -91,11 +108,11 @@ game.submit(menu.step, action).unwrap();
 
 ### 备战操作
 
-普通特权卡用 `UsePrivilege { card, instance }` 指定道具和装备实例。符合条件的部品栏和已穿戴装备都可选。升级保留装备实例编号，产物进入部品栏。阿哈专属卡使用 `UseAhaPrivilege`。
+普通特权卡用 `GearAction::UsePrivilege { card, instance }` 指定道具和装备实例。符合条件的部品栏和已穿戴装备都可选。升级保留装备实例编号，产物进入部品栏。阿哈专属卡使用 `AhaAction::UsePrivilege`。
 
-白厄上场后，每个正式备战阶段可以使用一次 `SacrificeToPhainon { owner, source }`。操作表提供当前可转化的材料，`board.cards` 提供每张卡的薪火表值。转化后可从 `traits.phainon_flame` 读取累计值。
+白厄上场后，每个正式备战阶段可以使用一次 `LineupAction::SacrificeToPhainon { owner, source }`。操作表提供当前可转化的材料，`board.cards` 提供每张卡的薪火表值。转化后可从 `traits.phainon_flame` 读取累计值。
 
-4.8 S2 的梦境交织用 `ChooseDancePartners` 选两位场上羁绊成员，每对列一次。巡海游侠用 `ChooseRanger` 选不死途以外的前台角色。资格按 GridFightTraitBasicInfo 核对，排除本人沿用玩家确认的规则。选中的角色退到后台时，巡海游侠的指定保留、效果暂停。重新站到前台恢复。角色离开上阵区后清除对该角色的指定。战斗从 `roster.dance_partners` 和 `roster.ranger` 读取有效实例。
+4.8 S2 的梦境交织用 `LineupAction::ChooseDancePartners` 选两位场上羁绊成员，每对列一次。巡海游侠用 `LineupAction::ChooseRanger` 选不死途以外的前台角色。资格按 GridFightTraitBasicInfo 核对，排除本人沿用玩家确认的规则。选中的角色退到后台时，巡海游侠的指定保留、效果暂停。重新站到前台恢复。角色离开上阵区后清除对该角色的指定。战斗从 `roster.dance_partners` 和 `roster.ranger` 读取有效实例。
 
 ### 强制选择
 
@@ -133,7 +150,7 @@ A7、A8 在确认环境后分配[狂化节点](../../../core/run/src/route/fury.
 
 - 按 4.8 玩家观察，三个位面的基础狂化数固定为 1、1、2。4036「恶意狂化」在开局禁用结算后仍生效时，每个位面再加 1 个，合计 2、2、3。之后禁用保留已分配的全部位置，战斗端据生效词缀取消额外属性。
 - 候选按原始路线的普通战、遭遇、首领等权无放回抽取，排除奖励和补给。302301「决议：娱乐星球」把原战斗或遭遇改成奖励关时保留标记。首领前额外补给与首领共用下标，进入首领战再应用标记。周天鸽提前奖励保留首格标记，提前补给暂随换出的战斗[移动到第三格](companions.md#周天鸽提前奖励和补给)。
-- 泡泡狼 111002 在确认环境后立即将三个位面的狂化都转为弱化。[开局及改图测试](../../../core/run/src/simulation/opening/fury.rs)核对分配顺序，[整局测试](../../../core/run/tests/simulation/fury.rs)核对公开范围、两侧遭遇、分叉和重试。
+- 泡泡狼 111002 在确认环境后立即将三个位面的狂化都转为弱化。[开局及改图测试](../../../core/run/src/simulation/opening/tests/fury.rs)核对分配顺序，[整局测试](../../../core/run/tests/simulation/fury.rs)核对公开范围、两侧遭遇、分叉和重试。
 
 ## 遭遇分支的敌人难度
 
@@ -166,11 +183,15 @@ A7、A8 在确认环境后分配[狂化节点](../../../core/run/src/route/fury.
 
 ## 复现与诊断
 
-十条 ChaCha8 流按触发操作分为环境、开局、商店、投资、补给、遭遇、光环、结算、战斗和敌方名单。伙伴在敌方名单生成后从同一条流抽取。同一操作产生的连锁抽取使用同一条流。只有操作成功才推进随机位置。跨版本使用种子复现时需同时记录代码版本和数据版本。
+[`Stream`](../../../core/run/src/simulation/random.rs) 为 ChaCha8 分配 11 个固定编号，分别处理环境、开局、商店、投资、补给、遭遇、光环、结算、战斗、敌方名单和战利品。伙伴在敌方名单生成后从同一条流抽取。整局操作在选中流的副本上抽取，成功后才推进原流。复现时同时记录代码版本、数据版本和生效账号。
 
-默认构建使用数字 ID 和枚举。路线的位面、节点在编译时转换为数字，原有 `RouteNode.id` 保留用于展示和序列化。通过 `cargo test -p run-core --features diagnostics --test simulation` 验证[诊断接口](../../../core/run/src/simulation/diagnostics.rs)。
+[战斗掉落](loot.md)还需区分种子来源。预定敌人的固定掉落按整局种子、原始模板和遭遇难度隔开。「爆晶矿」用战斗种子分别抽取击败触发和矿内物品。重开沿用已签发结果，暂离重进按新战斗种子生成投资矿。
+
+默认构建使用数字 ID 和枚举。路线的位面、节点在编译时转换为数字，原有 `RouteNode.id` 保留用于展示和序列化。通过 `cargo test --locked -p run-core --features diagnostics --test simulation` 验证[诊断接口](../../../core/run/src/simulation/diagnostics.rs)。
 
 启用该特性后，用 `RunSession::with_trace(seed, true)` 记录一局。普通构造器仍关闭记录。环境和光环名按需查表。诊断数据含隐藏抽取，留给调试工具。
+
+[`diagnostics::OperationKind`](../../../core/run/src/simulation/diagnostics/operation.rs) 用相同的四组指令记录动作。序列化时沿用第 33 版的操作名和字段，例如 `ShopAction::Lock(true)` 仍保存为 `{"LockShop":true}`。读取时按当前局面的编号重新绑定目标。
 
 第 33 版按列车进化状态和羁绊档位补货，核对失去专属羁绊后的改件归还。旧版轨迹需用原始操作在新版重新生成。轨迹核对以下内容。
 
@@ -184,4 +205,4 @@ A7、A8 在确认环境后分配[狂化节点](../../../core/run/src/route/fury.
 - `RunSession::replay(trace)` 重建首屏。`replay_next()` 自动执行下一步，也可以用当前输入凭证手动提交操作。`verify_complete()` 检查是否已消费全部事件。
 - 每步核对操作参数、随机流和抽取、候选、商店、余额、生命、阵容位置、投资、光环、物品等。失败返回出错步号，局面和随机进度保留在上一步。要从该处试另一条路线，可以先 `fork()`，再在副本上调用 `resume_recording()`，保留已核对的前缀继续记录。
 
-[整局测试](../../../core/run/tests/simulation.rs) 使用模拟胜利回执和自动掉落逐个推进 72 项环境，覆盖三个正式位面。测试验证会话推进、刷新、分叉和回放，游戏内权重与战斗强度仍需实测。
+[整局测试](../../../core/run/tests/simulation/campaign.rs)使用模拟胜利回执和自动掉落逐个推进 72 项环境，覆盖三个正式位面。测试验证会话推进、刷新、分叉和回放，游戏内权重与战斗强度仍需实测。

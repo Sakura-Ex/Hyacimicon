@@ -135,9 +135,11 @@ pub struct DropId(pub u16);
 pub enum DropTrigger {
     /// 进战替换时原单位已发放的奖励。击杀替换后的小扑满另计。
     Replaced(SpawnId),
+    /// 指定敌人永久退场时触发，含击败与逃跑。
     Exit(SpawnId),
     /// 仅击败时触发，逃跑或其他退场不发放。
     Defeat(SpawnId),
+    /// 指定敌人生命首次降至给定百分数或更低时触发。
     HpAtMost(SpawnId, u8),
     /// 遭遇奖励所需的结算进度百分比，0 表示无门槛。
     ProgressAtLeast(u8),
@@ -146,8 +148,11 @@ pub enum DropTrigger {
 /// 奖励内容留在运营端，战斗端按编号回报。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DropRule {
+    /// 本次战斗内的掉落规则编号，回执中每个编号至多出现一次。
     pub id: DropId,
+    /// 与出场实例或遭遇进度绑定的领取条件。
     pub trigger: DropTrigger,
+    /// 触发后发放的晶矿品质，具体内容由运营端保留。
     pub quality: Q,
 }
 
@@ -175,6 +180,7 @@ pub(crate) fn roll_console(lineup: &mut EnemyLineup, seed: u64, percent: u8, fin
 pub struct InvestmentDrop {
     /// 本次尝试累计永久击败的原始敌人数量，从一开始。
     pub kill: u16,
+    /// 指定击败序号已触发的投资晶矿品质。
     pub quality: Q,
 }
 
@@ -427,20 +433,28 @@ fn settlement_progress(game: &MatchSession, result: NodeResult, progress: f64) -
 }
 
 impl RunSession {
-    /// 训练时用当前签发的战斗和最终战果组装一次 [Operation::Finish]。
-    /// 返回的操作交给 [Self::submit] 入账，遭遇倍率由结算统一处理。
-    /// 已有实测掉落时直接构造 [Operation::Finish]，空列表表示零掉落。
+    /// 只有整场进度时，估算本次战斗的掉落并生成 [`Operation::Finish`]。
     ///
-    /// 从本次战斗种子单独推算，重复调用不推进会话。战斗过期或尚未开局时返回错误。
-    /// 战果、进度与统计的完整性在提交时校验。
+    /// 传入实际进度百分数。遇到首次失败保护时，遭遇门槛使用保护后的进度，逐怪掉落仍据原始进度估算。
+    /// 有逐怪记录时优先使用 [`Self::finish_with_spawns`]，已知触发编号时使用 [`Self::finish_with_receipt`]。
+    ///
+    /// # 错误
+    ///
+    /// 尚未开局或尝试已失效时返回错误。重复估算保留会话进度。
+    /// [`Self::submit`] 再核对战果、进度和统计，成功后发放奖励。
     ///
     /// ```
-    /// use run_core::{simulation::{Operation,RunSession}, route::{NodeResult, session::{ActionResult,BattleReport}}};
+    /// use run_core::route::{NodeResult, session::{ActionResult, BattleReport}};
+    /// use run_core::simulation::{Operation, RunSession};
+    ///
     /// let mut game = RunSession::new(42);
-    /// game.submit(game.decision().0, Operation::Choose(0)).unwrap();
-    /// let ActionResult::Battle(start) = game.submit(game.decision().0,Operation::Start).unwrap() else {unreachable!()};
-    /// let op = game.finish_with_loot(start.id,NodeResult::Win,100.,BattleReport::default()).unwrap();
-    /// game.submit(game.decision().0,op).unwrap();
+    /// game.submit(game.decision().0, Operation::Choose(0))?;
+    /// let ActionResult::Battle(start) = game.submit(game.decision().0, Operation::Start)?
+    ///     else { unreachable!() };
+    /// let report = BattleReport::default();
+    /// let op = game.finish_with_loot(start.id, NodeResult::Win, 100.0, report)?;
+    /// assert!(matches!(game.submit(game.decision().0, op)?, ActionResult::Settlement(_)));
+    /// # Ok::<(), run_core::simulation::Error>(())
     /// ```
     pub fn finish_with_loot(
         &self,
@@ -475,6 +489,36 @@ impl RunSession {
 
     /// 按战斗回执组装结算。空回执保留进战时已触发的替换奖励，重复或越界编号整份拒收。
     /// 编号来自 [crate::route::session::BattleInput::drop_rules]，始终使用签发时的顺序发奖。
+    ///
+    /// 这里只生成待提交的操作。用 [`Self::submit`] 交回本步凭证和操作后，奖励才进入局面。
+    /// 需要由运营端匹配逐怪结果时用 [`Self::finish_with_spawns`]。
+    ///
+    /// # 示例
+    ///
+    /// 以下示例从首关名单提取已击败敌人对应的固定掉落。
+    ///
+    /// ```
+    /// use run_core::route::{NodeResult, session::{ActionResult, BattleReport}};
+    /// use run_core::simulation::{Operation, RunSession, SpawnOutcome};
+    ///
+    /// # let mut game = RunSession::new(42);
+    /// # game.submit(game.decision().0, Operation::Choose(0)).unwrap();
+    /// # let ActionResult::Battle(start) = game.submit(game.decision().0, Operation::Start).unwrap()
+    /// #     else { unreachable!() };
+    /// let input = game.battle_input(start.id).unwrap();
+    /// let enemies: Vec<_> = input.opponents.as_ref().unwrap().members.iter()
+    ///     .map(|enemy| (enemy.id, SpawnOutcome::Defeated))
+    ///     .collect();
+    /// let ids: Vec<_> = input.dropped_crystals(&enemies)?.iter().map(|drop| drop.id).collect();
+    ///
+    /// let step = game.decision().0;
+    /// let report = BattleReport::default();
+    /// let finish = game.finish_with_receipt(input.id, NodeResult::Win, 100.0, report, &ids)?;
+    /// assert_eq!(game.decision().0, step);
+    /// assert!(matches!(game.submit(step, finish)?, ActionResult::Settlement(_)));
+    /// assert_eq!(game.game().unwrap().route().current().id, "1-2");
+    /// # Ok::<(), run_core::simulation::Error>(())
+    /// ```
     pub fn finish_with_receipt(
         &self,
         attempt: AttemptId,
@@ -504,8 +548,10 @@ impl RunSession {
     ///     else { unreachable!() };
     /// let lineup = game.battle_input(start.id).unwrap().opponents.unwrap();
     /// let results: Vec<_> = lineup.members.iter().map(|m| (m.id, SpawnOutcome::Defeated)).collect();
-    /// let op = game.finish_with_spawns(start.id, NodeResult::Win, 100., BattleReport::default(), &results).unwrap();
-    /// game.submit(game.decision().0, op).unwrap();
+    /// let report = BattleReport::default();
+    /// let op = game.finish_with_spawns(start.id, NodeResult::Win, 100.0, report, &results)?;
+    /// assert!(matches!(game.submit(game.decision().0, op)?, ActionResult::Settlement(_)));
+    /// # Ok::<(), run_core::simulation::Error>(())
     /// ```
     pub fn finish_with_spawns(
         &self,

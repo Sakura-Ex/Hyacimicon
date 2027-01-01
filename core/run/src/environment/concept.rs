@@ -3,7 +3,9 @@ use super::{EnvironmentError, EnvironmentId, ReplayError, RequiredInput, Standar
 /// 固定模拟采用 AddToStandard，保留两种旧记录的余额口径。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConceptBalance {
+    /// 回放沿用普通开局金币的记录。
     Standard,
+    /// 回放以礼包金币作为全部开局余额的记录。
     FromPack,
     /// 角色替换普通开局，礼包金币另加。
     AddToStandard,
@@ -12,8 +14,11 @@ pub enum ConceptBalance {
 /// 4.8 S2 概念股的两名指定角色、简易装备和候选余额。角色使用赛季定义编号。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConceptPack {
+    /// 礼包指定的两名角色的 S2 角色编号，按开局校验顺序排列。
     pub roles: [u32; 2],
+    /// 礼包内一件简易装备的定义编号。
     pub equipment: u32,
+    /// 礼包金币数。初始余额按 [`ConceptBalance`] 计算。
     pub pack_coins: u32,
 }
 

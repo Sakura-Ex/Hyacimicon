@@ -10,9 +10,19 @@ pub enum PoolError {
     /// 权重和超过当前平台的随机上界。
     WeightOverflow,
     /// 正权重候选不足。调用随机源之前检查。
-    Insufficient { required: usize, available: usize },
+    Insufficient {
+        /// 本批需要互不重复的候选数。
+        required: usize,
+        /// 当前池中可抽取的正权重条目数。
+        available: usize,
+    },
     /// 随机源没有遵守半开区间约定，候选池保留原状。
-    InvalidRoll { upper: usize, actual: usize },
+    InvalidRoll {
+        /// 抽取时提供的开区间上界，有效下标小于此值。
+        upper: usize,
+        /// 随机源返回的越界下标。
+        actual: usize,
+    },
 }
 
 /// 可复用的无放回候选池。构造时筛除零权重，成功抽取后移除选中项。

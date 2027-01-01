@@ -7,9 +7,15 @@ pub enum SpawnOutcome {
     /// 尚未入场。
     Pending,
     /// 存活，包括还会返回的单位。
-    Active { min_hp_ratio: f64 },
+    Active {
+        /// 从入场至当前观察点的最低生命比例，使用 `0.0..=1.0` 的有限小数。
+        min_hp_ratio: f64,
+    },
     /// 逃跑或其他永久退场。
-    Exited { min_hp_ratio: f64 },
+    Exited {
+        /// 永久退场前曾达到的最低生命比例，使用 `0.0..=1.0` 的有限小数。
+        min_hp_ratio: f64,
+    },
     /// 完成全部阶段且永久阵亡。
     Defeated,
 }
@@ -25,17 +31,32 @@ impl SpawnOutcome {
 }
 
 impl crate::route::session::BattleInput {
-    /// 根据本次尝试中已经观察到的出场结果，列出已经触发的固定掉落。含投资矿的结果见 [Self::crystal_snapshot]。
-    /// 只显示编号、触发条件和品质。按结算进度发放的奖励留到战后核算。
+    /// 按本次尝试的逐怪记录列出已触发的固定掉落。
+    ///
+    /// 每个原始出场编号需提供一项 [`SpawnOutcome`]。结果含编号、触发条件和品质。
+    /// 按进度发放的奖励留到结算时判定。需要一起查看投资矿时使用 [`Self::crystal_snapshot`]。
+    ///
+    /// # 错误
+    ///
+    /// 缺少敌人名单、出场记录不完整、编号重复或最低生命比例越界时返回 [`Error::InvalidDropReceipt`]。
+    /// 更正记录后可以重新查询。
     ///
     /// ```
-    /// # use run_core::{simulation::{SpawnOutcome,Error}, route::session::BattleInput};
-    /// # fn inspect(input:&BattleInput)->Result<(),Error>{
-    /// let group=input.opponents.as_ref().unwrap();
-    /// let pending:Vec<_>=group.members.iter().map(|m|(m.id,SpawnOutcome::Pending)).collect();
-    /// let on_entry=input.dropped_crystals(&pending)?;
-    /// assert_eq!(on_entry,input.dropped_crystals(&pending)?);
-    /// # Ok(()) }
+    /// # use run_core::route::session::ActionResult;
+    /// # use run_core::simulation::{Operation, RunSession};
+    /// use run_core::simulation::SpawnOutcome;
+    /// # let mut game = RunSession::new(42);
+    /// # game.submit(game.decision().0, Operation::Choose(0))?;
+    /// # let ActionResult::Battle(start) = game.submit(game.decision().0, Operation::Start)?
+    /// #     else { unreachable!() };
+    /// # let input = game.battle_input(start.id).unwrap();
+    /// let group = input.opponents.as_ref().unwrap();
+    /// let pending: Vec<_> = group.members.iter()
+    ///     .map(|enemy| (enemy.id, SpawnOutcome::Pending))
+    ///     .collect();
+    /// let on_entry = input.dropped_crystals(&pending)?;
+    /// assert_eq!(on_entry, input.dropped_crystals(&pending)?);
+    /// # Ok::<(), run_core::simulation::Error>(())
     /// ```
     pub fn dropped_crystals(
         &self,
@@ -44,16 +65,32 @@ impl crate::route::session::BattleInput {
         Ok(self.crystal_snapshot(results)?.fixed)
     }
 
-    /// 同时查看敌人预定的掉落和本次尝试触发的投资矿。重复读取同一回执结果相同。
-    /// 奖励内容保留到备战开启，未入场、仍存活和逃跑的敌人都不计入击败。
+    /// 同时查看已触发的固定掉落和投资矿。重复查询保留局面和奖励。
+    ///
+    /// 每个原始出场编号恰好出现一次，尚未入场的敌人填写 [`SpawnOutcome::Pending`]。
+    /// 固定掉落按签发顺序列出。投资矿取决于本次尝试的永久击败数。
+    ///
+    /// # 错误
+    ///
+    /// 没有敌人名单、触发条件指向名单外的出场编号，或回执中的编号、数量和生命比例有误时，
+    /// 返回 [`Error::InvalidDropReceipt`]。
     ///
     /// ```
-    /// # use run_core::{simulation::{SpawnOutcome,Error}, route::session::BattleInput};
-    /// # fn inspect(input:&BattleInput)->Result<(),Error>{
+    /// # use run_core::route::session::ActionResult;
+    /// # use run_core::simulation::{Operation, RunSession};
+    /// use run_core::simulation::{Error, SpawnOutcome};
+    /// # let mut game = RunSession::new(42);
+    /// # game.submit(game.decision().0, Operation::Choose(0))?;
+    /// # let ActionResult::Battle(start) = game.submit(game.decision().0, Operation::Start)?
+    /// #     else { unreachable!() };
+    /// # let input = game.battle_input(start.id).unwrap();
     /// let group = input.opponents.as_ref().unwrap();
-    /// let pending: Vec<_> = group.members.iter().map(|m| (m.id, SpawnOutcome::Pending)).collect();
+    /// let pending: Vec<_> = group.members.iter()
+    ///     .map(|enemy| (enemy.id, SpawnOutcome::Pending))
+    ///     .collect();
     /// assert!(input.crystal_snapshot(&pending)?.investment.is_empty());
-    /// # Ok(()) }
+    /// assert_eq!(input.crystal_snapshot(&pending[1..]), Err(Error::InvalidDropReceipt));
+    /// # Ok::<(), Error>(())
     /// ```
     pub fn crystal_snapshot(
         &self,

@@ -1,11 +1,12 @@
-//! 4.8 S2 奇遇伙伴。模拟仅抽取已有结算路径的变体。
+//! 奇遇伙伴与茶歇。整局开局时通过 [`crate::simulation::RunSession::companion`] 取得伙伴与效果。
+//! 确认环境后，从 [`RunState::companion`] 查询当前的委托、茶歇和商店进度。
 //!
 //! ```
 //! use run_core::simulation::{RunSession, Operation};
-//! let mut game=RunSession::new(42);
-//! let pal=game.companion();
-//! game.submit(game.decision().0,Operation::Refresh).unwrap();
-//! assert_eq!(game.companion(),pal);
+//! let mut game = RunSession::new(42);
+//! let pal = game.companion();
+//! game.submit(game.decision().0, Operation::Refresh).unwrap();
+//! assert_eq!(game.companion(), pal);
 //! ```
 use crate::{
     CharacterId, RunState,
@@ -13,13 +14,18 @@ use crate::{
     route::{NodeId, NodeKind, RouteNode},
 };
 
+/// 伙伴形象编号。同一形象可能对应多种局内效果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompanionId(pub u8);
+/// 本局抽中的 `GridFightPetPalEff` 效果编号。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompanionEffectId(pub u32);
+/// 开局确定的奇遇伙伴及其生效变体。刷新环境候选时保留这次抽取。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Companion {
+    /// 伙伴形象，用于区分不同伙伴。
     pub id: CompanionId,
+    /// 本次生效的规则编号，含抽中的加强版。
     pub effect: CompanionEffectId,
 }
 
@@ -140,8 +146,11 @@ impl Companion {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum Portrait {
+    /// 按上阵角色星级最高者临摹。
     Stars,
+    /// 按上阵角色实际费用最高者临摹。
     Cost,
+    /// 按穿戴件数最多者临摹，套装按三件比较。
     Equipment,
 }
 
@@ -149,25 +158,45 @@ pub enum Portrait {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum TeaOption {
+    /// 触发当前伙伴事件或本轮模仿的事件。
     Event,
+    /// 恢复 20 点生命，最多恢复至当前上限。
     Heal,
-    Copy { basis: Portrait, role: u32 },
+    /// 按已展示的临摹结果发放同名一星角色。
+    Copy {
+        /// 本选项采用的临摹标准。同一角色可符合多个标准。
+        basis: Portrait,
+        /// 临摹目标的 S2 角色编号。
+        role: u32,
+    },
+    /// 接取不死狼发布的指定委托。
     Contract(ContractId),
+    /// 抽取一枚星徽。
     Emblem,
+    /// 按本次茶歇的费用档尝试招募两名角色。
     Recruits,
+    /// 从可升为特权版的装备中抽取一件。
     Gear,
+    /// 获得 20 点商店经验，按当前等级上限结算。
     Xp,
+    /// 领取一件编号为 `350201` 的装备。
     Skates,
+    /// 直接获得 5 金币。
     Coins,
+    /// 确认时等权抽取星徽、招募、装备或商店经验之一。
     Mystery,
+    /// 按当前试算恢复 99 点生命，最多恢复至当前上限。
     FullHeal,
+    /// 领取三件编号为 `47030101` 的装备。
     Boots,
 }
 
 /// 补给组在本局实际发放的角色或替代武装箱。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupplyReward {
+    /// 按给定角色和星级发放补给。
     Character(crate::Unit),
+    /// 用指定类别的箱子替代原角色奖励。
     Box(crate::items::EquipmentBoxKind),
 }
 
@@ -179,10 +208,13 @@ pub struct TreasuryId(pub u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Treasury {
+    /// 当前宝库配置编号，整组刷新时沿用。
     pub id: TreasuryId,
+    /// 七个位置当前展示的晶矿品质，刷新后需重新读取。
     pub ores: [crate::items::CrystalQuality; 7],
 }
 impl Treasury {
+    /// 整组刷新一次所需的金币。
     pub const PRICE: u32 = 1;
     pub(crate) fn draw(id: TreasuryId, draw: crate::effect::Draw<'_>) -> Self {
         use crate::items::CrystalQuality::*;
@@ -218,13 +250,16 @@ pub use welt::{RobotSupport, Singularity};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct MarketTimer {
+    /// 尚待触发的自动刷新次数。
     pub remaining: u8,
+    /// 距离下一次强制刷新的毫秒数。
     pub next_ms: u32,
 }
 const REFRESH_MS: u32 = 4000;
 const MARKET_DURATION_MS: u32 = 7 * REFRESH_MS;
 pub use contract::{Contract, ContractId};
 
+/// 随当前局面保存的伙伴进度。可查询茶歇、委托、强制刷新和专属道具等已揭示状态。
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub(crate) active: Option<Companion>,
@@ -328,6 +363,7 @@ impl State {
         }
     }
 
+    /// 返回人才黑洞当前标记的零基商店货位。买走该格或重新发牌后需再查询。
     pub fn black_hole_slot(&self) -> Option<usize> {
         self.hole
     }

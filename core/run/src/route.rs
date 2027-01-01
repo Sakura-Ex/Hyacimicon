@@ -1,5 +1,10 @@
 //! S2 三个位面的节点顺序与入场选择。
 
+//! [`ROUTE`] 列出基础地图。用 [`RouteProgress::current`] 查看本局实际玩法，以 [`RouteProgress::stage`]
+//! 决定当前入口。正式入场在商店发牌前可能停在投资或补给选择。
+//!
+//! [`crate::RunState::start_standard`] 返回的局面与路线要配对使用。
+//! 交给 [`session::MatchSession`] 后，由会话签发战斗、接收战报并返回 [`RouteChange`]。
 mod advance;
 mod battle_effects;
 mod choices;
@@ -37,22 +42,31 @@ use crate::{
 use health::OrdinaryTimedNodeHpRule;
 use serde::Serialize;
 
+/// 节点承担的玩法，含本局环境或伙伴对基础路线的替换。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NodeKind {
+    /// 结算奖励战进度和掉落，保留连胜数。
     Reward,
+    /// 按胜负、进度和开战余额结算的普通战斗。
     Battle,
+    /// 可选择难度和奖励档位的遭遇战。
     Encounter,
+    /// 每个位面的首领战，另有首领经验奖励。
     Boss,
+    /// 选择补给后推进路线，跳过正式入场计数。
     Supply,
 }
 
+/// 路线上的一格。位置取实际地图编号，玩法由 [`RouteProgress::current`] 按局面解析。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteNode {
     #[serde(skip)]
     pub(crate) key: NodeId,
+    /// 形如 `1-3` 的位面与节点编号，两段均从 1 起算。
     pub id: &'static str,
+    /// 该位置使用的玩法。
     pub kind: NodeKind,
     /// 按原始地图位置保留的狂化或弱化标记。
     pub fury: NodeFury,
@@ -118,6 +132,7 @@ const fn investment_battle(id: &'static str) -> RouteNode {
     }
 }
 
+/// S2 三个位面的基础路线，按推进顺序排列。读取对局中的实际节点请用 [`RouteProgress::current`]。
 pub const ROUTE: [RouteNode; 23] = {
     use NodeKind::*;
     [
@@ -147,12 +162,17 @@ pub const ROUTE: [RouteNode; 23] = {
     ]
 };
 
+/// 路线当前允许的操作阶段。选择、开战或结算后需要重新读取。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RouteStage {
+    /// 已进入节点，可进行备战。开战前还需完成当前必选项。
     NodeEntered,
+    /// 已开始本场尝试，等待战果、重开或暂离。
     BattleStarted,
+    /// 战斗暂离，可在场内换位后重新进入。
     BattlePaused,
+    /// 待完成普通投资选择，确认后继续入场流程。
     InvestmentChoice,
     /// 本轮由投资环境指定候选品质，确认前须核对三格。
     QualityInvestmentChoice,
@@ -160,11 +180,15 @@ pub enum RouteStage {
     InvestmentGrant,
     /// 从三件进阶装备中确认独家代言。
     EndorsementChoice {
+        /// 触发本次代言的投资编号。
         #[serde(skip)]
         source: crate::route::InvestmentId,
+        /// 当前三件候选的装备定义编号。
         options: [u32; 3],
     },
+    /// 待从已展示的补给组中确认一组。
     SupplyChoice,
+    /// 路线已终止，当前位置保留最后到达的节点。
     Finished,
     /// 只在 WrongRouteStage.actual 中出现，表示局面和路线不配对。
     Stale,
@@ -173,42 +197,68 @@ pub enum RouteStage {
 /// 路线推进结果。Entered 表示已完成选择和发牌，可以开始备战。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteChange {
+    /// 已进入返回的节点，下一步读取备战决策。
     Entered(RouteNode),
-    ChoiceRequired { node: RouteNode, stage: RouteStage },
+    /// 进入该节点时暂停推进，需先完成指定阶段的选择。
+    ChoiceRequired {
+        /// 触发本次选择的节点。
+        node: RouteNode,
+        /// 等待处理的选择阶段。
+        stage: RouteStage,
+    },
+    /// 已到达终局，无后续节点。
     Finished,
 }
 
+/// 当前阶段与操作前提不符。查看 [`Self::actual`] 后按当前阶段重新选择。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WrongRouteStage {
+    /// 该入口要求的路线阶段。
     pub expected: RouteStage,
+    /// 当前阶段。局面与路线不配对时返回 [`RouteStage::Stale`]。
     pub actual: RouteStage,
 }
 
-/// 调用方提供当前节点的结束方式；路线负责确定节点类型。
+/// 调用方提供当前节点的结束方式，路线负责确定节点类型。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NodeOutcome {
+    /// 提交普通战斗、遭遇或首领战的实际结果。
     Combat {
+        /// 本次尝试的原始胜负，保护效果由结算阶段处理。
         result: NodeResult,
+        /// 本次实际进度，取 `0.0..=100.0` 的百分数。
         progress_percent: f64,
     },
+    /// 直接按打满奖励关领取，适合已在外部确认完胜的记录。
     RewardClaimed {
+        /// 奖励战开战时的金币，用于计息。
         opening_coins: u32,
     },
+    /// 按实际胜负和进度结算奖励战。
     RewardBattle {
+        /// 本次奖励战的实际胜负，参与完胜判定。
         result: NodeResult,
+        /// 奖励战开战时的金币，用于计息。
         opening_coins: u32,
+        /// 实际奖励战进度，以 `0.0..=100.0` 的百分数表示。
         progress_percent: f64,
     },
+    /// 按茶歇替代节点的规则领取收益。
     TeaBreakClaimed,
 }
 
+/// 节点结算未通过的检查。核对当前尝试、节点玩法和战报后再提交。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinishNodeError {
+    /// 战报与当前路线阶段或局面不匹配。
     WrongStage(WrongRouteStage),
+    /// 节点类型、结束方式或提交的战斗明细不符合当前规则。
     InvalidOutcome,
     /// 直接领取奖励或茶歇前，仍有必须完成的备战操作。
     PendingPreparation(StartBattleError),
+    /// 进度超出 `0.0..=100.0` 或为非有限值。
     InvalidProgress,
+    /// 本次尝试已失效，或编号来自其他签发。应使用当前战斗参数重新取得结果。
     StaleAttempt,
     /// 仍有规则需要本场统计。保留当前尝试、掉落和随机源，补齐统计后可重试。
     MissingBattleStats(session::ReportNeeds),
@@ -216,12 +266,16 @@ pub enum FinishNodeError {
     OverflowOccupied,
 }
 
+/// 开战或跳过节点前需要处理的路线、阵容和待选项问题。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartBattleError {
+    /// 当前阶段无法执行本次开战、重入或跳过请求。
     WrongStage(WrongRouteStage),
+    /// 当前玩法没有可从此入口开始的战斗。
     NotCombatNode,
     /// 在备战阶段用 RunState::resolve_shop_rewards 结算升级和购买奖励后可重试。
     PendingShopRewards,
+    /// 前台没有可参战角色，调整站位后重试。
     EmptyFront,
     /// 场上人数或后台占位超限，或备战溢出区仍有物品或角色。
     OverflowOccupied,
@@ -235,6 +289,7 @@ pub enum StartBattleError {
     MissingEncounter,
     /// 当前普通战斗由免战牌替换，改用 [RouteProgress::skip_battle]。
     SkipRequired,
+    /// 当前节点或免战牌剩余次数不满足跳过条件。
     NotSkippable,
 }
 
@@ -256,7 +311,7 @@ struct ScheduledChoice {
     quality: InvestmentQuality,
     refreshes: [crate::choice::RefreshBudget; 3],
 }
-/// Route position after the opening environment has been selected.
+/// 选定开局环境后的路线进度。请和同次开局返回的局面一起交给 [`crate::MatchSession::new`]。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteProgress {
     pub(crate) opponents: Option<std::sync::Arc<crate::opponents::Plan>>,
@@ -334,6 +389,7 @@ impl RouteProgress {
             .is_some_and(|pal| pal.tea(self.current().key))
     }
 
+    /// 返回实际小地图位置及应用本局规则后的节点类型。路线结束后仍可查询最后一格。
     pub fn current(&self) -> RouteNode {
         self.resolve_node(self.index, ROUTE[self.index])
     }
@@ -418,6 +474,7 @@ impl RouteProgress {
         self.current().plane()
     }
 
+    /// 返回本次操作前应核对的路线阶段。
     pub fn stage(&self) -> RouteStage {
         self.stage
     }
@@ -569,7 +626,7 @@ impl RouteProgress {
         }
     }
 
-    /// Counts formal node entries, including the opening node and excluding supplies.
+    /// 已正式进入的节点数，含开局节点，补给不计入。
     pub fn entered_nodes(&self) -> usize {
         self.entered_nodes
     }

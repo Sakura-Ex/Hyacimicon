@@ -3,12 +3,16 @@ use crate::{RunState, items::EquipmentKind, route::session::BattleMember, traits
 
 const MOON: u32 = 100302;
 
+/// 确认开局时确定的幻月玩法分支，本局沿用同一选择。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u32)]
 pub enum MoonRoute {
+    /// 积累愿力，在升级时取得晶矿。
     Wish = 1003021,
+    /// 按商店经验与等级推进，十人档有首次奖励。
     Experience = 1003022,
+    /// 通过唱名取得额外光环，十人档提供战斗参数。
     Calling = 1003023,
 }
 
@@ -16,9 +20,13 @@ pub enum MoonRoute {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct MoonGame {
+    /// 本局选中的分支。
     pub route: MoonRoute,
+    /// 当前激活的人数档，未激活时为零。
     pub tier: usize,
+    /// 读取进度时的商店等级。
     pub shop_level: u8,
+    /// 已登记愿力玩法时的等级与当前进度。
     pub wish: Option<WishProgress>,
     /// 经验十人档的首次奖励已结算。
     pub ascended: bool,

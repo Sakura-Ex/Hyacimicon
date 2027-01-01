@@ -25,6 +25,7 @@ impl CharacterStock {
     }
 }
 
+/// 按角色定义跟踪库存、货架预留和玩家持有量的牌库。查询时使用同一份目录签发的 [`crate::CharacterId`]。
 #[derive(Clone, Debug)]
 pub struct CardPool {
     catalog: Arc<CharacterCatalog>,
@@ -99,6 +100,7 @@ impl CardPool {
 }
 
 impl CardPool {
+    /// 按角色原始费用初始化满库存，保留共享目录供后续发牌。
     pub fn new(catalog: Arc<CharacterCatalog>) -> Self {
         let mut stock = Vec::with_capacity(catalog.tier_range(4).end);
         let totals = std::array::from_fn(|tier| {
@@ -125,13 +127,16 @@ impl CardPool {
         }
     }
 
+    /// 返回创建牌库时绑定的角色目录。
     pub fn catalog(&self) -> &Arc<CharacterCatalog> {
         &self.catalog
     }
+    /// 按原始费用和费用组内的零基序号查找角色。费用超出 `1..=5` 或序号越界会触发 panic。
     pub fn character_id(&self, cost: u8, ordinal: usize) -> CharacterId {
         self.catalog.character_id(cost, ordinal)
     }
 
+    /// 返回该角色在满库存时的一星牌张数。局内升费沿用原容量。
     pub fn capacity(&self, id: CharacterId) -> u32 {
         COPIES_PER_CHARACTER[self.catalog.base_tier(id).index()]
     }
@@ -165,6 +170,7 @@ impl CardPool {
         self.stock[id.pool_entry().index()].owned != 0
     }
 
+    /// 返回扣除预留和持有后的库存张数，超领时显示零。实际发牌还要检查 [`Self::drawable`]。
     pub fn remaining(&self, id: CharacterId) -> u32 {
         self.stock[id.pool_entry().index()].remaining.max(0) as u32
     }
@@ -205,6 +211,7 @@ impl CardPool {
             .saturating_add(stock.drawable());
     }
 
+    /// 将未成交的预留牌按一星张数归还，库存最多恢复到 [`Self::capacity`]。
     pub fn return_copies(&mut self, id: CharacterId, copies: u32) {
         let capacity = i64::from(self.capacity(id));
         self.update_stock(id, |s| {

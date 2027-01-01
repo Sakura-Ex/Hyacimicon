@@ -7,9 +7,12 @@ use crate::{RunState, affix::MALICIOUS_FURY, sampling::distinct_prefix};
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub enum NodeFury {
+    /// 原位置没有狂化或弱化标记。
     #[default]
     Normal,
+    /// 原位置标为狂化，本场按生效词缀处理。
     Furious,
+    /// 原位置标为弱化，本场按弱化规则处理。
     Weakened,
 }
 

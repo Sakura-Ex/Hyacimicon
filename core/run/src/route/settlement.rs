@@ -474,6 +474,7 @@ impl RouteProgress {
         self.settle_valid_stage(run, NodeOutcome::TeaBreakClaimed, None, None, drops, below)
     }
 
+    /// 按胜利和实际进度结算奖励关。传入开战余额和 `0.0..=100.0` 的进度百分数。成功时按顺序接收掉落并推进路线，检查失败时保留掉落供修正后重试。
     pub fn finish_reward_battle(
         &mut self,
         run: &mut RunState,

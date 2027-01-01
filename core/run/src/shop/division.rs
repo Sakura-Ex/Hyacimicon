@@ -20,8 +20,11 @@ const ATTACK: [&[u16]; 9] = [
 /// 只作用于 GridFightLevelBaseValue 各列的职级倍率。100 表示原值。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LevelRatios {
+    /// 节点基础生命列使用的百分比。
     pub hp_percent: u16,
+    /// 节点基础攻击列使用的百分比。
     pub attack_percent: u16,
+    /// 节点 `Counter` 原始列使用的百分比，当前各档均为 100。
     pub counter_percent: u16,
 }
 

@@ -2,19 +2,27 @@ use crate::{CharacterId, RunState, UnitId, shop::AhaShopWeights, traits::TraitId
 
 const FULL_POWER: u8 = 5;
 
+/// 幻乐之主的本体、两条升费条件及第五格商品规则。三个局内编号须来自同一目录。
 #[derive(Clone, Copy, Debug)]
 pub struct MoonLordRules {
+    /// 作为本体的原始四费阿哈角色定义。
     pub aha: CharacterId,
+    /// 按上阵成员星级累计的欢愉羁绊。
     pub elation: TraitId,
+    /// 按上阵成员星级累计的幻月羁绊。
     pub moon_game: TraitId,
+    /// 满能且本体上阵后，通过欢愉升至七费需要的星级总和。
     pub elation_required: u16,
+    /// 满能且本体上阵后，通过幻月升至七费需要的星级总和。
     pub moon_required: u16,
     /// 阿哈上场时第五格出现神迹的百分比，0 表示关闭。
     pub miracle_chance: u8,
+    /// 本体生效时覆盖第五格道具抽取的权重。`None` 时沿用欢愉星级权重。
     pub enhanced_props: Option<AhaShopWeights>,
 }
 
 impl MoonLordRules {
+    /// 使用欢愉 10 星或幻月 12 星作为七费门槛。默认关闭神迹抽取，沿用普通道具权重。
     pub fn new(aha: CharacterId, elation: TraitId, moon_game: TraitId) -> Self {
         Self {
             aha,
@@ -28,12 +36,18 @@ impl MoonLordRules {
     }
 }
 
+/// 阿哈当前本体与升费进度。费用提升后保留原来的角色定义编号。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MoonLordProgress {
+    /// 本体累计的能量，达到 5 时升至五费。
     pub power: u8,
+    /// 本局实际费用，可为四、五或七费。
     pub cost: u8,
+    /// 当前上阵欢愉成员的星级总和。
     pub elation_stars: u16,
+    /// 当前上阵幻月成员的星级总和。
     pub moon_stars: u16,
+    /// 阿哈本体当前是否上阵。
     pub active: bool,
 }
 
@@ -71,6 +85,7 @@ impl super::Traits {
 }
 
 impl super::Traits {
+    /// 已登记幻乐之主时返回进度快照，本体下阵仍保留已取得的费用。
     pub fn moon_lord_progress(&self) -> Option<MoonLordProgress> {
         self.moon_lord.as_ref().map(|s| s.progress)
     }

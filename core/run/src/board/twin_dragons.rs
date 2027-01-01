@@ -5,6 +5,7 @@ const IMBIBITOR: u32 = 121302;
 const PERMANSOR: u32 = 141402;
 
 impl RunState {
+    /// 饮月和后台召唤物同时在场时，按本体、召唤物的顺序返回两个实例编号。
     pub fn twin_dragons(&self) -> Option<(UnitId, UnitId)> {
         self.twin_dragons
     }

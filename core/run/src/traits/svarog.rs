@@ -5,9 +5,13 @@ use crate::{RunState, board::EnhancementId, generated_run_catalog::enhancement};
 pub struct SvarogProgress {
     // None 为逐项回放，Some([]) 等待下一组可见选项。
     choices: Option<Vec<EnhancementId>>,
+    /// 已取得且尚未完成的改装选择次数。
     pub pending: usize,
+    /// 已确认的改装编号，按选择顺序保留重复升级。
     pub enhancements: Vec<u32>,
+    /// 本次阵容是否激活史瓦罗改装。
     pub active: bool,
+    /// 改装处于激活状态时累计进入的节点数。
     pub entered_nodes: usize,
 }
 
@@ -75,6 +79,7 @@ fn draw_svarog(
 }
 
 impl super::Traits {
+    /// 返回本局改装进度。下阵后保留历史，当前可见选项另查 [`Self::svarog_choices`]。
     pub fn svarog_progress(&self) -> &SvarogProgress {
         &self.svarog
     }

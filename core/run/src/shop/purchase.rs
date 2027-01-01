@@ -50,9 +50,14 @@ impl RunState {
     /// 预览先检查支付能力，再计算本次奖励，保留货架、随机源和免费次数。
     ///
     /// ```
-    /// use run_core::{Layout, RunState, shop::{CardPool, SHOP_REFRESH_PRICE}, board::{CharacterCatalog, CharacterSpec}};
-    /// let catalog = CharacterCatalog::new([vec![CharacterSpec { max_stars: 3 }], vec![], vec![], vec![], vec![]]);
-    /// let mut run = RunState::with_card_pool(Layout { offers: 1, field: 1, bench: 1 }, CardPool::new(catalog.into()));
+    /// use run_core::{Layout, RunState};
+    /// use run_core::shop::{CardPool, SHOP_REFRESH_PRICE};
+    /// use run_core::board::{CharacterCatalog, CharacterSpec};
+    ///
+    /// let card = CharacterSpec { max_stars: 3 };
+    /// let catalog = CharacterCatalog::new([vec![card], vec![], vec![], vec![], vec![]]);
+    /// let layout = Layout { offers: 1, field: 1, bench: 1 };
+    /// let mut run = RunState::with_card_pool(layout, CardPool::new(catalog.into()));
     /// run.set_coins(10);
     /// let preview = run.preview_shop_refresh(SHOP_REFRESH_PRICE).unwrap();
     /// assert_eq!((preview.balance, preview.interest, run.economy().coins()), (8, 0, 10));

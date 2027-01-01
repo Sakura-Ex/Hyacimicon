@@ -1,10 +1,14 @@
 use crate::{CharacterId, Position, RunState, UnitId};
 
+/// 投影仪的费用和成员限制。实际使用还需检查库存、目标实例与放置位置。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProjectorKind {
+    /// 实习生投影仪，仅限一费。
     Intern,
+    /// 员工投影仪，限三费及以下。
     Employee,
+    /// 完美投影仪，允许任意费用。
     Perfect,
     /// 仅复制三费及以下的开拓银轨角色。
     Trailblaze,
@@ -86,6 +90,7 @@ impl super::Items {
         self.projector_uses[ProjectorKind::Employee as usize] = 0;
     }
 
+    /// 返回该类投影仪当前可用次数。检查特定目标请用 [`crate::RunState::can_use_projector`]。
     pub fn projector_uses(&self, kind: ProjectorKind) -> u32 {
         self.projector_uses[kind as usize]
     }

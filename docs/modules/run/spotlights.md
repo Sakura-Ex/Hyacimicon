@@ -1,8 +1,8 @@
 # S2 主角光环
 
-固定模拟从 82 项等权抽取。全部条目均有规则和难度，按数字 ID 升序列在下表。运营端处理选择、阵容、经济、掉落和结算。战斗内触发项随名单提供参数和计算方法，实际战斗事件仍待胶水 crate 接入。见[抽样目录](../../../core/run/src/spotlight/catalog.rs)、[成员加成](../../../core/run/src/spotlight/abilities.rs)和[专项测试](../../../core/run/src/route/session/decision/tests/spotlight_catalog.rs)。
+固定模拟从 82 项等权抽取。全部条目均有规则和难度，按数字 ID 升序列在下表。运营端处理选择、阵容、经济、掉落和结算。战斗内触发项随名单提供参数和计算方法，实际战斗事件仍待胶水 crate 接入。见[抽样目录](../../../core/run/src/spotlight/catalog.rs)、[成员加成](../../../core/run/src/spotlight/abilities.rs)和[全目录签发测试](../../../core/run/src/route/session/decision/tests/spotlight_catalog/ninth.rs)。
 
-使用 `cargo bench --locked -p run-core --bench spotlights` 在固定整局操作下测量持有查询、分叉和战斗名单生成。每项取七轮中位数。[三位面模拟](../../../core/run/tests/simulation.rs)核对相同路线的两次光环选择。
+使用 `cargo bench --locked -p run-core --bench spotlights` 在固定整局操作下测量持有查询、分叉和战斗名单生成。每项取七轮中位数。[三位面模拟](../../../core/run/tests/simulation/campaign.rs)核对相同路线的两次光环选择。
 
 `SpotlightId` 对应图鉴编号，目录每行声明抽样位置、诊断名、规则和难度。选择后缓存规则枚举。仅启用 `diagnostics` 时编译名称查询。
 
@@ -11,8 +11,8 @@
 ## 规则入口
 
 - [选择与替换](../../../core/run/src/spotlight/selection.rs)校验费用和目标，按角色定义覆盖或恢复。每次确认用一个效果句柄登记[固定属性和参战奖励](../../../core/run/src/spotlight/register.rs)。
-- [成员条件](../../../core/run/src/effect/conditions.rs)供投资和光环共用。三项条件按星级、费用、普通装备件数分别计分。材料统计按实际穿戴者归属，借用的装备不重复计数。强度每 100 基点为 1%，进阶刷新每层 150 基点。
-- [正式入场与战果](../../../core/run/src/spotlight/events.rs)和[商店事件](../../../core/run/src/spotlight/shop.rs)按当前光环与启用状态分发。连胜、复制、炼金和手刷保底的进度随各自记录保留。
+- [成员条件](../../../core/run/src/effect/member.rs)供投资和光环共用。三项条件按星级、费用、普通装备件数分别计分。材料统计按实际穿戴者归属，借用的装备不重复计数。强度每 100 基点为 1%，进阶刷新每层 150 基点。
+- [正式入场、战果和商店事件](../../../core/run/src/spotlight/events.rs)按当前光环与启用状态分发。连胜、复制、炼金和手刷保底的进度随各自记录保留。
 - [穿戴和锁定](../../../core/run/src/spotlight/gear.rs)负责共生战衣、赠品和锁定改件。[战斗名单](../../../core/run/src/spotlight/combat.rs)在签发时展开动态参数。通过[战斗输入](README.md#按运营场格组装战斗)的 `member.spotlight` 读取光环编号、携带者实例与战斗规则。静态属性统一计入 `member.bonuses`。
 
 ## 改件位
@@ -122,7 +122,7 @@
 - 幸运勇者的静态幸运一击率已计入名单。战斗端调用 `BattleSpotlight::extra_lucky_damage`，传入实时百分点，每次更新替换上次结果。
 - 富翁的梦泡在实际结息后排入[商店奖励](../../../core/run/src/shop/investment.rs)，由决策会话使用本局随机源结清。低层调用者在结算后调用 `resolve_shop_rewards`。预览不抽取。禁息优先，多个利息上限取最高。
 - 炼金术余额不足返回 `SpotlightError::InsufficientCoins`，候选、原光环和余额保留。`SpotlightRecord.progress` 记录炼金术的入场次数或狂热连胜层数。
-- [共生战衣](../../../core/run/src/items/spotlight.rs)通过 `suit_equipment` 读取，`battle_equipment` 包含这三件装备。锁定装备使用独立实例编号，无法拆装或用于合成。纳米改件通过[临时装备](../../../core/run/src/items/temporary.rs)覆盖原实例，保留库存。
+- [共生战衣](../../../core/run/src/spotlight/gear.rs)通过 `suit_equipment` 读取，`battle_equipment` 包含这三件装备。锁定装备使用独立实例编号，无法拆装或用于合成。纳米改件通过[临时装备](../../../core/run/src/items/temporary.rs)覆盖原实例，保留库存。
 - [战斗规则](../../../core/run/src/spotlight/battle.rs)及参数随 [BattleUnitInput](../../../core/run/src/route/session/input.rs) 的 `spotlight` 字段提供。胶水 crate 仍需处理攻击、状态、技能与终结技触发。飞速进场的 15% 全队增伤已计入各成员的 `bonuses.damage`。
 
 ### 星神★阿哈的费用
@@ -135,7 +135,7 @@
 
 - 遇强则强按 `BattleStart.enemy_difficulty` 计算，含连胜、投资和光环修正。结果计入本次 `member.bonuses.power`。难度 59、60、120、160 分别加 25%、60%、240%、640%。修改下次基础难度后，当前名单沿用原值，重开重新计算。
 - 涡轮增压和两种专家的常驻部分已计入成员属性。战斗端在数值变化时调用 `BattleSpotlight::extra_power`，传入含所有加速的实时速度和前后台强度增幅百分点。返回的前后台增量替换上次结果。速度 150 对应 6%，专家仅有自身 40% 时再加 16%，合计 56%。
-- 花团锦簇、如履添翼、重甲护卫按主角本人穿戴的基础装备及成品配方逐份计数，包含特权版，沿用[材料计数](../../../core/run/src/items/spotlight.rs)。重甲护卫的减伤和天才医师的生命增幅随主角上场生效，包含主角本人，分别计入各成员的 `bonuses.damage_reduction` 和 `bonuses.hp`。
+- 花团锦簇、如履添翼、重甲护卫按主角本人穿戴的基础装备及成品配方逐份计数，包含特权版，沿用[材料计数](../../../core/run/src/items/catalog.rs)。重甲护卫的减伤和天才医师的生命增幅随主角上场生效，包含主角本人，分别计入各成员的 `bonuses.damage_reduction` 和 `bonuses.hp`。
 - 个人生命、终结技伤害、治疗和护盾增幅分别使用 [MemberBonuses](../../../core/rules/src/investment.rs) 的 `hp`、`ultimate_damage`、`healing`、`shield`，与全队属性及通用伤害分开记录。
 
 ## 改件与奖券
@@ -150,7 +150,7 @@
 
 [光环羁绊](../../../core/run/src/spotlight/bonds.rs)按独立类别记录。连携追击、四维狂潮、星狩誓言、救世主、从师分别使用 400102、400202、400302、400402、400502，档位来自 `GridFightTraitLayer`。它们与普通羁绊分别计数，同一角色的相同羁绊先去重，再按光环计算人数。固定模拟自动登记这五项。自定义目录可通过 `define_s2_trait` 配合 `TraitKind::Spotlight` 登记。
 
-- 备战使用 `Operation::ChooseMentor { student, mentor }`，可改选。用 `RunState::spotlight_mentor` 查询当前师父，用 `RunState::borrowed_traits` 或 `BattleUnitInput.borrowed_traits` 读取从师或救世主借用的效果。兼容字段 `BattleMember.mentor_traits` 保存同一份编号。师父暂离时暂停借用，同名角色回场恢复。借用不会增加羁绊成员数。
+- 备战使用 `Operation::Lineup(LineupAction::ChooseMentor { student, mentor })`，可改选。用 `RunState::spotlight_mentor` 查询当前师父，用 `RunState::borrowed_traits` 或 `BattleUnitInput.borrowed_traits` 读取从师或救世主借用的效果。兼容字段 `BattleMember.mentor_traits` 保存同一份编号。师父暂离时暂停借用，同名角色回场恢复。借用不会增加羁绊成员数。
 - [成员计数](../../../core/run/src/traits/contribution.rs)覆盖固有羁绊、额外来源、星徽和饮月路径。命定主角与邀请函共用星徽目录，符合条件时计两人，名单保留一份编号。救世主暂停原始贡献，仅保留 400402。更换光环后按当时的装备和羁绊恢复。借来的效果保持独立，多个前台角色的同一羁绊只取一次。
 - `BattleSpotlight::extra_true_damage` 接收原始结算伤害和是否由灵魂打击者追加，`turn_start_wind_damage` 接收自身生命上限。`sit_up` 在生命降低后按本场已触发次数返回回血目标、终结技激活、额外回合和累计增伤。
 - 用 `RunState::validate_spotlight_pick` 校验候选与当前目标。连携追击在选定前检查追击羁绊 200102，失败保留原选择。开战前再次检查，失去追击时暂停战斗效果。
@@ -181,7 +181,7 @@
 - 灵魂打击者和风眼骑士按整数伤害向下取整。仰卧起坐在扣血后、阵亡判定前检查，致命伤也能触发。生命恰好为 30% 时跳过，重开从零次开始。
 
 - 固定模拟要求打开光环菜单时场上有普通角色。无法支付下一次刷新且两项均不可选时，必选轮按[固定模拟约定](simulation.md)补抽一项。判断余额时计入本次刷新费用，使用下一次的实际单价，包含免费和折扣结束的边界。手工回放保留已揭晓的两项。
-- 四维狂潮限制四费目标，第二档同一节点发一本聘用书。[闪耀蓝星](../../../core/run/src/spotlight/blue_star.rs)只统计场上非召唤角色，包含主角本人。每个持有者从还没蓝星的场上角色中等权选一人，本次新增者下次入场才传播。扩散记录跟随角色定义，卖掉重买保留，替换光环时清空。来源下场后全队暂停。
+- 四维狂潮限制四费目标，第二档同一节点发一本聘用书。[闪耀蓝星](../../../core/run/src/spotlight/events.rs)只统计场上非召唤角色，包含主角本人。每个持有者从还没蓝星的场上角色中等权选一人，本次新增者下次入场才传播。扩散记录跟随角色定义，卖掉重买保留，替换光环时清空。来源下场后全队暂停。
 - 替罪羊按普通胜利免本次扣血，触发胜利收益，跳过完胜和战败奖励。多名替罪羊按选择顺序出售一人。售价单独入账。
 - 自我拷贝·过载在备战席也计时。购买、投影、奖励、变换所得的新角色和定时拷贝都按实际获得张数判定，合成升星不另抽取。额外副本按一星，拷贝奖励不再触发连锁复制。社交大师的伤害计入主角本人，多个共同羁绊按人计一次。
 

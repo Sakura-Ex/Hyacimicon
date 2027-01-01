@@ -9,18 +9,25 @@
 3. 驱动用同一份 `actions.step` 调用 `submit`。成功后重新读取。失败时保留本步凭证。对同一决策做分叉时，第一次操作可以沿用原凭证，成功后各分支分别取新观察。
 4. `Menu::Finished` 时两类操作均为空，仍可读取最后的资源、阵容和已进入的节点数。`Observation::outcome()` 在整局进行中返回 `None`。标准博弈结束后，末关结算仍有生命返回 `RunOutcome::Cleared`，生命归零返回 `RunOutcome::Defeated`。
 
+下面用固定种子选第一项环境，再从新的观察里取一条锁店指令。策略只需要操作表给出的目标和凭证。
+
 ```rust
-use run_core::simulation::{EnemyPreview, Operation, RunSession};
+use run_core::simulation::{Operation, RunSession, ShopAction};
 
 let mut game = RunSession::new(42);
 let first = game.observe();
 game.submit(first.actions.step, Operation::Choose(0)).unwrap();
+
 let now = game.observe();
-if let Some(EnemyPreview::Encounters(branches)) = &now.enemies {
-    let index = branches.iter().position(|b| b.lineup.bonus_trotter.is_some()).unwrap_or(0);
-    game.submit(now.actions.step, Operation::Choose(index)).unwrap();
-}
+let lock = now.actions.operations.into_iter()
+    .find(|op| matches!(op, Operation::Shop(ShopAction::Lock(true))))
+    .expect("首节点备战可锁店");
+game.validate_action(now.actions.step, &lock).unwrap();
+game.submit(now.actions.step, lock).unwrap();
+assert_ne!(game.observe().actions.step, now.actions.step);
 ```
+
+从操作表解读 `Shop`、`Lineup`、`Gear` 和 `Aha` 时，使用[备战指令](simulation.md#备战指令)中的组内类型。保留原指令的整组参数，避免按角色定义号重建实例目标。
 
 ## 可见范围
 

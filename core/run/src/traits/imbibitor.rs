@@ -32,6 +32,7 @@ impl RunState {
             self.trait_contribution(self.unit(id).character) == super::Contribution::Savior
         })
     }
+    /// 按召唤、连击、治疗、反击顺序返回本场饮月路径。未上阵或救世主生效时为空。上阵但尚未登记或低星缺少选择时返回原因，补齐后可重试。
     pub fn imbibitor_paths(&self) -> Result<Vec<currency_wars_rules::ImbibitorLunaePath>, String> {
         self.checked_imbibitor_paths().map_err(|e| e.to_string())
     }
@@ -91,6 +92,7 @@ impl RunState {
         true
     }
 
+    /// 返回当前可选或改选的四项羁绊。仅一、二星饮月上阵且原有贡献生效时开放。
     pub fn imbibitor_options(&self) -> &[TraitId] {
         if self
             .traits
@@ -105,6 +107,7 @@ impl RunState {
         }
     }
 
+    /// 返回饮月当前实际贡献的路径。低星返回已选项，三星起同时返回四项，暂停贡献时为空。
     pub fn imbibitor_traits(&self) -> &[TraitId] {
         if self
             .traits
@@ -120,6 +123,7 @@ impl RunState {
         }
     }
 
+    /// 从 [`Self::imbibitor_options`] 选择一项并立即同步羁绊。可改选，候选失效时返回 `false` 并保留原选择。
     pub fn choose_imbibitor_trait(&mut self, id: TraitId) -> bool {
         let Some(choice) = self.traits.imbibitor else {
             return false;

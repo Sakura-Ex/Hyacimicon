@@ -16,11 +16,26 @@ use currency_wars_rules::DamagePercent;
 /// 战斗输入组装失败的原因。场格下标从零开始。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BattleInputError {
+    /// 提供的编号与当前正在进行的战斗尝试不符。
     StaleAttempt,
-    MissingRole { field: usize },
-    FractionalHeight { field: usize },
-    HeightOverflow { field: usize },
+    /// 角色定义缺少战斗组装需要的 S2 角色编号。
+    MissingRole {
+        /// 缺少角色编号的实际场格。
+        field: usize,
+    },
+    /// 本场累计身高含有无法按整数传入的余量。
+    FractionalHeight {
+        /// 身高存在小数部分的角色所在场格。
+        field: usize,
+    },
+    /// 身高增量超过目标整数类型的表示范围。
+    HeightOverflow {
+        /// 身高超出范围的角色所在场格。
+        field: usize,
+    },
+    /// 饮月已经上阵，当前目录尚未登记其四条路径。
     UnregisteredImbibitor,
+    /// 一星或二星饮月需要先在备战阶段选择一条路径。
     MissingImbibitorChoice,
 }
 
@@ -88,27 +103,40 @@ const HP_COUNTER: [(u32, u32); crate::route::ROUTE.len()] = [
 ];
 
 /// 一次已签发战斗的完整运营输入。所有数值均来自同一份战斗参数和同一局面。
+///
+/// 战斗驱动按 [`Self::roster`] 中的实例、角色形态和实际场格绑定友方，按 [`Self::opponents`]
+/// 的出场编号记录敌人。成员常驻加成已在名单中，运行中触发的投资规则见 [`Self::rules`]。
+///
+/// 用 [`Self::required_stats`] 确定需要采集的统计。敌方回执按 [`Self::drop_rules`] 核对，
+/// 将 [`Self::id`] 随最终战报一起提交。策略取样使用 [`crate::simulation::Observation`]。
 #[derive(Debug)]
 pub struct BattleInput {
     /// 提交战报时必须回传此编号。
     pub id: AttemptId,
+    /// 与本次 [`Self::id`] 同时签发的战斗种子，直接重开沿用。
     pub seed: u64,
     /// 位面和位面内节点序号均从一开始。
     pub plane: u8,
+    /// 当前位面中的实际节点序号，从 1 起算。
     pub node: u8,
     /// 敌人配置对应的原始路线模板。周天鸽调换节点后，位面内序号可能与 `node` 不同。
     /// 关卡基础值、商店和入场事件按实际格子 `(plane, node)` 结算。
     pub template: crate::route::NodeId,
+    /// 应用本局路线替换后的实际玩法。
     pub kind: NodeKind,
     /// 狂化、弱化及恶意狂化的额外属性由战斗扩展结合 affixes 处理。
     pub fury: crate::route::NodeFury,
     /// 本局选定的小难度。用它的大难度查询进度线和基础复活惩罚。
     pub stage: crate::shop::DifficultyStage,
+    /// 实际节点的关卡基础攻击原值，职级倍率另取。
     pub level_base_attack: u32,
     /// 与攻击同一行的两列原值。各项职级倍率见 [crate::shop::DifficultyStage::level_ratios]。
     pub level_base_hp: u32,
+    /// 实际节点的 `LevelBaseCounter` 原值，保留配置单位供战斗端解释。
     pub level_base_counter: u32,
+    /// 本次选中的遭遇难度档，范围为 1 至 4。未选分支时为 `None`。
     pub encounter_difficulty: Option<u8>,
+    /// 遭遇升舱后的奖励档，可高于敌人难度档。未选分支时为 `None`。
     pub encounter_reward_level: Option<u8>,
     /// 已计入所有修正的敌人难度。
     pub enemy_difficulty: u64,
@@ -136,7 +164,9 @@ pub struct BattleInput {
     pub singularity: Option<crate::companion::Singularity>,
     /// 当前节点生效的控制台规则。成员携带的改件编号仍保留在名单中。
     pub silver_wolf: SilverWolfEffects,
+    /// 本场开幕雷击对敌人施加的失血百分数。
     pub opening_enemy_loss: u16,
+    /// 本场开幕叠甲提供给前台的护盾百分数。
     pub opening_front_shield: u16,
     /// 入战、实时、命中、阿哈和羁绊规则。已合入各成员的常驻字段为零。
     pub rules: InvestmentBonuses,
@@ -147,13 +177,35 @@ pub struct BattleInput {
 }
 
 /// 角色的开战数据。保留实际场格，临时提拔和换装已经生效。
+///
+/// # 按实际场格绑定成员
+///
+/// 名单会跳过空位。将本次场格和运营实例同时核对后，再安装该成员的账号配置与装备。
+///
+/// ```
+/// # use run_core::{route::session::ActionResult, simulation::{Operation, RunSession}};
+/// # let mut game = RunSession::new(42);
+/// # game.submit(game.decision().0, Operation::Choose(0)).unwrap();
+/// # let ActionResult::Battle(start) = game.submit(game.decision().0, Operation::Start).unwrap()
+/// #     else { unreachable!() };
+/// let input = game.battle_input(start.id).unwrap();
+/// let field = game.game().unwrap().run().board().field();
+/// assert!(!input.roster.members.is_empty());
+/// for member in &input.roster.members {
+///     assert_eq!(field[member.field], Some(member.unit));
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BattleUnitInput {
+    /// 与局内角色、装备、指定关系和跨战计数对应的运营实例编号。
     pub unit: UnitId,
+    /// 实际上阵场格，从零起算，空格仍占下标。
     pub field: usize,
     /// 本场角色形态和实际费用。七费阿哈保留七费。
     pub role: S2RoleId,
+    /// 本场使用的实际费用，已计入升费形态。
     pub cost: CharacterCost,
+    /// 包含临时提拔后的战斗星级。
     pub stars: u8,
     /// 运营端可合并的常驻加成。基础属性、单件装备自身规则和战斗内触发由战斗端处理。
     pub bonuses: MemberBonuses,
@@ -161,9 +213,11 @@ pub struct BattleUnitInput {
     pub damage_multiplier: DamagePercent,
     /// 战力提升、战力飙升的原始属性增量，按属性与乘区保留百万分值。身高另列。
     pub growth: Vec<GrowthGain>,
+    /// 从成长记录拆出的整单位身高增量，已从一般属性列表分离。
     pub extra_height: u32,
     /// 已计入羁绊人数的成员身份和额外借用的效果。
     pub trait_ids: Vec<u32>,
+    /// 本场可享受效果但不增加人数的羁绊 S2 编号。
     pub borrowed_traits: Vec<u32>,
     /// 实际生效的装备，保留实例和穿戴者。垃圾袋常驻加成已计入 bonuses。
     pub equipment: Vec<Equipment>,
@@ -175,12 +229,15 @@ pub struct BattleUnitInput {
     pub spotlight_id: Option<crate::spotlight::SpotlightId>,
     /// 需要战斗端处理的触发规则。
     pub spotlight: Option<SpotlightPayload>,
+    /// 该成员本场装有的银狼 LV.999 控制台改件编号。
     pub silver_wolf_console: Vec<u32>,
 }
 
 /// 能量等羁绊在两种名单上共用的成员身份。借用者享受加成，羁绊人数以运营侧为准。
 pub trait TraitRecipient {
+    /// 返回此成员在本次签发名单中的运营实例编号。
     fn unit_id(&self) -> UnitId;
+    /// 传入 S2 羁绊编号，检查本人贡献或借用的效果。实际生效档位由队伍名单提供。
     fn receives_trait(&self, id: u32) -> bool;
 }
 
@@ -301,7 +358,14 @@ impl BattleMember {
 
 impl MatchSession {
     /// 按当前尝试编号提取完整战斗输入。重开、暂离、结算后旧编号立即失效。
-    /// 后续使用 [BattleInput::rules] 处理动态效果，并将最终战果连同 [BattleInput::id] 交回运营。
+    /// 后续使用 [`BattleInput::rules`] 处理动态效果，并将最终战果连同 [`BattleInput::id`] 交回运营。
+    ///
+    /// # 错误
+    ///
+    /// 旧编号返回 [`BattleInputError::StaleAttempt`]。目录映射、成长值或饮月选路无效时返回
+    /// 对应的 [`BattleInputError`]。组装只读，不消耗尝试或随机数。
+    ///
+    /// # 示例
     ///
     /// ```
     /// use run_core::{
@@ -315,7 +379,10 @@ impl MatchSession {
     /// let input = game.game().unwrap().battle_input(start.id).unwrap();
     /// assert_eq!(input.seed, start.seed);
     /// assert!(!input.roster.members.is_empty());
-    /// game.submit(game.decision().0, Operation::Restart).unwrap();
+    /// let restarted = game.submit(game.decision().0, Operation::Restart).unwrap();
+    /// let ActionResult::Battle(next) = restarted else { unreachable!() };
+    /// assert_eq!(next.seed, input.seed);
+    /// assert_ne!(next.id, input.id);
     /// let error = game.game().unwrap().battle_input(input.id).unwrap_err();
     /// assert_eq!(error, BattleInputError::StaleAttempt);
     /// ```

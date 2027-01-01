@@ -1,20 +1,28 @@
 //! 开局候选、版本校验和确认后的一次性发放。
 use super::*;
+/// 开局环境菜单的一格。构造 [`EnvironmentAction`] 时取当前显示项的编号。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnvironmentOption {
+    /// 本次待选中的候选编号。首屏为 `0..=2`，整组刷新后为 `3..=5`。
     pub option_id: u8,
+    /// 当前候选关联的赛季和环境。
     pub environment: EnvironmentId,
+    /// 当前是否还允许整组刷新一次。
     pub refresh_available: bool,
 }
 
 /// selection_id 由调用方为每次开局唯一分配。revision 只在本次待选中计数。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnvironmentAction {
+    /// 创建 [`EnvironmentSelection`] 时分配的本次开局编号。
     pub selection_id: u64,
+    /// 生成该动作时读到的 [`EnvironmentSelection::revision`]。
     pub revision: u8,
+    /// 当前候选的 [`EnvironmentOption::option_id`]。整组刷新后需要重新读取。
     pub option_id: u8,
 }
 
+/// 一次开局的三选一菜单。先读 [`Self::options`] 和 [`Self::revision`]，按当前候选构造动作，最后用 [`Self::choose`] 确认。确认成功后菜单关闭。
 #[derive(Debug)]
 pub struct EnvironmentSelection {
     id: u64,
@@ -23,7 +31,8 @@ pub struct EnvironmentSelection {
 }
 
 impl EnvironmentSelection {
-    /// 保持输入顺序，不根据名称、书册标志或已实现范围重抽。
+    /// 按传入顺序打开三选一，默认关闭整组刷新。`id` 由调用方为每次开局分配，`season` 为赛季编号。
+    /// 不属于该赛季的环境会返回 [`crate::environment::SelectionError::OutsideSeason`]。
     pub fn new(id: u64, season: u32, portals: [u32; 3]) -> Result<Self, EnvironmentError> {
         Self::with_full_refresh(id, season, portals, false)
     }
@@ -52,10 +61,12 @@ impl EnvironmentSelection {
         })
     }
 
+    /// 按展示顺序返回当前三个候选。确认成功后返回 `None`。
     pub fn options(&self) -> Option<&[EnvironmentOption; 3]> {
         self.menu.as_ref().map(ChoiceState::options)
     }
 
+    /// 返回本次待选的版本号。初始为零，刷新或确认成功后加一，失败时保持原值。
     pub fn revision(&self) -> u8 {
         self.revision
     }
@@ -82,6 +93,29 @@ impl EnvironmentSelection {
     }
 
     /// 用当前任一选项校验动作身份。三项校验全部通过后一起换号。
+    ///
+    /// 替换项须属于同一赛季，彼此不同且与原三项互异。检查失败时保留版本和刷新机会。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use run_core::environment::{
+    ///     EnvironmentAction, EnvironmentError, EnvironmentSelection, SelectionError,
+    /// };
+    ///
+    /// let mut menu = EnvironmentSelection::with_full_refresh(7, 2, [101, 102, 103], true)?;
+    /// let first = EnvironmentAction {
+    ///     selection_id: 7, revision: menu.revision(), option_id: menu.options().unwrap()[0].option_id,
+    /// };
+    /// menu.refresh(first, [104, 105, 108])?;
+    /// assert_eq!(menu.revision(), 1);
+    /// assert_eq!(
+    ///     menu.refresh(first, [111, 112, 113]),
+    ///     Err(EnvironmentError::Selection(SelectionError::StaleRevision)),
+    /// );
+    /// assert_eq!(menu.options().unwrap()[0].environment.portal_id, 104);
+    /// # Ok::<(), EnvironmentError>(())
+    /// ```
     pub fn refresh(
         &mut self,
         action: EnvironmentAction,
@@ -118,7 +152,51 @@ impl EnvironmentSelection {
         Ok(())
     }
 
-    /// 成功后关闭选择，返回可交给 MatchSession::new 的 1-1 局面。
+    /// 确认当前候选，完成开局放置、环境效果和首次发牌。返回可直接交给 [`crate::MatchSession::new`] 的 1-1 局面与路线。
+    ///
+    /// `opening` 中的角色和 `inputs` 中的回放值须来自同一份目录。每次抽取给出正上界 `n`，
+    /// `below(n)` 须返回 `0..n` 内的下标。成功后菜单关闭，调用 [`Self::options`] 将得到 `None`。
+    ///
+    /// # 错误
+    ///
+    /// 动作过期、缺少回放值或开局阵容无效时，返回相应的 [`EnvironmentError`]。
+    /// 失败保留当前候选和版本，补齐输入后用当前动作重试。
+    ///
+    /// # 示例
+    ///
+    /// ```
+    /// use run_core::{Layout, MatchSession, Position};
+    /// use run_core::board::{CharacterCatalog, CharacterSpec};
+    /// use run_core::environment::{EnvironmentAction, EnvironmentInputs, EnvironmentSelection};
+    /// use run_core::route::{StandardOpening, session::{Action, Decision, ShopAction}};
+    ///
+    /// let card = CharacterSpec { max_stars: 3 };
+    /// let catalog = CharacterCatalog::new([vec![card; 2], vec![card; 2], vec![], vec![], vec![]]);
+    /// let lineup = [
+    ///     (catalog.character_id(1, 0), Position::Field(0)),
+    ///     (catalog.character_id(1, 1), Position::Field(1)),
+    ///     (catalog.character_id(2, 0), Position::Field(2)),
+    ///     (catalog.character_id(2, 1), Position::Bench(0)),
+    /// ];
+    /// let opening = StandardOpening {
+    ///     layout: Layout { offers: 5, field: 4, bench: 8 },
+    ///     catalog: catalog.into(),
+    ///     starting_hp: 100,
+    ///     lineup,
+    ///     bonuses: Default::default(),
+    /// };
+    /// let mut menu = EnvironmentSelection::new(9, 2, [104, 105, 108]).unwrap();
+    /// let choice = EnvironmentAction { selection_id: 9, revision: menu.revision(), option_id: 0 };
+    /// let (run, route) = menu.choose(choice, &opening, &EnvironmentInputs::default(), |_| 0).unwrap();
+    /// assert!(menu.options().is_none());
+    ///
+    /// let mut session = MatchSession::new(run, route).unwrap().into_decisions(|_| 0);
+    /// let (id, view) = session.decision();
+    /// assert_eq!(view, Decision::Preparation);
+    /// session.step(id, Action::Shop(ShopAction::Lock(true)), |_| 0).unwrap();
+    /// assert!(session.session().run().shop().locked());
+    /// assert_ne!(id, session.decision().0);
+    /// ```
     pub fn choose<const N: usize>(
         &mut self,
         action: EnvironmentAction,

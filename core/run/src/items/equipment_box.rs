@@ -1,12 +1,18 @@
 use crate::{Position, RunState, board::BenchOccupant, items::EquipmentKind};
 
+/// 箱子对应的候选池。按种类选择装备、阿哈装备或聘用书的查看入口。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum EquipmentBoxKind {
+    /// 简易装备四选一。
     Basic,
+    /// 进阶装备四选一。
     Advanced,
+    /// 特权装备四选一。
     Privilege,
+    /// 星徽四选一。
     StarEmblem,
+    /// 阿哈简易装备四选一。
     AhaBasic,
     /// 从四名同费用角色中选择一名。
     Hiring(u8),
@@ -24,8 +30,10 @@ impl EquipmentBoxKind {
     }
 }
 
+/// 占用一个位置的箱子，首次查看后保存候选，确认领取时腾出位置。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EquipmentBox {
+    /// 首次查看时使用的候选类别。
     pub kind: EquipmentBoxKind,
     offers: Option<[u32; 4]>,
 }

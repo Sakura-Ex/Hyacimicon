@@ -16,7 +16,9 @@ pub enum InvestmentDrawError {
     GroupUnavailable,
     /// 指定品质的池无法按输入权重抽取。
     Pool {
+        /// 本次需要抽取的投资品质。
         quality: InvestmentQuality,
+        /// 候选不足、权重或抽取下标等候选池错误。
         cause: PoolError,
     },
 }

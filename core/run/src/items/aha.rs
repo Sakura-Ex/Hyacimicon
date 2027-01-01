@@ -18,9 +18,12 @@ impl AhaEquipmentId {
     }
 }
 
+/// 阿哈专属部品栏中的一件装备。装备定义与普通版共用，实例编号单独签发。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AhaEquipment {
+    /// 用于穿戴、重铸或合成这件阿哈装备的局内编号。
     pub instance_id: AhaEquipmentId,
+    /// 对应的简易或进阶装备定义编号。
     pub definition_id: u32,
 }
 
@@ -253,6 +256,7 @@ impl Items {
         true
     }
 
+    /// 返回阿哈专属部品栏中尚未穿戴的装备。
     pub fn aha_bag(&self) -> &[AhaEquipment] {
         &self.aha_bag
     }

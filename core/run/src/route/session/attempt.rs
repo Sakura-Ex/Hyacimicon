@@ -6,6 +6,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+/// 一次战斗签发的回执编号。重开、暂离或结算后旧编号失效。分叉可继承尚未结束的尝试，之后各自签发新编号。回放时取重放会话的新编号。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct AttemptId {
     // 确认动作、所选环境和实际生效环境共同标识开局。
@@ -46,6 +47,7 @@ impl AttemptId {
 /// 一名成员在本次战斗中的临时提拔。重开战斗沿用同一份结果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BattlePromotion {
+    /// 本次临时提拔的上阵实例。仅在本场名单中应用。
     pub unit: crate::UnitId,
     /// 合并各次提拔和原卡星级后的最终星数。
     pub stars: u8,
@@ -65,6 +67,10 @@ impl BattlePromotion {
     }
 }
 
+/// 本次开战、重开或重进时签发的战斗参数。
+///
+/// 将 [`Self::id`] 交给 [`crate::MatchSession::battle_input`]，取得同一次尝试的阵容、敌人和规则。
+/// 战斗驱动按 [`Self::required_stats`] 收集统计，结算时连同该编号一起交回。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BattleStart {
     /// 按本次签发时的场上阵容计算。
@@ -75,7 +81,9 @@ pub struct BattleStart {
     pub temporary_stars: Arc<[BattlePromotion]>,
     /// GridFightLevelBaseValue 的关卡基础攻击，按实际路线节点签发。
     pub level_base_attack: u32,
+    /// 绑定本次战斗输入、掉落与最终战报的编号。
     pub id: AttemptId,
+    /// 本次战斗使用的随机种子。直接重开沿用，暂离重入时由调用方重新提供。
     pub seed: u64,
     /// 遭遇二选一确定的分支难度（1 至 4），由战斗端选用对应敌人。其他战斗和未提供分支的回放为 None。
     pub encounter_difficulty: Option<u8>,
@@ -91,10 +99,13 @@ pub struct BattleStart {
     pub enemy_difficulty: u64,
     /// 按本次位面和最终难度计算的倍率。生命倍率溢出时为 None。
     pub enemy_stats: Option<crate::route::EnemyDifficultyStats>,
+    /// 前台各格的造成和承受伤害倍率。完整成员输入已按实际格子取值。
     pub front_damage: crate::route::FrontDamage,
     /// 前台 1 号格（场格下标 0）的生命增幅百分数，空格不转移。
     pub first_slot_hp_bonus: u8,
+    /// 开幕雷击累计的敌方开场失血百分数。
     pub opening_enemy_loss: u16,
+    /// 开幕叠甲累计的前台开场护盾百分数。
     pub opening_front_shield: u16,
 }
 
@@ -102,7 +113,9 @@ pub struct BattleStart {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct BattleReport {
+    /// 包含此前各场结果的累计值，未变化的计数沿用开战前数值。
     pub counters: BattleCounters,
+    /// 本次尝试的统计。有必填项时须提供 `Some`，未触发的计数填零。
     pub stats: Option<BattleStats>,
 }
 

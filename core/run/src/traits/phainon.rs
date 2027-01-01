@@ -15,6 +15,7 @@ impl super::Traits {
         self.phainon.flame
     }
 
+    /// 本次备战是否已为白厄献祭过角色。
     pub fn phainon_sacrifice_used(&self) -> bool {
         self.phainon.used
     }
@@ -82,6 +83,7 @@ impl RunState {
 }
 
 impl MatchSession {
+    /// 在备战时列出白厄实例、可消耗实例和本次增加的薪火。当前无法献祭时返回空列表。
     pub fn phainon_sacrifices(&self) -> Vec<(UnitId, UnitId, u32)> {
         if self.route().stage() == RouteStage::NodeEntered {
             self.run().phainon_sacrifices()
@@ -90,6 +92,7 @@ impl MatchSession {
         }
     }
 
+    /// 每次备战可消耗一名合格角色，为白厄累加永久薪火，返回新增量。阶段或实例无效、次数已用完时返回 `None` 并保留角色。
     pub fn sacrifice_to_phainon(&mut self, owner: UnitId, source: UnitId) -> Option<u32> {
         self.preparation().ok()?.sacrifice_to_phainon(owner, source)
     }

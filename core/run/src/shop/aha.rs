@@ -11,27 +11,43 @@ pub(super) const AHA_SLOT: usize = 4;
 /// 第五格各结果的相对权重。全零时沿用普通角色发牌。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AhaShopWeights {
+    /// 第五格继续发普通角色牌的权重。
     pub character: u16,
+    /// 抽到一件阿哈简易装备的权重。
     pub basic: u16,
+    /// 抽到一件阿哈进阶装备的权重。
     pub advanced: u16,
+    /// 抽到阿哈简易装备箱的权重。
     pub basic_box: u16,
+    /// 抽到阿哈拆装扳手的权重。
     pub wrench: u16,
+    /// 抽到阿哈冶金炉的权重。
     pub furnace: u16,
+    /// 抽到阿哈特权卡的权重。
     pub privilege_card: u16,
 }
 
+/// 第五格改卖的阿哈商品。装备携带定义编号，购买后才创建实例。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AhaProduct {
+    /// 上架时已确定形态与价格的神迹。
     Miracle(Miracle),
+    /// 按简易装备定义发放的阿哈版装备。
     Basic(u32),
+    /// 按进阶装备定义发放的阿哈版装备。
     Advanced(u32),
+    /// 开箱时选择阿哈简易装备。
     BasicBox,
+    /// 拆下阿哈装备的专用扳手。
     RemovalWrench,
+    /// 重铸阿哈装备的专用冶金炉。
     Furnace,
+    /// 购买后获得阿哈特权卡。
     PrivilegeCard,
 }
 
 impl AhaProduct {
+    /// 返回商品标价，单位为金币。实际应付额见 [`crate::RunState::aha_offer_price`]。
     pub fn price(self) -> u32 {
         match self {
             Self::Miracle(miracle) => miracle.price(),
@@ -65,11 +81,14 @@ impl AhaProduct {
     }
 }
 
+/// 单个货位当前展示的内容。空位由 [`crate::shop::Shop::offer`] 返回 `None`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShopOffer {
     /// 供不应求产生的「卖掉了」占位，不能购买。
     SoldOut,
+    /// 角色定义编号。星级可通过 [`crate::shop::Shop::unit`] 查询。
     Character(crate::CharacterId),
+    /// 第五格的阿哈专属道具、装备或神迹。
     Aha(AhaProduct),
 }
 

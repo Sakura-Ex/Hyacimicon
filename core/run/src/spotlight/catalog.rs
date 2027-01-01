@@ -216,7 +216,7 @@ impl SpotlightOption {
     ///
     /// ```
     /// use run_core::spotlight::SpotlightOption;
-    /// assert_eq!(SpotlightOption::s2(100003).unwrap().difficulty,3);
+    /// assert_eq!(SpotlightOption::s2(100003).unwrap().difficulty, 3);
     /// ```
     pub fn s2(id: u32) -> Option<Self> {
         let def = SpotlightId(id).definition()?;

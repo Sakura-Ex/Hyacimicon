@@ -25,17 +25,24 @@ impl CharacterId {
 /// 一个费用组中的角色输入。
 #[derive(Clone, Copy, Debug)]
 pub struct CharacterSpec {
+    /// 常规合成可达到的最高星级，必须大于零。
     pub max_stars: u8,
 }
 
+/// 角色原卡的固定数据。实际费用和战斗形态通过 [`crate::RunState::character_form`] 读取。
 #[derive(Clone, Debug)]
 pub struct CharacterDefinition {
+    /// 该角色定义关联的技能编号，按登记顺序保存。
     pub skill_ids: Box<[u32]>,
+    /// 固有羁绊在同一目录中的编号，按登记顺序排列。
     pub innate_traits: Box<[TraitId]>,
+    /// 初始费用，取决于建目录时所在的一至五费组。
     pub base_cost: u8,
+    /// 常规合成上限。赛季特殊升星另行校验。
     pub max_stars: u8,
 }
 
+/// 一局共用的角色与羁绊定义表。先按费用组建表，再登记羁绊、技能和赛季编号，最后交给牌库或局面。
 #[derive(Debug)]
 pub struct CharacterCatalog {
     pub(crate) garden: Option<std::sync::Arc<crate::traits::GardenDefinition>>,
@@ -48,6 +55,10 @@ pub struct CharacterCatalog {
 }
 
 impl CharacterCatalog {
+    /// 传入依次对应一至五费的五组定义，组内顺序决定 [`Self::character_id`] 的序号。允许空组。
+    ///
+    /// # Panics
+    /// 有角色的星级上限为零，或角色总数超出 `u32` 时触发。
     pub fn new(groups: [Vec<CharacterSpec>; 5]) -> Self {
         let mut definitions = Vec::with_capacity(groups.iter().map(Vec::len).sum());
         let mut offsets = [0; 6];
@@ -97,6 +108,7 @@ impl CharacterCatalog {
         id
     }
 
+    /// 绑定或替换指定羁绊的目标选择规则。羁绊编号必须由此目录签发，越界会触发 panic。
     pub fn set_target_rule(&mut self, id: TraitId, rule: crate::traits::TargetRule) {
         assert!(id.index() < self.trait_count());
         if let Some(entry) = self.target_rules.iter_mut().find(|entry| entry.0 == id) {
@@ -113,17 +125,21 @@ impl CharacterCatalog {
             .map(|entry| entry.1)
     }
 
+    /// 按本目录的羁绊编号读取门槛与类别。编号越界会触发 panic。
     pub fn trait_definition(&self, id: TraitId) -> &TraitDefinition {
         &self.traits[id.index()]
     }
+    /// 返回已登记羁绊的数量，供验证零基下标。
     pub fn trait_count(&self) -> usize {
         self.traits.len()
     }
 
+    /// 整批替换该角色的技能编号，保留输入顺序。角色编号越界会触发 panic。
     pub fn set_skill_ids(&mut self, character: CharacterId, ids: impl Into<Box<[u32]>>) {
         self.definitions[character.index()].skill_ids = ids.into();
     }
 
+    /// 整批替换角色的固有羁绊。角色或羁绊编号越界、同一羁绊出现两次都会触发 panic。
     pub fn set_innate_traits(&mut self, character: CharacterId, ids: impl Into<Box<[TraitId]>>) {
         let ids = ids.into();
         assert!(
@@ -138,6 +154,7 @@ impl CharacterCatalog {
         ShopTier::new(self.get(id).base_cost).expect("catalog has five initial tiers")
     }
 
+    /// 按一至五费和组内零基序号取得定义编号。费用或序号超出建表时的范围会触发 panic。
     pub fn character_id(&self, cost: u8, ordinal: usize) -> CharacterId {
         let range = self.tier_range(usize::from(cost - 1));
         assert!(ordinal < range.len(), "character ordinal outside cost tier");
@@ -149,6 +166,7 @@ impl CharacterCatalog {
         CharacterId(index as u32)
     }
 
+    /// 读取本目录签发的角色定义。编号越界会触发 panic。
     pub fn get(&self, id: CharacterId) -> &CharacterDefinition {
         &self.definitions[id.index()]
     }

@@ -5,10 +5,11 @@
 //! ```
 //! use run_core::{Layout, RunState, board::CharacterCatalog};
 //! use run_core::spotlight::SpotlightRules;
-//! let catalog = CharacterCatalog::new([vec![],vec![],vec![],vec![],vec![]]);
+//! let catalog = CharacterCatalog::new([vec![], vec![], vec![], vec![], vec![]]);
 //! let mut run = RunState::empty(Layout { offers: 3, field: 4, bench: 3 }, catalog.into());
 //! let rules = SpotlightRules {
-//!     extended_discount: true, reselection: false,
+//!     extended_discount: true,
+//!     reselection: false,
 //!     great_victory: false,
 //! };
 //! assert!(run.enable_spotlights(rules));

@@ -1,4 +1,8 @@
 //! 共享的运营效果。静态配置在选择时拆分为即时奖励、修正和事件监听。
+//!
+//! 从 [`crate::RunState::effects`] 获取 [`Effects`]。按 [`Effects::records`] 找到具体来源，
+//! 用 [`Effects::status`] 区分手动暂停、被覆盖和到期。修改来源时把原 [`EffectHandle`]
+//! 交给 [`crate::RunState::set_effect_active`]。恢复持续效果时沿用已积累的进度。
 mod bind;
 mod economy;
 mod events;
@@ -497,6 +501,7 @@ struct Bindings {
     triggers: Triggers,
 }
 
+/// 局内持续规则的来源、变量和待结算奖励。查询登记与启停状态时使用本局签发的 [`EffectHandle`]。
 #[derive(Clone, Debug)]
 pub struct Effects {
     due: participation::Due,

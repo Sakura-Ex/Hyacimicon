@@ -45,14 +45,17 @@ pub struct Miracle {
 }
 
 impl Miracle {
+    /// 返回该形态在神迹配置中的编号。
     pub fn id(self) -> u16 {
         self.id
     }
 
+    /// 判断上架时抽到的是否为七费阿哈对应的进阶形态。
     pub fn ascended(self) -> bool {
         self.id >= 401
     }
 
+    /// 返回该形态在配置中的金币价格。
     pub fn price(self) -> u32 {
         self.price.into()
     }

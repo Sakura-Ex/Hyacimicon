@@ -1,19 +1,28 @@
 use crate::{RunState, UnitId};
 use std::collections::HashMap;
 
+/// 一次普通冶金炉操作的目标。用装备实例选单件，或用角色实例指定整套。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum ReforgeTarget<U = UnitId> {
+    /// 部品栏中待重铸的装备实例编号。
     BagEquipment(u32),
+    /// 按该角色的装备槽顺序处理已穿戴装备。
     Character(U),
 }
 
+/// 装备定义在重铸目录中的分组。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EquipmentKind {
+    /// 可作为普通合成材料的简易装备。
     Basic,
+    /// 合成后的进阶装备。
     Advanced,
+    /// 对应特权版本的装备。
     Privilege,
+    /// 提供羁绊的星徽。
     StarEmblem,
+    /// 目录中成对登记的钻石。
     Diamond,
 }
 
@@ -25,6 +34,11 @@ pub struct ReforgePool {
 }
 
 impl ReforgePool {
+    /// 按传入顺序建立五组定义和反向索引。钻石组固定两件，同一随机序列依赖候选顺序。
+    ///
+    /// # 可能的 panic
+    ///
+    /// 任一定义编号在组内重复或跨组重复时触发 panic。
     pub fn new(
         basic: Vec<u32>,
         advanced: Vec<u32>,
@@ -96,6 +110,7 @@ impl ReforgePool {
 }
 
 impl super::Items {
+    /// 返回剩余普通冶金炉次数。阿哈冶金炉按独立道具查询。
     pub fn furnace_uses(&self) -> u32 {
         self.furnace_uses
     }

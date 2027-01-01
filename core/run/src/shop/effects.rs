@@ -4,8 +4,11 @@ use crate::{CharacterId, route::CompletedNode, sampling::distinct_prefix};
 /// 三种神迹的剩余触发次数。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShopEffects {
+    /// 购买五费牌还能获得返金的张数。
     pub cashback_purchases: u32,
+    /// 购买五费牌时还能额外获得同名一星牌的次数。
     pub bonus_purchases: u32,
+    /// 刷新时还能为上次战斗阵容预留货位的次数。
     pub lineup_refreshes: u32,
 }
 
@@ -59,10 +62,12 @@ impl Shop {
         self.miracle_ready
     }
 
+    /// 返回当前三种神迹的剩余次数快照。
     pub fn effects(&self) -> ShopEffects {
         self.effects
     }
 
+    /// 返回最近一次已结算战斗的角色定义列表。补给与茶歇保留这份名单。
     pub fn last_battle_lineup(&self) -> &[CharacterId] {
         &self.last_lineup
     }

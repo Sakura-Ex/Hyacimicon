@@ -8,18 +8,22 @@ pub struct NpcId(usize);
 /// 同一场格中的角色或特殊单位。只给普通角色分配可出售的 [UnitId]。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldOccupant {
+    /// 玩家持有或角色效果召唤的局内实例。
     Unit(UnitId),
+    /// 独立于角色牌库的场上特殊单位。
     Npc(NpcId),
 }
 
 /// 当前位置和穿戴情况。装备栏按游戏中的顺序保存物品编号，空栏为 None。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Npc {
+    /// 本局签发的特殊单位实例编号，可区分同种单位。
     pub id: NpcId,
     /// GridFightNpcConfig.ID。
     pub npc_id: u32,
     /// 与 [Position::Field] 相同的全场下标。
     pub field: usize,
+    /// 三个固定装备槽。空槽为 `None`，其余值为装备定义编号。
     pub equipment: [Option<u32>; 3],
 }
 

@@ -5,11 +5,18 @@ pub(crate) const DANCE: u32 = 101002;
 pub(crate) const RANGER: u32 = 300302;
 const RANGER_OWNER: u32 = 150402;
 
+/// 需要玩家指定角色的羁绊规则。目标按角色定义保留，生效时重新核对当前站位。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetRule {
+    /// 指定两名不同的上阵角色。梦境交织还要求两人都属于该羁绊。
     DancePartners,
+    /// 指定一名前台角色。巡海游侠须排除技能提供者。
     Front,
-    Mentor { student: CharacterId },
+    /// 为上阵的徒弟指定另一名上阵角色为师父。
+    Mentor {
+        /// 持有从师效果的徒弟角色定义。
+        student: CharacterId,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -96,6 +103,7 @@ impl RunState {
         }))
     }
 
+    /// 用指定的角色定义替换本项选择。羁绊未激活、人数或站位不符时返回 `false` 并保留旧选择。
     pub fn select_trait_targets(&mut self, id: TraitId, targets: &[CharacterId]) -> bool {
         if !self.valid_targets(id, targets) {
             return false;
@@ -112,6 +120,7 @@ impl RunState {
         true
     }
 
+    /// 按当前阵容重新检查已指定的全部目标。条件暂时失效时返回空切片，保留的选择可从 [`crate::traits::Traits::targets`] 查看。
     pub fn active_trait_targets(&self, id: TraitId) -> &[CharacterId] {
         let targets = self.traits.targets(id);
         if self.valid_targets(id, targets) {

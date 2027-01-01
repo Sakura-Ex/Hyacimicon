@@ -12,7 +12,12 @@ pub enum ChimeraTrigger {
     /// 普攻后获得的剑锋。
     BasicSword(u16),
     /// 风堇或小伊卡攻击后获得的全队增伤百分数与叠层上限。
-    AttackDamage { per_hit: u16, limit: u16 },
+    AttackDamage {
+        /// 每次触发为全队增加的伤害百分点。
+        per_hit: u16,
+        /// 本场该效果的叠层上限。
+        limit: u16,
+    },
 }
 
 /// 4.8 奇美拉各星级的生效规则。百分数 1 表示 1%。
@@ -20,8 +25,11 @@ pub enum ChimeraTrigger {
 pub enum ChimeraEffect {
     /// 角色专属奇美拉。全队加成与开战能量常驻，角色加成要求指定角色参与战斗。
     Exclusive {
+        /// 该居民对应的 S2 角色编号。
         role: u32,
+        /// 该星级提供的全队常驻属性。
         team: &'static MemberBonuses,
+        /// 仅适用于对应角色的属性加成。
         member: &'static MemberBonuses,
         /// 全队开战能量点数。
         energy: u16,
@@ -29,6 +37,7 @@ pub enum ChimeraEffect {
         fielded_damage: u16,
         /// 后台赛飞儿的翻飞之币点数，已计入战斗名单。
         cipher_coins: u16,
+        /// 对应角色可触发的战斗规则，`None` 表示无额外触发。
         trigger: Option<ChimeraTrigger>,
     },
     /// 每次进入节点获得的金币。
@@ -36,15 +45,30 @@ pub enum ChimeraEffect {
     /// 未完美通关时获得的免费刷新。
     ImperfectRefresh(u16),
     /// 经历指定次数的入场后获得一次金币。
-    DelayedGold { entries: u16, gold: u16 },
+    DelayedGold {
+        /// 从入住起需要经历的有效入场次数。
+        entries: u16,
+        /// 倒计时结束后一次性获得的金币数。
+        gold: u16,
+    },
     /// 提高五费角色的商店概率，单位为百分点。
     FiveCostChance(u8),
     /// 全队和奇美拉小队的开场行动提前百分数与倒计时扣减。
-    Advance { percent: u16, countdown: u16 },
+    Advance {
+        /// 开场时全队和奇美拉小队行动提前的百分比。
+        percent: u16,
+        /// 开战时从倒计时扣除的行动值。
+        countdown: u16,
+    },
     /// 招聘时交换生命值与金币。
     Exchange,
     /// 招聘时遣散原有奇美拉，每星折算金币和全队增伤。
-    Release { gold: u16, damage: u16 },
+    Release {
+        /// 被遣散居民每星折算的金币。
+        gold: u16,
+        /// 被遣散居民每星折算的全队增伤百分点。
+        damage: u16,
+    },
 }
 
 /// 已入住且本场生效的一只奇美拉。同种个体分别保留。
@@ -52,13 +76,16 @@ pub enum ChimeraEffect {
 pub struct BattleChimera {
     /// GridFightChimeraInfo 的游戏编号。
     pub id: u32,
+    /// 本次战斗签发的星级。
     pub stars: u8,
+    /// 该居民在签发星级下生效的规则。
     pub effect: &'static ChimeraEffect,
 }
 
 /// 本场奇美拉小队的行动参数与角色增益。用 [Self::bonuses_for] 取得指定角色的合计属性。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BattleGarden {
+    /// 本场生效的各个居民，重复个体各自提供效果。
     pub residents: Vec<BattleChimera>,
     /// 奇美拉小队的行动速度。
     pub speed: u32,

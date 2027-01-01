@@ -1,6 +1,12 @@
 # 从运营进入战斗
 
-4.8 S2，2026-12-28 核对。训练时建议由 `core/match` 同时持有生效账号、运营会话和当前战斗。现有运营分支已能签发战斗输入并接收逐怪回执。胶水分支还在使用旧的组装与结算入口。
+4.8 S2 的 [`run-core`](architecture.md) 已提供战斗签发、名单组装和逐怪回执。训练集成计划由 `core/match` 同时持有生效账号、运营会话和当前战斗。下文把当前可调用的接口与 2026-12-28 核对的跨分支接入任务分列。
+
+| 由谁持有 | 类型与用途 |
+| --- | --- |
+| 运营会话 | `run_core::route::session::{BattleStart, AttemptId, BattleInput}`。开战结果给出编号，[按编号读输入](../../../core/run/src/route/session/input.rs)可重复进行 |
+| 战斗驱动 | `run_core::UnitId` 和 `run_core::opponents::SpawnId` 关联本次参战单位与出场实例。`route::session::BattleReport` 保存本次统计和指定的跨场累计值 |
+| 整局驱动 | `run_core::simulation::{RunSession, StepId, Operation}`。从当前步骤提交战果，按[应用层约定](../match-interface/contract.md#与运营模拟的关系)映射尝试编号和进度 |
 
 ## 一次尝试
 
@@ -9,9 +15,11 @@
 3. 驱动调用 [`battle_input(start.id)`](../../../core/run/src/simulation.rs)，用签发的种子和本场名单创建战斗。记录两张映射表，分别把运营卡牌 `UnitId` 和敌人出场 `SpawnId` 关联到战斗实例。怪物配置可能重复，空场格也要保留。
 4. 驱动按出场编号记录最低生命比例、退场和击败，调用 `finish_with_spawns`。若已有实际触发的 [`DropId`](loot.md)，也可调用 `finish_with_receipt(start.id, result, progress, report, &ids)` 得到结算操作，用**开战后**的当前步凭证提交。结算操作含未开启的晶矿内容，交给驱动保管。策略通过下一次观察获知结果。
 
-直接重开沿用种子，暂离重进换种子。两者都重新签发 `AttemptId`，需清空此前的触发记录。战斗中分叉时分别复制运营会话、战斗会话和本次尝试的映射与统计。每个分支独立接收后续操作。
+`battle_input` 收到失效编号会返回 `BattleInputError::StaleAttempt`。直接重开沿用种子与本场临时资源，暂离重进换种子并重新抽取。两者都重新签发 `AttemptId`，需清空此前的触发记录。战斗中分叉时分别复制运营会话、战斗会话和本次尝试的映射与统计。每个分支独立接收后续操作。
 
 ## 远端接口核对
+
+下表按所列历史提交对照。接入工作由战斗驱动及对应集成模块完成。
 
 | 核对对象 | 当前行为 | 接入工作 |
 | --- | --- | --- |

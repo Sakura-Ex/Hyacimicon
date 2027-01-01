@@ -8,15 +8,19 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+/// 轨迹中的角色实例序号。还原操作时在当前分支重新查找实例。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitNumber(pub usize);
 
+/// 轨迹中的独立道具实例编号，重放前须与当前库存匹配。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemNumber(pub u32);
 
+/// 轨迹中的阿哈装备实例编号，使用专属部品栏和栏位绑定。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AhaNumber(pub u32);
 
+/// 轨迹中的晶矿实例编号，只有仍待开启的矿可以重新绑定。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrystalNumber(pub u32);
 
@@ -37,9 +41,12 @@ impl<H> SpotlightMode<H> {
     }
 }
 
+/// 花园操作记录的目标。按池内种类和本次星级重新定位。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordedChimera {
+    /// 当前花园定义池中的零基下标。
     pub index: usize,
+    /// 选择目标时的星级。
     pub stars: u8,
 }
 
@@ -81,51 +88,89 @@ impl<R: Copy> CrystalDrop<R> {
 /// 诊断指令。Opening 为首屏，Finish 绑定当前战斗，进度按浮点原始位保存。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OperationKind {
+    /// 生成环境首屏的第零步，回放初始化时核验。
     Opening,
+    /// 确认环境前设置大难度和小难度进度。
     SetDifficulty {
+        /// 大难度数字，A0 至 A8 分别写作 0 至 8。
         level: u8,
+        /// 大难度内从 1 起算的小难度进度。
         progress: u32,
     },
+    /// 重算当前决策所需的抽取，包括菜单或待生成的晶矿。
     Reveal,
+    /// 按当前决策整组刷新候选。
     Refresh,
+    /// 按记录的零基位置刷新一格投资或光环。
     RefreshSlot(usize),
+    /// 按展示时的零基下标确认选项。
     Choose(usize),
+    /// 打开指定模式的光环选择。涉及旧光环时用历史下标重绑。
     OpenSpotlight(RecordedSpotlight),
+    /// 将指定光环候选授予重新定位的上阵实例。
     ChooseSpotlight {
+        /// 当前两格光环中的零基位置。
         index: usize,
+        /// 接受光环的角色存档序号。
         unit: UnitNumber,
     },
+    /// 取消本轮重选，保留原光环。
     CancelSpotlightReselection,
+    /// 暂存候选，进入允许换位或开矿的受限备战。
     ReturnToPreparation,
+    /// 恢复已暂存的候选和刷新进度。
     ReturnToSelection,
+    /// 按存档编号重新定位并开启晶矿。
     OpenCrystal(CrystalNumber),
+    /// 为当前在住的奇美拉使用独立道具。
     UseGardenItem {
+        /// 本次消耗的道具存档编号。
         item: ItemNumber,
+        /// 使用前的居民种类与星级。
         target: RecordedChimera,
     },
+    /// 累计推进的本次备战毫秒数。
     Wait(u32),
+    /// 由战斗流重建开战种子并签发本次尝试。
     Start,
+    /// 用免战牌跳过当前普通战斗。
     SkipBattle,
+    /// 沿用种子重开，回放会话自行签发新编号。
     Restart,
+    /// 暂离战斗，使上一次尝试失效。
     Pause,
+    /// 按当前站位和新种子重新进入战斗。
     Reenter,
+    /// 确认茶歇默认项或先揭晓伙伴变身。
     TeaBreak,
+    /// 整组刷新当前可见宝库。
     RefreshTreasury,
+    /// 领取当前宝库全部已展示的奖励。
     ClaimTreasury,
+    /// 确认茶歇菜单中的指定选项。
     TeaOption(crate::companion::TeaOption),
+    /// 将记录的胜负、进度、战报和掉落绑定到回放中的当前尝试。
     Finish {
+        /// 实际提交的原始战斗结果。
         result: NodeResult,
+        /// 进度百分数的 `f64::to_bits` 原始位，回放时按位还原。
         progress_bits: u64,
+        /// 本次提交的累计计数和战斗统计。
         report: BattleReport,
+        /// 按原顺序保存的晶矿奖励，含嵌套子矿及角色定义编号。
         drops: Vec<RecordedDrop>,
     },
     // 子指令沿用版本 33 的操作名，存档中省略分组层。
+    /// 记录直接按货位、商品编号或开关状态重放的商店指令。
     #[serde(untagged)]
     Shop(ShopAction),
+    /// 阵容指令。角色按实例序号、羁绊按局内目录下标重绑。
     #[serde(untagged)]
     Lineup(LineupAction<UnitNumber, usize>),
+    /// 普通装备和道具指令。保留装备编号，重绑角色和道具实例。
     #[serde(untagged)]
     Gear(GearAction<UnitNumber, ItemNumber>),
+    /// 阿哈装备指令。按专属装备、消耗品和普通角色各自的编号重绑。
     #[serde(untagged)]
     Aha(AhaAction<AhaNumber, ItemNumber, UnitNumber>),
 }

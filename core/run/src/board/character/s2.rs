@@ -12,13 +12,29 @@ pub(super) struct RoleBindings {
     by_role: [Option<CharacterId>; ROLE_COUNT],
 }
 
+/// 绑定赛季角色目录失败的原因。校验通过前保留原有绑定。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum S2RoleError {
+    /// 目录已有一套赛季编号映射。
     AlreadyBound,
-    WrongCount { expected: usize, actual: usize },
+    /// 编号总数与目录中定义的角色数不符。
+    WrongCount {
+        /// 当前目录中的角色数。
+        expected: usize,
+        /// 本次提供的编号数。
+        actual: usize,
+    },
+    /// 编号未列入本赛季可入池的角色。
     OutsidePool(u32),
+    /// 同一个赛季编号对应了多张原卡。
     DuplicateRole(u32),
-    WrongCost { role: u32, character: CharacterId },
+    /// 原卡所在费用组与赛季定义不符。
+    WrongCost {
+        /// 出现冲突的赛季角色编号。
+        role: u32,
+        /// 本地目录中的原卡编号。
+        character: CharacterId,
+    },
 }
 
 impl CharacterCatalog {

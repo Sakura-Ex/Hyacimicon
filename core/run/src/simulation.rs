@@ -7,7 +7,8 @@
 //! let mut branch = game.fork().unwrap();
 //! game.submit(step, Operation::Refresh).unwrap();
 //! branch.submit(step, Operation::Choose(0)).unwrap();
-//! assert_eq!(branch.game().unwrap().run().environment().unwrap().selected.portal_id, options[0].number());
+//! let env = branch.game().unwrap().run().environment().unwrap();
+//! assert_eq!(env.selected.portal_id, options[0].number());
 //! ```
 mod actions;
 #[cfg(feature = "diagnostics")]
@@ -81,28 +82,43 @@ impl StepId {
 /// 已展示的选择。未发生的抽取、种子和诊断记录均留在会话内。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View<'a> {
+    /// 开局三选一。可先调整难度或在权限允许时刷新。
     Environments {
+        /// 按显示顺序给出的三个环境编号，选择时提交零基下标。
         options: [PortalId; 3],
+        /// 是否还可以使用一次全盘刷新。
         refresh_available: bool,
     },
+    /// 已确认环境，当前需要的输入由决策会话提供。
     Playing(Decision<'a>),
 }
 
 /// 非法操作保留原决策和随机进度。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    /// 步骤凭证不属于当前局面，请重新读取 [`RunSession::decision`]。
     Stale,
+    /// 当前对局已结束，无法继续提交。
     Finished,
+    /// 当前菜单不接受此类操作或参数。
     Unexpected,
+    /// 掉落回执有遗漏、重复、越界或与本次战果不一致的内容。
     InvalidDropReceipt,
+    /// 操作未通过决策会话的检查。
     Action(ActionError),
+    /// 环境确认或刷新失败，原因由环境模块给出。
     Environment(EnvironmentError),
+    /// 开局或推进时的路线阶段与当前局面不匹配。
     Route(WrongRouteStage),
+    /// 当前投资候选池无法按本轮要求完成抽取。
     Investment(InvestmentDrawError),
+    /// 回放时动作无法重新绑定，或重算出的事件与已保存记录不同。
     #[cfg(feature = "diagnostics")]
     ReplayMismatch {
+        /// 首个无法通过核验的操作步号。
         step: u64,
     },
+    /// 记录的版本、首屏或预抽结果无效，或当前会话尚未进入回放。
     #[cfg(feature = "diagnostics")]
     InvalidTrace,
 }
@@ -122,6 +138,36 @@ enum State {
 }
 
 /// 持有当前决策和独立随机流的整局模拟器。
+///
+/// 用 [`Self::new`] 启动标准账号或用 [`Self::with_account`] 明确指定已解锁的资源。
+/// 每一步调用 [`Self::observe`]，从 [`LegalActions`] 选择操作，然后将同一份观察中的 [`StepId`]
+/// 交给 [`Self::submit`]。需要比较多个动作时先调用 [`Self::fork`]。
+///
+/// 收到 [`ActionResult::Battle`] 时由战斗驱动读取 [`Self::battle_input`]，
+/// 按 [`Self::finish_with_spawns`] 或 [`Self::finish_with_receipt`] 组装结果，再作为一步操作提交。
+/// 终局时 [`Observation::outcome`] 返回 [`RunOutcome`]。
+///
+/// # 在两个分支比较锁店操作
+///
+/// ```
+/// use run_core::simulation::{Error, Operation, RunSession, ShopAction};
+///
+/// let mut game = RunSession::new(42);
+/// let initial = game.observe();
+/// game.submit(initial.actions.step, Operation::Choose(0))?;
+///
+/// let view = game.observe();
+/// let lock = Operation::Shop(ShopAction::Lock(true));
+/// assert!(view.actions.operations.contains(&lock));
+/// let mut branch = game.fork()?;
+/// branch.validate_action(view.actions.step, &lock)?;
+/// branch.submit(view.actions.step, lock.clone())?;
+/// assert!(branch.observe().run.unwrap().shop.locked);
+/// assert!(!game.observe().run.unwrap().shop.locked);
+/// assert_eq!(branch.validate_action(view.actions.step, &lock), Err(Error::Stale));
+/// assert!(game.validate_action(view.actions.step, &lock).is_ok());
+/// # Ok::<(), Error>(())
+/// ```
 pub struct RunSession {
     state: State,
     step: StepId,
@@ -149,8 +195,8 @@ impl RunSession {
     /// 按账号的运营进度开局。相同种子下解锁状态不改变环境首屏。
     ///
     /// ```
-    /// use run_core::simulation::{RunSession,RunAccount,Operation};
-    /// let game=RunSession::with_account(7,RunAccount::default());
+    /// use run_core::simulation::{Operation, RunAccount, RunSession};
+    /// let game = RunSession::with_account(7, RunAccount::default());
     /// assert!(!game.legal_actions().operations.contains(&Operation::Refresh));
     /// ```
     pub fn with_account(seed: u64, account: RunAccount) -> Self {
@@ -234,11 +280,11 @@ impl RunSession {
     /// 查询已揭示的本关敌人，包含神奇动物的额外扑满。查询不消耗操作或随机数。
     ///
     /// ```
-    /// use run_core::simulation::{RunSession,Operation,EnemyPreview};
-    /// let mut game=RunSession::new(42);
+    /// use run_core::simulation::{EnemyPreview, Operation, RunSession};
+    /// let mut game = RunSession::new(42);
     /// assert!(game.enemy_preview().is_none());
-    /// game.submit(game.decision().0,Operation::Choose(0)).unwrap();
-    /// assert!(matches!(game.enemy_preview(),Some(EnemyPreview::Current(_))));
+    /// game.submit(game.decision().0, Operation::Choose(0)).unwrap();
+    /// assert!(matches!(game.enemy_preview(), Some(EnemyPreview::Current(_))));
     /// ```
     pub fn enemy_preview(&self) -> Option<EnemyPreview> {
         match &self.state {
@@ -359,6 +405,14 @@ impl RunSession {
     }
 
     /// 提交一次操作。只有成功后才提交该流的新位置并更新输入序号。
+    ///
+    /// `id` 必须来自当前 [`Self::decision`] 或 [`Self::observe`]。成功后按 [`ActionResult`] 处理即时结果，
+    /// 并为下一步重新取号。传入的 `op` 由本次调用取得所有权。
+    ///
+    /// # 错误
+    ///
+    /// 过期凭证返回 [`Error::Stale`]。校验失败保留当前凭证和会话随机进度，可以直接改用另一条合法操作。
+    /// 启用诊断回放时还会逐步核对预期事件，发现差异时保留最后一次核验成功的状态。
     pub fn submit(&mut self, id: StepId, op: Operation) -> Result<ActionResult, Error> {
         self.check_step(id)?;
         let stream = op.stream(&self.state);

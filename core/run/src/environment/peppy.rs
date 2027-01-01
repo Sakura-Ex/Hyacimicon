@@ -9,7 +9,9 @@ use std::fmt;
 /// 115、116 的实抽星徽。116 试算各槽在第几次正式入场时转移，None 表示全程保留。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PeppyReplay {
+    /// 佩佩三个槽位初始携带的星徽定义，按槽位排列。
     pub emblems: [u32; 3],
+    /// 每个槽位转移星徽的正式入场序号，从 1 起算。`None` 表示保留，环境 115 的三格均需保留。
     pub transfer_on_entry: [Option<usize>; 3],
 }
 
@@ -24,17 +26,25 @@ impl fmt::Debug for PeppyReplay {
 /// 按开局槽位保留已发生的转移。此后装备的位置和当前定义由 equipment() 提供。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PeppyEmblem {
+    /// 仍由佩佩佩戴的星徽定义编号。
     Worn(u32),
+    /// 星徽已从佩佩转移至玩家库存，保留当时的发放记录。
     Transferred {
+        /// 转移时的星徽定义编号。
         definition: u32,
+        /// 转移入库时签发的装备实例编号，后续可能已被消耗。
         instance_id: u32,
+        /// 发生转移的正式入场序号，从 1 起算。
         entry: usize,
     },
 }
 
+/// 佩佩当前的身份与三枚星徽的可见状态。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Peppy {
+    /// 本次环境使用的佩佩 NPC 配置编号。
     pub npc_id: u32,
+    /// 按初始佩戴槽位列出的星徽现状。
     pub slots: [PeppyEmblem; 3],
 }
 

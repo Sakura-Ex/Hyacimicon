@@ -5,7 +5,7 @@
 ## 接入顺序
 
 1. 载入[生效账号](../account/playable-configuration.md#为整局模拟绑定账号)，将 `playable.characters` 按数字角色编号建立索引。账号数组、局内目录和战斗注册表的顺序各自独立。
-2. 按 [`BattleUnitInput`](../../../core/run/src/route/session/input.rs) 的 `unit` 关联这张卡，以 `field` 确定实际站位。将 `role.number()` 传给战斗侧的 `character_registration`，用返回值的 `base_id` 查上一步的索引。技能与形态选择使用玩法编号，养成使用账号编号。
+2. 按 [`BattleUnitInput`](../../../core/run/src/route/session/input.rs) 的 `unit` 关联这张卡，以 `field` 确定实际站位。`run_core::UnitId` 关联局内实例，`run_core::board::S2RoleId` 关联这次签发的角色形态。将 `role.number()` 传给战斗侧的 `character_registration`，用返回值的 `base_id` 查上一步的索引。技能与形态选择使用玩法编号，养成使用账号编号。
 3. 对照[当前形态](../../../core/run/src/board/character/form.rs)读取费用。阿哈升费沿用同一张卡的编号、库存与光环，七费形态仍走五费商店概率。目录的 `s2_character` 查初始定义，后续形态直接取本场 `role`。
 4. 欢愉开拓者的原始账号若使用 8010，在账号转换时显式传入 `8010=8009`。转换保留原始持有来源，未提供该别名时使用 8009 的试用。两个本体同时指向同一目标会被拒绝。6042 帕姆王采用玩法试用，无本体装备映射。
 
@@ -81,5 +81,5 @@
 
 - **机制与形态**按 TurnBasedGameData 4.8.0 `dde48a738` 的 `GridFightRoleBasicInfo` 筛选 S2，逐项比较 `ID`、`AvatarID`、商店档位和自带羁绊。三个阿哈形态分别绑定同一对羁绊。核对 145 条形态与羁绊的对应关系。升费与商店判定见[幻乐之主](spotlights.md)。
 - **账号**沿用 `Hyacimicon-data` 快照 `a2fa24d0` 的 `playable-s2-4.7-197bffe3278c`。生成器的 60 个本体编号逐一对应试用、映射和行迹资料。空账号与全持有无装备账号均得到 61 份生效配置。[账号测试](../../../core/account/tests/playable_conversion.rs)覆盖试用、本体、内外圈映射和开拓者别名。基础数值按既有配置沿用。
-- **运营**用[逐角色上阵用例](../../../core/run/tests/simulation/preparation.rs)分别从 61 个初始定义领取卡牌，处理上场选择并签发战斗输入，核对场格、实例、编号和实际费用。[阿哈三形态用例](../../../core/run/src/route/investment/tests.rs)另查升费和七费入战。
+- **运营**用[逐角色上阵用例](../../../core/run/tests/simulation/preparation/lineup.rs)分别从 61 个初始定义领取卡牌，处理上场选择并签发战斗输入，核对场格、实例、编号和实际费用。[阿哈三形态用例](../../../core/run/src/route/investment/tests/economy.rs)另查升费和七费入战。
 - **战斗**核对 `codex/battle-roster` 的 `f72cbf8e` 和 `origin/codex/battle-roster` 的 `9a38f3a6`，`core/battle/src/content/assembly/registry.rs` 的 Git 对象同为 `67914212`。在本地提交上调用 `character_registration` 和 `character_forms`，检查 63 个玩法编号均唯一命中，反查得到对应账号编号。核对范围截至注册和签发，[实战联调](battle-handoff.md)另行验收。

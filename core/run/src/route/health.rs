@@ -1,11 +1,11 @@
-//! 普通计时节点的生命预览与战后恢复。
+//! 普通计时节点的生命预览。用 [`TimedNodeHpInput`] 给出已知信息，调用 [`preview_ordinary_timed_node_hp`] 查看逐项变化。
 
-/// Effective rule parameters for an ordinary timed node with no threshold penalty.
+/// 普通计时节点的基础失血和进度系数。遭遇、首领等门槛惩罚由正式路线结算。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OrdinaryTimedNodeHpRule {
-    /// Squad HP requested as a base loss when effective progress is below 100%.
+    /// 实际进度未满 100% 时扣除的固定点数。
     pub base_loss: u32,
-    /// Squad HP requested for the unfinished fraction, before rounding to the nearest integer.
+    /// 未完成比例乘以此系数，按半点向上取整得到进度失血。
     pub progress_loss_coefficient: u32,
 }
 
@@ -43,67 +43,101 @@ pub(crate) fn final_health(
     }
 }
 
-/// Squad state and inputs resolved by the caller for the completed node.
+/// 调用方已确认的战前生命、结算进度和战后回复。尚未得到的结果可以留空。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimedNodeHpInput {
-    /// Squad HP immediately before the node settles.
+    /// 节点结算前的小队生命，范围为零到 `hp_cap`。
     pub hp_before: u32,
-    /// Effective squad HP cap at settlement.
+    /// 结算时的生命上限，至少为 1。
     pub hp_cap: u32,
-    /// Effective rule for the selected ordinary timed node.
+    /// 本节点实际采用的失血参数。
     pub rule: OrdinaryTimedNodeHpRule,
-    /// Actual progress percent after node-specific adjustments, or unknown.
+    /// 调整后的实际进度百分数，已知时取 `0.0..=100.0`，保留小数。
     pub progress_percent: Option<f64>,
-    /// Resolved recovery amount. Use Some(0) for known inactive and None for unknown.
+    /// 战后回复点数。`Some(0)` 表示确定无回复，`None` 表示回复量待定。
     pub post_battle_healing: Option<u32>,
+    /// 战后恢复仍不足以存活时，是否可用保险保留一点生命。
     pub insurance_available: bool,
 }
 
-/// A requested HP change and its magnitude after the applicable HP limit.
+/// 一次生命变化的点数，以正值记录扣除量或回复量。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HpChange {
-    /// Magnitude before limiting it to the available HP or healing capacity.
+    /// 规则计算的点数。
     pub requested: u32,
-    /// Magnitude actually applied.
+    /// 实际扣除或回复的点数。扣血允许暂时为负，回复受生命上限约束。
     pub applied: u32,
 }
 
-/// Known losses applied in order, followed by the remaining squad HP.
+/// 按基础失血、进度失血的顺序计算，保留回复前的生命。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SquadHpLosses {
-    /// Base loss.
+    /// 本节点的固定扣血。
     pub base: HpChange,
-    /// Progress loss, applied after the base loss.
+    /// 基础扣血之后按未完成比例计算的扣血。
     pub progress: HpChange,
-    /// Squad HP after both loss components and before any recovery.
+    /// 两项扣血之后、战后回复之前的生命，可能为负。
     pub hp_after_losses: i64,
 }
 
-/// Preview of the squad HP changes, with incomplete or unresolved inputs made explicit.
+/// 普通计时节点的生命预览。按已知信息区分进度待定、回复待定和结算完成。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimedNodeHpSettlement {
-    /// The simulation stopped before a battle outcome was reached.
+    /// 预留给战斗尚未产生结果的模拟。预览函数对缺失进度返回 [`Self::ProgressUnknown`]。
     Incomplete,
-    /// The effective progress is unknown. No loss is calculated.
+    /// 尚无实际进度，需补齐进度后才能试算失血。
     ProgressUnknown,
-    /// Losses can be calculated while the recovery amount is unknown.
+    /// 已有扣血结果，仍需补入战后回复。
     RecoveryUnknown {
-        /// Known losses and the HP before recovery.
+        /// 已知的扣血明细和回复前生命。
         losses: SquadHpLosses,
     },
-    /// A complete squad HP preview.
+    /// 已结清扣血、回复和保险的预览。
     Settled {
-        /// Losses and HP before recovery.
+        /// 本次失血明细和回复前生命。
         losses: SquadHpLosses,
-        /// Recovery after applying the HP cap.
+        /// 按生命上限截取的回复点数。
         recovery: HpChange,
+        /// 本次预览是否需要消耗保险才能存活。
         insurance_used: bool,
-        /// Squad HP after settlement.
+        /// 计入回复和保险后的生命。零表示小队未能存活。
         hp_after: u32,
     },
 }
 
-/// 按已结算的普通计时节点进度与恢复量预览小队生命变化。
+/// 按实际进度和回复量预览普通计时节点的小队生命变化，保留当前运营状态。
+///
+/// 先扣除基础和进度失血，计入战后回复后再判定保险。进度或回复未知时，
+/// 返回 [`TimedNodeHpSettlement`] 中相应的阶段，待信息补齐后可重新计算。
+///
+/// # 错误
+///
+/// 生命上限为零、初始生命超过上限或进度超出 `0.0..=100.0` 时返回错误。
+///
+/// # 示例
+///
+/// ```
+/// use run_core::route::health::{
+///     OrdinaryTimedNodeHpRule, TimedNodeHpInput, TimedNodeHpSettlement,
+///     preview_ordinary_timed_node_hp,
+/// };
+///
+/// let input = TimedNodeHpInput {
+///     hp_before: 5,
+///     hp_cap: 100,
+///     rule: OrdinaryTimedNodeHpRule { base_loss: 5, progress_loss_coefficient: 10 },
+///     progress_percent: Some(85.0),
+///     post_battle_healing: Some(2),
+///     insurance_available: true,
+/// };
+/// let TimedNodeHpSettlement::Settled { losses, insurance_used, hp_after, .. } =
+///     preview_ordinary_timed_node_hp(input)?
+/// else { unreachable!() };
+/// assert_eq!(losses.hp_after_losses, -2);
+/// assert!(insurance_used);
+/// assert_eq!(hp_after, 1);
+/// # Ok::<(), &'static str>(())
+/// ```
 pub fn preview_ordinary_timed_node_hp(
     input: TimedNodeHpInput,
 ) -> Result<TimedNodeHpSettlement, &'static str> {

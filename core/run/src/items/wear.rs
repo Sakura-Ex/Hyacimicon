@@ -70,6 +70,7 @@ impl RunState {
         }
     }
 
+    /// 返回本局有效角色的普通装备槽总数。召唤单位按星级开放，最多三个，独立改件位另计。
     pub fn equipment_slot_count(&self, unit: UnitId) -> usize {
         if self.is_summoned(unit) {
             usize::from(self.unit(unit).stars).min(EQUIPMENT_SLOTS)

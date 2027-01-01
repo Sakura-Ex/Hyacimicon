@@ -10,7 +10,9 @@ pub(crate) const STANDARD_BASE_GOLD: u32 = 5;
 /// 已确认解锁的两项连胜金币加成。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StreakBonuses {
+    /// 连胜数归零档可获得理赔业务的金币。
     pub claims_business: bool,
+    /// 达到六连胜后启用神奇动物的额外连胜档。
     pub fantastic_animals: bool,
 }
 
@@ -18,25 +20,33 @@ pub struct StreakBonuses {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum NodeResult {
+    /// 本场胜利。是否完胜还需看实际进度。
     Win,
+    /// 本场失败。后续保护与救援由运营结算。
     Loss,
 }
 
 /// 已完成的节点事件。奖励关携带路线位置以区分开局金币档位。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompletedNode {
+    /// 普通战斗或遭遇的结算结果。
     Battle(NodeResult),
     /// 首领战在基础经验上追加奖励，其余战后效果与普通战斗共用。
     Boss(NodeResult),
+    /// 奖励关及其实际位置，用于计算开局两关的基础金币。
     Reward(RouteNode),
+    /// 茶歇结算，保留连胜数。
     TeaBreak,
+    /// 补给节点，保留连胜数并跳过常规战后收入。
     Supply,
 }
 
+/// 一次节点预览或结算产生的各类收益。正式结算后，实际持有量以当前局面为准。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeSettlement {
+    /// 本次各来源金币和结算后的连胜记录。
     pub gold: NodeGold,
-    /// 规则发放的经验；商店按自身等级上限入账。
+    /// 规则发放的经验，商店按自身等级上限入账。
     pub shop_xp: u32,
     /// 开拓银轨的战后收入。简化预览按羁绊档位计算，提交战果后包含燃料收入。
     pub trailblaze_power: u32,
@@ -47,19 +57,26 @@ pub struct NodeSettlement {
 /// 本次金币明细和结算后的火热连胜数。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeGold {
+    /// 依节点类型和实际位置确定的基础金币。
     pub base: u32,
+    /// 按开战余额和生效利息规则计算的金币。
     pub interest: u32,
+    /// 按本次结算后的连胜档与加成计算的金币。
     pub streak_gold: u32,
+    /// 完胜时由本场神迹提供的额外金币。
     pub miracle_gold: u32,
+    /// 投资等持续效果在本次节点结算中追加的金币。
     pub investment_gold: u32,
     /// 本场最终尝试抽到的战技点奖券金币。
     pub ticket_gold: u32,
     /// 首次降至 50 点以下的理赔。
     pub claims_gold: u32,
+    /// 结算后的连胜场数，供后续节点计奖。
     pub streak_after: u32,
 }
 
 impl NodeGold {
+    /// 将各项金币收入相加，溢出时取 `u32::MAX`。连胜场数另计。
     pub fn total(self) -> u32 {
         self.base
             .saturating_add(self.interest)
@@ -162,14 +179,17 @@ impl RunState {
         (coins / INTEREST_STEP).min(INTEREST_CAP)
     }
 
+    /// 返回最近一次节点结算后的火热连胜数。
     pub fn win_streak(&self) -> u32 {
         self.win_streak
     }
 
+    /// 用已确认的解锁状态替换连胜档加成，从下次预览或结算起生效。
     pub fn set_streak_bonuses(&mut self, bonuses: StreakBonuses) {
         self.streak_bonuses = bonuses;
     }
 
+    /// 返回战后香槟已累计、等待本场完胜后发放的金币。
     pub fn pending_champagne_gold(&self) -> u32 {
         self.battle_effects.champagne_gold
     }

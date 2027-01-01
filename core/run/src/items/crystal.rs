@@ -2,15 +2,21 @@ pub use crate::reward::{ResolvedReward as CrystalReward, RewardReceipt as Grante
 use crate::{RunState, board::CharacterCatalog, items::EquipmentCatalog};
 use std::collections::VecDeque;
 
+/// 晶矿的可见品质，开启前策略据此选择目标。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum CrystalQuality {
+    /// 白色晶矿。
     White,
+    /// 蓝色晶矿。
     Blue,
+    /// 金色晶矿。
     Gold,
+    /// 彩虹晶矿，投资指定时可附带配置编号。
     Rainbow,
 }
 
+/// 晶矿入库时由本局签发的编号，开启后失效。子矿入库时另发编号。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CrystalId(u32);
 
@@ -61,7 +67,9 @@ impl CrystalDrop {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct CrystalDrop<R = crate::CharacterId> {
+    /// 本次掉落的晶矿品质。
     pub quality: CrystalQuality,
+    /// 开启时依次发放的奖励。嵌套晶矿先入库，内容留待下次开启。
     pub contents: Box<[CrystalReward<Self, R>]>,
 }
 
@@ -75,9 +83,12 @@ struct Crystal {
 /// 策略指定的掉落。彩虹矿另带配置表中的晶矿编号。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvestmentCrystal {
+    /// 已由投资决定的品质，补交掉落时须匹配。
     pub quality: CrystalQuality,
+    /// 投资指定的晶矿配置编号。`None` 表示按品质生成。
     pub orb_id: Option<u32>,
 }
+/// 记录等待生成的掉落、已签发的未开晶矿和挖矿请求。公开查询保留未开奖励的隐藏状态。
 #[derive(Clone, Debug, Default)]
 pub struct Crystals {
     requests: VecDeque<InvestmentCrystal>,

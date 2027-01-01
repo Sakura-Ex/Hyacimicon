@@ -5,7 +5,9 @@ use std::sync::Arc;
 /// 121 的一次二星机会。实际发牌从 1 计，货位从 0 计。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TwoStarTrial {
+    /// 从 1 起算的实际发牌次数，锁店跳过的发牌不计。
     pub deal: u64,
+    /// 本轮原始货架中的零基货位。
     pub slot: usize,
 }
 
@@ -14,6 +16,7 @@ pub struct TwoStarTrial {
 pub struct TwoStarTrials(Arc<[TwoStarTrial]>);
 
 impl TwoStarTrials {
+    /// 保留传入次序。按发牌序号、货位严格递增排列，开局时再校验，空序列表示没有二星机会。
     pub fn new(trials: impl IntoIterator<Item = TwoStarTrial>) -> Self {
         Self(trials.into_iter().collect())
     }

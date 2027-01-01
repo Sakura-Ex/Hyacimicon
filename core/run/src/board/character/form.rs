@@ -15,19 +15,27 @@ use crate::{CharacterId, board::S2RoleId};
 pub struct CharacterCost(u8);
 
 impl CharacterCost {
+    /// 一费角色。
     pub const ONE: Self = Self(1);
+    /// 二费角色。
     pub const TWO: Self = Self(2);
+    /// 三费角色。
     pub const THREE: Self = Self(3);
+    /// 四费角色，含初始形态的阿哈。
     pub const FOUR: Self = Self(4);
+    /// 五费角色，含升费后的阿哈。
     pub const FIVE: Self = Self(5);
+    /// 升格后的七费阿哈，发牌使用五费档。
     pub const SEVEN: Self = Self(7);
 
+    /// 校验实际费用。一至五费和七费返回对应值，其他值返回 `None`。
     pub const fn new(number: u8) -> Option<Self> {
         match number {
             1..=5 | 7 => Some(Self(number)),
             _ => None,
         }
     }
+    /// 返回游戏中的实际费用，七费按 7 返回。
     pub const fn number(self) -> u8 {
         self.0
     }
@@ -49,18 +57,23 @@ impl CharacterCost {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ShopTier(u8);
 impl ShopTier {
+    /// 四费抽取档。
     pub const FOUR: Self = Self(4);
+    /// 五费抽取档，包含当前按五费概率发放的七费角色。
     pub const FIVE: Self = Self(5);
 
+    /// 将一至五档转成商店档位。超出范围返回 `None`。
     pub const fn new(number: u8) -> Option<Self> {
         match number {
             1..=5 => Some(Self(number)),
             _ => None,
         }
     }
+    /// 返回从 1 起算的档位。
     pub const fn number(self) -> u8 {
         self.0
     }
+    /// 返回在五档概率数组中的零基下标。
     pub fn index(self) -> usize {
         usize::from(self.0 - 1)
     }
@@ -76,11 +89,13 @@ impl PoolEntryId {
     pub(crate) fn index(self) -> usize {
         self.0.index()
     }
+    /// 取得这份库存对应的原卡定义编号。
     pub fn character(self) -> CharacterId {
         self.0
     }
 }
 impl CharacterId {
+    /// 取得采购、预留和退牌使用的稳定牌库条目。
     pub fn pool_entry(self) -> PoolEntryId {
         PoolEntryId(self)
     }
@@ -89,8 +104,11 @@ impl CharacterId {
 /// 对局当前的角色形态。未绑定 S2 图鉴的自定义角色也有费用和牌库条目。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CharacterForm {
+    /// 本局的原卡定义，升费时保持原值。
     pub character: CharacterId,
+    /// 当前形态的 S2 角色编号。自定义目录未绑定角色时为 `None`。
     pub role: Option<S2RoleId>,
+    /// 计算购买、出售和战斗名单时使用的当前费用。
     pub cost: CharacterCost,
 }
 

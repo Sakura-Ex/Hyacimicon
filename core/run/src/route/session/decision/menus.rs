@@ -14,29 +14,40 @@ use std::sync::Arc;
 pub enum Offer<'a> {
     /// 备战完成后，在当前遭遇节点提交两档难度和已确认的账号权限。
     Encounters {
+        /// 按升序排列的两档难度，低档在左。
         options: [u8; 2],
+        /// 本局允许的难度组合。
         pool: EncounterPool,
+        /// 本轮是否允许再整组刷新一次。
         refreshable: bool,
     },
     /// 打开已知的光环二选一。重选机会在成功打开时消耗。
     Spotlights {
+        /// 当前是新选还是对已有光环发起重选。
         mode: SpotlightMode,
+        /// 初次展示的两项光环候选。
         options: [SpotlightOption; 2],
     },
     /// 整组刷新回放。追加选择和银·金·彩使用逐格入口。
     Investments {
+        /// 本轮三个候选的投资编号。
         options: [InvestmentId; 3],
+        /// 本轮整组三选一可重抽的次数。
         refreshes: u8,
     },
     /// 逐格展示投资。基础次数为零时禁止刷新，解锁后常规投资加上环境次数，每格最多 255 次。
     /// 追加投资用路线指定次数。
     InvestmentSlots {
+        /// 显示顺序与逐格刷新额度相对应的三项投资。
         options: [InvestmentId; 3],
+        /// 常规投资每格的基础刷新额度。为零时关闭刷新，追加投资以路线记录为准。
         base_refreshes_per_slot: u8,
     },
     /// 整组补给。装备切片按本次展示顺序排列，refreshable 表示本轮可整组刷新。
     Supply {
+        /// 当前全部补给组及各组装备，提交成功后由会话保存。
         options: &'a [SupplyOption<'a>],
+        /// 本轮是否还允许整批替换一次。
         refreshable: bool,
     },
 }
@@ -48,18 +59,23 @@ pub enum Reroll<'a> {
     Encounters([u8; 2]),
     /// 只替换一格光环，成功后付费。
     Spotlight {
+        /// 待刷新的光环位置，从零起算。
         index: usize,
+        /// 该位置新抽出的候选。
         replacement: SpotlightOption,
     },
     /// 整组回放一次提交三格。
     Investments([InvestmentId; 3]),
     /// 按零基下标替换一格，保留原品质和其他候选。
     InvestmentSlot {
+        /// 本次要替换的零基投资位置。
         index: usize,
+        /// 符合该格本轮品质要求的新投资。
         replacement: InvestmentId,
     },
     /// 提交与当前补给组数相同的整批替换结果。
     Supply(&'a [SupplyOption<'a>]),
+    /// 消耗本轮招聘刷新机会，重新抽取花园候选。
     Chimeras,
 }
 

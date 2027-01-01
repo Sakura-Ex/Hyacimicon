@@ -2,11 +2,9 @@
 
 [`run-core`](../../../core/run/src/lib.rs) 负责货币战争 S2 的开局、备战、路线推进和节点结算。开战时导出阵容和敌人参数，战斗结束后由调用方传回战果。
 
-从种子直接开局见[固定规则整局模拟](simulation.md)。各环境的效果和试算值见[72 项投资环境核对清单](environment-audit.md)。
+从种子开始一局，见[整局模拟](simulation.md)。回放已知开局和候选，按下文的决策顺序操作。接入新规则先读[架构与单局生命周期](architecture.md)，再查[4.8 整局运营检查](operations-audit.md)中的验证状态和待联调项。
 
-[4.8 整局运营检查](operations-audit.md)列出按配置和录像核对过的规则、暂定值、整局检查结果及待联调的战斗回执。
-
-角色接入见 [S2 账号与战斗编号对照](role-ids.md)，涵盖各形态、开拓者别名和专属试用。
+`run_core` 根路径提供 `RunState`、`Layout`、`Health`、`Position`、`Unit`、`UnitId`、`CharacterId`、`Difficulty` 和 `MatchSession`。其他类型从所属模块导入。例如 `route::session::{DecisionSession, Action, BattleStart, BattleInput}` 用于已知输入，`simulation::{RunSession, Operation, Observation}` 用于整局模拟。
 
 ## 按当前决策推进
 
@@ -52,11 +50,11 @@
 | `spotlight`、`implant_trigger` | 只处理战斗触发。光环带来源编号和携带者。列车已包含光轨上限，改件触发时可追加撞击 |
 | `required_stats` | 战斗端据此填写最终尝试的战报，结算时回传 `input.id` |
 
-排查来源时仍可用 [`battle_roster`](../../../core/run/src/route/session.rs) 查看各项明细。用完整输入组装战斗时，重复添加原始投资、羁绊或花园数值会造成重复计入。账号绑定、战斗组装和逐怪回执的接入顺序见[从运营进入战斗](battle-handoff.md)。
+排查来源时仍可用 [`battle_roster`](../../../core/run/src/route/session/roster.rs) 查看各项明细。用完整输入组装战斗时，重复添加原始投资、羁绊或花园数值会造成重复计入。账号绑定、战斗组装和逐怪回执的接入顺序见[从运营进入战斗](battle-handoff.md)。
 
 ## 战果与生命预览
 
-用 `preview_ordinary_timed_node_hp` 预览普通计时节点的生命变化。只有战斗扣血会使生命归零。
+用 `route::health::preview_ordinary_timed_node_hp` 预览普通计时节点的生命变化。只有战斗扣血会使生命归零。
 
 用 `Action::Finish` 提交本次尝试编号、胜负、实际进度、战斗统计和掉落。进度保留原始精度，统计项按 `start.required_stats` 填写。
 
@@ -64,10 +62,12 @@
 
 | 要做的事 | 阅读 |
 | --- | --- |
-| 按种子开局、模拟整局或分叉 | [整局模拟](simulation.md) |
-| 给策略传递当前可见信息和操作 | [整局策略观察](observation.md) |
-| 买牌、刷新、升星、穿装备或调整阵容 | [备战与商店](preparation.md) |
-| 选择投资、处理奖励或添加策略 | [投资策略](investments.md) |
-| 查主角光环效果、难度和额外重选 | [S2 主角光环](spotlights.md) |
-| 回放补给、遭遇或主角光环 | [候选选择与运营效果](choices-and-effects.md) |
-| 查阅赛季规则与机制设计 | [共用规则](../rules/README.md) · [标准博弈机制](development-plan.md) |
+| 定位状态、事件和规则入口 | [架构与单局生命周期](architecture.md) · [4.8 整局运营检查](operations-audit.md) |
+| 按种子开局、分叉或给策略提供可见动作 | [整局模拟](simulation.md) · [整局策略观察](observation.md) |
+| 确认开局候选、准备回放或排查错误 | [投资环境](environment.md) · [72 项环境核对清单](environment-audit.md) |
+| 买牌、刷新、穿装备或调整阵容 | [备战与商店](preparation.md) |
+| 选择投资、处理奖励或回放菜单 | [投资策略](investments.md) · [候选选择与运营效果](choices-and-effects.md) |
+| 确认伙伴、处理茶歇、选择或更换光环 | [奇遇伙伴](companions.md) · [S2 主角光环](spotlights.md) |
+| 绑定账号与成员，创建战斗或结算掉落 | [角色编号](role-ids.md) · [从运营进入战斗](battle-handoff.md) · [晶矿和战利品](loot.md) |
+| 核对跨模块接口和赛季规则 | [对局接口](../match-interface/contract.md#与运营模拟的关系) · [共用规则](../rules/README.md) |
+| 对照最初的机制设想 | [4.7 标准博弈审阅稿](development-plan.md) |

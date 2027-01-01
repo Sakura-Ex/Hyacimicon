@@ -80,8 +80,11 @@ pub struct TraitEquipment {
     pub menu: [u32; 2],
     /// 前三项对应剧本，后两项对应菜单。
     pub issued: [Option<u32>; 5],
+    /// 当前生效的星核猎手人数档，零表示尚未激活。
     pub hunter_tier: u8,
+    /// 当前生效的饭店人数档，影响菜单件数与菜品效果。
     pub hotel_tier: u8,
+    /// 上阵饭店成员的星级总和，排除召唤单位。
     pub hotel_stars: u16,
     /// 普通档位下烤红薯剩余次数。四人档不消耗此计数。
     pub bites_left: u8,

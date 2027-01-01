@@ -13,30 +13,30 @@ S2 的 298 项策略按 4.8.0 赛季表顺序注册。[投资环境](environment
 ## 选择与刷新
 
 1. 用 `Decision::NeedInvestments` 读取位面、品质要求和固定刷新次数。回放时用 `InvestmentId::from_id` 解析已揭晓的编号。模拟抽取时用 `run.investment_candidates(plane, quality)` 列出可领取项，再按[候选池权重](choices-and-effects.md#候选池试抽)抽取。
-2. 按实际刷新方式提交三格选项。替换成功后才扣次数。
+2. 按实际刷新方式提交三格选项。表中的 `Offer` 和 `Reroll` 分别放入 `Action::Offer` 和 `Action::Reroll`，均从 `run_core::route::session` 导入。替换成功后才扣次数。
 3. 用 `Action::Choose(index)` 选择一格，下标从 0 开始。需要先整理局面时，用 `ReturnToPreparation` 暂存选择，用 `ReturnToSelection` 返回原候选。
 
 | 刷新方式 | 提交候选 | 替换候选 |
 | --- | --- | --- |
-| 整组 | `OfferInvestments` 传三格和可用次数 | `RefreshInvestments` 一次换三格 |
-| 逐格 | `OfferInvestmentSlots` 传三格和每格基础次数 | `RefreshInvestmentSlot` 只换指定格，保留该格品质 |
+| 整组 | `Offer::Investments` 传三格和可用次数 | `Reroll::Investments` 一次换三格 |
+| 逐格 | `Offer::InvestmentSlots` 传三格和每格基础次数 | `Reroll::InvestmentSlot { index, replacement }` 只换指定格，按当前品质和伙伴升档规则校验 |
 
 追加选择及「银·金·彩」使用逐格入口。已知最终候选和所选格时，也可直接调用 [`MatchSession::take_investment(options, choice, below)`](../../../core/run/src/route/session.rs)。
 
 「投资升级」在下一轮逐格提升品质，棱彩封顶。固定品质从 `investment_requirements()` 读取，普通轮给 `draw_investments` 传入原始品质。刷新沿用本轮结果，选定后消耗一次提升。
 
-「片场解散」撤下全部当前光环和对应难度，保留历史。每撤下一枚就获得一次通用重选，和「换角开演」共用 `extra_spotlight_changes()`。第二位面优先用账号解锁的重选。
+「片场解散」撤下全部当前光环和对应难度，保留历史。每撤下一枚就获得一次通用重选，和「换角开演」共用 `run.spotlights().extra_changes()`。第二位面优先用账号解锁的重选。
 
-用 `spotlight_vacancies()` 查询已解锁的空位。`SpotlightMode::Recast` 补空位，`SpotlightMode::Reselect(handle)` 更换指定光环。两种操作都在成功打开时消耗一次重选，放弃时保留原光环或空位。
+用 `run.spotlights().vacancies()` 查询已解锁的空位。`SpotlightMode::Recast` 补空位，`SpotlightMode::Reselect(handle)` 更换指定光环。两种操作都在成功打开时消耗一次重选，放弃时保留原光环或空位。
 
 「独家代言」会接着显示 `Decision::Endorsement`。用 `Action::Choose(index)` 领取一件进阶装备，之后获得它的任一简易材料时改发该成品。回放可用 `route.endorsement_options()` 和 `MatchSession::take_endorsement`。
 
-「刷新连锁」在成功刷新光环后增加商店免费刷新次数。光环本轮自带的免费次数用完后，才消耗跨轮保留的 `free_spotlight_refreshes()`。
+「刷新连锁」在成功刷新光环后增加商店免费刷新次数。光环本轮自带的免费次数用完后，才消耗跨轮保留的 `run.spotlights().free_refreshes()`。
 
 ## 读取效果
 
 - [即时奖励](../../../core/run/src/transaction/grant.rs)在选择成功时结算。角色按普通招募规则入队和升星。收到 `InvestmentCrystal` 或 `Loot` 时，用 `Action::Drop` 补充晶矿内容，开矿后领取。
-- [持续效果](../../../core/run/src/effect/source.rs)通过 `effect_records()` 查看来源和启用状态。用 `effect_status(handle)` 区分生效、手动暂停、同目标覆盖、到期和撤销。用 `set_effect_active(handle, active)` 暂停或恢复指定来源。覆盖解除后恢复覆盖前的状态，暂停中的计数仍保留。到期或撤销后无法手动重新启用。已发放的资源和单独排程的奖励按原规则结算。
+- [持续效果](../../../core/run/src/effect/source.rs)通过 `run.effects().records()` 查看来源和启用状态。用 `run.effects().status(handle)` 区分生效、手动暂停、同目标覆盖、到期和撤销。用 `set_effect_active(handle, active)` 暂停或恢复指定来源。覆盖解除后恢复覆盖前的状态，暂停中的计数仍保留。到期或撤销后无法手动重新启用。已发放的资源和单独排程的奖励按原规则结算。
 - 开战时从 `BattleStart.investment` 读取队伍加成，从 `BattleMember.investment` 读取含临时星级的个人加成。备战时用 [`member_investment_bonuses(unit)`](../../../core/run/src/effect/member.rs) 查看在场成员的个人加成。
 
 [战斗规则](../../../core/rules/src/investment.rs)提供入战幸运一击伤害 `lucky_damage_on_entry`、消灭敌人回能 `energy_on_kill`、榜首追加真伤 `leader_true_damage` 和逐箭选敌 `wind_volley`。战斗端按事件传入当前数值。用 `next_speed_boost` 选取下一名获得速度与幸运一击率的角色，`damage_with_reduction` 和 `damage_after_lucky_dodge` 分别计算伤害增幅和闪避结算后的伤害。
@@ -72,11 +72,11 @@ S2 的 298 项策略按 4.8.0 赛季表顺序注册。[投资环境](environment
 | 佩佩客串 | 每次完美通关战斗，随机给一只有空栏的佩佩穿一件进阶装备。再进入 5 个节点后，全部佩佩离场，装备回部品栏 |
 | 多元化团队 | 保留实际羁绊人数，最高激活 4 人档。需要 5 人起步的羁绊无法激活 |
 | 客制化服务、入职礼包 | 按角色当前前后台位置取推荐装备。礼包给已穿两件装备的角色补一件，全队最多补四件，战后撤回 |
-| 全都要、打捞人才库 | 「全都要」整局少两组补给，银领齐下一屏，金领齐下两屏，彩领齐后续每一屏。用 `remaining_full_supplies()` 查看剩余次数。同时有「打捞人才库」时每组仍只领一次 |
+| 全都要、打捞人才库 | 「全都要」整局少两组补给，银领齐下一屏，金领齐下两屏，彩领齐后续每一屏。用 `run.effects().remaining_full_supplies()` 查看剩余次数。同时有「打捞人才库」时每组仍只领一次 |
 | 分解万物 | 已有和新获得的进阶、特权装备分别变成对应分解液。每件穿戴的分解液独立提供减伤。用 `BattleRoster.dissolution` 的 `extra_damage` 查询额外段数及每段伤害 |
 | 融合召唤、脱颖而出 | 穿戴两件同款进阶装备会永久合成一件特权装备，保留同款限穿规则。脱颖而出在入职礼包补装后抽取，三件装满才临时升级一件，重开沿用结果 |
 | 二极管、免费升舱 | 用 `EncounterPool::pairs_for` 查询本局候选。二极管固定展示 1 和 3，解锁风险对冲后展示 1 和 4。战斗读取 `encounter_difficulty`，掉落按 `encounter_reward_level` 取档，最高 5 档 |
-| 被动收入 | 正式入场时按备战席最左侧角色的实际费用给经验。4.8 S2 阿哈三种形态依次给 4、5、7 经验，沿用玩家确认的实际费用规则。见[三形态回归用例](../../../core/run/src/route/investment/tests.rs) |
+| 被动收入 | 正式入场时按备战席最左侧角色的实际费用给经验。4.8 S2 阿哈三种形态依次给 4、5、7 经验，沿用玩家确认的实际费用规则。见[三形态回归用例](../../../core/run/src/route/investment/tests/economy.rs) |
 | 免战牌 | 立即给 30 经验，下两次普通战斗在备战后用 `SkipBattle` 跳过。入场效果与节点倒计时照常推进，连胜保持，跳过的战斗没有收益 |
 | 着眼当下 | 一至五费各有一次机会。首次买到该费用的角色时升至至少二星，之后商店不再刷出该角色 |
 | 武器批发商、搜打撤 | 下一个首领节点结束时，前者给每种简易装备一件。后者在通关时按场上和备战席实际售价之和给金币，角色继续保留 |

@@ -13,14 +13,18 @@ const COLORS: [CrystalQuality; 10] = {
     ]
 };
 
+/// 幻月愿力分支的等级与本级进度。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct WishProgress {
+    /// 从 1 开始的愿力等级，最高 11 级。
     pub level: u8,
+    /// 扣除已完成各级门槛后留在本级的愿力。
     pub points: u16,
 }
 
 impl WishProgress {
+    /// 返回当前等级升至下一级所需的整级愿力。满级或等级无效时返回 `None`。
     pub fn required(self) -> Option<u16> {
         let i = usize::from(self.level.checked_sub(1)?);
         Some(THRESHOLDS.get(i)? - if i == 0 { 0 } else { THRESHOLDS[i - 1] })
@@ -35,6 +39,7 @@ pub(super) struct Wish {
 }
 
 impl super::Traits {
+    /// 返回已登记的愿力进度，尚未启用时为 `None`。
     pub fn wish_progress(&self) -> Option<WishProgress> {
         self.wish.as_ref().map(|wish| wish.progress)
     }

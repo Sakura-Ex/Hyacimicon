@@ -4,7 +4,9 @@ use crate::{CharacterId, board::CharacterCatalog};
 /// 118 已揭晓的星徽物品编号和按位面顺序排列的三个局内角色编号。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ContractDraws {
+    /// 开局合约选中的星徽定义编号。
     pub emblem: u32,
+    /// 按第一至第三位面排列的首领节点入场奖励。每名角色都须属于该星徽的成员表。
     pub boss_recruits: [CharacterId; 3],
 }
 

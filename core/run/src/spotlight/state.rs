@@ -1,5 +1,6 @@
 //! 两枚常规光环和唱名的额外光环。历史中保留被替换时的最终进度，当前槽位按索引引用同一份记录。
 use super::*;
+/// 本局光环的选择历史、持有状态和剩余次数。用 [`Self::history`] 关联旧记录，用 [`Self::owned`] 枚举仍占用光环位的记录。
 #[derive(Clone, Debug, Default)]
 pub struct Book {
     rules: Option<SpotlightRules>,

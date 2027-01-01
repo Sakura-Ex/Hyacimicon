@@ -8,9 +8,13 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub enum VaultReward {
+    /// 领取时直接入账的金币数。
     Coins(u32),
+    /// 新增的普通商店免费手刷次数。
     Refreshes(u32),
+    /// 领取一件指定定义编号的装备。
     Equipment(u32),
+    /// 按种类和数量依次发放箱子。
     Boxes(EquipmentBoxKind, u8),
 }
 
@@ -25,10 +29,13 @@ impl VaultReward {
     }
 }
 
+/// 千星城宝库当前展示的整组奖励，确认时从左至右全部发放。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct ChamberVault {
+    /// 本次使用的宝库配置编号。
     pub id: TreasuryId,
+    /// 四格已经确定的奖励。重复的格子分别入账。
     pub offers: [VaultReward; 4],
 }
 

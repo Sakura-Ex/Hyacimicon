@@ -23,26 +23,39 @@ pub(crate) enum TrainEffect {
 
 const TIERS: [usize; 5] = [2, 4, 6, 8, 10];
 
+/// 一格开拓商店商品的实际产出，使用开拓力支付。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrailblazeProduct {
+    /// 招募指定角色定义的一张角色牌。
     Character(CharacterId),
+    /// 发放指定类别的道具。
     Item(Consumable),
+    /// 发放指定定义编号的开拓改件。
     Attachment(u32),
+    /// 成交后增加的开拓力点数。
     Power(u32),
+    /// 按商品编号记录一项属性强化。
     StatBonus(u32),
+    /// 按商品编号登记一次列车升级或强化。
     TrainUpgrade(u32),
     /// 999「全部刷新」占用一个货位，购买后重新抽取整组。
     Refresh,
 }
 
+/// 开拓商品的门槛、当前价格、库存和产出。用 [`TrailblazeShop::offers`] 查看可购买项。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrailblazeOffer {
+    /// 购买时需要达到的最低开拓银轨人数档。
     pub required_tier: usize,
+    /// 购买一次扣除的开拓力，免费进化为零。
     pub price: u32,
+    /// 当前剩余可购次数，耗尽后从可购列表隐藏。
     pub stock: u32,
+    /// 成交后执行的奖励或货架变化。
     pub product: TrailblazeProduct,
 }
 
+/// 本局开拓力、货架及列车强化进度。关店后保留已购强化与累计消费。
 #[derive(Clone, Debug)]
 pub struct TrailblazeShop {
     trait_id: TraitId,
@@ -59,9 +72,11 @@ pub struct TrailblazeShop {
 }
 
 impl TrailblazeShop {
+    /// 可用于购买商品的开拓力余额。
     pub fn power(&self) -> u32 {
         self.power
     }
+    /// 已计入列车成长的累计开拓力消费。
     pub fn spent(&self) -> u32 {
         self.train.spent
     }
@@ -102,6 +117,7 @@ impl TrailblazeShop {
             }
         }
     }
+    /// 商店是否打开。打开后从 [`Self::offers`] 读取下标与价格。
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -154,6 +170,7 @@ impl TrailblazeShop {
 }
 
 impl super::Traits {
+    /// 已绑定开拓商店时返回当前进度，关店后仍可查询。
     pub fn trailblaze_shop(&self) -> Option<&TrailblazeShop> {
         self.trailblaze.as_deref()
     }

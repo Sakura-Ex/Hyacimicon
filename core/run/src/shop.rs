@@ -1,4 +1,27 @@
 //! 货架、发牌与刷新。买牌和合成共用同一份牌库预留。
+//!
+//! 按 [`Shop::offer`] 的原始下标区分角色、特殊商品和「卖掉了」。
+//! 买牌用 [`RunState::buy_shop_offer`]，手动刷新前可用 [`RunState::preview_shop_refresh`] 预估实际扣款与利息。
+//! [`RunState::refresh_shop`] 负责直接发牌，玩家付费手刷使用 [`RunState::buy_shop_refresh`]。
+//!
+//! # 预览一次手刷并核对余额
+//!
+//! ```
+//! use run_core::{Layout, RunState, shop::{CardPool, SHOP_REFRESH_PRICE}};
+//! use run_core::board::{CharacterCatalog, CharacterSpec};
+//!
+//! let card = CharacterSpec { max_stars: 3 };
+//! let catalog = CharacterCatalog::new([vec![card], vec![], vec![], vec![], vec![]]);
+//! let layout = Layout { offers: 1, field: 1, bench: 1 };
+//! let mut run = RunState::with_card_pool(layout, CardPool::new(catalog.into()));
+//! run.set_coins(12);
+//! let preview = run.preview_shop_refresh(SHOP_REFRESH_PRICE)?;
+//! assert_eq!(run.economy().coins(), 12);
+//! run.buy_shop_refresh(|_| 0)?;
+//! assert_eq!(run.economy().coins(), preview.balance);
+//! assert!(run.shop().unit(0).is_some());
+//! # Ok::<(), run_core::shop::PurchaseError>(())
+//! ```
 mod aha;
 mod chamber;
 mod difficulty;
@@ -43,49 +66,78 @@ impl DrawGroup {
         }
     }
 }
-pub use crate::generated_run_catalog::economy::{SHOP_REFRESH_PRICE, SHOP_XP_PRICE};
+
+/// 普通商店手动刷新一次的基础金币价格。实际扣款见 [`RunState::shop_refresh_price`]。
+pub const SHOP_REFRESH_PRICE: u32 = crate::generated_run_catalog::economy::SHOP_REFRESH_PRICE;
+
+/// 购买一次商店经验的基础金币价格。考虑支付方式和折扣时使用 [`RunState::shop_xp_price`]。
+pub const SHOP_XP_PRICE: u32 = crate::generated_run_catalog::economy::SHOP_XP_PRICE;
+
+/// 购买商店经验被拒绝的原因。失败时保留余额、生命和等级。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuyXpError {
+    /// 前一次交易还有升级或发牌奖励待结算。
     PendingShopRewards,
+    /// 商店已达到当前局面的等级上限。
     AtLevelCap,
+    /// 战斗外扣血规则允许支付的生命低于标价。
     InsufficientHealth,
+    /// 当前金币不足以支付经验标价。
     InsufficientCoins,
 }
 
+/// 货位购买或手动刷新未完成的原因。先处理挂起的奖励，再按当前货架和余额重新选择。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PurchaseError {
+    /// 前一次交易的奖励仍在队列中。
     PendingShopRewards,
+    /// 当前效果禁止该交易，或伙伴已接管普通商店刷新。
     ShopBlocked,
+    /// 下标越界、货位已空或商品与购买入口不符。
     EmptyOffer,
+    /// 支付前的余额不足，购买后的返奖无法用于本次付款。
     InsufficientCoins,
+    /// 购买后无法放入备战席，也无法通过合成腾出位置。
     BenchFull,
+    /// 当前神迹编号缺少可执行的购买效果。
     UnsupportedMiracle,
+    /// 满足神迹抽取或转换条件的候选不足。
     InsufficientCandidates,
     /// 神迹抽取收到越界下标，原货位、金币和候选角色保持不变。
     Draw(crate::choice::PoolError),
+    /// 当前局面缺少发牌或转换所需的牌库。
     MissingCardPool,
 }
 
 /// 本次手动刷新的支付方式。零价优惠保留两类免费次数。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefreshPayment {
+    /// 从当前余额中扣除的金币数。
     Coins(u32),
+    /// 使用环境提供的一次免费刷新。
     EnvironmentCredit,
     /// 千星商会六档专用手刷，独立于普通免费次数。
     ChamberCredit,
+    /// 使用商店的一次普通免费刷新。
     ShopCredit,
+    /// 本次标价为零，保留免费次数。
     ZeroPrice,
 }
 
 /// 刷新完成后立即开战时的经济预览。奖励在扣款后入账。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RefreshPreview {
+    /// 本次刷新的支付来源和应付金额。
     pub payment: RefreshPayment,
+    /// 完成支付后立即返还的金币数。
     pub bonus: u32,
     /// 本次实际支付金币后获得的商店经验，满级时由商店封顶。
     pub shop_xp: u32,
+    /// 本次手刷是否触发员工投影仪奖励。
     pub employee_projector: bool,
+    /// 支付及即时返奖后的金币余额。
     pub balance: u32,
+    /// 按预览余额开战可得的利息，单位为金币。
     pub interest: u32,
 }
 
@@ -99,6 +151,7 @@ impl RefreshPayment {
     }
 }
 
+/// 本局的货架、锁店标记、难度和神迹进度。通过 [`crate::RunState::shop`] 读取，交易由局面统一结算。
 #[derive(Clone, Debug)]
 pub struct Shop {
     stage: DifficultyStage,
@@ -192,6 +245,7 @@ impl Shop {
         self.stage
     }
 
+    /// 下一次自动发牌是否原样保留货架。保留一次后自动解锁。
     pub fn locked(&self) -> bool {
         self.locked
     }
@@ -262,6 +316,7 @@ impl RunState {
         .number()
     }
 
+    /// 切换下一次自动发牌的锁店状态。设为 `true` 时保留当前货架，包括空位。主动重新发牌会清除锁定。
     pub fn set_shop_locked(&mut self, locked: bool) {
         self.shop.locked = locked;
     }

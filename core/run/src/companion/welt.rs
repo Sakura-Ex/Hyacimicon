@@ -8,6 +8,7 @@ const SINGULARITY: u32 = 353005;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Singularity {
+    /// 这件坍缩奇点在本局装备列表中的实例编号。
     pub instance: u32,
     /// GridFightEquipment 的前六个参数使用同一个百分数，初始 10。
     pub bonus_percent: u16,
@@ -16,6 +17,7 @@ pub struct Singularity {
 /// 105005 的常驻机器人。行动时对全体敌人造成火伤，并使本场累计伤害最高者立即行动。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RobotSupport {
+    /// 后台机器人计算行动顺序所用的速度值。
     pub speed: u16,
     /// 相对基础伤害的百分数。
     pub fire_damage_percent: u16,

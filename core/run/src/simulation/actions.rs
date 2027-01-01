@@ -15,22 +15,39 @@ use crate::{
 };
 
 /// 玩家指令及外部战斗结果。格位从零起算。Reveal 展示当前待选，Refresh 整组换，RefreshSlot 只换一格。
+///
+/// 使用 [`crate::simulation::RunSession::legal_actions`] 提供的离散操作，或按
+/// [`crate::simulation::ParameterizedAction`] 补充当前需要的参数。
+/// 四类备战指令与 [`crate::route::session::Action`] 共用。模拟时由会话生成候选和战斗种子，
+/// 外部驱动负责提交实际战果。每次提交都需要当前 [`crate::simulation::StepId`]。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Operation {
     /// 在确认开局环境前选择难度，不重抽候选。
     SetDifficulty(crate::shop::DifficultyStage),
+    /// 按当前决策生成候选、投资晶矿或战利品，或完成一次黄晶矿工判定。具体结果由会话随机流提供。
     Reveal,
+    /// 整组刷新环境、遭遇、补给或花园当前候选。普通货架使用 [`ShopAction::Refresh`]。
     Refresh,
+    /// 重抽当前投资或光环的一格，传入展示位置的零基下标。
     RefreshSlot(usize),
+    /// 按零基下标确认当前选项。选择遭遇时会直接签发战斗。
     Choose(usize),
+    /// 依本次权限打开指定模式的光环候选，重选时带上当前局面中的旧记录。
     OpenSpotlight(SpotlightMode),
+    /// 将当前候选中的一项光环授予指定上阵角色。
     ChooseSpotlight {
+        /// 展示位置的零基下标。
         index: usize,
+        /// 接受光环的本局角色实例，提交时仍需符合目标规则。
         unit: UnitId,
     },
+    /// 放弃已打开的重选，保留原来持有的光环。
     CancelSpotlightReselection,
+    /// 暂存当前选择，按菜单许可换位或开矿。
     ReturnToPreparation,
+    /// 恢复暂存菜单及原来的刷新进度。
     ReturnToSelection,
+    /// 按当前库存中的晶矿编号领取奖励。
     OpenCrystal(CrystalId),
     /// 普通货架、阿哈商品、列车商店和翡翠黑市。购买下标以当前货架为准。
     Shop(ShopAction),
@@ -42,27 +59,42 @@ pub enum Operation {
     Aha(AhaAction),
     /// 选中奇美拉并消耗匹配的奇美拉投影仪或零食。
     UseGardenItem {
+        /// 本次消耗的花园道具实例。
         item: crate::items::ConsumableId,
+        /// 在住的专属奇美拉，按种类和星级校验。
         target: crate::traits::Chimera,
     },
+    /// 推进指定毫秒数的备战时间，可能触发强制刷新或免费次数到期。
     Wait(u32),
+    /// 结束备战并从战斗流取得种子。需要选择遭遇时先用 [`Self::Reveal`]。
     Start,
     /// 当 [crate::route::session::MatchSession::can_skip_battle] 为真时，用这个操作前进。
     SkipBattle,
+    /// 保留本次种子和战前抽取结果，签发新尝试。
     Restart,
+    /// 暂离战斗，允许场内换位。原尝试编号失效。
     Pause,
+    /// 暂离后重新开战，使用新的战斗种子并重抽战前效果。
     Reenter,
     /// 茶歇默认选第一项。菇菇兔首次选择先变身，下一次选择才结算。
     TeaBreak,
+    /// 重抽当前可刷新的伙伴宝库或千星城宝库。
     RefreshTreasury,
+    /// 领取当前宝库的整组奖励。伙伴宝库同时结算茶歇。
     ClaimTreasury,
     /// 选择其它茶歇选项，默认第一项沿用 TeaBreak。
     TeaOption(crate::companion::TeaOption),
+    /// 提交一次战斗的实际结果。战斗驱动可用 [`crate::simulation::RunSession::finish_with_receipt`] 按掉落编号组装本操作。
     Finish {
+        /// 当前生效的签发编号，重开后需换用新编号。
         attempt: AttemptId,
+        /// 本次尝试的实际胜负，运营端结算保护与救援。
         result: NodeResult,
+        /// 本次实际进度百分数，合法范围为 `0.0..=100.0`。
         progress: f64,
+        /// 包含此前累计值的角色计数和本场规则要求的统计。
         report: BattleReport,
+        /// 由战斗驱动提供的有序晶矿内容，包含子矿。提交时转移列表所有权。
         drops: Vec<CrystalDrop>,
     },
 }

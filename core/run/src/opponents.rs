@@ -27,9 +27,13 @@ pub struct MonsterId(pub u32);
 /// 一个位面开局就可见的候选。各类别内部按赛季名单顺序排列。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rival {
+    /// 本位面的阵营配置编号。
     pub id: RivalId,
+    /// 本位面使用的首领变体。
     pub boss: MonsterId,
+    /// 生成普通怪物阵位时可选的怪物定义。
     pub normals: &'static [MonsterId],
+    /// 生成精英阵位时可选的怪物定义。
     pub elites: &'static [MonsterId],
 }
 
@@ -40,15 +44,20 @@ pub struct SpawnId(pub u16);
 /// 一个阵位上的怪物。相同配置可多次出场，战斗端为每次出场分配独立实例。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnemySpawn {
+    /// 本场的出场序号，同一怪物多次出场时据此区分。
     pub id: SpawnId,
+    /// 签发时该阵位实际使用的怪物定义。
     pub monster: MonsterId,
+    /// 该次出场的星级。敌人难度由战斗输入另外给出。
     pub stars: u8,
 }
 
 /// 当前可见的单场名单，或遭遇选择界面从左到右的两组名单。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EnemyPreview {
+    /// 当前节点已揭示的一组敌人。
     Current(EnemyLineup),
+    /// 遭遇选择中按展示顺序排列的两组预览。
     Encounters([EncounterPreview; 2]),
 }
 
@@ -59,6 +68,7 @@ pub struct EncounterPreview {
     pub difficulty: u8,
     /// 选中本分支后签发的最终敌人难度，已计入当局修正。
     pub enemy_difficulty: u64,
+    /// 选择这一档遭遇时使用的出场名单。
     pub lineup: EnemyLineup,
 }
 
@@ -67,7 +77,9 @@ pub struct EncounterPreview {
 pub struct EnemyLineup {
     /// 同一遭遇的各分支共享节点状态。
     pub fury: NodeFury,
+    /// 生成本场名单的阵营编号。
     pub rival: RivalId,
+    /// 按出场顺序排列的敌人实例，允许重复的怪物定义。
     pub members: Vec<EnemySpawn>,
     /// 神奇动物本节点额外追加的实例，击败后独立发奖。
     pub bonus_trotter: Option<SpawnId>,
@@ -152,6 +164,7 @@ impl std::fmt::Debug for Plan {
     }
 }
 impl Plan {
+    /// 开局抽取三个位面的对手，再按路线确定各战斗的候选。`loot_seed` 只用于按节点还原固定掉落。
     pub fn generate(
         loot_seed: u64,
         fantastic_animals: bool,
@@ -187,6 +200,7 @@ impl Plan {
         }
     }
 
+    /// 按路线原下标和替换后的节点类型组织出场顺序。遭遇传入选中的难度，补给返回 `None`。
     pub fn lineup(
         &self,
         index: usize,
