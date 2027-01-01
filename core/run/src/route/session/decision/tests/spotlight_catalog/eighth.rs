@@ -1,5 +1,6 @@
 //! 110801 至 120202。战果通过真实操作提交，覆盖重复签发、结算校验和持有者离场。
 use super::*;
+use crate::route::session::{GearAction, LineupAction, ShopAction};
 use crate::{board::BenchOccupant, items::EquipmentBoxKind, spotlight::BattleSpotlight};
 
 #[test]
@@ -82,7 +83,7 @@ fn blue_star_spreads_from_pre_entry_snapshot_and_keeps_marks_on_repurchase() {
     assert_eq!(bonus(&fork, other).power, 15);
     submit(
         &mut fork,
-        Action::Swap(Position::Field(0), Position::Bench(0)),
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
     );
     assert_eq!(bonus(&fork, other).power, 0);
     fork.session
@@ -90,7 +91,7 @@ fn blue_star_spreads_from_pre_entry_snapshot_and_keeps_marks_on_repurchase() {
         .spread_blue_stars(&mut |_| panic!("benched source"));
     submit(
         &mut fork,
-        Action::Swap(Position::Field(0), Position::Bench(0)),
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
     );
     assert_eq!(bonus(&fork, other).power, 15);
     let h = fork.session.run.spotlights.history()[0].handle;
@@ -190,7 +191,10 @@ fn scapegoat_waits_for_an_eligible_replacement_when_alone() {
     let (mut g, [one, two, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 110902, one);
     for i in 1..5 {
-        submit(&mut g, Action::Swap(Position::Field(i), Position::Bench(i)));
+        submit(
+            &mut g,
+            Action::Lineup(LineupAction::Swap(Position::Field(i), Position::Bench(i))),
+        );
     }
     let b = start(&mut g);
     submit(&mut g, loss(b.id, 0., &mut vec![]));
@@ -232,7 +236,10 @@ fn scapegoat_waits_for_an_eligible_replacement_when_alone() {
         expected
     );
     assert_eq!(drops.len(), 1);
-    submit(&mut g, Action::Swap(Position::Bench(1), Position::Field(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Bench(1), Position::Field(0))),
+    );
     assert_eq!(g.decision().1, Decision::NeedSpotlightReselection(h));
     choose(&mut g, SpotlightMode::Defeat(h), 100900, two);
     start(&mut g);
@@ -266,7 +273,7 @@ fn rescue_is_not_a_perfect_victory_and_requires_participation() {
     let mut benched = g.clone();
     submit(
         &mut benched,
-        Action::Swap(Position::Field(0), Position::Bench(0)),
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
     );
     let b = start(&mut benched);
     submit(&mut benched, loss(b.id, 0., &mut vec![]));
@@ -289,7 +296,10 @@ fn rescue_is_not_a_perfect_victory_and_requires_participation() {
 fn overload_checks_real_acquisitions_once_even_on_bench_and_in_forks() {
     let (mut g, [_, two, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 120101, two);
-    submit(&mut g, Action::Swap(Position::Field(1), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(1), Position::Bench(0))),
+    );
     let r = &mut g.session.run;
     let ch = r.unit(two).character;
     let stock = r.card_pool().unwrap().remaining(ch);
@@ -334,11 +344,11 @@ fn overload_and_projector_merge_and_account_for_the_full_bench() {
     r.set_offer(0, Some(ch));
     choose(&mut g, SpotlightMode::Boss, 120101, first);
     for action in [
-        Action::Buy(0),
-        Action::UseProjector {
+        Action::Shop(ShopAction::Buy(0)),
+        Action::Gear(GearAction::UseProjector {
             kind: crate::items::ProjectorKind::Employee,
             target: first,
-        },
+        }),
     ] {
         let mut game = g.clone();
         let mut draws = 0;
@@ -364,7 +374,10 @@ fn social_master_shares_manual_guarantee_and_only_counts_each_unit_once() {
     choose(&mut g, SpotlightMode::Boss, 120102, one);
     assert_eq!(bonus(&g, one).damage, 35);
     assert_eq!(bonus(&g, two).damage, 0);
-    submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(4), Position::Bench(0))),
+    );
     assert_eq!(bonus(&g, one).damage, 28);
     let r = &mut g.session.run;
     r.economy.grant_free_refreshes(1);
@@ -465,7 +478,10 @@ fn treasure_multiplies_each_original_encounter_drop_with_investment() {
     ] {
         let mut g = base.clone();
         if !field {
-            submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
+            submit(
+                &mut g,
+                Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+            );
         }
         if investment {
             g.session.run.bind_effects(

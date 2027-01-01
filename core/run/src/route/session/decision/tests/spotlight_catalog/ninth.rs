@@ -1,5 +1,6 @@
 //! 最后五项。角色的原始羁绊、有效人数与仅供战斗借用的效果分别核对。
 use super::*;
+use crate::route::session::LineupAction;
 use crate::spotlight::{BattleSpotlight, SitUpEffect};
 
 fn sign(id: u32) -> (MemberBonuses, BattleSpotlight) {
@@ -349,7 +350,10 @@ fn all_s2_lights_can_be_selected_and_issued_on_a_valid_lineup() {
             110801 => four,
             100002 | 110001 => two,
             110002 => {
-                submit(&mut g, Action::Swap(Position::Field(1), Position::Bench(0)));
+                submit(
+                    &mut g,
+                    Action::Lineup(LineupAction::Swap(Position::Field(1), Position::Bench(0))),
+                );
                 one
             }
             _ => one,

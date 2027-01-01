@@ -1,4 +1,5 @@
 use super::*;
+use crate::route::session::ShopAction;
 use crate::{
     Position, Unit,
     route::{
@@ -205,16 +206,24 @@ fn session_restock_is_optional_and_replayable() {
     let mut fork = game.clone();
     for state in [&mut game, &mut fork] {
         state
-            .step(state.decision().0, Action::RefreshJade, |n| n - 1)
+            .step(
+                state.decision().0,
+                Action::Shop(ShopAction::RefreshJade),
+                |n| n - 1,
+            )
             .unwrap();
         let id = state.decision().0;
         assert!(
             state
-                .step(id, Action::BuyJade(JadeSku(20001)), |_| panic!())
+                .step(
+                    id,
+                    Action::Shop(ShopAction::BuyJade(JadeSku(20001))),
+                    |_| panic!()
+                )
                 .is_err()
         );
         state
-            .step(id, Action::BuyJade(JadeSku(30003)), |_| 0)
+            .step(id, Action::Shop(ShopAction::BuyJade(JadeSku(30003))), |_| 0)
             .unwrap();
         assert_eq!(state.session().run().economy.coins(), 95);
     }

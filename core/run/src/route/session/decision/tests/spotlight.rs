@@ -1,4 +1,5 @@
 use super::*;
+use crate::route::session::{LineupAction, Offer, Reroll, ShopAction};
 use crate::{
     Unit,
     effect::EffectSource,
@@ -53,10 +54,10 @@ fn boss() -> (DecisionSession, UnitId, UnitId) {
     let (mut game, original, other) = before_boss(false, true);
     submit(
         &mut game,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Boss,
             options: [option(1, 5, 2), option(2, 7, 4)],
-        },
+        }),
     );
     (game, original, other)
 }
@@ -104,10 +105,10 @@ fn spotlight_follows_all_copies_even_after_selling_and_buying_back() {
     let mut game = MatchSession::new(run, route).unwrap().into_decisions(|_| 0);
     submit(
         &mut game,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Boss,
             options: [option(1, 5, 2), option(2, 7, 4)],
-        },
+        }),
     );
     submit(
         &mut game,
@@ -135,15 +136,17 @@ fn great_victory_tracks_the_last_twelve_in_display_order() {
     for id in 3..=12 {
         submit(
             &mut game,
-            Action::RefreshSpotlight {
+            Action::Reroll(Reroll::Spotlight {
                 index: id as usize % 2,
                 replacement: option(id, 1, 1),
-            },
+            }),
         );
     }
-    let duplicate = |id| Action::RefreshSpotlight {
-        index: 0,
-        replacement: option(id, 1, 1),
+    let duplicate = |id| {
+        Action::Reroll(Reroll::Spotlight {
+            index: 0,
+            replacement: option(id, 1, 1),
+        })
     };
     rejected(
         &mut game,
@@ -195,7 +198,10 @@ fn preview_checks_menu_history_and_payment_before_drawing() {
         .unwrap();
     assert_eq!(options, [b, a]);
     assert_eq!(game.decision().0, id);
-    submit(&mut game, Action::OfferSpotlights { mode, options });
+    submit(
+        &mut game,
+        Action::Offer(Offer::Spotlights { mode, options }),
+    );
     assert!(!game.can_offer_spotlights(mode));
     assert_eq!(
         game.draw_spotlights(mode, [], |_| panic!()),
@@ -221,10 +227,10 @@ fn preview_checks_menu_history_and_payment_before_drawing() {
     assert_eq!(game.session().run().economy.coins(), 10);
     submit(
         &mut game,
-        Action::RefreshSpotlight {
+        Action::Reroll(Reroll::Spotlight {
             index: 0,
             replacement,
-        },
+        }),
     );
     // 首屏两项仍在最近 12 项内。
     assert_eq!(
@@ -236,10 +242,10 @@ fn preview_checks_menu_history_and_payment_before_drawing() {
     );
     submit(
         &mut game,
-        Action::RefreshSpotlight {
+        Action::Reroll(Reroll::Spotlight {
             index: 1,
             replacement: option(4, 40, 4),
-        },
+        }),
     );
     let replacement = game
         .draw_spotlight_replacement(1, [(b, 1), (c, 1), (option(11, 1, 1), 1)], |_| panic!())
@@ -247,10 +253,10 @@ fn preview_checks_menu_history_and_payment_before_drawing() {
     assert_eq!(replacement.id, 11);
     submit(
         &mut game,
-        Action::RefreshSpotlight {
+        Action::Reroll(Reroll::Spotlight {
             index: 1,
             replacement,
-        },
+        }),
     );
     for n in 4..=9 {
         let price = if n <= 8 { 1 } else { 2 };
@@ -259,10 +265,10 @@ fn preview_checks_menu_history_and_payment_before_drawing() {
         );
         submit(
             &mut game,
-            Action::RefreshSpotlight {
+            Action::Reroll(Reroll::Spotlight {
                 index: 0,
                 replacement: option(n + 1, 2, 1),
-            },
+            }),
         );
     }
     assert_eq!(game.session().run().economy.coins(), 0);
@@ -277,10 +283,10 @@ fn preview_checks_menu_history_and_payment_before_drawing() {
     );
     rejected(
         &mut game,
-        Action::RefreshSpotlight {
+        Action::Reroll(Reroll::Spotlight {
             index: 0,
             replacement: a,
-        },
+        }),
         ActionError::Spotlight(err),
     );
     assert_eq!(game.decision().0, id);
@@ -293,24 +299,24 @@ fn spotlight_preserves_paid_progress_and_targets_through_preparation() {
         CrystalQuality::White,
         [crate::items::CrystalReward::Coins(1)],
     );
-    let swap = || Action::Swap(Position::Field(0), Position::Bench(0));
+    let swap = || Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0)));
     rejected(&mut game, swap(), ActionError::UnexpectedAction);
     for i in 0..6 {
         submit(
             &mut game,
-            Action::RefreshSpotlight {
+            Action::Reroll(Reroll::Spotlight {
                 index: i % 2,
                 replacement: option(3 + i as u32, 10 + i as u16, 3),
-            },
+            }),
         );
     }
     assert_eq!(game.session().run().economy.coins(), 4);
     rejected(
         &mut game,
-        Action::RefreshSpotlight {
+        Action::Reroll(Reroll::Spotlight {
             index: 0,
             replacement: option(1, 5, 2),
-        },
+        }),
         ActionError::Spotlight(SpotlightError::Duplicate(1)),
     );
     let old = game.decision().0;
@@ -330,7 +336,7 @@ fn spotlight_preserves_paid_progress_and_targets_through_preparation() {
     assert_eq!(game.session().run().crystals.pending().count(), 1);
     rejected(
         &mut game,
-        Action::RefreshShop,
+        Action::Shop(ShopAction::Refresh),
         ActionError::UnexpectedAction,
     );
     rejected(
@@ -374,10 +380,10 @@ fn spotlight_preserves_paid_progress_and_targets_through_preparation() {
     );
     submit(
         &mut game,
-        Action::RefreshSpotlight {
+        Action::Reroll(Reroll::Spotlight {
             index: 1,
             replacement: option(9, 30, 3),
-        },
+        }),
     );
     assert_eq!(game.session().run().economy.coins(), 2);
     submit(
@@ -423,9 +429,11 @@ fn reselect_consumes_on_open_and_cancel_preserves_previous_binding() {
     );
     let handle = game.session().run().spotlights.history()[0].handle;
     let mode = SpotlightMode::Reselect(handle);
-    let offer = || Action::OfferSpotlights {
-        mode,
-        options: [option(3, 11, 3), option(4, 15, 5)],
+    let offer = || {
+        Action::Offer(Offer::Spotlights {
+            mode,
+            options: [option(3, 11, 3), option(4, 15, 5)],
+        })
     };
     rejected(
         &mut game,
@@ -440,10 +448,10 @@ fn reselect_consumes_on_open_and_cancel_preserves_previous_binding() {
     assert_eq!(game.session().route().current().id, "2-1");
     rejected(
         &mut game,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode,
             options: [option(3, 11, 3); 2],
-        },
+        }),
         ActionError::Spotlight(SpotlightError::Duplicate(3)),
     );
     assert!(game.can_offer_spotlights(mode));
@@ -520,10 +528,10 @@ fn second_boss_replaces_only_the_same_target_and_keeps_history() {
     let options = [option(3, 20, 6), option(4, 25, 10)];
     submit(
         &mut game,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Boss,
             options,
-        },
+        }),
     );
     let mut fork = game.clone();
     // 同一成员的其他来源必须保留，替换只撤销旧光环。
@@ -565,10 +573,10 @@ fn second_boss_replaces_only_the_same_target_and_keeps_history() {
     assert!(!moved.session.run.set_effect_active(old, true));
     submit(
         &mut moved,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Reselect(latest),
             options: [option(5, 31, 1), option(6, 32, 2)],
-        },
+        }),
     );
     rejected(
         &mut moved,
@@ -581,7 +589,7 @@ fn second_boss_replaces_only_the_same_target_and_keeps_history() {
     submit(&mut moved, Action::ReturnToPreparation);
     submit(
         &mut moved,
-        Action::Swap(Position::Field(0), Position::Bench(0)),
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
     );
     submit(&mut moved, Action::ReturnToSelection);
     submit(
@@ -598,7 +606,7 @@ fn second_boss_replaces_only_the_same_target_and_keeps_history() {
     assert!(!run.effects.active(latest));
     submit(
         &mut moved,
-        Action::Swap(Position::Field(0), Position::Bench(0)),
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
     );
     assert_eq!(
         moved
@@ -612,7 +620,7 @@ fn second_boss_replaces_only_the_same_target_and_keeps_history() {
     submit(&mut fork, Action::ReturnToPreparation);
     submit(
         &mut fork,
-        Action::Swap(Position::Field(0), Position::Bench(0)),
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
     );
     submit(&mut fork, Action::ReturnToSelection);
     submit(
@@ -633,7 +641,7 @@ fn second_boss_replaces_only_the_same_target_and_keeps_history() {
     );
     submit(
         &mut fork,
-        Action::Swap(Position::Field(0), Position::Bench(0)),
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
     );
     assert_eq!(
         fork.session()
@@ -672,7 +680,7 @@ fn bubble_tea_changes_the_fixed_pool_and_all_held_difficulty() {
         })
         .unwrap();
     assert_eq!((options[0].id, options[0].difficulty), (100105, 5));
-    submit(&mut old, Action::OfferSpotlights { mode, options });
+    submit(&mut old, Action::Offer(Offer::Spotlights { mode, options }));
     submit(&mut old, Action::ChooseSpotlight { unit, index: 0 });
     assert_eq!(old.session.run.enemy_difficulty_delta(NodeKind::Boss), 5);
     let mut heal = old.clone();
@@ -704,7 +712,7 @@ fn bubble_tea_changes_the_fixed_pool_and_all_held_difficulty() {
         assert_eq!(expected.next(), None);
     }
     let options = g.draw_s2_spotlights(mode, |_| 0).unwrap();
-    submit(&mut g, Action::OfferSpotlights { mode, options });
+    submit(&mut g, Action::Offer(Offer::Spotlights { mode, options }));
     for i in 4..=5 {
         let replacement = g
             .draw_s2_spotlight_replacement(1, |n| {
@@ -717,10 +725,10 @@ fn bubble_tea_changes_the_fixed_pool_and_all_held_difficulty() {
     let replacement = g.draw_s2_spotlight_replacement(1, |_| 5).unwrap();
     submit(
         &mut g,
-        Action::RefreshSpotlight {
+        Action::Reroll(Reroll::Spotlight {
             index: 1,
             replacement,
-        },
+        }),
     );
     submit(&mut g, Action::ChooseSpotlight { unit, index: 1 });
     assert_eq!(g.session.run.enemy_difficulty_delta(NodeKind::Boss), 0);
@@ -763,7 +771,10 @@ fn mandatory_spotlights_can_be_finished_without_refresh_money_and_replay_is_exac
         game.session.run.validate_spotlight_pick(options[1], unit),
         Ok(())
     );
-    submit(&mut game, Action::OfferSpotlights { mode, options });
+    submit(
+        &mut game,
+        Action::Offer(Offer::Spotlights { mode, options }),
+    );
     submit(&mut game, Action::ChooseSpotlight { index: 1, unit });
     assert_eq!(game.session.run.economy.coins(), 0);
 }
@@ -777,20 +788,20 @@ fn last_discounted_roll_preserves_history_and_a_playable_slot() {
         let options = [100111, 100000].map(|id| SpotlightOption::s2(id).unwrap());
         submit(
             &mut game,
-            Action::OfferSpotlights {
+            Action::Offer(Offer::Spotlights {
                 mode: SpotlightMode::Boss,
                 options,
-            },
+            }),
         );
         for n in 1..count {
             let id = 100000 + n;
             let replacement = SpotlightOption::s2(id).unwrap();
             submit(
                 &mut game,
-                Action::RefreshSpotlight {
+                Action::Reroll(Reroll::Spotlight {
                     index: 1,
                     replacement,
-                },
+                }),
             );
             seen.push(id);
         }
@@ -803,10 +814,10 @@ fn last_discounted_roll_preserves_history_and_a_playable_slot() {
         assert_eq!(rolls.next(), None);
         submit(
             &mut game,
-            Action::RefreshSpotlight {
+            Action::Reroll(Reroll::Spotlight {
                 index: 1,
                 replacement,
-            },
+            }),
         );
         assert_eq!(game.session.run.economy.coins(), 1);
         assert!(matches!(
@@ -847,10 +858,10 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
     assert_eq!(options.map(|o| o.id), [100111, 100800]);
     submit(
         &mut credited,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Boss,
             options,
-        },
+        }),
     );
     assert_eq!(credited.session.run.spotlights.free_refreshes(), 2);
     g.session.run.environment = Some(env);
@@ -858,19 +869,19 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
     let options = [100111, 100000].map(|id| SpotlightOption::s2(id).unwrap());
     submit(
         &mut g,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Boss,
             options,
-        },
+        }),
     );
     let mut seen = vec![100111, 100000];
     for id in 100001..=100005 {
         submit(
             &mut g,
-            Action::RefreshSpotlight {
+            Action::Reroll(Reroll::Spotlight {
                 index: 1,
                 replacement: SpotlightOption::s2(id).unwrap(),
-            },
+            }),
         );
         seen.push(id);
     }
@@ -890,10 +901,10 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
     assert!(!seen.contains(&replacement.id));
     submit(
         &mut g,
-        Action::RefreshSpotlight {
+        Action::Reroll(Reroll::Spotlight {
             index: 1,
             replacement,
-        },
+        }),
     );
     assert!(matches!(
         g.decision().1,
@@ -908,10 +919,10 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
 
     submit(
         &mut paid,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Boss,
             options,
-        },
+        }),
     );
     submit(&mut paid, Action::ChooseSpotlight { index: 1, unit });
     paid.session.route.index = 15;
@@ -923,7 +934,10 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
         .draw_s2_spotlights(mode, |_| draws.next().unwrap())
         .unwrap();
     assert_eq!(options.map(|opt| opt.id), [100111, 100800]);
-    submit(&mut paid, Action::OfferSpotlights { mode, options });
+    submit(
+        &mut paid,
+        Action::Offer(Offer::Spotlights { mode, options }),
+    );
     submit(&mut paid, Action::CancelSpotlightReselection);
     assert!(paid.session.run.effects.active(h));
 }
@@ -932,12 +946,18 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
 fn no_spotlight_draw_or_spend_before_a_character_can_be_chosen() {
     let (mut g, _, _) = before_boss(false, true);
     let mode = SpotlightMode::Boss;
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(1)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(1))),
+    );
     assert!(!g.can_offer_spotlights(mode));
     assert_eq!(
         g.draw_s2_spotlights(mode, |_| panic!()),
         Err(SpotlightError::Unavailable)
     );
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(1)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(1))),
+    );
     assert!(g.can_offer_spotlights(mode));
 }

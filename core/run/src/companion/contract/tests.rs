@@ -1,4 +1,5 @@
 use super::*;
+use crate::route::session::Offer;
 use crate::{
     Position::{Bench, Field},
     Unit,
@@ -252,10 +253,10 @@ fn three_star_spotlight_and_restart_require_successful_report() {
         .unwrap()
         .into_decisions(|_| 0);
     for action in [
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Moon,
             options: [100100, 100400].map(|id| SpotlightOption::s2(id).unwrap()),
-        },
+        }),
         Action::ChooseSpotlight { index: 0, unit },
     ] {
         g.step(g.decision().0, action, |_| 0).unwrap();

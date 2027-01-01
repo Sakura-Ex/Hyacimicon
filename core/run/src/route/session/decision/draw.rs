@@ -26,7 +26,7 @@ impl DecisionSession {
     ///
     /// 对每个符合条件的策略调用一次 `weight`，返回零可排除历史候选。先检查所有品质池，
     /// 再按格从左到右无放回抽取。随机源接收正上界，返回小于上界的值。
-    /// 把成功结果交给 [super::Action::OfferInvestments] 或 [super::Action::OfferInvestmentSlots]。
+    /// 把成功结果交给 [super::Offer::Investments] 或 [super::Offer::InvestmentSlots]。
     pub fn draw_investments(
         &self,
         ordinary: InvestmentQuality,
@@ -48,7 +48,7 @@ impl DecisionSession {
         self.draw_investment_set(plane, qualities, weight, below)
     }
 
-    /// 为 [super::Action::RefreshInvestments] 试抽新的一组。整组回放先检查当前剩余额度。
+    /// 为 [super::Reroll::Investments] 试抽新的一组。整组回放先检查当前剩余额度。
     /// 逐格应用本次刷新品质，排除屏上的三项。回放可以直接提交已揭晓的整组。
     pub fn draw_investment_group(
         &self,
@@ -103,7 +103,7 @@ impl DecisionSession {
     }
 
     /// 单格试抽按当前格的品质和菇菇兔的首次刷新升档计算，排除本轮已展示的全部策略。
-    /// 仅 [super::Action::RefreshInvestmentSlot] 成功后才消耗额度。回放可直接传入已知替换结果。
+    /// 仅 [super::Reroll::InvestmentSlot] 成功后才消耗额度。回放可直接传入已知替换结果。
     pub fn draw_investment_replacement(
         &self,
         index: usize,

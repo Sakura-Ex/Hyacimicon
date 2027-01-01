@@ -1,4 +1,5 @@
 use super::*;
+use crate::route::session::ShopAction;
 use crate::{
     companion::{CompanionEffectId, CompanionRoll, TeaOption::*},
     opponents::Plan,
@@ -173,7 +174,7 @@ fn ordinary_coffee_offers_one_recipe_and_one_fallback_while_healing_skips_mimic(
 #[test]
 fn market_blocks_manual_rerolls_until_expiry_or_leaving_the_node() {
     let mut g = tea(107002);
-    assert!(g.check_command(Action::RefreshShop).is_err());
+    assert!(g.check_command(Action::Shop(ShopAction::Refresh)).is_err());
     submit(&mut g, Action::Wait(27_999));
     assert_eq!(
         g.session()
@@ -184,11 +185,11 @@ fn market_blocks_manual_rerolls_until_expiry_or_leaving_the_node() {
             .remaining,
         1
     );
-    assert!(g.check_command(Action::RefreshShop).is_err());
+    assert!(g.check_command(Action::Shop(ShopAction::Refresh)).is_err());
     submit(&mut g, Action::Wait(1));
     assert_eq!(g.session().run().companion.market_refreshes(), None);
     assert!(matches!(
-        g.check_command(Action::RefreshShop),
+        g.check_command(Action::Shop(ShopAction::Refresh)),
         Err(ActionError::Purchase(
             crate::shop::PurchaseError::InsufficientCoins
         ))

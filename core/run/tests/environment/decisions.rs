@@ -1,5 +1,6 @@
 //! 通过公开接口回放同一局的各类选择。战果、账号权限、候选权重和光环数值都是确定的测试输入。
 use super::*;
+use run_core::route::session::{Offer, Reroll};
 use run_core::{
     effect::EffectSource,
     environment::InvestmentQuality::{Gold, Prismatic, Silver},
@@ -50,18 +51,18 @@ fn investment(game: &mut DecisionSession, plane: u8) {
     );
     step(
         game,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     let next = game.draw_investment_replacement(1, |_| 1, |_| 0).unwrap();
     step(
         game,
-        Action::RefreshInvestmentSlot {
+        Action::Reroll(Reroll::InvestmentSlot {
             index: 1,
             replacement: next,
-        },
+        }),
     );
     step(game, Action::ReturnToPreparation);
     step(game, Action::ReturnToSelection);
@@ -93,8 +94,14 @@ fn supply(game: &mut DecisionSession) {
             ..group(2)
         },
     ];
-    step(game, Action::OfferRefreshableSupply(&options));
-    step(game, Action::RefreshSupply(&next));
+    step(
+        game,
+        Action::Offer(Offer::Supply {
+            options: &options,
+            refreshable: true,
+        }),
+    );
+    step(game, Action::Reroll(Reroll::Supply(&next)));
     step(game, Action::Choose(2));
 }
 
@@ -111,15 +118,15 @@ fn spotlight(game: &mut DecisionSession, plane: u8) {
     let mode = SpotlightMode::Boss;
     let pool = [0, 1, 2].map(|i| (option(i), 1));
     let options = game.draw_spotlights(mode, pool, |_| 0).unwrap();
-    step(game, Action::OfferSpotlights { mode, options });
+    step(game, Action::Offer(Offer::Spotlights { mode, options }));
     let before = game.session().run().economy().coins();
     let replacement = game.draw_spotlight_replacement(0, pool, |n| n - 1).unwrap();
     step(
         game,
-        Action::RefreshSpotlight {
+        Action::Reroll(Reroll::Spotlight {
             index: 0,
             replacement,
-        },
+        }),
     );
     step(
         game,
@@ -225,13 +232,17 @@ fn purchase_gives_six_free_refreshes_each_round_including_reselection() {
         difficulty: 1,
         bonuses: Default::default(),
     };
-    let offer = |mode| Action::OfferSpotlights {
-        mode,
-        options: [option(1), option(2)],
+    let offer = |mode| {
+        Action::Offer(Offer::Spotlights {
+            mode,
+            options: [option(1), option(2)],
+        })
     };
-    let refresh = |id| Action::RefreshSpotlight {
-        index: 0,
-        replacement: option(id),
+    let refresh = |id| {
+        Action::Reroll(Reroll::Spotlight {
+            index: 0,
+            replacement: option(id),
+        })
     };
     step(&mut game, offer(SpotlightMode::Boss));
     let unit = game.session().run().board().field()[0].unwrap();
@@ -248,10 +259,10 @@ fn purchase_gives_six_free_refreshes_each_round_including_reselection() {
             );
             step(
                 game,
-                Action::RefreshSpotlight {
+                Action::Reroll(Reroll::Spotlight {
                     index: (used % 2) as usize,
                     replacement: option(used + 3),
-                },
+                }),
             );
         }
         assert_eq!(game.session().run().economy().coins(), before - 3);
@@ -300,13 +311,13 @@ fn mixed_investments_supply_encounters_and_spotlights_share_one_three_plane_run(
         let start = if node.kind == NodeKind::Encounter {
             step(
                 &mut game,
-                Action::OfferEncounters {
+                Action::Offer(Offer::Encounters {
                     options: [1, 3],
                     pool: EncounterPool::Standard,
                     refreshable: true,
-                },
+                }),
             );
-            step(&mut game, Action::RefreshEncounters([2, 3]));
+            step(&mut game, Action::Reroll(Reroll::Encounters([2, 3])));
             Action::ChooseEncounter { index: 1, seed }
         } else {
             Action::Start { seed }

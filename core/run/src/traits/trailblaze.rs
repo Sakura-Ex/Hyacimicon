@@ -196,10 +196,10 @@ impl super::Traits {
         shop.open
     }
 
-    pub(crate) fn close_trailblaze_shop(&mut self) {
-        if let Some(shop) = &mut self.trailblaze {
-            shop.open = false;
-        }
+    pub(crate) fn close_trailblaze_shop(&mut self) -> bool {
+        self.trailblaze
+            .as_mut()
+            .is_some_and(|shop| std::mem::take(&mut shop.open))
     }
 }
 
@@ -287,7 +287,12 @@ impl RunState {
     }
 
     pub(crate) fn show_trailblaze_shop(&mut self, below: crate::effect::Draw<'_>) -> bool {
-        if !self.traits.open_trailblaze_shop() {
+        if self
+            .traits
+            .trailblaze_shop()
+            .is_some_and(TrailblazeShop::is_open)
+            || !self.traits.open_trailblaze_shop()
+        {
             return false;
         }
         if let Some(shop) = &mut self.traits.trailblaze {

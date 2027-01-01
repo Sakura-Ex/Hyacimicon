@@ -1,3 +1,4 @@
+use run_core::route::session::{GearAction, LineupAction, ShopAction};
 #[path = "simulation/affixes.rs"]
 mod affixes;
 #[path = "simulation/audit.rs"]
@@ -42,7 +43,7 @@ fn second_hand_reward_is_usable_from_the_same_session() {
     let (id, _) = g.game().unwrap().run().crystals().pending().next().unwrap();
     step(&mut g, Op::OpenCrystal(id));
     for _ in 0..19 {
-        step(&mut g, Op::RefreshShop);
+        step(&mut g, Op::Shop(ShopAction::Refresh));
     }
     assert_eq!(
         g.game()
@@ -52,7 +53,7 @@ fn second_hand_reward_is_usable_from_the_same_session() {
             .projector_uses(run_core::items::ProjectorKind::Employee),
         0
     );
-    step(&mut g, Op::RefreshShop);
+    step(&mut g, Op::Shop(ShopAction::Refresh));
     let run = g.game().unwrap().run();
     assert_eq!(
         run.items()
@@ -69,10 +70,10 @@ fn second_hand_reward_is_usable_from_the_same_session() {
         .unwrap();
     step(
         &mut g,
-        Op::UseProjector {
+        Op::Gear(GearAction::UseProjector {
             kind: ProjectorKind::Employee,
             target,
-        },
+        }),
     );
     assert_eq!(
         g.game()
@@ -366,15 +367,15 @@ fn action_query_obeys_bench_capacity_even_for_a_coin_crystal() {
         .operations
         .into_iter()
         .find_map(|x| {
-            if let Op::ViewBox(p) = x {
+            if let Op::Gear(GearAction::ViewBox(p)) = x {
                 Some(p)
             } else {
                 None
             }
         })
         .unwrap();
-    step(&mut g, Op::ViewBox(pos));
-    step(&mut g, Op::ChooseBox(pos, 0));
+    step(&mut g, Op::Gear(GearAction::ViewBox(pos)));
+    step(&mut g, Op::Gear(GearAction::ChooseBox(pos, 0)));
     assert!(g.legal_actions().operations.contains(&op));
     let coins = g.game().unwrap().run().economy().coins();
     step(&mut g, op);
@@ -410,8 +411,12 @@ fn action_query_covers_opening_attempts_and_restricted_preparation() {
     let mut reference = g.fork().unwrap();
     verify_actions(&g, &Op::Wait(31));
     let first = g.legal_actions();
-    assert!(first.operations.contains(&Op::LockShop(true)));
-    assert!(!first.operations.contains(&Op::LockShop(false)));
+    assert!(first.operations.contains(&Op::Shop(ShopAction::Lock(true))));
+    assert!(
+        !first
+            .operations
+            .contains(&Op::Shop(ShopAction::Lock(false)))
+    );
     let ActionResult::Battle(start) = step(&mut g, Op::Start) else {
         panic!()
     };
@@ -447,10 +452,16 @@ fn action_query_covers_opening_attempts_and_restricted_preparation() {
         verify_actions(&g, &op);
         if op == Op::Reenter {
             let actions = g.legal_actions();
-            assert!(actions.operations.iter().any(|a| matches!(a, Op::Swap(..))));
+            assert!(
+                actions
+                    .operations
+                    .iter()
+                    .any(|a| matches!(a, Op::Lineup(LineupAction::Swap(..))))
+            );
             assert!(actions.operations.iter().all(|a| matches!(
                 a,
-                Op::Reenter | Op::Swap(Position::Field(_), Position::Field(_))
+                Op::Reenter
+                    | Op::Lineup(LineupAction::Swap(Position::Field(_), Position::Field(_)))
             )));
         }
         reference
@@ -533,18 +544,18 @@ fn menu_reveals_box_choices_only_after_viewing_and_preserves_actual_draws() {
         Some(Reserve::Box { contents: None, .. })
     ));
     let mut control = g.fork().unwrap();
-    verify_actions(&g, &Op::ViewBox(slot));
+    verify_actions(&g, &Op::Gear(GearAction::ViewBox(slot)));
     assert!(
         !g.legal_actions()
             .operations
             .iter()
-            .any(|op| matches!(op, Op::ChooseBox(..) | Op::OpenCrystal(_)))
+            .any(|op| matches!(op, Op::Gear(GearAction::ChooseBox(..)) | Op::OpenCrystal(_)))
     );
-    let ActionResult::Equipment(options) = step(&mut g, Op::ViewBox(slot)) else {
+    let ActionResult::Equipment(options) = step(&mut g, Op::Gear(GearAction::ViewBox(slot))) else {
         panic!()
     };
     let ActionResult::Equipment(other) = control
-        .submit(control.decision().0, Op::ViewBox(slot))
+        .submit(control.decision().0, Op::Gear(GearAction::ViewBox(slot)))
         .unwrap()
     else {
         panic!()
@@ -561,10 +572,10 @@ fn menu_reveals_box_choices_only_after_viewing_and_preserves_actual_draws() {
         assert!(
             g.legal_actions()
                 .operations
-                .contains(&Op::ChooseBox(slot, i))
+                .contains(&Op::Gear(GearAction::ChooseBox(slot, i)))
         )
     }
-    step(&mut g, Op::ChooseBox(slot, 1));
+    step(&mut g, Op::Gear(GearAction::ChooseBox(slot, 1)));
     let run = g.game().unwrap().run();
     let gear = run
         .items()
@@ -582,19 +593,26 @@ fn menu_reveals_box_choices_only_after_viewing_and_preserves_actual_draws() {
         .unwrap();
     verify_actions(
         &g,
-        &Op::Equip {
+        &Op::Gear(GearAction::Equip {
             instance: gear.instance_id,
             unit,
-        },
+        }),
     );
-    assert!(!g.legal_actions().operations.contains(&Op::ViewBox(slot)));
+    assert!(
+        !g.legal_actions()
+            .operations
+            .contains(&Op::Gear(GearAction::ViewBox(slot)))
+    );
     control
-        .submit(control.decision().0, Op::ChooseBox(slot, 1))
+        .submit(
+            control.decision().0,
+            Op::Gear(GearAction::ChooseBox(slot, 1)),
+        )
         .unwrap();
     control
-        .submit(control.decision().0, Op::RefreshShop)
+        .submit(control.decision().0, Op::Shop(ShopAction::Refresh))
         .unwrap();
-    step(&mut g, Op::RefreshShop);
+    step(&mut g, Op::Shop(ShopAction::Refresh));
     assert_eq!(
         g.game().unwrap().run().shop().offers(),
         control.game().unwrap().run().shop().offers()
@@ -718,7 +736,10 @@ fn battle_input_preserves_growth_and_applies_each_environment_once() {
             };
             step(
                 &mut game,
-                Op::Swap(Position::Bench(i), Position::Field(field)),
+                Op::Lineup(LineupAction::Swap(
+                    Position::Bench(i),
+                    Position::Field(field),
+                )),
             );
         }
         let ActionResult::Battle(start) = step(&mut game, Op::Start) else {
@@ -831,19 +852,23 @@ fn divergent_forks_reject_foreign_input_even_at_the_same_step() {
     assert_eq!(a.number(), b.number());
     assert_ne!(a, b);
     assert!(matches!(
-        child.submit(a, Op::LockShop(true)),
+        child.submit(a, Op::Shop(ShopAction::Lock(true))),
         Err(Error::Stale)
     ));
     assert!(matches!(parent.submit(b, Op::Choose(0)), Err(Error::Stale)));
     assert_eq!(child.decision().0, b);
     assert_eq!(parent.decision().0, a);
     assert!(!child.game().unwrap().run().shop().locked());
-    child.submit(b, Op::LockShop(true)).unwrap();
+    child.submit(b, Op::Shop(ShopAction::Lock(true))).unwrap();
     parent.submit(a, Op::Choose(0)).unwrap();
     let mut nested = child.fork().unwrap();
     let shared = child.decision().0;
-    nested.submit(shared, Op::LockShop(false)).unwrap();
-    child.submit(shared, Op::LockShop(false)).unwrap();
+    nested
+        .submit(shared, Op::Shop(ShopAction::Lock(false)))
+        .unwrap();
+    child
+        .submit(shared, Op::Shop(ShopAction::Lock(false)))
+        .unwrap();
     assert_eq!(nested.decision().1, child.decision().1);
     assert_ne!(nested.decision().0, child.decision().0);
 }
@@ -1010,8 +1035,8 @@ fn clear_overflow(game: &mut RunSession) {
             .position(|v| matches!(v, Some(run_core::board::BenchOccupant::Box(_))))
         {
             let pos = run_core::Position::Overflow(i);
-            step(game, Op::ViewBox(pos));
-            step(game, Op::ChooseBox(pos, 0));
+            step(game, Op::Gear(GearAction::ViewBox(pos)));
+            step(game, Op::Gear(GearAction::ChooseBox(pos, 0)));
         } else {
             let unit = run
                 .board()
@@ -1021,7 +1046,7 @@ fn clear_overflow(game: &mut RunSession) {
                 .flatten()
                 .find_map(|v| v.unit())
                 .unwrap();
-            step(game, Op::Sell(unit));
+            step(game, Op::Lineup(LineupAction::Sell(unit)));
         }
     }
 }
@@ -1122,14 +1147,12 @@ fn play_three_planes_with_player_operations() {
                 restricted
                     .operations
                     .iter()
-                    .any(|op| matches!(op, Op::Swap(..)))
+                    .any(|op| matches!(op, Op::Lineup(LineupAction::Swap(..))))
             );
-            assert!(
-                restricted
-                    .operations
-                    .iter()
-                    .all(|op| matches!(op, Op::Swap(..) | Op::ReturnToSelection))
-            );
+            assert!(restricted.operations.iter().all(|op| matches!(
+                op,
+                Op::Lineup(LineupAction::Swap(..)) | Op::ReturnToSelection
+            )));
             step(&mut game, Op::ReturnToSelection);
             assert_eq!(options.operations, game.legal_actions().operations);
             let View::Playing(Decision::Spotlights {
@@ -1192,17 +1215,19 @@ fn play_three_planes_with_player_operations() {
 fn trace_rejects_opposite_lock_without_consuming_step() {
     let mut game = RunSession::with_trace(42, true);
     step(&mut game, Op::Choose(0));
-    step(&mut game, Op::LockShop(true));
+    step(&mut game, Op::Shop(ShopAction::Lock(true)));
     let mut replay = RunSession::replay(game.trace().unwrap().clone()).unwrap();
     step(&mut replay, Op::Choose(0));
     let input = replay.decision().0;
     assert!(matches!(
-        replay.submit(input, Op::LockShop(false)),
+        replay.submit(input, Op::Shop(ShopAction::Lock(false))),
         Err(Error::ReplayMismatch { step: 2 })
     ));
     assert_eq!(input, replay.decision().0);
     assert!(!replay.game().unwrap().run().shop().locked());
-    replay.submit(input, Op::LockShop(true)).unwrap();
+    replay
+        .submit(input, Op::Shop(ShopAction::Lock(true)))
+        .unwrap();
     replay.verify_complete().unwrap();
 }
 
@@ -1289,14 +1314,15 @@ fn corrupt_trace_is_retryable_and_a_fork_can_continue_recording() {
     use run_core::simulation::diagnostics::{OperationKind, UnitNumber};
     let mut g = RunSession::with_trace(42, true);
     step(&mut g, Op::Choose(0));
-    step(&mut g, Op::LockShop(true));
+    step(&mut g, Op::Shop(ShopAction::Lock(true)));
     let mut old = g.trace().unwrap().clone();
     old.version = 2;
     assert!(matches!(RunSession::replay(old), Err(Error::InvalidTrace)));
     for corrupt_input in [false, true] {
         let mut bad = g.trace().unwrap().clone();
         if corrupt_input {
-            bad.events[2].operation = OperationKind::Sell(UnitNumber(usize::MAX));
+            bad.events[2].operation =
+                OperationKind::Lineup(LineupAction::Sell(UnitNumber(usize::MAX)));
         } else {
             bad.events[2].snapshot.as_mut().unwrap().health = 0;
         }
@@ -1313,7 +1339,7 @@ fn corrupt_trace_is_retryable_and_a_fork_can_continue_recording() {
             assert!(!replay.game().unwrap().run().shop().locked());
         }
         fork.resume_recording().unwrap();
-        fork.submit(id, Op::LockShop(false)).unwrap();
+        fork.submit(id, Op::Shop(ShopAction::Lock(false))).unwrap();
         let fresh = RunSession::replay_all(fork.trace().unwrap().clone()).unwrap();
         assert!(!fresh.game().unwrap().run().shop().locked());
         assert_eq!(fresh.trace(), fork.trace());
@@ -1446,9 +1472,9 @@ fn play_to_end(portal: u32, mut g: RunSession) {
                         !currency_wars_rules::requires_back_row(run.catalog().s2_role(c).unwrap())
                     })
                 }) {
-                    step(&mut g, Op::Buy(i));
+                    step(&mut g, Op::Shop(ShopAction::Buy(i)));
                 } else {
-                    step(&mut g, Op::RefreshShop);
+                    step(&mut g, Op::Shop(ShopAction::Refresh));
                 }
                 continue;
             };
@@ -1458,9 +1484,9 @@ fn play_to_end(portal: u32, mut g: RunSession) {
                 .iter()
                 .position(Option::is_some)
                 .unwrap_or(0);
-            step(&mut g, Op::Swap(Bench(i), Field(pos)));
+            step(&mut g, Op::Lineup(LineupAction::Swap(Bench(i), Field(pos))));
             if pos != 0 {
-                step(&mut g, Op::Swap(Field(pos), Field(0)));
+                step(&mut g, Op::Lineup(LineupAction::Swap(Field(pos), Field(0))));
             }
             continue;
         }
@@ -1794,19 +1820,21 @@ fn intern_projectors_respect_preparation_and_fork() {
         .copied()
         .find(|&u| run.character_cost(run.unit(u).character) == 1)
         .unwrap();
-    let use_intern = || Op::UseProjector {
-        kind: Intern,
-        target,
+    let use_intern = || {
+        Op::Gear(GearAction::UseProjector {
+            kind: Intern,
+            target,
+        })
     };
     let mut f = g.fork().unwrap();
     let id = g.decision().0;
     assert!(
         g.submit(
             id,
-            Op::UseProjector {
+            Op::Gear(GearAction::UseProjector {
                 kind: Employee,
                 target
-            }
+            })
         )
         .is_err()
     );

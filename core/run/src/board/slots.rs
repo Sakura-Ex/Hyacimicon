@@ -96,22 +96,14 @@ impl Board {
     }
 
     pub(crate) fn position_of(&self, id: UnitId) -> Option<Position> {
-        let occupied = |slot: &Option<UnitId>| *slot == Some(id);
         self.field
             .iter()
-            .position(occupied)
+            .position(|&slot| slot == Some(id))
             .map(Position::Field)
             .or_else(|| {
-                self.bench
-                    .iter()
-                    .position(|s| *s == Some(BenchOccupant::Unit(id)))
-                    .map(Position::Bench)
-            })
-            .or_else(|| {
-                self.overflow
-                    .iter()
-                    .position(|s| *s == Some(BenchOccupant::Unit(id)))
-                    .map(Position::Overflow)
+                self.reserve_slots().find_map(|(position, occupant)| {
+                    (occupant == Some(BenchOccupant::Unit(id))).then_some(position)
+                })
             })
     }
 
@@ -146,6 +138,14 @@ impl Board {
         (0..self.bench.len())
             .map(Position::Bench)
             .chain((0..self.overflow.len()).map(Position::Overflow))
+    }
+
+    /// 先备战席，再溢出区。保留原格位和空格，供换位、箱典和诊断共用。
+    pub(crate) fn reserve_slots(
+        &self,
+    ) -> impl Iterator<Item = (Position, Option<BenchOccupant>)> + '_ {
+        self.reserve_positions()
+            .map(|pos| (pos, self.occupant(pos)))
     }
 
     pub(crate) fn unit_at(&self, pos: Position) -> Option<UnitId> {

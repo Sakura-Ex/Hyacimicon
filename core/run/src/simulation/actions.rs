@@ -1,15 +1,17 @@
 pub(crate) mod loot;
-use super::{ActionError, ActionResult, Decision, DecisionSession, Draws, Error, State, Stream};
+use super::{
+    ActionError, ActionResult, AhaAction, Decision, DecisionSession, Draws, Error, GearAction,
+    LineupAction, ShopAction, State, Stream,
+};
 use crate::{
-    Position, UnitId,
+    CharacterId, RunState, UnitId,
     environment::InvestmentQuality,
-    items::{CrystalDrop, CrystalId},
+    items::{CrystalDrop, CrystalId, CrystalQuality},
     route::{
         NodeKind, NodeResult, SupplyOption,
-        session::{Action as A, AttemptId, BattleReport, EncounterPool},
+        session::{Action as A, AttemptId, BattleReport, EncounterPool, Offer, Reroll},
     },
     spotlight::SpotlightMode,
-    traits::TraitId,
 };
 
 /// 玩家指令及外部战斗结果。格位从零起算。Reveal 展示当前待选，Refresh 整组换，RefreshSlot 只换一格。
@@ -30,92 +32,18 @@ pub enum Operation {
     ReturnToPreparation,
     ReturnToSelection,
     OpenCrystal(CrystalId),
-    Buy(usize),
+    /// 普通货架、阿哈商品、列车商店和翡翠黑市。购买下标以当前货架为准。
+    Shop(ShopAction),
+    /// 阵容调整和角色选择。暂停战斗或临时返回备战时只能在允许的区域换位。
+    Lineup(LineupAction),
+    /// 使用角色装备、消耗品、箱典和聘用书。实例编号在本局内有效。
+    Gear(GearAction),
+    /// 阿哈专属栏的穿戴、卸下、升级和重铸。普通装备使用 [GearAction]。
+    Aha(AhaAction),
     /// 选中奇美拉并消耗匹配的奇美拉投影仪或零食。
     UseGardenItem {
         item: crate::items::ConsumableId,
         target: crate::traits::Chimera,
-    },
-    /// 本节点首次开店时揭示货位。
-    OpenTrailblaze,
-    BuyTrailblaze(usize),
-    /// 购买当前黑市的一组招牌或轮换商品。
-    BuyJade(crate::traits::JadeSku),
-    /// 解锁三星黑市后免费重抽轮换商品。
-    RefreshJade,
-    CloseTrailblaze,
-    BuyAha,
-    /// 将专属栏的一件装备穿给阿哈。
-    EquipAha(crate::items::AhaEquipmentId),
-    /// 将专属栏的一件装备穿给普通角色，需持有独乐乐不如众乐乐。
-    EquipAhaOnCharacter {
-        instance: crate::items::AhaEquipmentId,
-        unit: UnitId,
-    },
-    UseAhaWrench(crate::items::ConsumableId),
-    UseAhaPrivilege {
-        card: crate::items::ConsumableId,
-        target: crate::items::AhaEquipmentId,
-    },
-    ViewAhaFurnace {
-        furnace: crate::items::ConsumableId,
-        target: crate::items::AhaEquipmentId,
-    },
-    UseAhaFurnace {
-        furnace: crate::items::ConsumableId,
-        target: crate::items::AhaEquipmentId,
-        choice: usize,
-    },
-    BuyXp,
-    RefreshShop,
-    LockShop(bool),
-    Sell(UnitId),
-    /// 出售指定实例的部品栏装备。
-    SellEquipment(u32),
-    /// 消耗指定种类的投影仪复制目标角色。
-    UseProjector {
-        kind: crate::items::ProjectorKind,
-        target: UnitId,
-    },
-    /// 优先用精密扳手卸下指定角色的装备。
-    UseWrench(UnitId),
-    /// 用普通冶金炉重铸部品栏装备或指定角色穿戴的装备。
-    UseFurnace(crate::items::ReforgeTarget),
-    /// 从该角色的推荐装备中抽取四件，使用 Choose 选一件放入部品栏。
-    UseLuckyToken(UnitId),
-    /// 使用部品栏中两件装备的实例编号合成。
-    CombineInBag(u32, u32),
-    Swap(Position, Position),
-    Equip {
-        instance: u32,
-        unit: UnitId,
-    },
-    ViewBox(Position),
-    ChooseBox(Position, usize),
-    /// 消耗指定普通特权卡升级装备，产物回到部品栏。
-    UsePrivilege {
-        card: crate::items::ConsumableId,
-        instance: u32,
-    },
-    /// 将一张符合条件的卡转化为场上白厄的永久薪火。
-    SacrificeToPhainon {
-        owner: UnitId,
-        source: UnitId,
-    },
-    /// 为梦境交织指定两位场上舞伴。
-    ChooseDancePartners {
-        first: UnitId,
-        second: UnitId,
-    },
-    /// 任命一名前台角色为巡海游侠。
-    ChooseRanger {
-        target: UnitId,
-    },
-    ChooseImbibitorTrait(TraitId),
-    /// 为持有从师的场上角色指定另一名场上角色为师父。
-    ChooseMentor {
-        student: UnitId,
-        mentor: UnitId,
     },
     Wait(u32),
     Start,
@@ -166,8 +94,8 @@ impl Operation {
                 Decision::Encounters { .. } | Decision::Preparation => Stream::Encounter,
                 _ => Stream::Investment,
             },
-            OpenTrailblaze | BuyTrailblaze(_) | RefreshJade | BuyJade(_) | Buy(_) | BuyXp
-            | BuyAha | RefreshShop | Wait(_) => Stream::Shop,
+            Shop(ShopAction::Lock(_) | ShopAction::CloseTrailblaze) => Stream::Settlement,
+            Shop(_) | Wait(_) => Stream::Shop,
             _ => Stream::Settlement,
         }
     }
@@ -177,20 +105,26 @@ fn encounter(
     game: &DecisionSession,
     pool: EncounterPool,
     previous: Option<[u8; 2]>,
-    rng: &mut Draws,
-) -> Result<[u8; 2], Error> {
+    below: impl FnOnce(usize) -> usize,
+) -> Result<A<'static>, Error> {
+    let session = game.session();
+    let run = session.run();
     let pairs: Vec<_> = pool
-        .pairs_for(
-            game.session().run(),
-            game.session().route().plane(),
-            previous,
-        )
+        .pairs_for(run, session.route().plane(), previous)
         .collect();
     if pairs.is_empty() {
-        Err(Error::Action(ActionError::InvalidEncounter))
-    } else {
-        Ok(rng.pick(&pairs))
+        return Err(Error::Action(ActionError::InvalidEncounter));
     }
+    let options = pairs[below(pairs.len())];
+    Ok(if previous.is_some() {
+        A::Reroll(Reroll::Encounters(options))
+    } else {
+        A::Offer(Offer::Encounters {
+            options,
+            pool,
+            refreshable: run.account.group_refresh,
+        })
+    })
 }
 
 // 普通补给触发钻石闪耀后，先等权选类别，再在 S2 星徽池中等权选一件。
@@ -204,27 +138,14 @@ fn diamond_supply(plane: u8, mut below: impl FnMut(usize) -> usize) -> u32 {
     }
 }
 
-fn supply(
-    game: &mut DecisionSession,
-    count: usize,
-    refresh: bool,
-    rng: &mut Draws,
-) -> Result<ActionResult, Error> {
-    use super::opening::{BASIC, GEAR, ROLES};
-    use crate::generated_run_catalog::economy::{BASE_SUPPLY_GROUPS, EXTRA_SUPPLY_GROUPS};
-    const MAX_GROUPS: usize = BASE_SUPPLY_GROUPS + EXTRA_SUPPLY_GROUPS;
-    let session = game.session();
-    let size = session
-        .run()
-        .effects
-        .supply_group_count(session.run().account.extra_supply);
-    let companion = &session.run().companion;
-    let run = session.run();
+fn supply_pool(run: &RunState) -> Result<(usize, Vec<CharacterId>), Error> {
+    let size = run.effects.supply_group_count(run.account.extra_supply);
+    let companion = &run.companion;
     let roles: Vec<_> = if let Some(tier) = companion.supply_cost() {
         run.recruitable(tier as u8, if tier == 1 { 3 } else { 1 })
             .collect()
     } else {
-        ROLES
+        super::opening::ROLES
             .iter()
             .filter_map(|&id| run.catalog().s2_character(id))
             .filter(|&id| companion.effect() != 109004 || Some(id) != run.traits.single_star_aha())
@@ -233,6 +154,22 @@ fn supply(
     if roles.len() < size {
         return Err(Error::Unexpected);
     }
+    Ok((size, roles))
+}
+
+fn supply(
+    game: &mut DecisionSession,
+    count: usize,
+    refresh: bool,
+    rng: &mut Draws,
+) -> Result<ActionResult, Error> {
+    use super::opening::{BASIC, GEAR};
+    use crate::generated_run_catalog::economy::{BASE_SUPPLY_GROUPS, EXTRA_SUPPLY_GROUPS};
+    const MAX_GROUPS: usize = BASE_SUPPLY_GROUPS + EXTRA_SUPPLY_GROUPS;
+    let session = game.session();
+    let run = session.run();
+    let companion = &run.companion;
+    let (size, roles) = supply_pool(run)?;
     let characters =
         crate::sampling::distinct_prefix::<MAX_GROUPS>(roles.len(), size, |n| rng.below(n));
     let pool = if companion.supply_emblems().is_some() {
@@ -262,160 +199,86 @@ fn supply(
         });
     }
     let action = if refresh {
-        A::RefreshSupply(&groups)
-    } else if run.account.group_refresh {
-        A::OfferRefreshableSupply(&groups)
+        A::Reroll(Reroll::Supply(&groups))
     } else {
-        A::OfferSupply(&groups)
+        A::Offer(Offer::Supply {
+            options: &groups,
+            refreshable: run.account.group_refresh,
+        })
     };
     game.step(game.decision().0, action, |n| rng.below(n))
         .map_err(Error::Action)
 }
 
-pub(super) fn apply(
-    game: &mut DecisionSession,
-    op: Operation,
-    rng: &mut Draws,
-) -> Result<ActionResult, Error> {
-    use Operation::*;
-    let (id, view) = game.decision();
-    let mut rewards = Vec::new();
-    let action = match op {
-        SetDifficulty(_) => return Err(Error::Unexpected),
-        Reveal => match view {
-            Decision::NeedSpotlightReselection(handle) => {
-                let mode = game.session().run().triggered_spotlight_mode(handle);
-                A::OfferSpotlights {
-                    mode,
-                    options: game
-                        .draw_s2_spotlights(mode, |n| rng.below(n))
-                        .map_err(|e| Error::Action(ActionError::Spotlight(e)))?,
-                }
-            }
-            Decision::InvestmentCrystal(request) => {
-                A::Drop(loot::crystal(game.session().run(), request.quality, rng))
-            }
-            Decision::Loot { .. } => {
-                use crate::items::CrystalQuality::*;
-                let quality = rng.pick(&[White, Blue, Gold]);
-                A::Drop(loot::crystal(game.session().run(), quality, rng))
-            }
-            Decision::Mining { .. } => A::Mining {
-                rare: rng.below(100) == 0,
-            },
-            Decision::NeedInvestments { requirements, .. } => {
-                use InvestmentQuality::*;
-                let quality = match requirements {
-                    Some(req) => req.qualities[0],
-                    None => rng.pick(&[Silver, Gold, Prismatic]),
-                };
-                let options = game
-                    .draw_investments(quality, |_| 1, |n| rng.below(n))
-                    .map_err(Error::Investment)?;
-                A::OfferInvestmentSlots {
-                    options,
-                    base_refreshes_per_slot: u8::from(
-                        game.session().run().account.investment_refresh,
-                    ),
-                }
-            }
-            Decision::NeedSupply {
-                equipment_per_group,
-            } => return supply(game, equipment_per_group.unwrap_or(1), false, rng),
-            Decision::Preparation
-                if game.session().route().current().kind == NodeKind::Encounter =>
-            {
-                let pool = if game.session().run().account.risk_hedge {
-                    EncounterPool::AllFour
-                } else {
-                    EncounterPool::Standard
-                };
-                A::OfferEncounters {
-                    options: encounter(game, pool, None, rng)?,
-                    pool,
-                    refreshable: game.session().run().account.group_refresh,
-                }
-            }
-            _ => return Err(Error::Unexpected),
-        },
-        Refresh => match view {
-            Decision::Chimeras(_) => A::RefreshChimeras,
-            Decision::Encounters { options, pool, .. } => {
-                A::RefreshEncounters(encounter(game, pool, Some(options), rng)?)
-            }
-            Decision::RefreshableSupply(groups) => {
-                return supply(game, groups[0].equipment.len(), true, rng);
-            }
-            _ => return Err(Error::Unexpected),
-        },
-        RefreshSlot(index) => match view {
-            Decision::InvestmentSlots { .. } => A::RefreshInvestmentSlot {
-                index,
-                replacement: game
-                    .draw_investment_replacement(index, |_| 1, |n| rng.below(n))
-                    .map_err(Error::Investment)?,
-            },
-            Decision::Spotlights { .. } => A::RefreshSpotlight {
-                index,
-                replacement: game
-                    .draw_s2_spotlight_replacement(index, |n| rng.below(n))
-                    .map_err(|e| Error::Action(ActionError::Spotlight(e)))?,
-            },
-            _ => return Err(Error::Unexpected),
-        },
-        OpenSpotlight(mode) => A::OfferSpotlights {
-            mode,
-            options: game
-                .draw_s2_spotlights(mode, |n| rng.below(n))
-                .map_err(|e| Error::Action(ActionError::Spotlight(e)))?,
-        },
-        ClaimTreasury if matches!(view, Decision::Preparation) => {
-            let run = game.session().run();
-            let vault = run.companion.treasury().ok_or(Error::Unexpected)?;
-            rewards = vault
-                .ores
-                .into_iter()
-                .map(|q| loot::crystal(run, q, rng))
-                .collect();
-            A::TeaBreak(&mut rewards)
-        }
-        TeaBreak | TeaOption(_) => {
-            let session = game.session();
-            if !reveals_mimic(session, &op) {
-                rewards =
-                    loot::reward_node(session.run(), session.route().current().key, true, rng);
-            }
-            command(game, op, &mut rewards, || {
-                unreachable!("tea uses no battle seed")
-            })?
-        }
-        other => command(game, other, &mut rewards, || rng.battle_seed())?,
-    };
-    game.step(id, action, |n| rng.below(n))
-        .map_err(Error::Action)
+// 两个入口先按当前决策解释指令。已知参数直接交给决策会话，需抽取的候选延后生成。
+enum Request<'a> {
+    Command(A<'a>),
+    Spotlight(SpotlightMode),
+    Crystal(Option<CrystalQuality>),
+    Mining,
+    Investments(Option<InvestmentQuality>),
+    Supply { count: usize, refresh: bool },
+    Encounter(EncounterPool, Option<[u8; 2]>),
+    Replace(usize),
 }
 
-fn reveals_mimic(session: &crate::route::session::MatchSession, op: &Operation) -> bool {
-    matches!(
-        op,
-        Operation::TeaBreak | Operation::TeaOption(crate::companion::TeaOption::Event)
-    ) && session.run().companion.waiting_for_mimic()
-}
-
-// 已知参数的指令由查询和提交共用。只有正式签发战斗时才从会话取种子。
-pub(super) fn command<'a>(
+fn request<'a>(
     game: &DecisionSession,
     op: Operation,
     rewards: &'a mut Vec<CrystalDrop>,
     seed: impl FnOnce() -> u64,
-) -> Result<A<'a>, Error> {
+) -> Result<Request<'a>, Error> {
+    use Decision as D;
     use Operation::*;
     let view = game.decision().1;
-    Ok(match op {
-        Reveal | Refresh | RefreshSlot(_) | OpenSpotlight(_) | SetDifficulty(_) => {
-            return Err(Error::Unexpected);
+    let session = game.session();
+    let run = session.run();
+    let action = match op {
+        SetDifficulty(_) => return Err(Error::Unexpected),
+        Reveal => {
+            return Ok(match view {
+                D::NeedSpotlightReselection(handle) => {
+                    Request::Spotlight(run.triggered_spotlight_mode(handle))
+                }
+                D::InvestmentCrystal(drop) => Request::Crystal(Some(drop.quality)),
+                D::Loot { .. } => Request::Crystal(None),
+                D::Mining { .. } => Request::Mining,
+                D::NeedInvestments { requirements, .. } => {
+                    Request::Investments(requirements.map(|req| req.qualities[0]))
+                }
+                D::NeedSupply {
+                    equipment_per_group,
+                } => Request::Supply {
+                    count: equipment_per_group.unwrap_or(1),
+                    refresh: false,
+                },
+                D::Preparation if session.route().current().kind == NodeKind::Encounter => {
+                    let pool = if run.account.risk_hedge {
+                        EncounterPool::AllFour
+                    } else {
+                        EncounterPool::Standard
+                    };
+                    Request::Encounter(pool, None)
+                }
+                _ => return Err(Error::Unexpected),
+            });
         }
-        Choose(index) if matches!(view, Decision::Encounters { .. }) => A::ChooseEncounter {
+        Refresh => match view {
+            D::Chimeras(_) => A::Reroll(Reroll::Chimeras),
+            D::Encounters { options, pool, .. } => {
+                return Ok(Request::Encounter(pool, Some(options)));
+            }
+            D::RefreshableSupply(groups) => {
+                return Ok(Request::Supply {
+                    count: groups.first().ok_or(Error::Unexpected)?.equipment.len(),
+                    refresh: true,
+                });
+            }
+            _ => return Err(Error::Unexpected),
+        },
+        RefreshSlot(i) => return Ok(Request::Replace(i)),
+        OpenSpotlight(mode) => return Ok(Request::Spotlight(mode)),
+        Choose(index) if matches!(view, D::Encounters { .. }) => A::ChooseEncounter {
             index,
             seed: seed(),
         },
@@ -424,52 +287,15 @@ pub(super) fn command<'a>(
         CancelSpotlightReselection => A::CancelSpotlightReselection,
         ReturnToPreparation => A::ReturnToPreparation,
         ReturnToSelection => A::ReturnToSelection,
-        OpenCrystal(x) => A::OpenCrystal(x),
-        Buy(i) => A::Buy(i),
+        OpenCrystal(id) => A::OpenCrystal(id),
+        Shop(trade) => A::Shop(trade),
+        Gear(gear) => A::Gear(gear),
+        Lineup(change) => A::Lineup(change),
+        Aha(gear) => A::Aha(gear),
         UseGardenItem { item, target } => A::UseGardenItem { item, target },
-        OpenTrailblaze => A::OpenTrailblaze,
-        BuyTrailblaze(i) => A::BuyTrailblaze(i),
-        BuyJade(sku) => A::BuyJade(sku),
-        RefreshJade => A::RefreshJade,
-        CloseTrailblaze => A::CloseTrailblaze,
-        EquipAha(id) => A::EquipAha(id),
-        EquipAhaOnCharacter { instance, unit } => A::EquipAhaOnCharacter { instance, unit },
-        UseAhaWrench(id) => A::UseAhaWrench(id),
-        UseAhaPrivilege { card, target } => A::UseAhaPrivilege { card, target },
-        ViewAhaFurnace { furnace, target } => A::ViewAhaFurnace { furnace, target },
-        UseAhaFurnace {
-            furnace,
-            target,
-            choice,
-        } => A::UseAhaFurnace {
-            furnace,
-            target,
-            choice,
-        },
-        BuyAha => A::BuyAha,
-        BuyXp => A::BuyXp,
-        RefreshShop => A::RefreshShop,
-        LockShop(x) => A::LockShop(x),
-        Sell(x) => A::Sell(x),
-        SellEquipment(id) => A::SellEquipment(id),
-        UseWrench(unit) => A::UseWrench(unit),
-        UseFurnace(target) => A::UseFurnace(target),
-        UseLuckyToken(unit) => A::UseLuckyToken(unit),
-        CombineInBag(first, second) => A::CombineInBag(first, second),
-        UseProjector { kind, target } => A::UseProjector { kind, target },
-        Swap(a, b) => A::Swap(a, b),
-        Equip { instance, unit } => A::Equip { instance, unit },
-        ViewBox(p) => A::ViewBox(p),
-        ChooseBox(p, i) => A::ChooseBox(p, i),
-        UsePrivilege { card, instance } => A::UsePrivilege { card, instance },
-        SacrificeToPhainon { owner, source } => A::SacrificeToPhainon { owner, source },
-        ChooseDancePartners { first, second } => A::ChooseDancePartners { first, second },
-        ChooseRanger { target } => A::ChooseRanger { target },
-        ChooseImbibitorTrait(t) => A::ChooseImbibitorTrait(t),
-        ChooseMentor { student, mentor } => A::ChooseMentor { student, mentor },
         Wait(ms) => A::Wait(ms),
         SkipBattle => A::SkipBattle,
-        Start if game.session().route().current().kind == NodeKind::Encounter => {
+        Start if session.route().current().kind == NodeKind::Encounter => {
             return Err(Error::Unexpected);
         }
         Start => A::Start { seed: seed() },
@@ -477,17 +303,19 @@ pub(super) fn command<'a>(
         Pause => A::Pause,
         Reenter => A::Reenter { seed: seed() },
         RefreshTreasury => A::RefreshTreasury,
-        ClaimTreasury if matches!(view, Decision::ChamberTreasury(_)) => A::ClaimChamber,
-        ClaimTreasury if game.session().run().companion.treasury().is_some() => {
-            A::TeaBreak(rewards)
-        }
+        ClaimTreasury if matches!(view, D::ChamberTreasury(_)) => A::ClaimChamber,
+        ClaimTreasury if run.companion.treasury().is_some() => A::TeaBreak(rewards),
         ClaimTreasury => return Err(Error::Unexpected),
-        TeaBreak | TeaOption(_) if game.session().run().companion.treasury().is_some() => {
+        TeaBreak | TeaOption(_) if run.companion.treasury().is_some() => {
             return Err(Error::Unexpected);
         }
-        TeaBreak | TeaOption(_) if reveals_mimic(game.session(), &op) => A::RevealMimic,
+        TeaBreak | TeaOption(crate::companion::TeaOption::Event)
+            if run.companion.waiting_for_mimic() =>
+        {
+            A::RevealMimic
+        }
         TeaBreak => A::TeaBreak(rewards),
-        TeaOption(option) => A::TeaOption(option, rewards),
+        TeaOption(choice) => A::TeaOption(choice, rewards),
         Finish {
             attempt,
             result,
@@ -504,9 +332,119 @@ pub(super) fn command<'a>(
                 drops: rewards,
             }
         }
+    };
+    Ok(Request::Command(action))
+}
+
+fn replacement(
+    game: &DecisionSession,
+    index: usize,
+    below: impl FnMut(usize) -> usize,
+) -> Result<Reroll<'static>, Error> {
+    Ok(match game.decision().1 {
+        Decision::InvestmentSlots { .. } => Reroll::InvestmentSlot {
+            index,
+            replacement: game
+                .draw_investment_replacement(index, |_| 1, below)
+                .map_err(Error::Investment)?,
+        },
+        Decision::Spotlights { .. } => Reroll::Spotlight {
+            index,
+            replacement: game
+                .draw_s2_spotlight_replacement(index, below)
+                .map_err(|e| Error::Action(ActionError::Spotlight(e)))?,
+        },
+        _ => return Err(Error::Unexpected),
     })
 }
 
+const QUALITIES: [InvestmentQuality; 3] = [
+    InvestmentQuality::Silver,
+    InvestmentQuality::Gold,
+    InvestmentQuality::Prismatic,
+];
+
+// 试抽固定取首项。品质未确定时检查每个可抽的池，保留会话的全部随机流。
+pub(super) fn validate(game: &DecisionSession, op: &Operation) -> Result<(), Error> {
+    let mut rewards = Vec::new();
+    match request(game, op.clone(), &mut rewards, || 0)? {
+        Request::Command(action) => game.check_command(action).map_err(Error::Action),
+        Request::Spotlight(mode) => {
+            game.can_offer_spotlights(mode)
+                .then_some(())
+                .ok_or(Error::Action(ActionError::Spotlight(
+                    crate::spotlight::SpotlightError::Unavailable,
+                )))
+        }
+        Request::Investments(fixed) => {
+            for &quality in fixed.as_ref().map_or(&QUALITIES[..], std::slice::from_ref) {
+                game.draw_investments(quality, |_| 1, |_| 0)
+                    .map_err(Error::Investment)?;
+            }
+            Ok(())
+        }
+        Request::Encounter(pool, previous) => game
+            .check_command(encounter(game, pool, previous, |_| 0)?)
+            .map_err(Error::Action),
+        Request::Supply { .. } => supply_pool(game.session().run()).map(|_| ()),
+        Request::Replace(i) => replacement(game, i, |_| 0).map(|_| ()),
+        Request::Mining | Request::Crystal(_) => Ok(()),
+    }
+}
+
+pub(super) fn apply(
+    game: &mut DecisionSession,
+    op: Operation,
+    rng: &mut Draws,
+) -> Result<ActionResult, Error> {
+    let mut rewards = Vec::new();
+    let session = game.session();
+    let run = session.run();
+    let action = match request(game, op, &mut rewards, || rng.battle_seed())? {
+        Request::Command(mut action) => {
+            if let A::TeaBreak(drops) | A::TeaOption(_, drops) = &mut action {
+                **drops = if let Some(vault) = run.companion.treasury() {
+                    vault
+                        .ores
+                        .into_iter()
+                        .map(|q| loot::crystal(run, q, rng))
+                        .collect()
+                } else {
+                    loot::reward_node(run, session.route().current().key, true, rng)
+                };
+            }
+            action
+        }
+        Request::Spotlight(mode) => A::Offer(Offer::Spotlights {
+            mode,
+            options: game
+                .draw_s2_spotlights(mode, |n| rng.below(n))
+                .map_err(|e| Error::Action(ActionError::Spotlight(e)))?,
+        }),
+        Request::Crystal(fixed) => {
+            use CrystalQuality::*;
+            let quality = fixed.unwrap_or_else(|| rng.pick(&[White, Blue, Gold]));
+            A::Drop(loot::crystal(run, quality, rng))
+        }
+        Request::Mining => A::Mining {
+            rare: rng.below(100) == 0,
+        },
+        Request::Investments(fixed) => {
+            let quality = fixed.unwrap_or_else(|| rng.pick(&QUALITIES));
+            A::Offer(Offer::InvestmentSlots {
+                options: game
+                    .draw_investments(quality, |_| 1, |n| rng.below(n))
+                    .map_err(Error::Investment)?,
+                base_refreshes_per_slot: u8::from(run.account.investment_refresh),
+            })
+        }
+        Request::Supply { count, refresh } => return supply(game, count, refresh, rng),
+        Request::Encounter(pool, previous) => encounter(game, pool, previous, |n| rng.below(n))?,
+        Request::Replace(i) => A::Reroll(replacement(game, i, |n| rng.below(n))?),
+    };
+    game.step(game.decision().0, action, |n| rng.below(n))
+        .map_err(Error::Action)
+}
 #[test]
 fn only_third_plane_diamond_supply_can_roll_crown_and_emblems() {
     use crate::generated_run_catalog::STAR_EMBLEMS;

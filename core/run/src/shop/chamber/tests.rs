@@ -1,3 +1,4 @@
+use crate::route::session::LineupAction;
 use crate::{
     Position, RunState, Unit,
     items::Consumable,
@@ -293,7 +294,7 @@ fn chamber_treasury_refreshes_once_and_is_not_a_tea_break() {
     for _ in 0..2 {
         game.step(
             game.decision().0,
-            Action::Swap(Position::Field(0), Position::Bench(8)),
+            Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(8))),
             |_| 0,
         )
         .unwrap();

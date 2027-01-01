@@ -19,6 +19,7 @@ mod random;
 mod traits;
 
 pub use crate::opponents::{EncounterPreview, EnemyPreview};
+pub use crate::route::session::{AhaAction, GearAction, LineupAction, ShopAction};
 pub use actions::{
     Operation,
     loot::{CrystalSnapshot, DropId, DropRule, DropTrigger, InvestmentDrop, SpawnOutcome},

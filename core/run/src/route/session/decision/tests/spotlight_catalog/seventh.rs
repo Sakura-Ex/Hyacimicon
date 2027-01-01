@@ -1,5 +1,6 @@
 //! 4.8 第七批，检验规则绑定、变换、闭关、经济分支和战斗参数。
 use super::*;
+use crate::route::session::LineupAction;
 use crate::spotlight::{BattleSpotlight, SpotlightError, SpotlightImplant};
 
 #[test]
@@ -77,7 +78,10 @@ fn legacy_validates_first_and_binds_the_result_without_selling_the_original() {
         g.session.run.validate_spotlight_pick(option, two),
         Err(SpotlightError::InvalidTarget)
     );
-    submit(&mut g, Action::Swap(Position::Field(2), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(2), Position::Bench(0))),
+    );
     let r = &mut g.session.run;
     let old = r.unit(two).character;
     let new = r.unit(three).character;
@@ -166,7 +170,7 @@ fn retreat_locks_one_card_and_the_field_name_until_real_entries() {
     assert_eq!(g.session.run.retreat_remaining(two), Some(5));
     let rev = g.decision().0;
     assert!(matches!(
-        g.step(rev, Action::Sell(two), |_| 0),
+        g.step(rev, Action::Lineup(LineupAction::Sell(two)), |_| 0),
         Err(crate::route::session::ActionError::InvalidUnit)
     ));
     assert_eq!(g.decision().0, rev);
@@ -453,7 +457,10 @@ fn boots_replace_ordinary_implant_and_count_owned_materials_on_field() {
         g.session.run.spotlight_implant(one),
         Some(SpotlightImplant::AntiGravityBoots)
     );
-    submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(4), Position::Bench(0))),
+    );
     assert_eq!(bonus(&g, one).speed, 40);
     let battle = start(&mut g);
     let roster = g.session().battle_roster(battle.id).unwrap();

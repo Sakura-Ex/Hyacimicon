@@ -211,6 +211,12 @@ impl Units {
         self.0[id.0].as_mut().expect("live unit ID")
     }
 
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn live_id(&self, number: usize) -> Option<UnitId> {
+        let id = UnitId(number);
+        self.contains(id).then_some(id)
+    }
+
     pub(crate) fn contains(&self, id: UnitId) -> bool {
         self.0.get(id.0).is_some_and(Option::is_some)
     }

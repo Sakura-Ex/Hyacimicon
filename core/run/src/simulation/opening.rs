@@ -10,81 +10,99 @@ use crate::{
 };
 use std::sync::{Arc, LazyLock};
 
-// GridFightSeasonPortal 4.8.0 S2 IfInBook。
-const PORTALS: [PortalId; 72] = [
-    PortalId(101),
-    PortalId(102),
-    PortalId(103),
-    PortalId(104),
-    PortalId(105),
-    PortalId(106),
-    PortalId(107),
-    PortalId(108),
-    PortalId(109),
-    PortalId(110),
-    PortalId(111),
-    PortalId(112),
-    PortalId(113),
-    PortalId(114),
-    PortalId(115),
-    PortalId(116),
-    PortalId(117),
-    PortalId(118),
-    PortalId(119),
-    PortalId(120),
-    PortalId(121),
-    PortalId(122),
-    PortalId(123),
-    PortalId(124),
-    PortalId(131),
-    PortalId(132),
-    PortalId(133),
-    PortalId(134),
-    PortalId(135),
-    PortalId(136),
-    PortalId(137),
-    PortalId(138),
-    PortalId(144),
-    PortalId(145),
-    PortalId(146),
-    PortalId(147),
-    PortalId(149),
-    PortalId(150),
-    PortalId(151),
-    PortalId(152),
-    PortalId(2101),
-    PortalId(2102),
-    PortalId(2103),
-    PortalId(2104),
-    PortalId(2105),
-    PortalId(2107),
-    PortalId(2108),
-    PortalId(2109),
-    PortalId(2110),
-    PortalId(2111),
-    PortalId(2112),
-    PortalId(2113),
-    PortalId(2114),
-    PortalId(2115),
-    PortalId(2116),
-    PortalId(2117),
-    PortalId(2118),
-    PortalId(2119),
-    PortalId(2201),
-    PortalId(2202),
-    PortalId(2203),
-    PortalId(2204),
-    PortalId(2205),
-    PortalId(2206),
-    PortalId(2207),
-    PortalId(2208),
-    PortalId(2209),
-    PortalId(2210),
-    PortalId(2211),
-    PortalId(2212),
-    PortalId(2213),
-    PortalId(2214),
-];
+// GridFightSeasonPortal 4.8.0 S2 IfInBook。抽样按表中次序进行，名称仅用于诊断。
+macro_rules! portals {
+    ($($id:literal => $name:literal),+ $(,)?) => {
+        const PORTALS: [PortalId; 72] = [$(PortalId($id)),+];
+        #[cfg(feature = "diagnostics")]
+        const PORTAL_NAMES: [&str; PORTALS.len()] = [$($name),+];
+    };
+}
+portals! {
+    101 => "火药味",
+    102 => "特权阶级",
+    103 => "增发货币",
+    104 => "深井角斗场",
+    105 => "经济过热",
+    106 => "二手市场",
+    107 => "人身意外险",
+    108 => "过剩经费",
+    109 => "人才引进",
+    110 => "彩虹时代",
+    111 => "黄金时代",
+    112 => "白银时代",
+    113 => "蓝海",
+    114 => "轮岗",
+    115 => "三星佩佩",
+    116 => "粗星佩佩",
+    117 => "战争边疆",
+    118 => "劳务派遣合同",
+    119 => "经济严重过热",
+    120 => "长线利好",
+    121 => "人才下沉",
+    122 => "联席决策",
+    123 => "头彩",
+    124 => "尾彩",
+    131 => "红钻贵族",
+    132 => "蓝钻贵族",
+    133 => "英雄登场",
+    134 => "命运礼物",
+    135 => "银•金•彩",
+    136 => "战力提升",
+    137 => "战力飙升",
+    138 => "成功经验",
+    144 => "人才储备",
+    145 => "进化算法",
+    146 => "敌后破坏",
+    147 => "策略大师",
+    149 => "提前登场",
+    150 => "刷刷刷",
+    151 => "光环采购",
+    152 => "青梅牛马",
+    2101 => "仙舟舰队邀请",
+    2102 => "奇兽花园邀请",
+    2103 => "幻月游戏邀请",
+    2104 => "星间旅人邀请",
+    2105 => "开拓银轨邀请",
+    2107 => "星核猎手邀请",
+    2108 => "小小巨人邀请",
+    2109 => "梦境交织邀请",
+    2110 => "黄金大饭店邀请",
+    2111 => "追击邀请",
+    2112 => "持续伤害邀请",
+    2113 => "群攻邀请",
+    2114 => "连击邀请",
+    2115 => "击破邀请",
+    2116 => "召唤邀请",
+    2117 => "欢愉邀请",
+    2118 => "反击邀请",
+    2119 => "能量邀请",
+    2201 => "仙舟舰队概念股",
+    2202 => "奇兽花园概念股",
+    2203 => "幻月游戏概念股",
+    2204 => "开拓银轨概念股",
+    2205 => "千星商会概念股",
+    2206 => "追击概念股",
+    2207 => "持续伤害概念股",
+    2208 => "群攻概念股",
+    2209 => "连击概念股",
+    2210 => "击破概念股",
+    2211 => "召唤概念股",
+    2212 => "欢愉概念股",
+    2213 => "反击概念股",
+    2214 => "能量概念股",
+}
+
+#[cfg(feature = "diagnostics")]
+/// 读取开局候选在 S2 图鉴中的环境名。
+pub fn portal_name(id: PortalId) -> &'static str {
+    let index = PORTALS
+        .iter()
+        .position(|&entry| entry == id)
+        .expect("opening issues IDs from PORTALS");
+    PORTAL_NAMES[index]
+}
+
 pub(super) fn offer(exclude: &[PortalId], rng: &mut Draws) -> [PortalId; 3] {
     let pool: Vec<_> = PORTALS
         .into_iter()
@@ -591,6 +609,11 @@ mod tests {
     }
     #[test]
     fn all_openings() {
+        assert!(
+            PORTALS
+                .windows(2)
+                .all(|pair| pair[0].number() < pair[1].number())
+        );
         assert_eq!(GEAR.advanced.len(), 36);
         assert_eq!(OTHER_AFFIXES.len(), 43);
         for seed in 0..32 {

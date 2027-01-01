@@ -90,6 +90,10 @@ impl super::Items {
         self.projector_uses[kind as usize]
     }
 
+    pub(crate) fn projectors(&self) -> [(ProjectorKind, u32); ProjectorKind::ALL.len()] {
+        ProjectorKind::ALL.map(|kind| (kind, self.projector_uses(kind)))
+    }
+
     pub(super) fn spend_projector(&mut self, kind: ProjectorKind) {
         let count = &mut self.projector_uses[kind as usize];
         *count = count.saturating_sub(1);

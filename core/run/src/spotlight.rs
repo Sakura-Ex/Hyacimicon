@@ -1,5 +1,5 @@
 //! 主角光环的回放与试算。先对 [RunState] 调用 [RunState::enable_spotlights]，
-//! 再用 [Action::OfferSpotlights](crate::route::session::Action::OfferSpotlights) 输入当前可见的两项。
+//! 再用 [Offer::Spotlights](crate::route::session::Offer::Spotlights) 输入当前可见的两项。
 //! [SpotlightOption::s2] 提供内置候选，成员效果随阵容动态结算。回放可附加额外属性。
 //!
 //! ```
@@ -76,19 +76,20 @@ pub struct SpotlightOption {
 
 /// 当前选择的用途。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SpotlightMode {
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+pub enum SpotlightMode<H = EffectHandle> {
     /// 第一或第二位面的常规光环选择。提前登场时改在 1-6、2-4。
     Boss,
     /// 唱名五人档的额外光环，独立于首领和重选机会。
     Moon,
     /// 消耗一次重选机会，更换指定的生效光环。
-    Reselect(EffectHandle),
+    Reselect(H),
     /// 消耗一次重选机会，补上已解锁的空位。放弃时保留空位。
     Recast,
     /// 双数跃迁在合成三星后触发的额外重选。
-    Promotion(EffectHandle),
+    Promotion(H),
     /// 领猎人战败或替罪羊代偿后触发的额外重选。
-    Defeat(EffectHandle),
+    Defeat(H),
 }
 
 /// 选择成功时追加的历史记录。当前持有的光环由 [Book::owned] 提供。

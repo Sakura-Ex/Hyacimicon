@@ -2,9 +2,10 @@ use crate::{RunState, UnitId};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReforgeTarget {
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+pub enum ReforgeTarget<U = UnitId> {
     BagEquipment(u32),
-    Character(UnitId),
+    Character(U),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

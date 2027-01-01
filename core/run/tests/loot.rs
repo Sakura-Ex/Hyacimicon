@@ -1,3 +1,4 @@
+use run_core::route::session::ShopAction;
 use run_core::{
     items::{Consumable, CrystalQuality as Q, CrystalReward as R},
     route::{
@@ -212,7 +213,7 @@ fn refresh_rewards_wait_for_opening_and_replay_the_manual_spend() {
     let coins = run.economy().coins();
     step(&mut game, Op::OpenCrystal(crystal));
     assert_eq!(game.game().unwrap().run().free_shop_refreshes(), 4);
-    step(&mut game, Op::RefreshShop);
+    step(&mut game, Op::Shop(ShopAction::Refresh));
     let run = game.game().unwrap().run();
     assert_eq!(run.free_shop_refreshes(), 3);
     assert_eq!(run.economy().coins(), coins);

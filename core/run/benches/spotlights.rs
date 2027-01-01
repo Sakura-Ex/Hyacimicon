@@ -1,3 +1,4 @@
+use run_core::route::session::LineupAction;
 use run_core::{
     route::{
         NodeKind, NodeResult, ROUTE,
@@ -72,7 +73,7 @@ fn fixture() -> RunSession {
                 .flatten()
                 .find_map(|v| v.unit())
                 .expect("溢出时应有可出售的备战角色");
-            step(&mut game, Op::Sell(id));
+            step(&mut game, Op::Lineup(LineupAction::Sell(id)));
         }
         if game
             .game()

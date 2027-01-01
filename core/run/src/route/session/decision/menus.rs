@@ -1,10 +1,67 @@
 //! 决策会话只保存已展示的内容。追加投资的刷新额度仍由路线持有。
 use super::{
-    ActionError, Decision, InvestmentChoiceError, InvestmentId, MatchSession, SupplyGroup,
-    SupplyOption,
+    ActionError, Decision, DecisionSession, EncounterPool, InvestmentChoiceError, InvestmentId,
+    MatchSession, SpotlightMode, SpotlightOption, SupplyGroup, SupplyOption, encounter,
 };
-use crate::choice::{ChoiceError, ChoiceState, RefreshLimit, RefreshRule, RefreshTarget};
+use crate::{
+    choice::{ChoiceError, ChoiceState, RefreshLimit, RefreshRule, RefreshTarget},
+    effect::Draw,
+};
 use std::sync::Arc;
+
+/// 调用方已知的整批候选。打开后保留已展示的顺序和刷新次数。
+#[derive(Debug)]
+pub enum Offer<'a> {
+    /// 备战完成后，在当前遭遇节点提交两档难度和已确认的账号权限。
+    Encounters {
+        options: [u8; 2],
+        pool: EncounterPool,
+        refreshable: bool,
+    },
+    /// 打开已知的光环二选一。重选机会在成功打开时消耗。
+    Spotlights {
+        mode: SpotlightMode,
+        options: [SpotlightOption; 2],
+    },
+    /// 整组刷新回放。追加选择和银·金·彩使用逐格入口。
+    Investments {
+        options: [InvestmentId; 3],
+        refreshes: u8,
+    },
+    /// 逐格展示投资。基础次数为零时禁止刷新，解锁后常规投资加上环境次数，每格最多 255 次。
+    /// 追加投资用路线指定次数。
+    InvestmentSlots {
+        options: [InvestmentId; 3],
+        base_refreshes_per_slot: u8,
+    },
+    /// 整组补给。装备切片按本次展示顺序排列，refreshable 表示本轮可整组刷新。
+    Supply {
+        options: &'a [SupplyOption<'a>],
+        refreshable: bool,
+    },
+}
+
+/// 替换已展示的候选。每次只提交本轮实际发生的变化。
+#[derive(Debug)]
+pub enum Reroll<'a> {
+    /// 一次替换两个难度。提交顺序为低难度在左。
+    Encounters([u8; 2]),
+    /// 只替换一格光环，成功后付费。
+    Spotlight {
+        index: usize,
+        replacement: SpotlightOption,
+    },
+    /// 整组回放一次提交三格。
+    Investments([InvestmentId; 3]),
+    /// 按零基下标替换一格，保留原品质和其他候选。
+    InvestmentSlot {
+        index: usize,
+        replacement: InvestmentId,
+    },
+    /// 提交与当前补给组数相同的整批替换结果。
+    Supply(&'a [SupplyOption<'a>]),
+    Chimeras,
+}
 
 type Offers = [InvestmentId; 3];
 
@@ -252,4 +309,153 @@ fn check_supply(
 // 两种菜单都以 u8 指定有限次数，查询下标来自固定的三格。
 fn remaining(menu: &ChoiceState<Offers>, slot: usize) -> u8 {
     menu.remaining_at(slot).expect("投资待选使用有限额度") as u8
+}
+
+impl DecisionSession {
+    pub(super) fn offer(&mut self, offer: Offer<'_>) -> Result<(), ActionError> {
+        use Decision as D;
+        self.menu = Some(match (self.next_decision(), offer) {
+            (
+                D::Preparation,
+                Offer::Encounters {
+                    options,
+                    pool,
+                    refreshable,
+                },
+            ) => Menu::Encounters(encounter::Round::open(
+                &self.session,
+                options,
+                pool,
+                refreshable,
+            )?),
+            (
+                D::Preparation | D::NeedSpotlightReselection(_),
+                Offer::Spotlights { mode, options },
+            ) => Menu::Spotlights(
+                crate::spotlight::Round::open(&mut self.session, mode, options)
+                    .map_err(ActionError::Spotlight)?,
+            ),
+            (D::NeedInvestments { .. }, Offer::Investments { options, refreshes }) => {
+                Menu::investments(&mut self.session, options, refreshes, false)?
+            }
+            (
+                D::NeedInvestments { .. },
+                Offer::InvestmentSlots {
+                    options,
+                    base_refreshes_per_slot,
+                },
+            ) => Menu::investments(&mut self.session, options, base_refreshes_per_slot, true)?,
+            (
+                D::NeedSupply { .. },
+                Offer::Supply {
+                    options,
+                    refreshable,
+                },
+            ) => Menu::supply(&self.session, options, refreshable)?,
+            _ => return Err(ActionError::UnexpectedAction),
+        });
+        Ok(())
+    }
+
+    pub(super) fn reroll(
+        &mut self,
+        reroll: Reroll<'_>,
+        below: Draw<'_>,
+    ) -> Result<(), ActionError> {
+        use ActionError as E;
+        use Decision as D;
+        match (self.next_decision(), reroll) {
+            (D::Chimeras(_), Reroll::Chimeras) => {
+                self.session
+                    .run
+                    .traits
+                    .refresh_recruitment(below)
+                    .ok_or(E::RefreshUnavailable)?;
+            }
+            (D::Encounters { .. }, Reroll::Encounters(options)) => {
+                let Some(Menu::Encounters(round)) = &mut self.menu else {
+                    unreachable!()
+                };
+                round.refresh(options)?;
+            }
+            (D::Spotlights { .. }, Reroll::Spotlight { index, replacement }) => {
+                let Some(Menu::Spotlights(round)) = &mut self.menu else {
+                    unreachable!()
+                };
+                round
+                    .refresh(&mut self.session.run, index, replacement)
+                    .map_err(E::Spotlight)?;
+            }
+            (D::Investments { refreshes: 0, .. }, Reroll::Investments(_))
+            | (D::Supply(_), Reroll::Supply(_)) => return Err(E::RefreshUnavailable),
+            (D::Investments { .. }, Reroll::Investments(options)) => self
+                .menu
+                .as_mut()
+                .ok_or(E::UnexpectedAction)?
+                .refresh_group(&mut self.session, options)?,
+            (D::InvestmentSlots { .. }, Reroll::InvestmentSlot { index, replacement }) => self
+                .menu
+                .as_mut()
+                .ok_or(E::UnexpectedAction)?
+                .refresh_slot(&mut self.session, index, replacement)?,
+            (D::RefreshableSupply(_), Reroll::Supply(options)) => self
+                .menu
+                .as_mut()
+                .ok_or(E::UnexpectedAction)?
+                .refresh_supply(&self.session, options)?,
+            _ => return Err(E::UnexpectedAction),
+        }
+        Ok(())
+    }
+
+    pub(super) fn choose(&mut self, index: usize, below: Draw<'_>) -> Result<(), ActionError> {
+        use ActionError as E;
+        use Decision as D;
+        let check = |accepted: bool| accepted.then_some(()).ok_or(E::InvalidChoice);
+        match self.next_decision() {
+            D::SilverWolf { .. } => check(self.session.run.pick_console(index))?,
+            D::Svarog(_) => check(self.session.run.pick_svarog(index))?,
+            D::AhaTemplates(_) => check(self.session.run.pick_aha_template(index))?,
+            D::InvestmentSlots { options, .. } | D::Investments { options, .. } => {
+                let id = *options.get(index).ok_or(E::InvalidChoice)?;
+                self.session
+                    .route
+                    .grant_investment(&mut self.session.run, id, below)
+                    .map_err(E::Investment)?;
+                self.menu = None;
+            }
+            D::Chimeras(offer) => {
+                let choice = *offer.choices.get(index).ok_or(E::InvalidChoice)?;
+                check(self.session.run.choose_recruitment(choice))?;
+            }
+            D::LuckyToken { options, .. } => {
+                let item = *options.get(index).ok_or(E::InvalidChoice)?;
+                self.session.run.claim_lucky_token(item);
+                self.menu = None;
+            }
+            D::Endorsement { options } => {
+                check(index < options.len())?;
+                self.session
+                    .take_endorsement(index, below)
+                    .map_err(E::Investment)?;
+            }
+            D::Supply(_) | D::RefreshableSupply(_) => {
+                let Some(Menu::Supply(groups)) = &self.menu else {
+                    unreachable!()
+                };
+                let groups = groups.options();
+                check(index < groups.len())?;
+                self.session.route.grant_supply(
+                    &mut self.session.run,
+                    index,
+                    groups.len(),
+                    |i| groups[i].option(),
+                    below,
+                );
+                self.menu = None;
+            }
+            _ => return Err(E::UnexpectedAction),
+        }
+        Ok(())
+    }
 }

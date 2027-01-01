@@ -1,4 +1,5 @@
 //! 4.8 全部八十二项，覆盖正式选取、阵容变化、重选与开战签发。
+use crate::route::session::{GearAction, LineupAction, Offer, ShopAction};
 mod eighth;
 mod ninth;
 mod seventh;
@@ -55,9 +56,15 @@ fn restored_locked_implant_ejects_ordinary_exactly_once() {
     choose(&mut g, SpotlightMode::Boss, 100208, one);
     assert!(g.session.run.items.equipped_implant(one).is_none());
     assert!(!g.session.run.equip_from_bag(ordinary, one));
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+    );
     assert!(g.session.run.spotlight_implant(one).is_none());
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+    );
     assert!(g.session.run.spotlight_implant(one).is_some());
     g.session.route.index = 15;
     choose(&mut g, SpotlightMode::Boss, 100400, one);
@@ -173,15 +180,18 @@ fn mentor_is_chosen_per_light_and_restored_by_character() {
     choose(&mut g, SpotlightMode::Boss, 100705, student);
     assert!(!g.session.run.choose_mentor(student, student));
     assert!(!g.session.run.choose_mentor(mentor, third));
-    submit(&mut g, Action::ChooseMentor { student, mentor });
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::ChooseMentor { student, mentor }),
+    );
     assert_eq!(g.session.run.mentor_traits(student), [100502, 200202]);
     let mut fork = g.clone();
     submit(
         &mut fork,
-        Action::ChooseMentor {
+        Action::Lineup(LineupAction::ChooseMentor {
             student,
             mentor: third,
-        },
+        }),
     );
     assert_eq!(fork.session.run.mentor_traits(student), [100502]);
     assert_eq!(g.session.run.spotlight_mentor(student), Some(mentor));
@@ -231,7 +241,10 @@ fn star_oath_uses_other_units_stars_and_tracks_sources() {
     g.session.run.add_extra_trait(second, oath);
     assert_eq!(bonus(&g, one).speed, 40);
     g.session.run.remove_extra_trait(second, oath);
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Field(4)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Field(4))),
+    );
     assert_eq!(bonus(&g, one).speed, 0);
     assert_eq!(bonus(&g, two).speed, 0);
     g.session.route.index = 15;
@@ -264,7 +277,7 @@ fn sixth_batch_combat_rules_follow_signed_holder() {
                 );
                 submit(
                     &mut back,
-                    Action::Swap(Position::Field(0), Position::Field(4)),
+                    Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Field(4))),
                 );
                 let signed = start(&mut back);
                 let other = back.session().battle_roster(signed.id).unwrap();
@@ -307,14 +320,20 @@ fn torch_reads_actual_copies_and_fixed_first_slots() {
     assert_eq!(bonus(&g, one).power, 90);
     assert_eq!(bonus(&g, five).power, 90);
     assert_eq!(bonus(&g, two).power, 0);
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+    );
     assert_eq!(bonus(&g, two).power, 0);
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Field(2)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Field(2))),
+    );
     assert_eq!(bonus(&g, three).power, 90);
     let mut fork = g.clone();
     submit(
         &mut fork,
-        Action::Swap(Position::Field(0), Position::Bench(1)),
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(1))),
     );
     assert_eq!(bonus(&fork, five).power, 0);
     let battle = start(&mut g);
@@ -329,10 +348,10 @@ fn joint_follow_up_requires_trait_before_spending_and_at_battle() {
     let (mut g, [one, two, ..]) = setup();
     submit(
         &mut g,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Boss,
             options: [100800, 100801].map(|id| SpotlightOption::s2(id).unwrap()),
-        },
+        }),
     );
     let rev = g.decision().0;
     assert!(matches!(
@@ -462,7 +481,7 @@ fn choose(g: &mut DecisionSession, mode: SpotlightMode, n: u32, unit: UnitId) {
         SpotlightOption::s2(n).unwrap(),
         SpotlightOption::s2(if n == 100900 { 100000 } else { 100900 }).unwrap(),
     ];
-    submit(g, Action::OfferSpotlights { mode, options });
+    submit(g, Action::Offer(Offer::Spotlights { mode, options }));
     submit(g, Action::ChooseSpotlight { index: 0, unit });
 }
 fn bonus(g: &DecisionSession, u: UnitId) -> MemberBonuses {
@@ -721,7 +740,7 @@ fn equipment_lights_use_only_holder_materials_and_follow_field_changes() {
         choose(&mut g, SpotlightMode::Boss, id, one);
         for (unit, item) in [(one, basic), (one, pair), (one, privilege), (two, basic)] {
             let instance = g.session.run.add_equipment(item);
-            submit(&mut g, Action::Equip { instance, unit });
+            submit(&mut g, Action::Gear(GearAction::Equip { instance, unit }));
         }
         let member = bonus(&g, one);
         let team = g.session.run.investment_bonuses();
@@ -735,7 +754,7 @@ fn equipment_lights_use_only_holder_materials_and_follow_field_changes() {
         let mut fork = g.clone();
         submit(
             &mut fork,
-            Action::Swap(Position::Field(0), Position::Bench(0)),
+            Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
         );
         assert_eq!(
             fork.session
@@ -808,7 +827,7 @@ fn collectors_count_deployed_materials_without_consuming_a_gear_slot() {
         (five, 350203),
     ] {
         let instance = g.session.run.add_equipment(item);
-        submit(&mut g, Action::Equip { instance, unit });
+        submit(&mut g, Action::Gear(GearAction::Equip { instance, unit }));
     }
     choose(&mut g, SpotlightMode::Boss, 100208, one);
     assert_eq!(g.session.run.spotlight_implant(one), Some(StarBlade));
@@ -825,7 +844,10 @@ fn collectors_count_deployed_materials_without_consuming_a_gear_slot() {
         (bonus(&g, one).front_power, bonus(&g, one).back_power),
         (0, 100)
     );
-    submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(4), Position::Bench(0))),
+    );
     assert_eq!(bonus(&g, one).back_power, 90);
     let h = g.session.run.spotlights.history()[1].handle;
     choose(&mut g, SpotlightMode::Reselect(h), 100300, two);
@@ -1045,10 +1067,10 @@ fn nano_reuses_one_upgrade_on_restart_without_changing_inventory() {
         let instance = g.session.run.add_equipment(item);
         submit(
             &mut g,
-            Action::Equip {
+            Action::Gear(GearAction::Equip {
                 instance,
                 unit: one,
-            },
+            }),
         );
     }
     choose(&mut g, SpotlightMode::Boss, 100201, one);
@@ -1065,10 +1087,10 @@ fn nano_reuses_one_upgrade_on_restart_without_changing_inventory() {
     let instance = mixed.session.run.add_equipment(35030203);
     submit(
         &mut mixed,
-        Action::Equip {
+        Action::Gear(GearAction::Equip {
             instance,
             unit: one,
-        },
+        }),
     );
     let id = start(&mut mixed).id;
     let roster = mixed.session.battle_roster(id).unwrap();
@@ -1125,10 +1147,10 @@ fn alchemy_rejects_unaffordable_choice_then_pays_once_unless_replaced() {
     g.session.run.set_coins(19);
     submit(
         &mut g,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Boss,
             options: [100111, 100112].map(|id| SpotlightOption::s2(id).unwrap()),
-        },
+        }),
     );
     let revision = g.decision().0;
     assert!(matches!(
@@ -1183,9 +1205,15 @@ fn streak_halves_down_and_pauses_when_benched() {
         g.session.run.finish_member_battle(true, false, &mut |_| 0);
     }
     assert_eq!((bonus(&g, one).power, bonus(&g, one).speed), (75, 15));
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+    );
     g.session.run.finish_member_battle(false, true, &mut |_| 0);
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+    );
     assert_eq!(bonus(&g, one).power, 75);
     g.session.run.finish_member_battle(false, false, &mut |_| 0);
     assert_eq!((bonus(&g, one).power, bonus(&g, one).speed), (25, 5));
@@ -1257,13 +1285,13 @@ fn replay_order_and_weights_are_stable() {
 fn earned_reward_and_suppressed_stacks_survive_reselection_in_one_fork() {
     let (mut g, [one, two, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 100106, one);
-    submit(&mut g, Action::RefreshShop);
+    submit(&mut g, Action::Shop(ShopAction::Refresh));
     g.session.run.finish_member_battle(true, false, &mut |_| 0);
     g.session.route.index = 15;
     choose(&mut g, SpotlightMode::Boss, 100407, one);
     let old = g.session.run.spotlights.history()[1].handle;
     let mut fork = g.clone();
-    submit(&mut fork, Action::RefreshShop);
+    submit(&mut fork, Action::Shop(ShopAction::Refresh));
     choose(&mut fork, SpotlightMode::Reselect(old), 100200, two);
     let r = &mut fork.session.run;
     r.enter_member_node();
@@ -1338,7 +1366,10 @@ fn conditional_power_and_lucky_damage_follow_lineup() {
     choose(&mut g, boss, 100000, two);
     assert_eq!(bonus(&g, two).power, 90);
     assert_eq!(bonus(&g, one).power, 0);
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+    );
     assert_eq!(bonus(&g, two).power, 0);
     let mut g = base.clone();
     choose(&mut g, boss, 100003, three);
@@ -1350,10 +1381,10 @@ fn conditional_power_and_lucky_damage_follow_lineup() {
         let instance = g.session.run.add_equipment(item);
         submit(
             &mut g,
-            Action::Equip {
+            Action::Gear(GearAction::Equip {
                 instance,
                 unit: three,
-            },
+            }),
         );
     }
     assert_eq!(
@@ -1382,7 +1413,10 @@ fn conditional_power_and_lucky_damage_follow_lineup() {
         (bonus(&g, one).power, bonus(&g, one).lucky_chance),
         (70, 35)
     );
-    submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(4), Position::Bench(0))),
+    );
     assert_eq!((bonus(&g, one).power, bonus(&g, one).lucky_chance), (70, 0));
 }
 #[test]
@@ -1395,13 +1429,19 @@ fn multiple_shared_traits_count_each_unit_once_and_include_holder() {
             100005 => {
                 assert_eq!(bonus(&g, one).lucky_chance, 30);
                 assert_eq!(bonus(&g, two).lucky_chance, 30);
-                submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
+                submit(
+                    &mut g,
+                    Action::Lineup(LineupAction::Swap(Position::Field(4), Position::Bench(0))),
+                );
                 assert_eq!(bonus(&g, two).lucky_chance, 20);
             }
             100006 => assert_eq!(bonus(&g, one).power, 75),
             _ => assert_eq!((bonus(&g, one).power, bonus(&g, two).power), (38, 6)),
         }
-        submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(1)));
+        submit(
+            &mut g,
+            Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(1))),
+        );
         assert_eq!(bonus(&g, two), MemberBonuses::ZERO);
     }
 }
@@ -1552,7 +1592,7 @@ fn one_manual_refresh_advances_environment_investment_and_spotlight_once() {
 fn refresh_stacks_and_next_entry_credit_are_independent_of_retries() {
     let (mut g, [one, two, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 100100, one);
-    submit(&mut g, Action::RefreshShop);
+    submit(&mut g, Action::Shop(ShopAction::Refresh));
     assert_eq!(bonus(&g, two).power, 1);
     let _ = start(&mut g);
     let ActionResult::Battle(retry) = submit(&mut g, Action::Restart) else {
@@ -1562,12 +1602,18 @@ fn refresh_stacks_and_next_entry_credit_are_independent_of_retries() {
     assert_eq!(g.session().run().free_shop_refreshes(), 1);
     assert_eq!(bonus(&g, two).power, 1);
     let coins = g.session().run().economy.coins();
-    submit(&mut g, Action::RefreshShop);
+    submit(&mut g, Action::Shop(ShopAction::Refresh));
     assert_eq!(g.session().run().economy.coins(), coins);
     assert_eq!(bonus(&g, two).power, 2);
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+    );
     assert_eq!(bonus(&g, two).power, 0);
-    submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+    );
     assert_eq!(bonus(&g, two).power, 2);
 }
 
@@ -1610,7 +1656,10 @@ fn scholar_credits_participation_once_and_scales_with_level() {
         assert_eq!(r.economy.experience(), amount);
         assert_eq!(bonus(&g, two).power, 0);
         assert!(g.session.run.set_shop_progress(7, 0));
-        submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
+        submit(
+            &mut g,
+            Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+        );
         assert_eq!(bonus(&g, one).power, 42);
     }
 }
@@ -1618,7 +1667,10 @@ fn scholar_credits_participation_once_and_scales_with_level() {
 fn copy_ticks_on_bench_and_restarts_after_grant() {
     let (mut g, [_, two, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 100104, two);
-    submit(&mut g, Action::Swap(Position::Field(1), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(1), Position::Bench(0))),
+    );
     let r = &mut g.session.run;
     r.enter_member_node();
     assert_eq!(r.spotlights.history()[0].progress, 1);
@@ -1679,14 +1731,14 @@ fn hunter_grants_two_same_cost_units_or_a_free_reselection() {
 fn advanced_refresh_preserves_half_points_and_one_credit() {
     let (mut g, [one, two, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 100106, one);
-    submit(&mut g, Action::RefreshShop);
+    submit(&mut g, Action::Shop(ShopAction::Refresh));
     let b = bonus(&g, two);
     assert_eq!((b.power, b.power_basis_points), (1, 50));
     assert_eq!(b.saturating_add(b).power, 3);
     let battle = start(&mut g);
     submit(&mut g, win(battle.id, &mut vec![]));
     assert_eq!(g.session().run().free_shop_refreshes(), 1);
-    submit(&mut g, Action::RefreshShop);
+    submit(&mut g, Action::Shop(ShopAction::Refresh));
     assert_eq!(
         (bonus(&g, two).power, bonus(&g, two).power_basis_points),
         (3, 0)
@@ -1725,7 +1777,10 @@ fn hoard_tracks_live_balance_and_giant_blocks_start_until_repositioned() {
         g.step(g.decision().0, Action::Start { seed: 1 }, |_| 0)
             .is_err()
     );
-    submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
+    submit(
+        &mut g,
+        Action::Lineup(LineupAction::Swap(Position::Field(4), Position::Bench(0))),
+    );
     assert!(
         g.session
             .run

@@ -2,13 +2,13 @@
 use super::{
     ActionError, Decision, DecisionSession, Error, Operation, RunSession, State, StepId, actions,
 };
+use crate::route::session::{AhaAction, GearAction, LineupAction, ShopAction};
 use crate::{
     Position, RunState,
     board::BenchOccupant,
-    environment::InvestmentQuality,
-    items::{Consumable, EquipmentLocation, ProjectorKind, ReforgeTarget},
+    items::{Consumable, EquipmentLocation, ReforgeTarget},
     route::{NodeKind, session::AttemptId},
-    spotlight::{SpotlightError, SpotlightMode},
+    spotlight::SpotlightMode,
 };
 
 /// 需要调用方填写参数的操作。每个决策最多开放一类。
@@ -61,7 +61,7 @@ impl RunSession {
                     .ok_or(Error::Action(ActionError::InvalidChoice)),
                 _ => Err(Error::Unexpected),
             },
-            State::Playing(game) => check_playing(game, operation),
+            State::Playing(game) => actions::validate(game, operation),
         }
     }
 
@@ -92,7 +92,7 @@ impl RunSession {
             }
             State::Playing(game) => {
                 let extra = candidates(game, &mut operations);
-                operations.retain(|op| check_playing(game, op).is_ok());
+                operations.retain(|op| actions::validate(game, op).is_ok());
                 extra
             }
         };
@@ -100,87 +100,6 @@ impl RunSession {
             step: self.step,
             operations,
             parameterized,
-        }
-    }
-}
-
-// 只检查候选池能否提供选项。试取首项直接丢弃，不访问会话的随机流。
-fn check_playing(game: &DecisionSession, op: &Operation) -> Result<(), Error> {
-    use Decision as D;
-    use Operation as O;
-    let view = game.decision().1;
-    let session = game.session();
-    let route = session.route();
-    let spotlight = |mode| {
-        game.can_offer_spotlights(mode)
-            .then_some(())
-            .ok_or(Error::Action(ActionError::Spotlight(
-                SpotlightError::Unavailable,
-            )))
-    };
-    match op {
-        O::Reveal => match view {
-            D::NeedSpotlightReselection(handle) => {
-                spotlight(session.run().triggered_spotlight_mode(handle))
-            }
-            D::Preparation if route.current().kind == NodeKind::Encounter => route
-                .check_attempt(session.run())
-                .map_err(|e| Error::Action(ActionError::Start(e))),
-            D::NeedInvestments { requirements, .. } => {
-                use InvestmentQuality::*;
-                let all = [Silver, Gold, Prismatic];
-                let possible = if requirements.is_some() {
-                    &all[..1]
-                } else {
-                    &all
-                };
-                for &quality in possible {
-                    game.draw_investments(quality, |_| 1, |_| 0)
-                        .map_err(Error::Investment)?;
-                }
-                Ok(())
-            }
-            D::InvestmentCrystal(_) | D::Loot { .. } | D::Mining { .. } | D::NeedSupply { .. } => {
-                Ok(())
-            }
-            _ => Err(Error::Unexpected),
-        },
-        O::OpenSpotlight(mode) => spotlight(*mode),
-        O::RefreshSlot(i) => match view {
-            D::InvestmentSlots { .. } => game
-                .draw_investment_replacement(*i, |_| 1, |_| 0)
-                .map(|_| ())
-                .map_err(Error::Investment),
-            D::Spotlights { .. } => game
-                .draw_s2_spotlight_replacement(*i, |_| 0)
-                .map(|_| ())
-                .map_err(|e| Error::Action(ActionError::Spotlight(e))),
-            _ => Err(Error::Unexpected),
-        },
-        O::Refresh => match view {
-            D::Chimeras(offer) if offer.can_refresh => Ok(()),
-            D::RefreshableSupply(_)
-            | D::Encounters {
-                refresh_available: true,
-                ..
-            } => Ok(()),
-            D::Encounters { options, pool, .. }
-                if pool
-                    .pairs_for(session.run(), route.plane(), Some(options))
-                    .next()
-                    .is_none() =>
-            {
-                Err(Error::Action(ActionError::InvalidEncounter))
-            }
-            D::Chimeras(_) | D::Encounters { .. } => {
-                Err(Error::Action(ActionError::RefreshUnavailable))
-            }
-            _ => Err(Error::Unexpected),
-        },
-        _ => {
-            let mut drops = Vec::new();
-            let command = actions::command(game, op.clone(), &mut drops, || 0)?;
-            game.check_command(command).map_err(Error::Action)
         }
     }
 }
@@ -240,7 +159,6 @@ fn candidates(game: &DecisionSession, ops: &mut Vec<Operation>) -> Option<Parame
                 }
                 ops.push(O::RefreshSlot(index))
             }
-            ops.extend([O::ReturnToPreparation, O::CancelSpotlightReselection]);
         }
         D::SilverWolf { options, .. } => choices(ops, options.len()),
         D::Svarog(options) => choices(ops, options.len()),
@@ -265,15 +183,19 @@ fn candidates(game: &DecisionSession, ops: &mut Vec<Operation>) -> Option<Parame
                         .map(|(i, _)| O::RefreshSlot(i)),
                 );
             }
-            ops.push(O::ReturnToPreparation);
         }
         D::Supply(groups) | D::RefreshableSupply(groups) => {
             choices(ops, groups.len());
             if matches!(view, D::RefreshableSupply(_)) {
                 ops.push(O::Refresh)
             }
-            ops.push(O::ReturnToPreparation)
         }
+    }
+    if view.can_return_to_preparation() {
+        ops.push(O::ReturnToPreparation);
+    }
+    if matches!(view, D::Spotlights { .. }) {
+        ops.push(O::CancelSpotlightReselection);
     }
     None
 }
@@ -291,27 +213,18 @@ fn swaps(run: &RunState, area: Movement, ops: &mut Vec<Operation>) {
         .map(|(i, x)| (Position::Field(i), x.is_some()))
         .collect();
     if !matches!(area, Movement::Field) {
-        slots.extend(
-            run.board
-                .bench()
-                .iter()
-                .enumerate()
-                .map(|(i, x)| (Position::Bench(i), x.is_some())),
-        );
-    }
-    if matches!(area, Movement::All) {
-        slots.extend(
-            run.board
-                .overflow()
-                .iter()
-                .enumerate()
-                .map(|(i, x)| (Position::Overflow(i), x.is_some())),
-        );
+        for (position, slot) in run.board.reserve_slots() {
+            if matches!(area, Movement::FieldAndBench) && matches!(position, Position::Overflow(_))
+            {
+                break;
+            }
+            slots.push((position, slot.is_some()));
+        }
     }
     for (i, &(a, left)) in slots.iter().enumerate() {
         for &(b, right) in &slots[i + 1..] {
             if left || right {
-                ops.push(Operation::Swap(a, b));
+                ops.push(Operation::Lineup(LineupAction::Swap(a, b)));
             }
         }
     }
@@ -336,27 +249,38 @@ fn preparation(game: &DecisionSession, ops: &mut Vec<Operation>) {
             ops.extend(run.tea_options().into_iter().skip(1).map(O::TeaOption));
         }
     }
-    ops.extend([O::BuyXp, O::RefreshShop, O::LockShop(!run.shop.locked())]);
+    ops.extend([
+        O::Shop(ShopAction::BuyXp),
+        O::Shop(ShopAction::Refresh),
+        O::Shop(ShopAction::Lock(!run.shop.locked())),
+    ]);
     for (i, offer) in run.shop.offers().iter().enumerate() {
         if offer.is_some() {
-            ops.push(O::Buy(i))
+            ops.push(O::Shop(ShopAction::Buy(i)))
         }
     }
     if run.aha_offer_price().is_some() {
-        ops.push(O::BuyAha)
+        ops.push(O::Shop(ShopAction::BuyAha))
     }
     if let Some(market) = run.jade_market() {
-        ops.extend(market.offers().map(|offer| O::BuyJade(offer.sku)));
+        ops.extend(
+            market
+                .offers()
+                .map(|offer| O::Shop(ShopAction::BuyJade(offer.sku))),
+        );
         if market.can_refresh() {
-            ops.push(O::RefreshJade);
+            ops.push(O::Shop(ShopAction::RefreshJade));
         }
     }
     if let Some(shop) = run.traits.trailblaze_shop() {
         if shop.is_open() {
-            ops.extend(shop.offers().map(|(i, _)| O::BuyTrailblaze(i)));
-            ops.push(O::CloseTrailblaze);
+            ops.extend(
+                shop.offers()
+                    .map(|(i, _)| O::Shop(ShopAction::BuyTrailblaze(i))),
+            );
+            ops.push(O::Shop(ShopAction::CloseTrailblaze));
         } else {
-            ops.push(O::OpenTrailblaze)
+            ops.push(O::Shop(ShopAction::OpenTrailblaze))
         }
     }
     ops.extend(
@@ -377,22 +301,23 @@ fn preparation(game: &DecisionSession, ops: &mut Vec<Operation>) {
         run.imbibitor_options()
             .iter()
             .copied()
-            .map(O::ChooseImbibitorTrait),
+            .map(|id| O::Lineup(LineupAction::ChooseImbibitorTrait(id))),
     );
     ops.extend(
         game.session()
             .phainon_sacrifices()
             .into_iter()
-            .map(|(owner, source, _)| O::SacrificeToPhainon { owner, source }),
+            .map(|(owner, source, _)| {
+                O::Lineup(LineupAction::SacrificeToPhainon { owner, source })
+            }),
     );
     if run.s2_tier(crate::traits::DANCE) > 0 {
         for (i, &left) in run.board.field().iter().enumerate() {
             if let Some(first) = left {
                 ops.extend(
-                    run.board.field()[i + 1..]
-                        .iter()
-                        .flatten()
-                        .map(|&second| O::ChooseDancePartners { first, second }),
+                    run.board.field()[i + 1..].iter().flatten().map(|&second| {
+                        O::Lineup(LineupAction::ChooseDancePartners { first, second })
+                    }),
                 );
             }
         }
@@ -403,29 +328,23 @@ fn preparation(game: &DecisionSession, ops: &mut Vec<Operation>) {
                 .front()
                 .iter()
                 .flatten()
-                .map(|&target| O::ChooseRanger { target }),
+                .map(|&target| O::Lineup(LineupAction::ChooseRanger { target })),
         );
     }
     if run.spotlights.owned().next().is_some() {
         for student in run.board.fielded_units() {
             for mentor in run.board.fielded_units() {
                 if student != mentor {
-                    ops.push(O::ChooseMentor { student, mentor });
+                    ops.push(O::Lineup(LineupAction::ChooseMentor { student, mentor }));
                 }
             }
         }
     }
     swaps(run, Movement::All, ops);
-    for (places, position) in [
-        (run.board.bench(), Position::Bench as fn(usize) -> Position),
-        (run.board.overflow(), Position::Overflow),
-    ] {
-        for (i, slot) in places.iter().enumerate() {
-            if let Some(BenchOccupant::Box(_)) = slot {
-                let pos = position(i);
-                ops.push(O::ViewBox(pos));
-                ops.extend((0..4).map(|choice| O::ChooseBox(pos, choice)));
-            }
+    for (pos, slot) in run.board.reserve_slots() {
+        if let Some(BenchOccupant::Box(_)) = slot {
+            ops.push(O::Gear(GearAction::ViewBox(pos)));
+            ops.extend((0..4).map(|choice| O::Gear(GearAction::ChooseBox(pos, choice))));
         }
     }
     inventory(run, ops);
@@ -440,73 +359,80 @@ fn inventory(run: &RunState, ops: &mut Vec<Operation>) {
         .filter(|piece| piece.location == EquipmentLocation::Bag)
         .map(|piece| piece.instance_id);
     for first in bag.clone() {
-        ops.push(O::SellEquipment(first));
+        ops.push(O::Gear(GearAction::SellEquipment(first)));
         if run.items.furnace_uses() > 0 {
-            ops.push(O::UseFurnace(ReforgeTarget::BagEquipment(first)))
+            ops.push(O::Gear(GearAction::UseFurnace(
+                ReforgeTarget::BagEquipment(first),
+            )))
         }
         // 合成成功沿用第一件实例号，两种次序都保留。
         for second in bag.clone() {
             if first != second {
-                ops.push(O::CombineInBag(first, second));
+                ops.push(O::Gear(GearAction::CombineInBag(first, second)));
             }
         }
     }
+    let has_wrench = run.items.removal_wrench_uses() > 0 || run.items.has_precision_wrench();
+    let projectors = run.items.projectors();
     for (unit, _) in run.units() {
-        ops.push(O::Sell(unit));
+        ops.push(O::Lineup(LineupAction::Sell(unit)));
         if run.items.lucky_tokens() > 0 {
-            ops.push(O::UseLuckyToken(unit))
+            ops.push(O::Gear(GearAction::UseLuckyToken(unit)))
         }
         if run.items.furnace_uses() > 0 {
-            ops.push(O::UseFurnace(ReforgeTarget::Character(unit)))
+            ops.push(O::Gear(GearAction::UseFurnace(ReforgeTarget::Character(
+                unit,
+            ))))
         }
-        if run.items.removal_wrench_uses() > 0
-            || run
-                .items
-                .consumables()
-                .iter()
-                .any(|x| x.kind == Consumable::PrecisionWrench)
-        {
-            ops.push(O::UseWrench(unit))
+        if has_wrench {
+            ops.push(O::Gear(GearAction::UseWrench(unit)))
         }
-        for kind in ProjectorKind::ALL {
-            if run.items.projector_uses(kind) > 0 {
-                ops.push(O::UseProjector { kind, target: unit })
+        for (kind, uses) in projectors {
+            if uses > 0 {
+                ops.push(O::Gear(GearAction::UseProjector { kind, target: unit }))
             }
         }
-        ops.extend(bag.clone().map(|instance| O::Equip { instance, unit }));
+        ops.extend(
+            bag.clone()
+                .map(|instance| O::Gear(GearAction::Equip { instance, unit })),
+        );
     }
     for item in run.items.aha_bag() {
         let instance = item.instance_id;
-        ops.push(O::EquipAha(instance));
+        ops.push(O::Aha(AhaAction::Equip(instance)));
         ops.extend(
             run.units()
-                .map(|(unit, _)| O::EquipAhaOnCharacter { instance, unit }),
+                .map(|(unit, _)| O::Aha(AhaAction::EquipOnCharacter { instance, unit })),
         );
     }
     for item in run.items.consumables() {
         let id = item.id;
         match item.kind {
             Consumable::PrivilegeCard | Consumable::ChamberCard => {
-                ops.extend(run.items.equipment().iter().map(|piece| O::UsePrivilege {
-                    card: id,
-                    instance: piece.instance_id,
+                ops.extend(run.items.equipment().iter().map(|piece| {
+                    O::Gear(GearAction::UsePrivilege {
+                        card: id,
+                        instance: piece.instance_id,
+                    })
                 }));
             }
-            Consumable::AhaRemovalWrench => ops.push(O::UseAhaWrench(id)),
+            Consumable::AhaRemovalWrench => ops.push(O::Aha(AhaAction::UseWrench(id))),
             Consumable::AhaPrivilegeCard | Consumable::AhaFurnace => {
                 for piece in run.traits.aha_slots().iter().flatten() {
                     let target = piece.instance_id;
                     if item.kind == Consumable::AhaPrivilegeCard {
-                        ops.push(O::UseAhaPrivilege { card: id, target })
+                        ops.push(O::Aha(AhaAction::UsePrivilege { card: id, target }))
                     } else {
-                        ops.push(O::ViewAhaFurnace {
+                        ops.push(O::Aha(AhaAction::ViewFurnace {
                             furnace: id,
                             target,
-                        });
-                        ops.extend((0..4).map(|choice| O::UseAhaFurnace {
-                            furnace: id,
-                            target,
-                            choice,
+                        }));
+                        ops.extend((0..4).map(|choice| {
+                            O::Aha(AhaAction::UseFurnace {
+                                furnace: id,
+                                target,
+                                choice,
+                            })
                         }));
                     }
                 }

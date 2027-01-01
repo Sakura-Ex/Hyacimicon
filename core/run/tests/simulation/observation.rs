@@ -1,4 +1,5 @@
 use super::*;
+use run_core::route::session::{LineupAction, ShopAction};
 use run_core::{
     companion::SupplyReward,
     items::{CrystalDrop, CrystalQuality, CrystalReward, EquipmentBoxKind, InvestmentCrystal},
@@ -222,7 +223,7 @@ pub(super) fn choose(view: &Observation) -> Op {
             .all(Option::is_none)
         {
             for op in ops {
-                if let Op::Swap(Position::Field(i), other) = op
+                if let Op::Lineup(LineupAction::Swap(Position::Field(i), other)) = op
                     && *i < r.board.front_len
                     && match *other {
                         Position::Field(j) => {
@@ -234,7 +235,10 @@ pub(super) fn choose(view: &Observation) -> Op {
                     return op.clone();
                 }
             }
-            if let Some(op) = ops.iter().find(|op| matches!(op, Op::Buy(_))) {
+            if let Some(op) = ops
+                .iter()
+                .find(|op| matches!(op, Op::Shop(ShopAction::Buy(_))))
+            {
                 return op.clone();
             }
         }
@@ -258,7 +262,7 @@ pub(super) fn choose(view: &Observation) -> Op {
         .find(|op| {
             matches!(
                 op,
-                Op::ChooseSpotlight { .. } | Op::RefreshSlot(_) | Op::Sell(_)
+                Op::ChooseSpotlight { .. } | Op::RefreshSlot(_) | Op::Lineup(LineupAction::Sell(_))
             )
         })
         .unwrap_or_else(|| panic!("no scripted action at {:?}: {ops:?}", view.menu))

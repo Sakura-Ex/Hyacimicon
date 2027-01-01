@@ -1,5 +1,6 @@
 //! 通过整局的晶矿、换位和道具操作构造局面，并复核诊断回放。
 use super::*;
+use run_core::route::session::{GearAction, LineupAction, ShopAction};
 use run_core::{
     Position, UnitId,
     board::FieldOccupant,
@@ -65,7 +66,10 @@ pub(super) fn field(g: &mut RunSession, role: u32, slot: usize) -> UnitId {
         })
         .unwrap();
     if position != Position::Field(slot) {
-        step(g, Op::Swap(Position::Field(slot), position));
+        step(
+            g,
+            Op::Lineup(LineupAction::Swap(Position::Field(slot), position)),
+        );
     }
     unit
 }
@@ -113,14 +117,16 @@ fn train_inventory_and_buying_are_replayable_through_visible_actions() {
         ],
     );
     while g.observe().run.unwrap().board.population_limit < 3 {
-        step(&mut g, Op::BuyXp);
+        step(&mut g, Op::Shop(ShopAction::BuyXp));
     }
     let welt = field(&mut g, 100402, 0);
     field(&mut g, 122402, 1);
     let sunday = field(&mut g, 131302, 2);
-    let use_copy = |target| Op::UseProjector {
-        kind: ProjectorKind::InternTrailblaze,
-        target,
+    let use_copy = |target| {
+        Op::Gear(GearAction::UseProjector {
+            kind: ProjectorKind::InternTrailblaze,
+            target,
+        })
     };
     rejected(&mut g, use_copy(sunday));
     let outside = g
@@ -156,12 +162,16 @@ fn train_inventory_and_buying_are_replayable_through_visible_actions() {
     );
     for _ in 0..8 {
         let view = g.observe();
-        if view.actions.operations.contains(&Op::OpenTrailblaze) {
+        if view
+            .actions
+            .operations
+            .contains(&Op::Shop(ShopAction::OpenTrailblaze))
+        {
             break;
         }
         step(&mut g, super::observation::choose(&view));
     }
-    step(&mut g, Op::OpenTrailblaze);
+    step(&mut g, Op::Shop(ShopAction::OpenTrailblaze));
     let train = |g: &RunSession| g.observe().run.unwrap().shop.train.unwrap();
     let before = train(&g);
     assert_eq!(before.pam_remaining, Some(500));
@@ -173,7 +183,7 @@ fn train_inventory_and_buying_are_replayable_through_visible_actions() {
         .iter()
         .find(|(_, item)| item.price <= before.power)
         .unwrap();
-    let op = Op::BuyTrailblaze(*i);
+    let op = Op::Shop(ShopAction::BuyTrailblaze(*i));
     assert!(g.observe().actions.operations.contains(&op));
     let mut fork = g.fork().unwrap();
     step(&mut fork, op.clone());
@@ -184,9 +194,9 @@ fn train_inventory_and_buying_are_replayable_through_visible_actions() {
     assert_eq!(bought.spent, item.price);
     assert_eq!(bought.pam_remaining, Some(500 - item.price));
     assert_eq!(bought.offers.len(), 4);
-    step(&mut g, Op::CloseTrailblaze);
+    step(&mut g, Op::Shop(ShopAction::CloseTrailblaze));
     assert!(train(&g).offers.is_empty());
-    step(&mut g, Op::OpenTrailblaze);
+    step(&mut g, Op::Shop(ShopAction::OpenTrailblaze));
     assert_eq!(train(&g), bought);
     check_replay(&g);
 }
@@ -220,12 +230,12 @@ fn ordinary_privilege_card_selects_bag_and_equipped_gear_by_instance() {
         .unwrap();
     step(
         &mut g,
-        Op::Equip {
+        Op::Gear(GearAction::Equip {
             instance: second,
             unit,
-        },
+        }),
     );
-    let upgrade = |instance| Op::UsePrivilege { card, instance };
+    let upgrade = |instance| Op::Gear(GearAction::UsePrivilege { card, instance });
     rejected(&mut g, upgrade(basic));
     verify_actions(&g, &upgrade(first));
     assert!(g.observe().actions.operations.contains(&upgrade(second)));
@@ -256,9 +266,9 @@ fn phainon_uses_the_chosen_material_once_per_preparation() {
         .actions
         .operations
         .iter()
-        .find(|op| matches!(op, Op::SacrificeToPhainon { owner:id,.. } if *id==owner))
+        .find(|op| matches!(op, Op::Lineup(LineupAction::SacrificeToPhainon { owner:id,.. }) if *id==owner))
         .unwrap();
-    let Op::SacrificeToPhainon { source, .. } = *op else {
+    let Op::Lineup(LineupAction::SacrificeToPhainon { source, .. }) = *op else {
         unreachable!()
     };
     let amount = obs
@@ -273,10 +283,10 @@ fn phainon_uses_the_chosen_material_once_per_preparation() {
         .unwrap();
     rejected(
         &mut g,
-        Op::SacrificeToPhainon {
+        Op::Lineup(LineupAction::SacrificeToPhainon {
             owner,
             source: owner,
-        },
+        }),
     );
     verify_actions(&g, op);
     step(&mut g, op.clone());
@@ -286,7 +296,7 @@ fn phainon_uses_the_chosen_material_once_per_preparation() {
             .actions
             .operations
             .iter()
-            .any(|op| matches!(op, Op::SacrificeToPhainon { .. }))
+            .any(|op| matches!(op, Op::Lineup(LineupAction::SacrificeToPhainon { .. })))
     );
     let run = after.run.unwrap();
     assert_eq!(run.traits.phainon_flame, amount);
@@ -309,30 +319,36 @@ fn lineup(
 fn dance_and_ranger_validate_fielded_units_and_follow_battle_positions() {
     let mut g = preparation(&[130602, 130702, 150402], &[Reward::Coins(50)]);
     while g.observe().run.unwrap().board.population_limit < 3 {
-        step(&mut g, Op::BuyXp);
+        step(&mut g, Op::Shop(ShopAction::BuyXp));
     }
     let first = field(&mut g, 130602, 0);
     let second = field(&mut g, 130702, 1);
     let other = field(&mut g, 150402, 2);
-    rejected(&mut g, Op::ChooseRanger { target: other });
-    let pair = Op::ChooseDancePartners { first, second };
+    rejected(
+        &mut g,
+        Op::Lineup(LineupAction::ChooseRanger { target: other }),
+    );
+    let pair = Op::Lineup(LineupAction::ChooseDancePartners { first, second });
     verify_actions(&g, &pair);
     rejected(
         &mut g,
-        Op::ChooseDancePartners {
+        Op::Lineup(LineupAction::ChooseDancePartners {
             first,
             second: first,
-        },
+        }),
     );
     rejected(
         &mut g,
-        Op::ChooseDancePartners {
+        Op::Lineup(LineupAction::ChooseDancePartners {
             first,
             second: other,
-        },
+        }),
     );
     step(&mut g, pair);
-    step(&mut g, Op::ChooseRanger { target: first });
+    step(
+        &mut g,
+        Op::Lineup(LineupAction::ChooseRanger { target: first }),
+    );
     let check = |g: &RunSession, expected| {
         let mut fork = g.fork().unwrap();
         let roster = lineup(&mut fork);
@@ -341,9 +357,15 @@ fn dance_and_ranger_validate_fielded_units_and_follow_battle_positions() {
     };
     check(&g, Some(first));
     let back = g.observe().run.unwrap().board.front_len;
-    let swap = Op::Swap(Position::Field(0), Position::Field(back));
+    let swap = Op::Lineup(LineupAction::Swap(
+        Position::Field(0),
+        Position::Field(back),
+    ));
     step(&mut g, swap.clone());
-    rejected(&mut g, Op::ChooseRanger { target: first });
+    rejected(
+        &mut g,
+        Op::Lineup(LineupAction::ChooseRanger { target: first }),
+    );
     check(&g, None);
     step(&mut g, swap);
     check(&g, Some(first));
@@ -356,8 +378,17 @@ fn dance_and_ranger_validate_fielded_units_and_follow_battle_positions() {
         .iter()
         .position(Option::is_none)
         .unwrap();
-    step(&mut g, Op::Swap(Position::Field(1), Position::Bench(free)));
-    rejected(&mut g, Op::ChooseDancePartners { first, second });
+    step(
+        &mut g,
+        Op::Lineup(LineupAction::Swap(
+            Position::Field(1),
+            Position::Bench(free),
+        )),
+    );
+    rejected(
+        &mut g,
+        Op::Lineup(LineupAction::ChooseDancePartners { first, second }),
+    );
     assert!(lineup(&mut g.fork().unwrap()).dance_partners.is_none());
     check_replay(&g);
 }
@@ -373,9 +404,12 @@ fn only_choices(g: &mut RunSession, expected: usize) {
             .all(|op| matches!(op, Op::Choose(_)))
     );
     rejected(g, Op::Start);
-    rejected(g, Op::RefreshShop);
+    rejected(g, Op::Shop(ShopAction::Refresh));
     rejected(g, Op::Wait(1));
-    rejected(g, Op::Swap(Position::Field(0), Position::Bench(0)));
+    rejected(
+        g,
+        Op::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
+    );
     rejected(g, Op::ReturnToSelection);
     rejected(g, Op::Choose(usize::MAX));
     verify_actions(g, &actions.operations[0]);
@@ -506,7 +540,7 @@ fn three_star_clara_can_unlock_five_more_selections_once() {
         };
         assert_eq!(choices.len(), 4);
         assert!(choices.iter().all(|(id, _)| id.number() != 5001));
-        rejected(&mut g, Op::SellEquipment(0));
+        rejected(&mut g, Op::Gear(GearAction::SellEquipment(0)));
         step(&mut g, Op::Choose(3));
     }
     assert_eq!(g.observe().run.unwrap().traits.svarog_pending, 0);
@@ -558,10 +592,14 @@ fn jade_purchase_and_reroll_round_trip_through_legal_actions_forks_and_trace() {
     let before = market(&g).unwrap();
     assert_eq!(before.rank, 3);
     let sku = before.rotating[0].unwrap().sku;
-    let op = Op::BuyJade(sku);
+    let op = Op::Shop(ShopAction::BuyJade(sku));
     let offers = g.legal_actions();
     assert!(offers.operations.contains(&op));
-    assert!(offers.operations.contains(&Op::RefreshJade));
+    assert!(
+        offers
+            .operations
+            .contains(&Op::Shop(ShopAction::RefreshJade))
+    );
     g.validate_action(offers.step, &op).unwrap();
     assert_eq!(market(&g), Some(before));
     let mut fork = g.fork().unwrap();
@@ -569,7 +607,7 @@ fn jade_purchase_and_reroll_round_trip_through_legal_actions_forks_and_trace() {
         step(game, op.clone());
         rejected(game, op.clone());
         assert_eq!(market(game).unwrap().rotating[0], None);
-        step(game, Op::RefreshJade);
+        step(game, Op::Shop(ShopAction::RefreshJade));
         let new = market(game).unwrap();
         assert_eq!(new.signature, before.signature);
         assert_eq!(new.offers().count(), 4);
@@ -583,7 +621,7 @@ fn switching_three_garden_members_in_shows_recruits_only_when_the_menu_opens() {
     use run_core::simulation::observation::Menu;
     let mut g = preparation(&[140502, 140402, 140602], &[Reward::Coins(50)]);
     while g.observe().run.unwrap().board.population_limit < 3 {
-        step(&mut g, Op::BuyXp);
+        step(&mut g, Op::Shop(ShopAction::BuyXp));
     }
     reposition_before_spotlight(&mut g);
     step(&mut g, Op::ReturnToPreparation);
@@ -632,7 +670,7 @@ fn every_opening_role_keeps_its_identity_in_the_battle_input() {
         let mut g = preparation(&[role], &[Reward::Coins(40)]);
         // 帕姆王和丹恒·腾荒需要额外的后排位置，保留开局前台。
         while g.observe().run.unwrap().board.population_limit < 5 {
-            step(&mut g, Op::BuyXp);
+            step(&mut g, Op::Shop(ShopAction::BuyXp));
         }
         let slot = if currency_wars_rules::requires_back_row(role) {
             g.observe().run.unwrap().board.front_len
@@ -653,7 +691,7 @@ fn every_opening_role_keeps_its_identity_in_the_battle_input() {
             .actions
             .operations
             .into_iter()
-            .find(|op| matches!(op, Op::ChooseImbibitorTrait(_)))
+            .find(|op| matches!(op, Op::Lineup(LineupAction::ChooseImbibitorTrait(_))))
         {
             step(&mut g, op);
         }

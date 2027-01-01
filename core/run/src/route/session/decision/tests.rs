@@ -1,3 +1,4 @@
+use crate::route::session::{Offer, Reroll};
 mod encounter;
 mod refresh;
 mod spotlight;
@@ -69,17 +70,21 @@ fn replay_third_plane_with_reroll_gift_and_supply() {
     let options = [302901, 100301, 303001].map(|id| InvestmentId::from_id(id).unwrap());
     submit(
         &mut game,
-        Action::OfferInvestments {
+        Action::Offer(Offer::Investments {
             options,
             refreshes: 1,
-        },
+        }),
     );
     let id = game.decision().0;
     let mut reroll = options;
     reroll[0] = InvestmentId::from_id(302501).unwrap();
     assert_eq!(
-        game.step(id, Action::RefreshInvestments(reroll), |_| panic!())
-            .unwrap_err(),
+        game.step(
+            id,
+            Action::Reroll(Reroll::Investments(reroll)),
+            |_| panic!()
+        )
+        .unwrap_err(),
         ActionError::Investment(InvestmentChoiceError::MissingPeppy)
     );
     assert_eq!(
@@ -93,7 +98,7 @@ fn replay_third_plane_with_reroll_gift_and_supply() {
         )
     );
     reroll[0] = InvestmentId::from_id(302701).unwrap();
-    submit(&mut game, Action::RefreshInvestments(reroll));
+    submit(&mut game, Action::Reroll(Reroll::Investments(reroll)));
     assert_eq!(
         game.step(id, Action::Choose(0), |_| panic!()).unwrap_err(),
         ActionError::StaleDecision
@@ -156,7 +161,13 @@ fn replay_third_plane_with_reroll_gift_and_supply() {
         character,
         equipment: &[],
     }];
-    submit(&mut game, Action::OfferSupply(&choices));
+    submit(
+        &mut game,
+        Action::Offer(Offer::Supply {
+            options: &choices,
+            refreshable: false,
+        }),
+    );
     assert!(matches!(game.decision().1, Decision::Supply([group]) if group.character == character));
     submit(&mut game, Action::Choose(0));
     assert_eq!(game.session().route().current().id, "3-4");
@@ -198,10 +209,10 @@ fn strategy_master_grant_resumes_after_nested_gold_choice() {
     ];
     submit(
         &mut game,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options: offers,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     let ticket = game.decision().0;
     submit(&mut game, Action::Choose(0));
@@ -223,10 +234,10 @@ fn strategy_master_grant_resumes_after_nested_gold_choice() {
     assert_eq!(
         game.step(
             ticket,
-            Action::OfferInvestments {
+            Action::Offer(Offer::Investments {
                 options,
                 refreshes: 3
-            },
+            }),
             |_| panic!()
         )
         .unwrap_err(),
@@ -235,10 +246,10 @@ fn strategy_master_grant_resumes_after_nested_gold_choice() {
     let mut locked = game.clone();
     submit(
         &mut locked,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options,
             base_refreshes_per_slot: 0,
-        },
+        }),
     );
     assert_eq!(
         locked.decision().1,
@@ -254,28 +265,28 @@ fn strategy_master_grant_resumes_after_nested_gold_choice() {
     );
     submit(
         &mut game,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     let mut next = options;
     next[1] = InvestmentId::from_id(200801).unwrap();
     submit(
         &mut game,
-        Action::RefreshInvestmentSlot {
+        Action::Reroll(Reroll::InvestmentSlot {
             index: 1,
             replacement: next[1],
-        },
+        }),
     );
     let before = game.decision().0;
     assert_eq!(
         game.step(
             before,
-            Action::RefreshInvestmentSlot {
+            Action::Reroll(Reroll::InvestmentSlot {
                 index: 0,
                 replacement: options[1]
-            },
+            }),
             |_| panic!()
         )
         .unwrap_err(),
@@ -299,7 +310,7 @@ fn strategy_master_grant_resumes_after_nested_gold_choice() {
         assert!(!options.contains(&replacement));
         submit(
             &mut fork,
-            Action::RefreshInvestmentSlot { index, replacement },
+            Action::Reroll(Reroll::InvestmentSlot { index, replacement }),
         );
     }
     assert!(fork.session().route().investment_refresh_locked());

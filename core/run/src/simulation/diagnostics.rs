@@ -11,6 +11,8 @@ pub enum Draw {
 }
 mod operation;
 mod snapshot;
+#[cfg(test)]
+mod tests;
 pub use operation::*;
 pub use snapshot::*;
 /// 可见候选按格位排列，使用游戏定义编号。节点按正式入场次数计。
@@ -220,10 +222,10 @@ impl RunSession {
     /// 自动重放全部记录，包括只推进了一部分的对局。
     ///
     /// ```
-    /// use run_core::simulation::{Operation, RunSession};
+    /// use run_core::simulation::{Operation, RunSession, ShopAction};
     /// let mut game = RunSession::with_trace(42, true);
     /// game.submit(game.decision().0, Operation::Choose(0)).unwrap();
-    /// game.submit(game.decision().0, Operation::LockShop(true)).unwrap();
+    /// game.submit(game.decision().0, Operation::Shop(ShopAction::Lock(true))).unwrap();
     /// let replay = RunSession::replay_all(game.trace().unwrap().clone()).unwrap();
     /// assert!(replay.game().unwrap().run().shop().locked());
     /// replay.verify_complete().unwrap();
@@ -272,84 +274,7 @@ pub fn companion_name(id: crate::companion::CompanionId) -> Option<&'static str>
     .get(usize::from(id.0.checked_sub(1)?))
     .copied()
 }
-/// 4.8 图鉴环境名。
-pub fn portal_name(id: PortalId) -> &'static str {
-    match id.number() {
-        101 => "火药味",
-        102 => "特权阶级",
-        103 => "增发货币",
-        104 => "深井角斗场",
-        105 => "经济过热",
-        106 => "二手市场",
-        107 => "人身意外险",
-        108 => "过剩经费",
-        109 => "人才引进",
-        110 => "彩虹时代",
-        111 => "黄金时代",
-        112 => "白银时代",
-        113 => "蓝海",
-        114 => "轮岗",
-        115 => "三星佩佩",
-        116 => "粗星佩佩",
-        117 => "战争边疆",
-        118 => "劳务派遣合同",
-        119 => "经济严重过热",
-        120 => "长线利好",
-        121 => "人才下沉",
-        122 => "联席决策",
-        123 => "头彩",
-        124 => "尾彩",
-        131 => "红钻贵族",
-        132 => "蓝钻贵族",
-        133 => "英雄登场",
-        134 => "命运礼物",
-        135 => "银•金•彩",
-        136 => "战力提升",
-        137 => "战力飙升",
-        138 => "成功经验",
-        144 => "人才储备",
-        145 => "进化算法",
-        146 => "敌后破坏",
-        147 => "策略大师",
-        149 => "提前登场",
-        150 => "刷刷刷",
-        151 => "光环采购",
-        152 => "青梅牛马",
-        2101 => "仙舟舰队邀请",
-        2102 => "奇兽花园邀请",
-        2103 => "幻月游戏邀请",
-        2104 => "星间旅人邀请",
-        2105 => "开拓银轨邀请",
-        2107 => "星核猎手邀请",
-        2108 => "小小巨人邀请",
-        2109 => "梦境交织邀请",
-        2110 => "黄金大饭店邀请",
-        2111 => "追击邀请",
-        2112 => "持续伤害邀请",
-        2113 => "群攻邀请",
-        2114 => "连击邀请",
-        2115 => "击破邀请",
-        2116 => "召唤邀请",
-        2117 => "欢愉邀请",
-        2118 => "反击邀请",
-        2119 => "能量邀请",
-        2201 => "仙舟舰队概念股",
-        2202 => "奇兽花园概念股",
-        2203 => "幻月游戏概念股",
-        2204 => "开拓银轨概念股",
-        2205 => "千星商会概念股",
-        2206 => "追击概念股",
-        2207 => "持续伤害概念股",
-        2208 => "群攻概念股",
-        2209 => "连击概念股",
-        2210 => "击破概念股",
-        2211 => "召唤概念股",
-        2212 => "欢愉概念股",
-        2213 => "反击概念股",
-        2214 => "能量概念股",
-        _ => unreachable!(),
-    }
-}
+pub use super::opening::portal_name;
 /// 幻月游戏三条子规则的图鉴名称。
 pub fn moon_name(route: crate::traits::MoonRoute) -> &'static str {
     match route {

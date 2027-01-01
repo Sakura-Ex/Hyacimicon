@@ -91,7 +91,7 @@ impl DecisionSession {
     }
 
     /// 根据本局可用的定义和整数权重试抽两项。按定义 ID 去重，零权重排除。
-    /// 试抽重选保留机会，成功提交 [super::Action::OfferSpotlights] 后才消耗。
+    /// 试抽重选保留机会，成功提交 [super::Offer::Spotlights] 后才消耗。
     pub fn draw_spotlights(
         &self,
         mode: SpotlightMode,
@@ -111,7 +111,7 @@ impl DecisionSession {
     }
 
     /// 单格试抽前核对当前菜单、格位、金币和本轮去重记录。
-    /// 成功提交 [super::Action::RefreshSpotlight] 时才扣款、计次、替换候选。
+    /// 成功提交 [super::Reroll::Spotlight] 时才扣款、计次、替换候选。
     pub fn draw_spotlight_replacement(
         &self,
         index: usize,

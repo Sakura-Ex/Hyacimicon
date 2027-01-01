@@ -1,4 +1,5 @@
 use super::*;
+use crate::route::session::{LineupAction, Offer};
 use crate::{
     RunState, Unit,
     items::{EquipmentBoxKind, GrantedCrystalReward as R},
@@ -87,10 +88,10 @@ fn calling_counts_an_operational_spotlight_for_combat_bonuses() {
         .into_decisions(|_| 0);
     game.step(
         game.decision().0,
-        Action::OfferSpotlights {
+        Action::Offer(Offer::Spotlights {
             mode: SpotlightMode::Moon,
             options: [100100, 100400].map(|id| SpotlightOption::s2(id).unwrap()),
-        },
+        }),
         |_| 0,
     )
     .unwrap();
@@ -168,10 +169,10 @@ fn calling_uses_a_separate_slot_and_pauses_across_swaps() {
     let mut game = MatchSession::new(run, RouteProgress::default())
         .unwrap()
         .into_decisions(|_| 0);
-    let offer = Action::OfferSpotlights {
+    let offer = Action::Offer(Offer::Spotlights {
         mode: SpotlightMode::Moon,
         options: [100105, 100400].map(|id| SpotlightOption::s2(id).unwrap()),
-    };
+    });
     game.step(game.decision().0, offer, |_| 0).unwrap();
     game.step(
         game.decision().0,
@@ -183,7 +184,7 @@ fn calling_uses_a_separate_slot_and_pauses_across_swaps() {
     for enabled in [false, true, false, true] {
         game.step(
             game.decision().0,
-            Action::Swap(Position::Field(4), Position::Bench(0)),
+            Action::Lineup(LineupAction::Swap(Position::Field(4), Position::Bench(0))),
             |_| 0,
         )
         .unwrap();

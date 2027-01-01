@@ -1,4 +1,5 @@
 use super::*;
+use crate::route::session::{GearAction, Offer};
 use crate::{
     route::{NodeKind, SupplyOption},
     tests::state,
@@ -1759,11 +1760,11 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 let mut game = MatchSession::new(run, route).unwrap().into_decisions(|_| 0);
                 game.step(
                     game.decision().0,
-                    Action::OfferEncounters {
+                    Action::Offer(Offer::Encounters {
                         options: [1, 4],
                         pool: EncounterPool::AllFour,
                         refreshable: false,
-                    },
+                    }),
                     |_| 0,
                 )
                 .unwrap();
@@ -2658,10 +2659,10 @@ fn endorsement_finishes_the_choice_before_dealing_and_only_replaces_new_rewards(
     let options = [331401, 300101, 300201].map(|id| InvestmentId::from_id(id).unwrap());
     game.step(
         game.decision().0,
-        Action::OfferInvestments {
+        Action::Offer(Offer::Investments {
             options,
             refreshes: 0,
-        },
+        }),
         |_| panic!(),
     )
     .unwrap();
@@ -2980,8 +2981,12 @@ fn lucky_crafts_and_recommendations_resolve_once() {
     let mut game = MatchSession::new(run, route)
         .unwrap()
         .into_decisions(|_| panic!());
-    game.step(game.decision().0, Action::CombineInBag(b, a), |_| panic!())
-        .unwrap();
+    game.step(
+        game.decision().0,
+        Action::Gear(GearAction::CombineInBag(b, a)),
+        |_| panic!(),
+    )
+    .unwrap();
     assert_eq!(
         (
             game.session().run().items.lucky_tokens(),
@@ -2990,8 +2995,12 @@ fn lucky_crafts_and_recommendations_resolve_once() {
         (3, 3)
     );
     for (unit, expected) in [(huohuo, 35030407), (both, 47030408)] {
-        game.step(game.decision().0, Action::UseLuckyToken(unit), |n| n - 1)
-            .unwrap();
+        game.step(
+            game.decision().0,
+            Action::Gear(GearAction::UseLuckyToken(unit)),
+            |n| n - 1,
+        )
+        .unwrap();
         let (
             id,
             Decision::LuckyToken {

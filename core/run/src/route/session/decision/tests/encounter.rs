@@ -1,5 +1,6 @@
 use super::*;
 use crate::route::EnvironmentRoute;
+use crate::route::session::{Offer, Reroll};
 use EncounterPool::*;
 
 fn game(index: usize, environment: EnvironmentRoute, front: bool) -> DecisionSession {
@@ -20,11 +21,11 @@ fn game(index: usize, environment: EnvironmentRoute, front: bool) -> DecisionSes
 }
 
 fn offer(options: [u8; 2], pool: EncounterPool, refreshable: bool) -> Action<'static> {
-    Action::OfferEncounters {
+    Action::Offer(Offer::Encounters {
         options,
         pool,
         refreshable,
-    }
+    })
 }
 
 fn rejected(game: &mut DecisionSession, action: Action<'_>, expected: ActionError) {
@@ -66,13 +67,13 @@ fn encounter_gate_keeps_preparation_and_respects_the_actual_route() {
     submit(&mut converted, offer([1, 3], Standard, true));
     rejected(
         &mut converted,
-        Action::RefreshEncounters([1, 2]),
+        Action::Reroll(Reroll::Encounters([1, 2])),
         ActionError::InvalidEncounter,
     );
-    submit(&mut converted, Action::RefreshEncounters([2, 3]));
+    submit(&mut converted, Action::Reroll(Reroll::Encounters([2, 3])));
     rejected(
         &mut converted,
-        Action::RefreshEncounters([1, 3]),
+        Action::Reroll(Reroll::Encounters([1, 3])),
         ActionError::RefreshUnavailable,
     );
     let chosen = battle(
@@ -233,11 +234,11 @@ fn encounter_uses_the_two_remaining_difficulties_and_survives_a_restart() {
     );
     rejected(
         &mut main,
-        Action::RefreshEncounters([1, 3]),
+        Action::Reroll(Reroll::Encounters([1, 3])),
         ActionError::InvalidEncounter,
     );
     let mut fork = main.clone();
-    submit(&mut main, Action::RefreshEncounters([2, 3]));
+    submit(&mut main, Action::Reroll(Reroll::Encounters([2, 3])));
     assert_eq!(
         main.step(
             old,
@@ -312,7 +313,7 @@ fn ordinary_encounter_offers_allow_plane_two_and_confirmed_unlocks() {
     submit(&mut second, offer([2, 3], Standard, false));
     rejected(
         &mut second,
-        Action::RefreshEncounters([1, 3]),
+        Action::Reroll(Reroll::Encounters([1, 3])),
         ActionError::RefreshUnavailable,
     );
     assert_eq!(

@@ -19,7 +19,7 @@ pub struct Snapshot {
     pub train_shop: Option<TrainShopState>,
     pub chamber: crate::traits::Chamber,
     pub jade: Option<crate::traits::JadeMarket>,
-    pub projectors: [(crate::items::ProjectorKind, u32); 6],
+    pub projectors: [(crate::items::ProjectorKind, u32); crate::items::ProjectorKind::ALL.len()],
     pub furnace_uses: u32,
     pub lucky_tokens: u32,
     pub wrench_uses: u32,
@@ -140,22 +140,9 @@ impl Snapshot {
                 place(id, Position::Field(i));
             }
         }
-        for (position, slot) in run
-            .board
-            .bench()
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (Position::Bench(i), s))
-            .chain(
-                run.board
-                    .overflow()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| (Position::Overflow(i), s)),
-            )
-        {
+        for (position, slot) in run.board.reserve_slots() {
             match slot {
-                Some(BenchOccupant::Unit(id)) => place(*id, position),
+                Some(BenchOccupant::Unit(id)) => place(id, position),
                 Some(BenchOccupant::Box(b)) => boxes.push((position, b.kind)),
                 None => {}
             }
@@ -168,8 +155,7 @@ impl Snapshot {
             shop_locked: run.shop.locked(),
             chamber: run.chamber(),
             jade: run.jade_market().copied(),
-            projectors: crate::items::ProjectorKind::ALL
-                .map(|kind| (kind, run.items.projector_uses(kind))),
+            projectors: run.items.projectors(),
             furnace_uses: run.items.furnace_uses(),
             lucky_tokens: run.items.lucky_tokens(),
             wrench_uses: run.items.removal_wrench_uses(),

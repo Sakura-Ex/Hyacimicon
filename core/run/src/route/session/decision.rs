@@ -10,6 +10,8 @@ mod tests;
 
 pub use draw::InvestmentDrawError;
 pub use encounter::EncounterPool;
+pub use menus::{Offer, Reroll};
+pub use preparation::{AhaAction, GearAction, LineupAction, ShopAction};
 
 use super::{
     AttemptId, BattleReport, BattleStart, CrystalDrop, CrystalId, FinishNodeError,
@@ -24,7 +26,6 @@ use crate::{
     route::InvestmentId,
     shop::{BuyXpError, PurchaseError},
     spotlight::{SpotlightError, SpotlightMode, SpotlightOption},
-    traits::TraitId,
 };
 use menus::Menu;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -151,6 +152,17 @@ pub enum Decision<'a> {
 }
 
 impl Decision<'_> {
+    pub(crate) fn can_return_to_preparation(self) -> bool {
+        matches!(
+            self,
+            Self::Investments { .. }
+                | Self::InvestmentSlots { .. }
+                | Self::Supply(_)
+                | Self::RefreshableSupply(_)
+                | Self::Spotlights { .. }
+        )
+    }
+
     pub(crate) fn can_open_crystal(self) -> bool {
         matches!(
             self,
@@ -172,28 +184,14 @@ impl Decision<'_> {
 /// 调用方提交的一个动作。时间按毫秒，候选、货架和场格从零起算。
 #[derive(Debug)]
 pub enum Action<'a> {
-    /// 备战完成后，在当前遭遇节点提交两档难度和已确认的账号权限。
-    OfferEncounters {
-        options: [u8; 2],
-        pool: EncounterPool,
-        refreshable: bool,
-    },
-    /// 一次替换两个难度。提交顺序为低难度在左。
-    RefreshEncounters([u8; 2]),
+    /// 调用方已知的整批候选。打开后保留已展示的顺序和刷新次数。
+    Offer(Offer<'a>),
+    /// 替换已展示的候选。每次只提交本轮实际发生的变化。
+    Reroll(Reroll<'a>),
     /// 确认当前遭遇分支并签发本场战斗。
     ChooseEncounter {
         index: usize,
         seed: u64,
-    },
-    /// 打开已知的光环二选一。重选机会在成功打开时消耗。
-    OfferSpotlights {
-        mode: SpotlightMode,
-        options: [SpotlightOption; 2],
-    },
-    /// 只替换一格光环，成功后付费。
-    RefreshSpotlight {
-        index: usize,
-        replacement: SpotlightOption,
     },
     /// 为当前场上的目标确认一项光环。
     ChooseSpotlight {
@@ -206,30 +204,6 @@ pub enum Action<'a> {
     ReturnToPreparation,
     /// 保留候选和刷新进度，继续未完成的选择。
     ReturnToSelection,
-    /// 整组刷新回放。追加选择和银·金·彩使用逐格入口。
-    OfferInvestments {
-        options: [InvestmentId; 3],
-        refreshes: u8,
-    },
-    /// 整组回放一次提交三格。
-    RefreshInvestments([InvestmentId; 3]),
-    /// 逐格展示投资。基础次数为零时禁止刷新，解锁后常规投资加上环境次数，每格最多 255 次。
-    /// 追加投资用路线指定次数。
-    OfferInvestmentSlots {
-        options: [InvestmentId; 3],
-        base_refreshes_per_slot: u8,
-    },
-    /// 按零基下标替换一格，保留原品质和其他候选。
-    RefreshInvestmentSlot {
-        index: usize,
-        replacement: InvestmentId,
-    },
-    /// 补给按显示顺序提交。角色和装备须在本局目录中，成功后会话保存这批候选。
-    OfferSupply(&'a [SupplyOption<'a>]),
-    /// 已确认有全盘刷新时提供本轮补给。
-    OfferRefreshableSupply(&'a [SupplyOption<'a>]),
-    /// 提交与当前补给组数相同的整批替换结果。
-    RefreshSupply(&'a [SupplyOption<'a>]),
     /// 选择投资、补给、独家代言或好运令牌的选项下标。
     Choose(usize),
     /// 补充当前晶矿的内容。奖励只在开矿后入账。
@@ -239,92 +213,18 @@ pub enum Action<'a> {
         rare: bool,
     },
     OpenCrystal(CrystalId),
-    Buy(usize),
+    /// 普通货架、阿哈商品、列车商店和翡翠黑市。购买下标以当前货架为准。
+    Shop(ShopAction),
+    /// 阵容调整和角色选择。暂停战斗或临时返回备战时只能在允许的区域换位。
+    Lineup(LineupAction),
+    /// 使用角色装备、消耗品、箱典和聘用书。实例编号在本局内有效。
+    Gear(GearAction),
+    /// 阿哈专属栏的穿戴、卸下、升级和重铸。普通装备使用 [GearAction]。
+    Aha(AhaAction),
     /// 选中奇美拉并消耗匹配的奇美拉投影仪或零食。
     UseGardenItem {
         item: crate::items::ConsumableId,
         target: crate::traits::Chimera,
-    },
-    /// 本节点首次开店时揭示货位。
-    OpenTrailblaze,
-    BuyTrailblaze(usize),
-    BuyJade(crate::traits::JadeSku),
-    RefreshJade,
-    CloseTrailblaze,
-    BuyAha,
-    /// 将专属栏的一件装备穿给阿哈。
-    EquipAha(crate::items::AhaEquipmentId),
-    /// 将专属栏的一件装备穿给普通角色，需持有独乐乐不如众乐乐。
-    EquipAhaOnCharacter {
-        instance: crate::items::AhaEquipmentId,
-        unit: UnitId,
-    },
-    UseAhaWrench(crate::items::ConsumableId),
-    UseAhaPrivilege {
-        card: crate::items::ConsumableId,
-        target: crate::items::AhaEquipmentId,
-    },
-    ViewAhaFurnace {
-        furnace: crate::items::ConsumableId,
-        target: crate::items::AhaEquipmentId,
-    },
-    UseAhaFurnace {
-        furnace: crate::items::ConsumableId,
-        target: crate::items::AhaEquipmentId,
-        choice: usize,
-    },
-    RefreshChimeras,
-    BuyXp,
-    RefreshShop,
-    LockShop(bool),
-    Sell(UnitId),
-    /// 出售指定实例的部品栏装备。
-    SellEquipment(u32),
-    /// 在正常备战阶段对指定角色使用一枚投影仪。
-    UseProjector {
-        kind: crate::items::ProjectorKind,
-        target: UnitId,
-    },
-    /// 优先用精密扳手卸下指定角色的装备。
-    UseWrench(UnitId),
-    /// 用普通冶金炉重铸部品栏装备或指定角色穿戴的装备。
-    UseFurnace(crate::items::ReforgeTarget),
-    /// 从该角色的推荐装备中抽取四件，使用 Choose 选一件放入部品栏。
-    UseLuckyToken(UnitId),
-    /// 使用部品栏中两件装备的实例编号合成。
-    CombineInBag(u32, u32),
-    Swap(Position, Position),
-    Equip {
-        instance: u32,
-        unit: UnitId,
-    },
-    /// 揭晓箱典或聘用书的四个选项。重复查看沿用首次结果。
-    ViewBox(Position),
-    ChooseBox(Position, usize),
-    /// 消耗指定普通特权卡升级装备，产物回到部品栏。
-    UsePrivilege {
-        card: crate::items::ConsumableId,
-        instance: u32,
-    },
-    /// 将一张符合条件的卡转化为场上白厄的永久薪火。
-    SacrificeToPhainon {
-        owner: UnitId,
-        source: UnitId,
-    },
-    /// 为梦境交织指定两位场上舞伴。
-    ChooseDancePartners {
-        first: UnitId,
-        second: UnitId,
-    },
-    /// 任命一名前台角色为巡海游侠。
-    ChooseRanger {
-        target: UnitId,
-    },
-    ChooseImbibitorTrait(TraitId),
-    /// 为持有从师的场上角色指定另一名场上角色为师父。
-    ChooseMentor {
-        student: UnitId,
-        mentor: UnitId,
     },
     /// 推进备战时间，处理限时刷新和倒计时。
     Wait(u32),
@@ -430,16 +330,16 @@ impl MatchSession {
     ///
     /// ```
     /// use run_core::{Layout, RunState, route::RouteProgress, board::CharacterCatalog};
-    /// use run_core::route::session::{Action, ActionError, Decision, MatchSession};
+    /// use run_core::route::session::{Action, ActionError, Decision, MatchSession, ShopAction};
     /// let catalog = CharacterCatalog::new([vec![], vec![], vec![], vec![], vec![]]);
     /// let run = RunState::empty(Layout { offers: 3, field: 4, bench: 2 }, catalog.into());
     /// let session = MatchSession::new(run, RouteProgress::default()).unwrap();
     /// let mut game = session.into_decisions(|_| 0);
     /// let (id, decision) = game.decision();
     /// assert_eq!(decision, Decision::Preparation);
-    /// game.step(id, Action::LockShop(true), |_| 0).unwrap();
+    /// game.step(id, Action::Shop(ShopAction::Lock(true)), |_| 0).unwrap();
     /// assert!(game.session().run().shop().locked());
-    /// assert!(matches!(game.step(id, Action::LockShop(false), |_| 0), Err(ActionError::StaleDecision)));
+    /// assert!(matches!(game.step(id, Action::Shop(ShopAction::Lock(false)), |_| 0), Err(ActionError::StaleDecision)));
     /// ```
     pub fn into_decisions(mut self, mut below: impl FnMut(usize) -> usize) -> DecisionSession {
         if let Some(run) = self.between_battles() {
@@ -607,43 +507,14 @@ impl DecisionSession {
         use ActionResult as R;
         use Decision as D;
 
+        match action {
+            A::Offer(offer) => return self.offer(offer).map(|()| R::Applied),
+            A::Reroll(reroll) => return self.reroll(reroll, below).map(|()| R::Applied),
+            A::Choose(index) => return self.choose(index, below).map(|()| R::Applied),
+            _ => {}
+        }
+
         match (self.next_decision(), action) {
-            (D::SilverWolf { .. }, A::Choose(i)) => {
-                if !self.session.run.pick_console(i) {
-                    return Err(E::InvalidChoice);
-                }
-            }
-            (D::Svarog(_), A::Choose(i)) => {
-                if !self.session.run.pick_svarog(i) {
-                    return Err(E::InvalidChoice);
-                }
-            }
-            (D::AhaTemplates(_), A::Choose(i)) => {
-                if !self.session.run.pick_aha_template(i) {
-                    return Err(E::InvalidChoice);
-                }
-            }
-            (
-                D::Preparation,
-                A::OfferEncounters {
-                    options,
-                    pool,
-                    refreshable,
-                },
-            ) => {
-                self.menu = Some(Menu::Encounters(encounter::Round::open(
-                    &self.session,
-                    options,
-                    pool,
-                    refreshable,
-                )?));
-            }
-            (D::Encounters { .. }, A::RefreshEncounters(options)) => {
-                let Some(Menu::Encounters(round)) = &mut self.menu else {
-                    unreachable!()
-                };
-                round.refresh(options)?;
-            }
             (D::Encounters { options, .. }, A::ChooseEncounter { index, seed }) => {
                 let difficulty = *options.get(index).ok_or(E::InvalidChoice)?;
                 let battle = self
@@ -652,22 +523,6 @@ impl DecisionSession {
                     .map_err(E::Start)?;
                 self.menu = None;
                 return Ok(R::Battle(battle));
-            }
-            (
-                D::Preparation | D::NeedSpotlightReselection(_),
-                A::OfferSpotlights { mode, options },
-            ) => {
-                let round = crate::spotlight::Round::open(&mut self.session, mode, options)
-                    .map_err(E::Spotlight)?;
-                self.menu = Some(Menu::Spotlights(round));
-            }
-            (D::Spotlights { .. }, A::RefreshSpotlight { index, replacement }) => {
-                let Some(Menu::Spotlights(round)) = &mut self.menu else {
-                    unreachable!()
-                };
-                round
-                    .refresh(&mut self.session.run, index, replacement)
-                    .map_err(E::Spotlight)?;
             }
             (D::Spotlights { .. }, A::ChooseSpotlight { index, unit }) => {
                 let Some(Menu::Spotlights(round)) = &self.menu else {
@@ -682,137 +537,18 @@ impl DecisionSession {
             (D::Spotlights { mode, .. }, A::CancelSpotlightReselection) if mode.is_voluntary() => {
                 self.menu = None;
             }
-            (
-                D::Investments { .. }
-                | D::InvestmentSlots { .. }
-                | D::Supply(_)
-                | D::RefreshableSupply(_)
-                | D::Spotlights { .. },
-                A::ReturnToPreparation,
-            ) => {
-                self.preparation_view = true;
+            (view, A::ReturnToPreparation) if view.can_return_to_preparation() => {
+                self.preparation_view = true
             }
             (D::ChoicePreparation { .. }, A::ReturnToSelection) => self.preparation_view = false,
             (
                 D::ChoicePreparation { can_move: true, .. },
-                A::Swap(
+                A::Lineup(LineupAction::Swap(
                     a @ (Position::Field(_) | Position::Bench(_)),
                     b @ (Position::Field(_) | Position::Bench(_)),
-                ),
+                )),
             ) => {
                 self.session.reposition(a, b).map_err(E::Position)?;
-            }
-            (D::NeedInvestments { .. }, A::OfferInvestments { options, refreshes }) => {
-                self.menu = Some(Menu::investments(
-                    &mut self.session,
-                    options,
-                    refreshes,
-                    false,
-                )?);
-            }
-            (
-                D::NeedInvestments { .. },
-                A::OfferInvestmentSlots {
-                    options,
-                    base_refreshes_per_slot,
-                },
-            ) => {
-                self.menu = Some(Menu::investments(
-                    &mut self.session,
-                    options,
-                    base_refreshes_per_slot,
-                    true,
-                )?);
-            }
-            (D::Investments { refreshes: 0, .. }, A::RefreshInvestments(_)) => {
-                return Err(E::RefreshUnavailable);
-            }
-            (D::Investments { .. }, A::RefreshInvestments(options)) => {
-                self.menu
-                    .as_mut()
-                    .ok_or(E::UnexpectedAction)?
-                    .refresh_group(&mut self.session, options)?;
-            }
-            (D::InvestmentSlots { .. }, A::RefreshInvestmentSlot { index, replacement }) => {
-                self.menu
-                    .as_mut()
-                    .ok_or(E::UnexpectedAction)?
-                    .refresh_slot(&mut self.session, index, replacement)?;
-            }
-            (D::NeedSupply { .. }, A::OfferSupply(options)) => {
-                self.menu = Some(Menu::supply(&self.session, options, false)?);
-            }
-            (D::NeedSupply { .. }, A::OfferRefreshableSupply(options)) => {
-                self.menu = Some(Menu::supply(&self.session, options, true)?);
-            }
-            (D::RefreshableSupply(_), A::RefreshSupply(options)) => {
-                self.menu
-                    .as_mut()
-                    .ok_or(E::UnexpectedAction)?
-                    .refresh_supply(&self.session, options)?;
-            }
-            (D::Supply(_), A::RefreshSupply(_)) => return Err(E::RefreshUnavailable),
-            (
-                D::InvestmentSlots { options, .. } | D::Investments { options, .. },
-                A::Choose(index),
-            ) => {
-                let id = *options.get(index).ok_or(E::InvalidChoice)?;
-                self.session
-                    .route
-                    .grant_investment(&mut self.session.run, id, below)
-                    .map_err(E::Investment)?;
-                self.menu = None;
-            }
-            (D::Chimeras(offer), A::Choose(index)) => {
-                let choice = *offer.choices.get(index).ok_or(E::InvalidChoice)?;
-                if !self.session.run.choose_recruitment(choice) {
-                    return Err(E::InvalidChoice);
-                }
-            }
-            (D::Chimeras(_), A::RefreshChimeras) => {
-                self.session
-                    .run
-                    .traits
-                    .refresh_recruitment(below)
-                    .ok_or(E::RefreshUnavailable)?;
-            }
-            (D::Preparation, A::UseLuckyToken(unit)) => {
-                let options = self
-                    .session
-                    .run
-                    .lucky_token_options(unit, below)
-                    .ok_or(E::CannotUseLuckyToken)?;
-                self.menu = Some(Menu::LuckyToken { unit, options });
-            }
-            (D::LuckyToken { options, .. }, A::Choose(index)) => {
-                let item = *options.get(index).ok_or(E::InvalidChoice)?;
-                self.session.run.claim_lucky_token(item);
-                self.menu = None;
-            }
-            (D::Endorsement { options }, A::Choose(index)) => {
-                if index >= options.len() {
-                    return Err(E::InvalidChoice);
-                }
-                self.session
-                    .take_endorsement(index, below)
-                    .map_err(E::Investment)?;
-            }
-            (D::Supply(_) | D::RefreshableSupply(_), A::Choose(index)) => {
-                let Some(Menu::Supply(groups)) = &self.menu else {
-                    unreachable!()
-                };
-                let groups = groups.options();
-                if index >= groups.len() {
-                    return Err(E::InvalidChoice);
-                }
-                self.session.route.grant_supply(
-                    &mut self.session.run,
-                    index,
-                    groups.len(),
-                    |i| groups[i].option(),
-                    below,
-                );
-                self.menu = None;
             }
             (D::InvestmentCrystal(_), A::Drop(drop)) => {
                 return self
@@ -842,61 +578,22 @@ impl DecisionSession {
             (D::Preparation | D::Paused | D::Battle(_), A::EnemyDifficulty(value)) => {
                 self.session.set_base_enemy_difficulty(value);
             }
-            (D::Preparation | D::Paused, A::Swap(a, b)) => {
+            (D::Paused, A::Lineup(LineupAction::Swap(a, b))) => {
                 self.session.reposition(a, b).map_err(E::Position)?
             }
-            (D::Preparation, A::SkipBattle) => {
-                self.session.skip_battle(below).map_err(E::Start)?;
-            }
-            (D::Preparation, A::Start { seed }) => {
-                return self
-                    .session
-                    .start_battle(|| seed)
-                    .map(R::Battle)
-                    .map_err(E::Start);
-            }
-            (D::ChamberTreasury(_), A::RefreshTreasury) => {
-                if !self.session.run.refresh_chamber(below) {
-                    return Err(E::InvalidChoice);
-                }
-            }
-            (D::ChamberTreasury(_), A::ClaimChamber) => {
-                if !self.session.run.claim_chamber() {
-                    return Err(E::InvalidChoice);
-                }
-            }
-            (D::Preparation, A::RefreshTreasury) => {
-                if !self.session.run.can_refresh_treasury() {
-                    return Err(E::InvalidChoice);
-                }
-                self.session.run.refresh_treasury(below);
-                return Ok(R::Applied);
-            }
-            (D::Preparation, A::RevealMimic) => {
-                self.session
-                    .route
-                    .check_mimic(&self.session.run)
-                    .map_err(E::Finish)?;
-                self.session.run.companion.reveal_mimic(below);
-            }
-            (D::Preparation, A::TeaOption(option, drops)) => {
-                self.validate_drops(drops)?;
-                let (payout, _) = self
-                    .session
-                    .route
-                    .take_tea(&mut self.session.run, option, drops, below)
-                    .map_err(E::Finish)?;
-                return Ok(R::Settlement(payout));
-            }
-            (D::Preparation, A::TeaBreak(drops)) => {
-                self.validate_drops(drops)?;
-                let (payout, _) = self
-                    .session
-                    .claim_tea_break(drops, below)
-                    .map_err(E::Finish)?;
-                return Ok(R::Settlement(payout));
-            }
-            (D::Preparation, action) => return self.session.prepare(action, below),
+            (D::ChamberTreasury(_), A::RefreshTreasury) => self
+                .session
+                .run
+                .refresh_chamber(below)
+                .then_some(())
+                .ok_or(E::InvalidChoice)?,
+            (D::ChamberTreasury(_), A::ClaimChamber) => self
+                .session
+                .run
+                .claim_chamber()
+                .then_some(())
+                .ok_or(E::InvalidChoice)?,
+            (D::Preparation, action) => return self.prepare(action, below),
             (D::Battle(_), A::Restart) => {
                 return self
                     .session
@@ -922,7 +619,7 @@ impl DecisionSession {
                     drops,
                 },
             ) => {
-                self.validate_drops(drops)?;
+                Self::validate_drops(self.session.run(), drops)?;
                 let (payout, _) = self
                     .session
                     .finish_battle_with_report(attempt, result, progress, report, drops, below)
@@ -934,8 +631,67 @@ impl DecisionSession {
         Ok(R::Applied)
     }
 
-    fn validate_drops(&self, drops: &[CrystalDrop]) -> Result<(), ActionError> {
-        if drops.iter().all(|d| d.valid_for(self.session.run())) {
+    fn prepare(
+        &mut self,
+        action: Action<'_>,
+        below: crate::effect::Draw<'_>,
+    ) -> Result<ActionResult, ActionError> {
+        use Action as A;
+        use ActionError as E;
+        use ActionResult as R;
+        let game = &mut self.session;
+        match action {
+            A::SkipBattle => {
+                game.skip_battle(below).map_err(E::Start)?;
+            }
+            A::Start { seed } => {
+                return game.start_battle(|| seed).map(R::Battle).map_err(E::Start);
+            }
+            A::RefreshTreasury => {
+                if !game.run.can_refresh_treasury() {
+                    return Err(E::InvalidChoice);
+                }
+                game.run.refresh_treasury(below);
+            }
+            A::RevealMimic => {
+                game.route.check_mimic(&game.run).map_err(E::Finish)?;
+                game.run.companion.reveal_mimic(below);
+            }
+            A::TeaOption(option, drops) => {
+                Self::validate_drops(game.run(), drops)?;
+                let (payout, _) = game
+                    .route
+                    .take_tea(&mut game.run, option, drops, below)
+                    .map_err(E::Finish)?;
+                return Ok(R::Settlement(payout));
+            }
+            A::TeaBreak(drops) => {
+                Self::validate_drops(game.run(), drops)?;
+                let (payout, _) = game.claim_tea_break(drops, below).map_err(E::Finish)?;
+                return Ok(R::Settlement(payout));
+            }
+            A::Lineup(action) => action.apply(game)?,
+            A::Shop(action) => action.apply(&mut game.run, below)?,
+            A::Gear(action) => return action.apply(self, below),
+            A::Aha(action) => {
+                return action.apply(&mut game.run, below);
+            }
+            A::UseGardenItem { item, target } => game
+                .run
+                .use_garden_item(item, target)
+                .then_some(())
+                .ok_or(E::CannotUseGardenItem)?,
+            A::Wait(ms) => {
+                game.advance_preparation_time(ms, below).map_err(E::Route)?;
+            }
+
+            _ => return Err(E::UnexpectedAction),
+        }
+        Ok(R::Applied)
+    }
+
+    fn validate_drops(run: &crate::RunState, drops: &[CrystalDrop]) -> Result<(), ActionError> {
+        if drops.iter().all(|d| d.valid_for(run)) {
             Ok(())
         } else {
             Err(ActionError::InvalidDrop)

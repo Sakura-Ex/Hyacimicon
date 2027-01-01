@@ -8,7 +8,8 @@ use crate::{
 
 /// 已确定的一项奖励。晶矿和补给可以共用同一组资源与替换规则。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ResolvedReward<C = CrystalDrop> {
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+pub enum ResolvedReward<C = CrystalDrop, R = CharacterId> {
     Crystal(C),
     Coins(u32),
     /// 开矿后增加的普通商店免费手刷次数。
@@ -18,7 +19,7 @@ pub enum ResolvedReward<C = CrystalDrop> {
         changes: u8,
         refreshes: u8,
     },
-    Character(CharacterId),
+    Character(R),
     Equipment(u32),
     Item(Consumable),
     Box(crate::items::EquipmentBoxKind),

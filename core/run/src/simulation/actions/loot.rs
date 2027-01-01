@@ -444,44 +444,32 @@ impl RunSession {
     /// ```
     pub fn finish_with_loot(
         &self,
-        attempt: crate::route::session::AttemptId,
+        attempt: AttemptId,
         result: NodeResult,
         progress: f64,
         report: BattleReport,
     ) -> Result<Operation, Error> {
-        let game = self.game().ok_or(Error::Unexpected)?;
-        let start = game
-            .active_attempt(attempt)
-            .map_err(|e| Error::Action(crate::route::session::ActionError::Finish(e)))?;
-        let lineup = game.lineup(start);
-        let plan = battle_loot(game, start, lineup.as_ref());
-        let regular = plan
-            .iter()
-            .take_while(|(r, _)| matches!(r.trigger, DropTrigger::Exit(_)))
-            .count();
-        let count = (progress.clamp(0., 100.) * regular as f64 / 100.).round() as usize;
-        let drops = plan
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, (rule, drop))| {
-                let earned = match rule.trigger {
-                    DropTrigger::Replaced(_) => true,
-                    DropTrigger::Exit(_) if i < regular => i < count,
-                    DropTrigger::Exit(_) | DropTrigger::Defeat(_) => progress >= 100.,
-                    DropTrigger::HpAtMost(_, hp) => progress >= f64::from(100 - hp),
-                    DropTrigger::ProgressAtLeast(min) => {
-                        settlement_progress(game, result, progress) >= f64::from(min)
-                    }
-                };
-                earned.then_some(drop)
-            })
-            .collect();
-        Ok(Operation::Finish {
-            attempt,
-            result,
-            progress,
-            report,
-            drops,
+        self.finish_plan(attempt, result, progress, report, |_, plan, settled| {
+            let regular = plan
+                .iter()
+                .take_while(|(r, _)| matches!(r.trigger, DropTrigger::Exit(_)))
+                .count();
+            let count = (progress.clamp(0., 100.) * regular as f64 / 100.).round() as usize;
+            let drops = plan
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, (rule, drop))| {
+                    let earned = match rule.trigger {
+                        DropTrigger::Replaced(_) => true,
+                        DropTrigger::Exit(_) if i < regular => i < count,
+                        DropTrigger::Exit(_) | DropTrigger::Defeat(_) => progress >= 100.,
+                        DropTrigger::HpAtMost(_, hp) => progress >= f64::from(100 - hp),
+                        DropTrigger::ProgressAtLeast(min) => settled >= f64::from(min),
+                    };
+                    earned.then_some(drop)
+                })
+                .collect();
+            Ok(drops)
         })
     }
 

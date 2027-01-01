@@ -1,4 +1,5 @@
 use super::*;
+use run_core::route::session::Offer;
 use run_core::{
     Health,
     items::{CrystalDrop, CrystalQuality, CrystalReward},
@@ -408,10 +409,10 @@ fn strategy_master_offers_a_fourth_choice_before_the_last_encounter() {
     let chosen = options.iter().position(|&id| id == target).unwrap();
     game.step(
         ticket,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options,
             base_refreshes_per_slot: 1,
-        },
+        }),
         |_| panic!(),
     )
     .unwrap();

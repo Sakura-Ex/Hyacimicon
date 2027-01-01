@@ -1,4 +1,5 @@
 use super::*;
+use crate::route::session::Reroll;
 use crate::{
     Layout,
     Position::*,
@@ -277,7 +278,8 @@ fn s2_rotation_includes_projector_snack_and_coins_without_making_fake_residents(
         panic!()
     };
     assert!(before.can_refresh);
-    game.step(id, Action::RefreshChimeras, |n| n - 1).unwrap();
+    game.step(id, Action::Reroll(Reroll::Chimeras), |n| n - 1)
+        .unwrap();
     let (id, Decision::Chimeras(offer)) = game.decision() else {
         panic!()
     };

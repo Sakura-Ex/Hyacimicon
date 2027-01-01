@@ -1,5 +1,5 @@
 //! 在当前决策内校验操作。查询保留会话身份，不签发战斗、发放掉落或推进随机流。
-use super::{Action, ActionError, Decision, DecisionSession};
+use super::{Action, ActionError, Decision, DecisionSession, GearAction, LineupAction, ShopAction};
 use crate::route::NodeOutcome;
 
 impl DecisionSession {
@@ -20,7 +20,7 @@ impl DecisionSession {
             }
             (D::Preparation, A::SkipBattle) => route.check_skip(run).map_err(E::Start),
             (D::Battle(_), A::Pause | A::Restart)
-            | (D::Preparation, A::Wait(_) | A::LockShop(_)) => Ok(()),
+            | (D::Preparation, A::Wait(_) | A::Shop(ShopAction::Lock(_))) => Ok(()),
             (
                 D::Battle(_),
                 A::Finish {
@@ -31,7 +31,7 @@ impl DecisionSession {
                     drops,
                 },
             ) => {
-                self.validate_drops(drops)?;
+                Self::validate_drops(run, drops)?;
                 game.check_report(attempt, result, report)
                     .map_err(E::Finish)?;
                 route
@@ -50,11 +50,11 @@ impl DecisionSession {
                 .ok_or(E::InvalidChoice),
             (D::Preparation, A::RevealMimic) => route.check_mimic(run).map_err(E::Finish),
             (D::Preparation, A::TeaOption(option, drops)) => {
-                self.validate_drops(drops)?;
+                Self::validate_drops(run, drops)?;
                 route.check_tea(run, option).map_err(E::Finish)
             }
             (D::Preparation, A::TeaBreak(drops)) => {
-                self.validate_drops(drops)?;
+                Self::validate_drops(run, drops)?;
                 if route.tea_due() {
                     return route
                         .check_tea(run, run.tea_options()[0])
@@ -89,18 +89,18 @@ impl DecisionSession {
             (D::LuckyToken { options, .. }, A::Choose(i)) => {
                 options.get(i).map(|_| ()).ok_or(E::InvalidChoice)
             }
-            (D::Preparation, A::SellEquipment(id)) => run
+            (D::Preparation, A::Gear(GearAction::SellEquipment(id))) => run
                 .equipment_sale_price(id)
                 .map(|_| ())
                 .ok_or(E::CannotSellEquipment),
-            (D::Preparation, A::RefreshShop) => run
+            (D::Preparation, A::Shop(ShopAction::Refresh)) => run
                 .preview_shop_refresh(crate::shop::SHOP_REFRESH_PRICE)
                 .map(|_| ())
                 .map_err(E::Purchase),
-            (D::Preparation, A::Sell(unit)) => {
+            (D::Preparation, A::Lineup(LineupAction::Sell(unit))) => {
                 run.can_sell_unit(unit).then_some(()).ok_or(E::InvalidUnit)
             }
-            (D::Preparation, A::UseProjector { kind, target }) => run
+            (D::Preparation, A::Gear(GearAction::UseProjector { kind, target })) => run
                 .can_use_projector(kind, target)
                 .then_some(())
                 .ok_or(E::CannotUseProjector),

@@ -1,5 +1,6 @@
 //! 4.8 S2 运营词缀。复用公开操作，先确认抽到的生效编号，再核对扣款和进度。
 use super::*;
+use run_core::route::session::{GearAction, ShopAction};
 use run_core::{
     items::{CrystalDrop, CrystalQuality, CrystalReward},
     transaction::ShopXpPrice,
@@ -216,7 +217,7 @@ fn financing_crisis_charges_the_displayed_price_for_thirty_manual_refreshes() {
         let before = game.observe().run.unwrap();
         assert_eq!(before.shop.refresh_price, 3);
         assert_eq!(before.shop.financing_refreshes_left, Some(left));
-        step(&mut game, Op::RefreshShop);
+        step(&mut game, Op::Shop(ShopAction::Refresh));
         assert_eq!(
             game.game().unwrap().run().economy().coins(),
             before.coins - 3
@@ -232,7 +233,7 @@ fn growing_pains_uses_the_level_before_the_purchase() {
     while game.game().unwrap().run().economy().level() < 8 {
         let before = game.observe().run.unwrap();
         assert_eq!(before.shop.xp_price, ShopXpPrice::Coins(4));
-        step(&mut game, Op::BuyXp);
+        step(&mut game, Op::Shop(ShopAction::BuyXp));
         assert_eq!(
             game.game().unwrap().run().economy().coins(),
             before.coins - 4
@@ -241,7 +242,7 @@ fn growing_pains_uses_the_level_before_the_purchase() {
     let before = game.observe().run.unwrap();
     assert_eq!(before.shop.xp_price, ShopXpPrice::Coins(4));
     assert_eq!(before.shop.xp_coin_loss, 1);
-    step(&mut game, Op::BuyXp);
+    step(&mut game, Op::Shop(ShopAction::BuyXp));
     assert_eq!(
         game.game().unwrap().run().economy().coins(),
         before.coins - 5
@@ -282,10 +283,13 @@ fn craft_previews_leave_the_roll_for_the_committed_action_and_its_fork() {
         .map(|e| e.item.instance_id);
     let (a, b) = (materials.next().unwrap(), materials.next().unwrap());
     assert!(
-        game.submit(before.actions.step, Op::CombineInBag(a, a))
-            .is_err()
+        game.submit(
+            before.actions.step,
+            Op::Gear(GearAction::CombineInBag(a, a))
+        )
+        .is_err()
     );
-    let action = Op::CombineInBag(a, b);
+    let action = Op::Gear(GearAction::CombineInBag(a, b));
     game.validate_action(before.actions.step, &action).unwrap();
     assert_eq!(game.observe(), before);
     let mut fork = game.fork().unwrap();
@@ -332,8 +336,16 @@ fn sold_out_is_visible_but_never_legal_and_replays_at_the_same_index() {
         })
         .expect("a visible sold-out shop");
     let before = game.observe();
-    assert!(!before.actions.operations.contains(&Op::Buy(index)));
-    assert!(game.submit(before.actions.step, Op::Buy(index)).is_err());
+    assert!(
+        !before
+            .actions
+            .operations
+            .contains(&Op::Shop(ShopAction::Buy(index)))
+    );
+    assert!(
+        game.submit(before.actions.step, Op::Shop(ShopAction::Buy(index)))
+            .is_err()
+    );
     assert_eq!(game.observe(), before);
     let fork = game.fork().unwrap();
     assert_eq!(fork.observe().run, before.run);

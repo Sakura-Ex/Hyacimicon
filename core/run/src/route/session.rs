@@ -18,8 +18,9 @@ pub use currency_wars_rules::investment::{
     TraitRules, WaveTarget,
 };
 pub use decision::{
-    Action, ActionError, ActionResult, Decision, DecisionId, DecisionSession, EncounterPool,
-    InvestmentDrawError, SupplyGroup,
+    Action, ActionError, ActionResult, AhaAction, Decision, DecisionId, DecisionSession,
+    EncounterPool, GearAction, InvestmentDrawError, LineupAction, Offer, Reroll, ShopAction,
+    SupplyGroup,
 };
 pub use input::{
     BattleInput, BattleInputError, BattleUnitInput, SilverWolfEffects, TraitRecipient,

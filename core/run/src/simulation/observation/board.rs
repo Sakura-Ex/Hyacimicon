@@ -197,8 +197,7 @@ impl From<&RunState> for Inventory {
             removal_wrench_uses: run.items.removal_wrench_uses(),
             furnace_uses: run.items.furnace_uses(),
             lucky_tokens: run.items.lucky_tokens(),
-            projectors: crate::items::ProjectorKind::ALL
-                .map(|kind| (kind, run.items.projector_uses(kind))),
+            projectors: run.items.projectors(),
             battle_skips: run.effects.remaining_battle_skips(),
             crystals: run.crystals.pending().collect(),
             aha_bag: run.items.aha_bag().to_vec(),

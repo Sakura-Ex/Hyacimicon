@@ -61,9 +61,10 @@ impl CrystalDrop {
 
 /// 节点或母矿掉落的一枚晶矿，发放时取得本局编号。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CrystalDrop {
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+pub struct CrystalDrop<R = crate::CharacterId> {
     pub quality: CrystalQuality,
-    pub contents: Box<[CrystalReward]>,
+    pub contents: Box<[CrystalReward<Self, R>]>,
 }
 
 #[derive(Clone, Debug)]

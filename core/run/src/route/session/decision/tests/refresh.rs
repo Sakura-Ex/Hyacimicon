@@ -1,4 +1,5 @@
 use super::*;
+use crate::route::session::{LineupAction, Offer, Reroll};
 
 fn investment_session(
     effect: u32,
@@ -54,10 +55,10 @@ fn bubble_overrides_regular_rounds_but_preserves_environment_rerolls_and_the_acc
             assert!(
                 g.step(
                     g.decision().0,
-                    Action::OfferInvestmentSlots {
+                    Action::Offer(Offer::InvestmentSlots {
                         options: wrong,
                         base_refreshes_per_slot: 1
-                    },
+                    }),
                     |_| panic!()
                 )
                 .is_err()
@@ -65,10 +66,10 @@ fn bubble_overrides_regular_rounds_but_preserves_environment_rerolls_and_the_acc
             let mut locked = g.clone();
             submit(
                 &mut locked,
-                Action::OfferInvestmentSlots {
+                Action::Offer(Offer::InvestmentSlots {
                     options: initial,
                     base_refreshes_per_slot: 0,
-                },
+                }),
             );
             assert!(matches!(
                 locked.decision().1,
@@ -79,10 +80,10 @@ fn bubble_overrides_regular_rounds_but_preserves_environment_rerolls_and_the_acc
             ));
             submit(
                 &mut g,
-                Action::OfferInvestmentSlots {
+                Action::Offer(Offer::InvestmentSlots {
                     options: initial,
                     base_refreshes_per_slot: 1,
-                },
+                }),
             );
             let Decision::InvestmentSlots { refreshes, .. } = g.decision().1 else {
                 panic!()
@@ -111,10 +112,10 @@ fn bubble_keeps_scheduled_gold_and_master_extra_picks_separate() {
     let before = g.session.run.economy.coins();
     submit(
         &mut g,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options: initial,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     submit(&mut g, Action::Choose(0));
     assert_eq!(g.session.run.economy.coins(), before + 2);
@@ -123,10 +124,10 @@ fn bubble_keeps_scheduled_gold_and_master_extra_picks_separate() {
     assert_eq!(g.session.route.fixed_investment_refreshes(), Some([3; 3]));
     submit(
         &mut g,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options: extra,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     submit(&mut g, Action::Choose(0));
     assert_eq!(g.session.route.master_owned, 2);
@@ -143,7 +144,10 @@ fn bubble_keeps_scheduled_gold_and_master_extra_picks_separate() {
 
 fn replace(g: &mut DecisionSession, index: usize) -> InvestmentId {
     let replacement = g.draw_investment_replacement(index, |_| 1, |_| 0).unwrap();
-    submit(g, Action::RefreshInvestmentSlot { index, replacement });
+    submit(
+        g,
+        Action::Reroll(Reroll::InvestmentSlot { index, replacement }),
+    );
     replacement
 }
 
@@ -158,10 +162,10 @@ fn first_slot_reroll_per_plane_promotes_only_that_slot_in_a_fixed_menu() {
     );
     submit(
         &mut g,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options: initial,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     let id = g.decision().0;
     let old = g.decision().1;
@@ -176,10 +180,10 @@ fn first_slot_reroll_per_plane_promotes_only_that_slot_in_a_fixed_menu() {
         assert!(
             g.step(
                 id,
-                Action::RefreshInvestmentSlot {
+                Action::Reroll(Reroll::InvestmentSlot {
                     index: 0,
                     replacement: bad
-                },
+                }),
                 |_| panic!()
             )
             .is_err()
@@ -214,10 +218,10 @@ fn bonus_and_regular_investments_share_upgrade_but_keep_distinct_difficulty_and_
     let options = [302201, 100101, 100201].map(|n| InvestmentId::from_id(n).unwrap());
     submit(
         &mut g,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     submit(&mut g, Action::Choose(0));
     let points = g.session.run.battle_effects.quality_increase;
@@ -226,10 +230,10 @@ fn bonus_and_regular_investments_share_upgrade_but_keep_distinct_difficulty_and_
     let mut locked = g.clone();
     submit(
         &mut locked,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options: bonus,
             base_refreshes_per_slot: 0,
-        },
+        }),
     );
     assert!(
         locked
@@ -239,10 +243,10 @@ fn bonus_and_regular_investments_share_upgrade_but_keep_distinct_difficulty_and_
     assert!(locked.session.run.companion.investment_refresh_upgrade());
     submit(
         &mut g,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options: bonus,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     assert_eq!(replace(&mut g, 1).quality(), Prismatic);
     assert_eq!(
@@ -262,10 +266,10 @@ fn partner_promotion_follows_investment_upgrade_and_preserves_legacy_group_repla
     initial[0] = InvestmentId::from_id(104201).unwrap();
     submit(
         &mut g,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options: initial,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     submit(&mut g, Action::Choose(0));
     g.session.route.index = 8;
@@ -279,24 +283,24 @@ fn partner_promotion_follows_investment_upgrade_and_preserves_legacy_group_repla
     );
     submit(
         &mut g,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options: screen,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     assert_eq!(replace(&mut g, 0).quality(), Prismatic);
     let mut group = rabbit(false);
     let options = group.draw_investments(Silver, |_| 1, |_| 0).unwrap();
     submit(
         &mut group,
-        Action::OfferInvestments {
+        Action::Offer(Offer::Investments {
             options,
             refreshes: 2,
-        },
+        }),
     );
     let refresh = group.draw_investment_group(|_| 1, |_| 0).unwrap();
     assert_eq!(refresh.map(InvestmentId::quality), [Gold; 3]);
-    submit(&mut group, Action::RefreshInvestments(refresh));
+    submit(&mut group, Action::Reroll(Reroll::Investments(refresh)));
     assert!(!group.session.run.companion.investment_refresh_upgrade());
     let again = group.draw_investment_group(|_| 1, |_| 0).unwrap();
     assert_eq!(again.map(InvestmentId::quality), [Gold; 3]);
@@ -327,10 +331,10 @@ fn generated_choices_use_current_eligibility_and_require_a_separate_commit() {
     );
     submit(
         &mut game,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     let ticket = game.decision().0;
     let replacement = game.draw_investment_replacement(1, |_| 1, |_| 0).unwrap();
@@ -339,10 +343,10 @@ fn generated_choices_use_current_eligibility_and_require_a_separate_commit() {
     assert_eq!(game.decision().0, ticket);
     submit(
         &mut game,
-        Action::RefreshInvestmentSlot {
+        Action::Reroll(Reroll::InvestmentSlot {
             index: 1,
             replacement,
-        },
+        }),
     );
     assert_eq!(
         game.draw_investment_replacement(1, |_| panic!(), |_| panic!()),
@@ -395,10 +399,10 @@ fn mixed_quality_preflights_every_pool_and_draws_in_slot_order() {
         let mut boundary = game.clone();
         submit(
             &mut boundary,
-            Action::OfferInvestmentSlots {
+            Action::Offer(Offer::InvestmentSlots {
                 options,
                 base_refreshes_per_slot: base,
-            },
+            }),
         );
         assert_eq!(
             boundary.decision().1,
@@ -412,10 +416,10 @@ fn mixed_quality_preflights_every_pool_and_draws_in_slot_order() {
     assert_eq!(
         game.step(
             ticket,
-            Action::OfferInvestments {
+            Action::Offer(Offer::Investments {
                 options,
                 refreshes: 2
-            },
+            }),
             |_| panic!()
         )
         .unwrap_err(),
@@ -423,19 +427,19 @@ fn mixed_quality_preflights_every_pool_and_draws_in_slot_order() {
     );
     submit(
         &mut game,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     for remaining in [2, 1, 0] {
         let replacement = game.draw_investment_replacement(1, |_| 1, |_| 0).unwrap();
         submit(
             &mut game,
-            Action::RefreshInvestmentSlot {
+            Action::Reroll(Reroll::InvestmentSlot {
                 index: 1,
                 replacement,
-            },
+            }),
         );
         assert_eq!(
             game.decision().1,
@@ -453,10 +457,10 @@ fn mixed_quality_preflights_every_pool_and_draws_in_slot_order() {
     let mut game = after_battle(16);
     submit(
         &mut game,
-        Action::OfferInvestments {
+        Action::Offer(Offer::Investments {
             options,
             refreshes: 2,
-        },
+        }),
     );
     let id = game.decision().0;
     let reroll = game.draw_investment_group(|_| 1, |_| 0).unwrap();
@@ -472,7 +476,7 @@ fn mixed_quality_preflights_every_pool_and_draws_in_slot_order() {
             }
         )
     );
-    submit(&mut game, Action::RefreshInvestments(reroll));
+    submit(&mut game, Action::Reroll(Reroll::Investments(reroll)));
     assert_eq!(
         game.decision().1,
         Decision::Investments {
@@ -509,10 +513,10 @@ fn slots_keep_quality_and_reject_stale_or_group_actions() {
     let options = [a, b, c];
     submit(
         &mut game,
-        Action::OfferInvestmentSlots {
+        Action::Offer(Offer::InvestmentSlots {
             options,
             base_refreshes_per_slot: 1,
-        },
+        }),
     );
     let held = game.decision().0;
     submit(&mut game, Action::ReturnToPreparation);
@@ -527,7 +531,7 @@ fn slots_keep_quality_and_reject_stale_or_group_actions() {
     assert_eq!(
         game.step(
             view,
-            Action::Swap(Position::Field(0), Position::Bench(0)),
+            Action::Lineup(LineupAction::Swap(Position::Field(0), Position::Bench(0))),
             |_| panic!()
         )
         .unwrap_err(),
@@ -540,7 +544,7 @@ fn slots_keep_quality_and_reject_stale_or_group_actions() {
         ActionError::StaleDecision
     );
     let id = game.decision().0;
-    let change = |index, replacement| Action::RefreshInvestmentSlot { index, replacement };
+    let change = |index, replacement| Action::Reroll(Reroll::InvestmentSlot { index, replacement });
     for (action, expected) in [
         (change(3, d), ActionError::InvalidChoice),
         (
@@ -556,7 +560,7 @@ fn slots_keep_quality_and_reject_stale_or_group_actions() {
             ActionError::Investment(InvestmentChoiceError::Duplicate(a)),
         ),
         (
-            Action::RefreshInvestments([d, b, c]),
+            Action::Reroll(Reroll::Investments([d, b, c])),
             ActionError::UnexpectedAction,
         ),
     ] {
@@ -630,7 +634,13 @@ fn supply_refresh_validates_all_groups_before_spending() {
         equipment: &[],
     };
     let groups = [group(a), group(b), group(a)];
-    submit(&mut game, Action::OfferRefreshableSupply(&groups));
+    submit(
+        &mut game,
+        Action::Offer(Offer::Supply {
+            options: &groups,
+            refreshable: true,
+        }),
+    );
     let id = game.decision().0;
     let bad = [
         group(b),
@@ -641,23 +651,27 @@ fn supply_refresh_validates_all_groups_before_spending() {
         },
     ];
     assert_eq!(
-        game.step(id, Action::RefreshSupply(&bad), |_| panic!())
+        game.step(id, Action::Reroll(Reroll::Supply(&bad)), |_| panic!())
             .unwrap_err(),
         ActionError::Supply(TakeSupplyError::UnknownEquipment(u32::MAX))
     );
     assert_eq!(
-        game.step(id, Action::RefreshSupply(&groups[..2]), |_| panic!())
-            .unwrap_err(),
+        game.step(
+            id,
+            Action::Reroll(Reroll::Supply(&groups[..2])),
+            |_| panic!()
+        )
+        .unwrap_err(),
         ActionError::Choice(ChoiceError::WrongLength)
     );
     assert!(matches!(game.decision().1,Decision::RefreshableSupply(g) if g[0].character==a));
     let mut fork = game.clone();
     let next = [group(b), group(a), group(b)];
-    submit(&mut game, Action::RefreshSupply(&next));
+    submit(&mut game, Action::Reroll(Reroll::Supply(&next)));
     assert!(matches!(game.decision().1,Decision::Supply(g) if g[0].character==b));
     let id = game.decision().0;
     assert_eq!(
-        game.step(id, Action::RefreshSupply(&groups), |_| panic!())
+        game.step(id, Action::Reroll(Reroll::Supply(&groups)), |_| panic!())
             .unwrap_err(),
         ActionError::RefreshUnavailable
     );

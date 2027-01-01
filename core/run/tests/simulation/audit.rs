@@ -1,5 +1,6 @@
 //! 从观察中的实体反推备战指令，独立比较枚举、预检和分叉后的实际提交。
 use super::*;
+use run_core::route::session::{GearAction, LineupAction, ShopAction};
 use run_core::{
     Position,
     items::{Consumable, CrystalReward as Reward, EquipmentBoxKind, ReforgeTarget},
@@ -32,15 +33,15 @@ fn check_entities(g: &RunSession) {
     let board = &run.board;
     let test = |op| check(g, &obs.actions, op);
     for i in 0..=run.shop.offers.len() {
-        test(Op::Buy(i));
+        test(Op::Shop(ShopAction::Buy(i)));
     }
     for op in [
-        Op::BuyAha,
-        Op::BuyXp,
-        Op::RefreshShop,
-        Op::LockShop(!run.shop.locked),
-        Op::OpenTrailblaze,
-        Op::CloseTrailblaze,
+        Op::Shop(ShopAction::BuyAha),
+        Op::Shop(ShopAction::BuyXp),
+        Op::Shop(ShopAction::Refresh),
+        Op::Shop(ShopAction::Lock(!run.shop.locked)),
+        Op::Shop(ShopAction::OpenTrailblaze),
+        Op::Shop(ShopAction::CloseTrailblaze),
         Op::Start,
         Op::Reveal,
         Op::SkipBattle,
@@ -61,9 +62,9 @@ fn check_entities(g: &RunSession) {
         for (i, slot) in slots.iter().enumerate() {
             positions.push((pos(i), slot.is_some()));
             if let Some(Reserve::Box { .. }) = slot {
-                test(Op::ViewBox(pos(i)));
+                test(Op::Gear(GearAction::ViewBox(pos(i))));
                 for choice in 0..=4 {
-                    test(Op::ChooseBox(pos(i), choice));
+                    test(Op::Gear(GearAction::ChooseBox(pos(i), choice)));
                 }
             }
         }
@@ -71,45 +72,49 @@ fn check_entities(g: &RunSession) {
     for (i, &(a, x)) in positions.iter().enumerate() {
         for &(b, y) in &positions[i + 1..] {
             if x || y {
-                test(Op::Swap(a, b));
+                test(Op::Lineup(LineupAction::Swap(a, b)));
             }
         }
     }
     let gear = run.inventory.equipment.iter().map(|p| p.item.instance_id);
     for id in gear.clone() {
-        test(Op::SellEquipment(id));
-        test(Op::UseFurnace(ReforgeTarget::BagEquipment(id)));
+        test(Op::Gear(GearAction::SellEquipment(id)));
+        test(Op::Gear(GearAction::UseFurnace(
+            ReforgeTarget::BagEquipment(id),
+        )));
         for item in &run.inventory.consumables {
-            test(Op::UsePrivilege {
+            test(Op::Gear(GearAction::UsePrivilege {
                 card: item.id,
                 instance: id,
-            });
+            }));
         }
         for other in gear.clone() {
-            test(Op::CombineInBag(id, other));
+            test(Op::Gear(GearAction::CombineInBag(id, other)));
         }
     }
     for card in &board.cards {
         let unit = card.id;
-        test(Op::Sell(unit));
-        test(Op::UseLuckyToken(unit));
-        test(Op::UseWrench(unit));
-        test(Op::UseFurnace(ReforgeTarget::Character(unit)));
+        test(Op::Lineup(LineupAction::Sell(unit)));
+        test(Op::Gear(GearAction::UseLuckyToken(unit)));
+        test(Op::Gear(GearAction::UseWrench(unit)));
+        test(Op::Gear(GearAction::UseFurnace(ReforgeTarget::Character(
+            unit,
+        ))));
         for instance in gear.clone() {
-            test(Op::Equip { instance, unit });
+            test(Op::Gear(GearAction::Equip { instance, unit }));
         }
         for (kind, _) in run.inventory.projectors {
-            test(Op::UseProjector { kind, target: unit });
+            test(Op::Gear(GearAction::UseProjector { kind, target: unit }));
         }
         for other in &board.cards {
-            test(Op::SacrificeToPhainon {
+            test(Op::Lineup(LineupAction::SacrificeToPhainon {
                 owner: unit,
                 source: other.id,
-            });
-            test(Op::ChooseMentor {
+            }));
+            test(Op::Lineup(LineupAction::ChooseMentor {
                 student: unit,
                 mentor: other.id,
-            });
+            }));
         }
     }
     for (item, _) in &run.inventory.crystals {
@@ -147,10 +152,10 @@ fn bag_board_shop_and_item_candidates_match_actual_transactions() {
         .instance_id;
     step(
         &mut g,
-        Op::Equip {
+        Op::Gear(GearAction::Equip {
             instance,
             unit: owner,
-        },
+        }),
     );
     let pos = g
         .observe()
@@ -158,14 +163,14 @@ fn bag_board_shop_and_item_candidates_match_actual_transactions() {
         .operations
         .iter()
         .find_map(|op| {
-            if let Op::ViewBox(pos) = op {
+            if let Op::Gear(GearAction::ViewBox(pos)) = op {
                 Some(*pos)
             } else {
                 None
             }
         })
         .unwrap();
-    let ActionResult::Hiring(options) = step(&mut g, Op::ViewBox(pos)) else {
+    let ActionResult::Hiring(options) = step(&mut g, Op::Gear(GearAction::ViewBox(pos))) else {
         panic!()
     };
     let run = g.observe().run.unwrap();
@@ -180,7 +185,7 @@ fn bag_board_shop_and_item_candidates_match_actual_transactions() {
         })
     );
     check_entities(&g);
-    step(&mut g, Op::UseLuckyToken(owner));
+    step(&mut g, Op::Gear(GearAction::UseLuckyToken(owner)));
     assert!(matches!(g.observe().menu,Menu::LuckyToken {unit,..} if unit==owner));
     check_entities(&g);
     let actions = g.observe().actions;
@@ -201,7 +206,7 @@ fn opening_menu_and_pause_reject_actions_outside_their_scope() {
             Op::Refresh,
             Op::Reveal,
             Op::Start,
-            Op::Buy(0),
+            Op::Shop(ShopAction::Buy(0)),
         ] {
             check(&g, &actions, op)
         }
@@ -221,7 +226,7 @@ fn opening_menu_and_pause_reject_actions_outside_their_scope() {
 fn train_shop_open_and_close_require_an_actual_change() {
     let mut g = super::preparation::preparation(&[100402, 122402], &[Reward::Coins(50)]);
     while g.observe().run.unwrap().board.population_limit < 2 {
-        step(&mut g, Op::BuyXp);
+        step(&mut g, Op::Shop(ShopAction::BuyXp));
     }
     super::preparation::field(&mut g, 100402, 0);
     super::preparation::field(&mut g, 122402, 1);
@@ -231,25 +236,37 @@ fn train_shop_open_and_close_require_an_actual_change() {
     let mut first = None;
     for _ in 0..2 {
         let before = g.observe().actions;
-        check(&g, &before, Op::CloseTrailblaze);
-        assert!(g.submit(before.step, Op::CloseTrailblaze).is_err());
-        g.submit(before.step, Op::OpenTrailblaze).unwrap();
+        check(&g, &before, Op::Shop(ShopAction::CloseTrailblaze));
+        assert!(
+            g.submit(before.step, Op::Shop(ShopAction::CloseTrailblaze))
+                .is_err()
+        );
+        g.submit(before.step, Op::Shop(ShopAction::OpenTrailblaze))
+            .unwrap();
         let state = train(&g);
         assert!(state.open);
         assert!(!state.offers.is_empty());
         let active = g.observe().actions;
         for &(index, _) in &state.offers {
-            check(&g, &active, Op::BuyTrailblaze(index));
+            check(&g, &active, Op::Shop(ShopAction::BuyTrailblaze(index)));
         }
         if let Some(ref prior) = first {
             assert_eq!(prior, &state);
         }
-        check(&g, &active, Op::OpenTrailblaze);
-        assert!(g.submit(active.step, Op::OpenTrailblaze).is_err());
-        g.submit(active.step, Op::CloseTrailblaze).unwrap();
+        check(&g, &active, Op::Shop(ShopAction::OpenTrailblaze));
+        assert!(
+            g.submit(active.step, Op::Shop(ShopAction::OpenTrailblaze))
+                .is_err()
+        );
+        g.submit(active.step, Op::Shop(ShopAction::CloseTrailblaze))
+            .unwrap();
         assert!(train(&g).offers.is_empty());
         for &(index, _) in &state.offers {
-            check(&g, &g.observe().actions, Op::BuyTrailblaze(index));
+            check(
+                &g,
+                &g.observe().actions,
+                Op::Shop(ShopAction::BuyTrailblaze(index)),
+            );
         }
         first = Some(state);
     }
