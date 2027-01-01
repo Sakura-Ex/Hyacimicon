@@ -1,7 +1,7 @@
 //! 已激活奇兽花园的战斗名单。静态属性和角色触发条件均按本次尝试读取。
 use crate::{
-    RunState, generated_run_catalog as data,
-    session::{BattleMember, MemberBonuses},
+    generated_run_catalog as data,
+    route::session::{BattleMember, MemberBonuses},
 };
 
 /// 由指定角色触发的奇美拉效果。触发次数随战斗重置。
@@ -117,23 +117,17 @@ impl super::Garden {
     }
 }
 
-impl RunState {
+impl crate::traits::Traits {
     pub(super) fn active_residents(&self) -> impl Iterator<Item = BattleChimera> + '_ {
         self.garden()
-            .filter(|garden| {
-                self.trait_status(garden.definition.trait_id)
-                    .active_threshold
-                    > 0
-            })
+            .filter(|garden| self.status(garden.definition.trait_id).active_threshold > 0)
             .into_iter()
             .flat_map(super::Garden::bound_residents)
     }
 
     pub(crate) fn battle_garden(&self, members: &[BattleMember]) -> Option<BattleGarden> {
         let garden = self.garden()?;
-        let tier = self
-            .trait_status(garden.definition.trait_id)
-            .active_threshold;
+        let tier = self.status(garden.definition.trait_id).active_threshold;
         if tier == 0 || garden.residents.is_empty() || garden.definition.s2_ids.is_none() {
             return None;
         }

@@ -1,8 +1,9 @@
 use super::*;
 use run_core::{
-    CrystalDrop, CrystalReward, GrantedCrystalReward, TraitKind,
     environment::{TrotterEncounter, TrotterTheme},
+    items::{CrystalDrop, CrystalReward, GrantedCrystalReward},
     route::NodeKind,
+    traits::TraitKind,
 };
 
 fn coin(amount: u32) -> CrystalDrop {
@@ -13,9 +14,9 @@ fn coin(amount: u32) -> CrystalDrop {
 }
 
 fn collect(game: &mut MatchSession, amounts: &[u32]) {
-    let pending: Vec<_> = game.run().pending_crystals().collect();
+    let pending: Vec<_> = game.run().crystals().pending().collect();
     assert_eq!(pending.len(), amounts.len());
-    let before = game.run().coins();
+    let before = game.run().economy().coins();
     for ((crystal, quality), &amount) in pending.into_iter().zip(amounts) {
         assert_eq!(quality, CrystalQuality::Blue);
         assert_eq!(
@@ -24,7 +25,10 @@ fn collect(game: &mut MatchSession, amounts: &[u32]) {
         );
         assert_eq!(game.open_crystal(crystal), None);
     }
-    assert_eq!(game.run().coins(), before + amounts.iter().sum::<u32>());
+    assert_eq!(
+        game.run().economy().coins(),
+        before + amounts.iter().sum::<u32>()
+    );
 }
 
 #[test]
@@ -44,7 +48,7 @@ fn only_reward_battles_use_the_selected_theme_and_their_own_drops() {
             let encounter = encounter.unwrap();
             assert_eq!(encounter.theme, theme);
             rewards.push((node.id, encounter.parameter));
-            let before = game.run().coins();
+            let before = game.run().economy().coins();
             let streak = game.run().win_streak();
             let battle = game.start_battle(|| 42).unwrap();
             assert_eq!(game.route().trotter_encounter(), Some(encounter));
@@ -60,7 +64,7 @@ fn only_reward_battles_use_the_selected_theme_and_their_own_drops() {
             assert!(drops.is_empty());
             assert_eq!(settled.shop_xp, 2);
             assert_eq!(settled.gold.streak_after, streak);
-            assert_eq!(game.run().coins(), before + settled.gold.total());
+            assert_eq!(game.run().economy().coins(), before + settled.gold.total());
             collect(&mut game, observed);
         }
         assert_eq!(
@@ -128,9 +132,9 @@ fn only_the_final_attempt_pays_and_progress_does_not_determine_drops() {
             Err(error)
         );
         assert_eq!(unused, [coin(99)]);
-        assert_eq!(game.run().pending_crystals().len(), 0);
-        assert_eq!(game.run().coins(), 9);
-        assert_eq!(game.run().wish_progress().unwrap().points, 0);
+        assert_eq!(game.run().crystals().pending().len(), 0);
+        assert_eq!(game.run().economy().coins(), 9);
+        assert_eq!(game.run().traits().wish_progress().unwrap().points, 0);
     }
     for observed in [&[2, 3][..], &[20], &[]] {
         let mut branch = game.clone();
@@ -139,7 +143,7 @@ fn only_the_final_attempt_pays_and_progress_does_not_determine_drops() {
             .finish_battle(current.id, NodeResult::Win, 60., &mut drops, |_| 0)
             .unwrap();
         assert!(drops.is_empty());
-        assert_eq!(branch.run().wish_progress().unwrap().points, 3);
+        assert_eq!(branch.run().traits().wish_progress().unwrap().points, 3);
         assert_eq!(
             branch.finish_battle(
                 current.id,
@@ -189,6 +193,6 @@ fn tea_break_replaces_one_eligible_reward_battle_with_its_own_drops() {
             }
             advance(&mut game);
         }
-        assert_eq!(game.run().pending_crystals().len(), 0);
+        assert_eq!(game.run().crystals().pending().len(), 0);
     }
 }

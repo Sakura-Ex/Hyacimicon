@@ -1,5 +1,5 @@
 //! 4.8 GridFightSubTraitBasicInfo 1003021..1003023。只在确认开局时选一次路线。
-use crate::{EquipmentKind, RunState, WishProgress, session::BattleMember};
+use crate::{RunState, items::EquipmentKind, route::session::BattleMember, traits::WishProgress};
 
 const MOON: u32 = 100302;
 
@@ -22,7 +22,7 @@ pub struct MoonGame {
     pub wish: Option<WishProgress>,
     /// 经验十人档的首次奖励已结算。
     pub ascended: bool,
-    /// (光环定义号, 绑定的角色编号)。具体进度见 [RunState::moon_spotlight]。
+    /// (光环定义号, 绑定的角色编号)。具体进度见 [crate::spotlight::Book::moon]。
     pub spotlight: Option<(u32, u32)>,
 }
 
@@ -37,13 +37,14 @@ impl RunState {
         Some(MoonGame {
             route: self.traits.moon?,
             tier: self.s2_tier(MOON),
-            shop_level: self.shop_level(),
-            wish: self.wish_progress(),
+            shop_level: self.economy.level(),
+            wish: self.traits.wish_progress(),
             ascended: self.traits.ascended,
             spotlight: self
-                .moon_spotlight()
+                .spotlights
+                .moon()
                 .and_then(|record| match record.target {
-                    crate::MemberTarget::Character(ch) => {
+                    crate::effect::MemberTarget::Character(ch) => {
                         Some((record.selected.id, self.battle_role(ch)?))
                     }
                     _ => None,

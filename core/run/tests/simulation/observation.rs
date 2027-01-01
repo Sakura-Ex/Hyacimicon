@@ -1,8 +1,8 @@
 use super::*;
 use run_core::{
-    CrystalDrop, CrystalQuality, CrystalReward, EquipmentBoxKind, InvestmentCrystal,
     companion::SupplyReward,
-    session::{BattleInputError, SupplyGroup},
+    items::{CrystalDrop, CrystalQuality, CrystalReward, EquipmentBoxKind, InvestmentCrystal},
+    route::session::{BattleInputError, SupplyGroup},
     simulation::{
         EnemyPreview, ParameterizedAction,
         observation::{Menu, Observation, Supply},
@@ -216,7 +216,7 @@ pub(super) fn choose(view: &Observation) -> Op {
     if matches!(view.menu, Menu::Preparation)
         && let Some(r) = &view.run
     {
-        use run_core::{FieldOccupant, Position};
+        use run_core::{Position, board::FieldOccupant};
         if r.board.field[..r.board.front_len]
             .iter()
             .all(Option::is_none)
@@ -305,7 +305,7 @@ fn an_observation_only_policy_can_reach_the_final_boss() {
                 let count = input.opponents.as_ref().unwrap().members.len();
                 let report = BattleReport {
                     counters: input.roster.counters(),
-                    stats: Some(run_core::session::BattleStats {
+                    stats: Some(run_core::route::session::BattleStats {
                         kills: u16::try_from(count).unwrap(),
                         ..Default::default()
                     }),
@@ -394,7 +394,7 @@ fn observation_can_target_an_extra_trotter_on_the_right() {
                 assert_eq!(battle.enemy_difficulty, expected);
                 assert_eq!(
                     battle.enemy_stats,
-                    run_core::EnemyDifficultyStats::for_plane(battle.plane, expected)
+                    run_core::route::EnemyDifficultyStats::for_plane(battle.plane, expected)
                 );
             }
             return;

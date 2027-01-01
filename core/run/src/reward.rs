@@ -1,6 +1,10 @@
 //! 具体奖励在入账之前确定。数量、随机抽取次数和遭遇倍率分别在各自的来源计算。
 //! 入账接口没有随机源，重复发放保留原内容，每份物品和子矿独立签发实例号。
-use crate::{CharacterId, Consumable, CrystalDrop, CrystalId, RunState, Unit, route::NodeKind};
+use crate::{
+    CharacterId, RunState, Unit,
+    items::{Consumable, CrystalDrop, CrystalId},
+    route::NodeKind,
+};
 
 /// 已确定的一项奖励。晶矿和补给可以共用同一组资源与替换规则。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,7 +21,7 @@ pub enum ResolvedReward<C = CrystalDrop> {
     Character(CharacterId),
     Equipment(u32),
     Item(Consumable),
-    Box(crate::EquipmentBoxKind),
+    Box(crate::items::EquipmentBoxKind),
 }
 
 /// 实际到账内容，包含替换后的装备、道具或金币。子矿只返回本局编号。
@@ -86,15 +90,15 @@ impl RunState {
                 RewardReceipt::Crystal(self.add_crystal(drop.quality, drop.contents))
             }
             ResolvedReward::Coins(amount) => {
-                self.credit(amount);
+                self.economy.credit(amount);
                 RewardReceipt::Coins(amount)
             }
             ResolvedReward::ShopRefreshes(count) => {
-                self.grant_free_refreshes(count);
+                self.economy.grant_free_refreshes(count);
                 RewardReceipt::ShopRefreshes(count)
             }
             ResolvedReward::SpotlightCredits { changes, refreshes } => {
-                self.grant_spotlight_credits(changes, refreshes);
+                self.spotlights.grant_credits(changes, refreshes);
                 RewardReceipt::SpotlightCredits { changes, refreshes }
             }
             ResolvedReward::Character(character) => {
@@ -117,7 +121,10 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EquipmentCatalog, EquipmentKind, ReforgePool, effect::Reward};
+    use crate::{
+        effect::Reward,
+        items::{EquipmentCatalog, EquipmentKind, ReforgePool},
+    };
 
     #[test]
     fn draw_once_for_copies_and_once_per_random_item() {
@@ -143,14 +150,15 @@ mod tests {
         run.grant_effect_reward(Reward::Random(EquipmentKind::Basic, 3), &mut draw);
         assert!(choices.next().is_none());
         assert!(
-            run.equipment()
+            run.items
+                .equipment()
                 .iter()
                 .map(|item| item.definition_id)
                 .eq([3, 3, 3, 1, 2, 3])
         );
-        for (i, item) in run.equipment().iter().enumerate() {
+        for (i, item) in run.items.equipment().iter().enumerate() {
             assert!(
-                run.equipment()[..i]
+                run.items.equipment()[..i]
                     .iter()
                     .all(|other| other.instance_id != item.instance_id)
             );
@@ -160,7 +168,7 @@ mod tests {
     #[test]
     fn receipts_reflect_replacement_by_earlier_items_in_the_same_bundle() {
         let mut run = crate::tests::state();
-        let coins = run.coins();
+        let coins = run.economy.coins();
         let precise = Consumable::PrecisionWrench;
         let ordinary = Consumable::RemovalWrench;
         let actual = run.grant_bundle(Box::new([
@@ -177,7 +185,7 @@ mod tests {
             ]
         );
         run.grant_copies(ResolvedReward::Item(ordinary), 3);
-        assert_eq!(run.coins(), coins + 4);
-        assert_eq!(run.removal_wrench_uses(), 1);
+        assert_eq!(run.economy.coins(), coins + 4);
+        assert_eq!(run.items.removal_wrench_uses(), 1);
     }
 }

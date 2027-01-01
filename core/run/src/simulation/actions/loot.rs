@@ -1,10 +1,16 @@
 //! S2 训练用晶矿。按奖励组合和实测样本推算，已知掉落由 Finish 直接传入。
 use super::{BattleReport, CrystalDrop, Draws, Error, NodeKind, NodeResult, Operation, Stream};
 use crate::{
-    Consumable as Item, CrystalQuality as Q, CrystalReward as R, EquipmentBoxKind as GearBox,
     RunState,
-    items::{DICE, WEALTH_DIAMOND},
-    route::NodeId,
+    items::{
+        Consumable as Item, CrystalQuality as Q, CrystalReward as R, DICE,
+        EquipmentBoxKind as GearBox, WEALTH_DIAMOND,
+    },
+    opponents::{EnemyLineup, SpawnId},
+    route::{
+        NodeId,
+        session::{AttemptId, BattleStart, MatchSession},
+    },
     simulation::{
         RunSession,
         opening::{BASIC, GEAR},
@@ -120,11 +126,6 @@ fn standard(run: &RunState, key: NodeId, rng: &mut Draws) -> Vec<CrystalDrop> {
     drops
 }
 
-use crate::{
-    opponents::{EnemyLineup, SpawnId},
-    session::{AttemptId, BattleStart, MatchSession},
-};
-
 /// 同一次签发内唯一，配合 AttemptId 回传。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DropId(pub u16);
@@ -202,7 +203,7 @@ pub(crate) fn kill_loot(
     let mut contents = Draws::attempt(start.seed, Stream::KillLoot);
     let mut crystals = Vec::new();
     let run = game.run();
-    run.each_kill_drop(
+    run.effects.each_kill_drop(
         enemies,
         &mut |n| crate::sampling::below(&mut rng, n),
         |kill| {
@@ -243,7 +244,7 @@ pub(crate) fn battle_loot(
     if node.kind == NodeKind::Encounter {
         if let Some(level) = start.encounter_reward_level {
             add(
-                DropTrigger::ProgressAtLeast(run.difficulty().minimum_progress(node.kind)),
+                DropTrigger::ProgressAtLeast(run.shop.difficulty().minimum_progress(node.kind)),
                 encounter(run, node.plane(), level, &mut rng),
             );
         }
@@ -434,7 +435,7 @@ impl RunSession {
     /// 战果、进度与统计的完整性在提交时校验。
     ///
     /// ```
-    /// use run_core::{NodeResult,session::{ActionResult,BattleReport},simulation::{Operation,RunSession}};
+    /// use run_core::{simulation::{Operation,RunSession}, route::{NodeResult, session::{ActionResult,BattleReport}}};
     /// let mut game = RunSession::new(42);
     /// game.submit(game.decision().0, Operation::Choose(0)).unwrap();
     /// let ActionResult::Battle(start) = game.submit(game.decision().0,Operation::Start).unwrap() else {unreachable!()};
@@ -443,7 +444,7 @@ impl RunSession {
     /// ```
     pub fn finish_with_loot(
         &self,
-        attempt: crate::session::AttemptId,
+        attempt: crate::route::session::AttemptId,
         result: NodeResult,
         progress: f64,
         report: BattleReport,
@@ -451,7 +452,7 @@ impl RunSession {
         let game = self.game().ok_or(Error::Unexpected)?;
         let start = game
             .active_attempt(attempt)
-            .map_err(|e| Error::Action(crate::session::ActionError::Finish(e)))?;
+            .map_err(|e| Error::Action(crate::route::session::ActionError::Finish(e)))?;
         let lineup = game.lineup(start);
         let plan = battle_loot(game, start, lineup.as_ref());
         let regular = plan
@@ -485,7 +486,7 @@ impl RunSession {
     }
 
     /// 按战斗回执组装结算。空回执保留进战时已触发的替换奖励，重复或越界编号整份拒收。
-    /// 编号来自 [crate::session::BattleInput::drop_rules]，始终使用签发时的顺序发奖。
+    /// 编号来自 [crate::route::session::BattleInput::drop_rules]，始终使用签发时的顺序发奖。
     pub fn finish_with_receipt(
         &self,
         attempt: AttemptId,
@@ -506,7 +507,7 @@ impl RunSession {
     ///
     /// ```
     /// use run_core::{
-    ///     NodeResult, session::{ActionResult, BattleReport},
+    ///     route::{NodeResult, session::{ActionResult, BattleReport}},
     ///     simulation::{Operation, RunSession, SpawnOutcome},
     /// };
     /// let mut game = RunSession::new(42);
@@ -564,7 +565,7 @@ impl RunSession {
         let game = self.game().ok_or(Error::Unexpected)?;
         let start = game
             .active_attempt(attempt)
-            .map_err(|e| Error::Action(crate::session::ActionError::Finish(e)))?;
+            .map_err(|e| Error::Action(crate::route::session::ActionError::Finish(e)))?;
         let lineup = game.lineup(start);
         let plan = battle_loot(game, start, lineup.as_ref());
         let drops = select(

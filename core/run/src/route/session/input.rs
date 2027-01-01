@@ -4,8 +4,12 @@ use super::{
     EnvironmentBonus, ImplantTrigger, InvestmentBonuses, MatchSession, MemberBonuses, ReportNeeds,
 };
 use crate::{
-    CharacterCost, EnemyDifficultyStats, Equipment, S2RoleId, UnitId, environment::GrowthGain,
-    route::NodeKind, spotlight::SpotlightPayload,
+    UnitId,
+    board::{CharacterCost, S2RoleId},
+    environment::GrowthGain,
+    items::Equipment,
+    route::{EnemyDifficultyStats, NodeKind},
+    spotlight::SpotlightPayload,
 };
 use currency_wars_rules::DamagePercent;
 
@@ -99,9 +103,9 @@ pub struct BattleInput {
     /// 狂化、弱化及恶意狂化的额外属性由战斗扩展结合 affixes 处理。
     pub fury: crate::route::NodeFury,
     /// 本局选定的小难度。用它的大难度查询进度线和基础复活惩罚。
-    pub stage: crate::DifficultyStage,
+    pub stage: crate::shop::DifficultyStage,
     pub level_base_attack: u32,
-    /// 与攻击同一行的两列原值。各项职级倍率见 [crate::DifficultyStage::level_ratios]。
+    /// 与攻击同一行的两列原值。各项职级倍率见 [crate::shop::DifficultyStage::level_ratios]。
     pub level_base_hp: u32,
     pub level_base_counter: u32,
     pub encounter_difficulty: Option<u8>,
@@ -301,7 +305,7 @@ impl MatchSession {
     ///
     /// ```
     /// use run_core::{
-    ///     session::{ActionResult, BattleInputError},
+    ///     route::session::{ActionResult, BattleInputError},
     ///     simulation::{Operation, RunSession},
     /// };
     /// let mut game = RunSession::new(42);
@@ -339,7 +343,7 @@ impl MatchSession {
             template: self.route.current_template(),
             kind: node.kind,
             fury: start.fury,
-            stage: self.run.difficulty_stage(),
+            stage: self.run.shop.stage(),
             rust_stacks: self.run.rust_stacks(),
             population_limit: self.run.population_limit(),
             squad_health: self.run.health(),
@@ -353,7 +357,12 @@ impl MatchSession {
             affixes: self.run.enemy_affixes().map(<[u32]>::to_vec),
             companion: self.run.companion.active,
             singularity: self.run.battle_singularity(),
-            absorbed_affixes: self.run.absorbed_enemy_affixes().len(),
+            absorbed_affixes: self
+                .run
+                .environment()
+                .map(|env| env.absorbed_enemy_affixes())
+                .unwrap_or_default()
+                .len(),
             kill_drops: self
                 .rolls
                 .kill_loot
@@ -379,10 +388,10 @@ impl MatchSession {
     }
 }
 
-impl crate::session::MatchSession {
+impl super::MatchSession {
     pub(crate) fn lineup(
         &self,
-        start: &crate::session::BattleStart,
+        start: &crate::route::session::BattleStart,
     ) -> Option<crate::opponents::EnemyLineup> {
         let mut lineup = self.lineup_for(start.encounter_difficulty)?;
         let percent = self
@@ -407,7 +416,7 @@ impl crate::session::MatchSession {
                 self.run.companion.hacked_trotter,
             )
         })?;
-        if self.run.difficulty() == crate::Difficulty::A0 {
+        if self.run.shop.difficulty() == crate::Difficulty::A0 {
             for member in &mut lineup.members {
                 member.stars = 1;
             }
@@ -423,7 +432,7 @@ impl crate::session::MatchSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::{EntryRules, HitRules, PowerRules};
+    use crate::route::session::{EntryRules, HitRules, PowerRules};
 
     #[test]
     fn aggregation_preserves_luck_mitigation_and_saturation() {

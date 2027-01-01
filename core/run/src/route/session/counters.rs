@@ -1,6 +1,6 @@
 //! 整局持有的角色成长。用实际场格核对能写回累计量的角色和前后台。
 use super::{BattleCounters, BattleInput, BattleRoster, FinishNodeError, NodeResult, RunState};
-use crate::FRONT_SLOTS;
+use crate::board::FRONT_SLOTS;
 
 /// 结算完毕后带入后续战斗的角色数值。同名换卡和临时下场保留累计量。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,7 +27,7 @@ impl CharacterGrowth {
     /// 写入含入战前数值的累计强度。拒绝非有限数和负数。
     ///
     /// ```
-    /// use run_core::session::CharacterGrowth;
+    /// use run_core::route::session::CharacterGrowth;
     /// let mut growth = CharacterGrowth::default();
     /// growth.set_march_7th_hunt(12.345).unwrap();
     /// assert_eq!(growth.march_7th_hunt(), 12.345);
@@ -55,7 +55,7 @@ pub struct CounterFields {
 }
 
 impl CounterFields {
-    fn collect(members: impl Iterator<Item = (usize, u32)>) -> Self {
+    pub(crate) fn collect(members: impl Iterator<Item = (usize, u32)>) -> Self {
         let mut slots = Self::default();
         for (field, role) in members {
             let front = field < FRONT_SLOTS;
@@ -72,21 +72,6 @@ impl CounterFields {
             *slot = Some(field);
         }
         slots
-    }
-}
-
-impl RunState {
-    /// 当前站位允许结算的角色场格。
-    pub fn counter_fields(&self) -> CounterFields {
-        CounterFields::collect(self.field().iter().enumerate().filter_map(|(field, slot)| {
-            self.battle_role(self.unit((*slot)?).character)
-                .map(|role| (field, role))
-        }))
-    }
-
-    /// 已接受的战果累计值。重开与暂离不写入这份记录。
-    pub fn battle_counters(&self) -> BattleCounters {
-        self.battle_counters
     }
 }
 

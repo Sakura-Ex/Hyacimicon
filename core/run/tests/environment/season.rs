@@ -28,8 +28,14 @@ fn probe(selected: u32, target: Option<u32>) -> Result<RunState, EnvironmentErro
         0
     }) {
         Ok((run, route)) => {
-            assert_eq!(run.selected_environment(), Some(id(selected)));
-            assert_eq!(run.environment(), Some(id(target.unwrap_or(selected))));
+            assert_eq!(
+                run.environment().map(|env| env.selected),
+                Some(id(selected))
+            );
+            assert_eq!(
+                run.environment().map(|env| env.id),
+                Some(id(target.unwrap_or(selected)))
+            );
             assert_eq!(route.entered_nodes(), 1);
             assert!(choice.options().is_none());
             Ok(run)
@@ -50,21 +56,24 @@ fn all_season_portals_preserve_their_entry_contract_through_blue_ocean() {
     for portal in S2 {
         let direct = probe(portal, None);
         match (portal, &direct) {
-            (113, Err(MissingBlueOceanResult)) => {
-                assert_eq!(probe(113, Some(113)).unwrap_err(), RecursiveBlueOcean);
+            (113, Err(Missing(RequiredInput::BlueOceanResult))) => {
+                assert_eq!(
+                    probe(113, Some(113)).unwrap_err(),
+                    Replay(ReplayError::RecursiveBlueOcean)
+                );
                 continue;
             }
             (1015, Err(Unsupported(old))) => assert_eq!(*old, id(1015)),
-            (103, Err(MissingCrystalQualities))
-            | (109, Err(MissingRecruit))
-            | (114, Err(MissingRotationCosts))
-            | (115 | 116, Err(MissingPeppyReplay))
-            | (118, Err(MissingContractDraws))
-            | (121, Err(MissingTwoStarTrials))
-            | (131 | 132 | 2101..=2119, Err(MissingEquipment { .. }))
-            | (133, Err(MissingHero))
-            | (134, Err(MissingGift))
-            | (136 | 137, Err(MissingGrowthReplay))
+            (103, Err(Missing(RequiredInput::CrystalQualities)))
+            | (109, Err(Missing(RequiredInput::Recruit)))
+            | (114, Err(Missing(RequiredInput::RotationCosts)))
+            | (115 | 116, Err(Missing(RequiredInput::PeppyReplay)))
+            | (118, Err(Missing(RequiredInput::ContractDraws)))
+            | (121, Err(Missing(RequiredInput::TwoStarTrials)))
+            | (131 | 132 | 2101..=2119, Err(Missing(RequiredInput::Equipment { .. })))
+            | (133, Err(Missing(RequiredInput::Hero)))
+            | (134, Err(Missing(RequiredInput::Gift)))
+            | (136 | 137, Err(Missing(RequiredInput::GrowthReplay)))
             | (
                 144,
                 Err(Opening(OpeningError::WrongLineupSize {
@@ -72,8 +81,8 @@ fn all_season_portals_preserve_their_entry_contract_through_blue_ocean() {
                     actual: 4,
                 })),
             )
-            | (146, Err(MissingDisabledAffix))
-            | (2201..=2214, Err(MissingConceptBalance)) => {}
+            | (146, Err(Missing(RequiredInput::DisabledAffix)))
+            | (2201..=2214, Err(Missing(RequiredInput::ConceptBalance))) => {}
             (
                 101
                 | 102
@@ -95,8 +104,8 @@ fn all_season_portals_preserve_their_entry_contract_through_blue_ocean() {
         let via = probe(113, Some(portal));
         match (direct, via) {
             (Ok(a), Ok(b)) => {
-                assert_eq!(b.coins(), a.coins() + 6, "{portal}");
-                assert_eq!(b.offers(), a.offers(), "{portal}");
+                assert_eq!(b.economy().coins(), a.economy().coins() + 6, "{portal}");
+                assert_eq!(b.shop().offers(), a.shop().offers(), "{portal}");
                 assert_eq!(b.free_shop_refreshes(), a.free_shop_refreshes(), "{portal}");
             }
             (Err(a), Err(b)) => assert_eq!(a, b, "{portal}"),

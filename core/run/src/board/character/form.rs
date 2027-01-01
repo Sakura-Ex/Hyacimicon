@@ -1,10 +1,10 @@
 //! 局内身份沿用原卡。形态、实际费用和商店档位在读取时从当前对局推导。
-use crate::{CharacterId, RunState, S2RoleId};
+use crate::{CharacterId, board::S2RoleId};
 
 /// 角色当前费用。4.8 S2 的有效值为一到五费和七费。
 ///
 /// ```
-/// use run_core::{CharacterCost, ShopTier};
+/// use run_core::{board::{CharacterCost, ShopTier}};
 /// let cost = CharacterCost::new(7).unwrap();
 /// assert_eq!(cost.number(), 7);
 /// assert_eq!(cost.shop_tier(), ShopTier::FIVE);
@@ -93,11 +93,15 @@ pub struct CharacterForm {
     pub role: Option<S2RoleId>,
     pub cost: CharacterCost,
 }
-impl RunState {
+
+impl CharacterForm {
     /// 按当前形态读取图鉴编号与实际费用。光环和持有计数继续关联原有 [CharacterId]。
-    pub fn character_form(&self, character: CharacterId) -> CharacterForm {
-        let cost = self.actual_cost(character);
-        let role = self.catalog.s2_role(character).map(|id| match (id, cost) {
+    pub(crate) fn current(
+        catalog: &crate::board::CharacterCatalog,
+        character: CharacterId,
+        cost: CharacterCost,
+    ) -> CharacterForm {
+        let role = catalog.s2_role(character).map(|id| match (id, cost) {
             (151112, CharacterCost::FIVE) => S2RoleId(151122),
             (151112, CharacterCost::SEVEN) => S2RoleId(151132),
             _ => S2RoleId(id),

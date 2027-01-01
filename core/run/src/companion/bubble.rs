@@ -62,8 +62,11 @@ impl State {
 mod tests {
     use super::*;
     use crate::{
-        CrystalQuality, CrystalReward, EquipmentBoxKind, GrantedCrystalReward, Position,
-        SupplyOption, companion::CompanionRoll, simulation::s2_fixture,
+        Position,
+        companion::CompanionRoll,
+        items::{CrystalQuality, CrystalReward, EquipmentBoxKind, GrantedCrystalReward},
+        route::SupplyOption,
+        simulation::s2_fixture,
     };
 
     fn wolf() -> State {
@@ -110,14 +113,15 @@ mod tests {
             .prepare_turbulence(&mut |_| draws.next().unwrap());
         let id = run.add_crystal(CrystalQuality::Blue, [CrystalReward::Equipment(BASIC[0])]);
         let reserved = run.add_equipment(BASIC[6]);
-        assert_eq!(run.equipment()[0].instance_id, reserved);
+        assert_eq!(run.items.equipment()[0].instance_id, reserved);
         let offer = SupplyOption {
             character: run.catalog().character_id(1, 0),
             equipment: &[35030101, BASIC[0], BASIC[0]],
         };
         offer.grant(&mut run);
         assert_eq!(
-            run.equipment()
+            run.items
+                .equipment()
                 .iter()
                 .map(|i| i.definition_id)
                 .collect::<Vec<_>>(),
@@ -137,9 +141,9 @@ mod tests {
             assert_eq!(r.view_equipment_box(pos, |_| panic!()), Some(options));
             assert_eq!(r.open_equipment_box(pos, 4), None);
             let instance = r.open_equipment_box(pos, 0).unwrap();
-            let item = r.equipment().last().unwrap();
+            let item = r.items.equipment().last().unwrap();
             assert_eq!((item.instance_id, item.definition_id), (instance, BASIC[3]));
         }
-        assert_eq!(run.equipment(), fork.equipment());
+        assert_eq!(run.items.equipment(), fork.items.equipment());
     }
 }

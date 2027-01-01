@@ -1,5 +1,5 @@
 use super::NodeKind;
-use crate::{CompletedNode, EquipmentBoxKind, RunState};
+use crate::{RunState, route::CompletedNode};
 use currency_wars_rules::DamagePercent;
 
 /// 本场前台的最终伤害百分比，按实际场格读取。
@@ -22,7 +22,7 @@ impl FrontDamage {
         }
     }
 
-    /// 下标与 RunState::field 一致，跳过空位时仍使用原下标。
+    /// 下标与 [crate::board::Board::field] 一致，跳过空位时仍使用原下标。
     pub fn at(self, field_index: usize) -> DamagePercent {
         match field_index {
             0 => self.first,
@@ -64,14 +64,33 @@ impl BattleEffects {
         self.risk_increase = self.risk_increase.saturating_add(increase);
         self.risk_rewards = self.risk_rewards.saturating_add(1);
     }
+
+    /// 清除本节点的临时加成。风险奖励保留到下一场正式战斗。
+    pub(super) fn settle(&mut self, node: CompletedNode, perfect: bool) -> u16 {
+        self.champagne_gold = 0;
+        self.damage = FrontDamage::default();
+        self.damage_gold = 0;
+        self.opening_enemy_loss = 0;
+        self.opening_front_shield = 0;
+        self.reduction = 0;
+        if matches!(node, CompletedNode::Battle(_)) {
+            self.risk_increase = 0;
+            let rewards = std::mem::take(&mut self.risk_rewards);
+            if perfect {
+                return rewards;
+            }
+        }
+        0
+    }
 }
 
 impl RunState {
     pub fn front_damage(&self) -> FrontDamage {
         let mut damage = self.battle_effects.damage;
-        damage.first.dealt =
-            (u32::from(damage.first.dealt) * (100 + u32::from(self.effects.slot_damage())) / 100)
-                .min(u16::MAX.into()) as u16;
+        damage.first.dealt = (u32::from(damage.first.dealt)
+            * (100 + u32::from(self.effects.modifiers().slot_damage))
+            / 100)
+            .min(u16::MAX.into()) as u16;
         damage
     }
 
@@ -96,25 +115,5 @@ impl RunState {
             + i64::from(streak)
             + i64::from(self.spotlight_difficulty()))
         .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
-    }
-
-    pub(super) fn settle_battle_effects(&mut self, node: CompletedNode, perfect: bool) {
-        let effects = &mut self.battle_effects;
-        effects.champagne_gold = 0;
-        effects.damage = FrontDamage::default();
-        effects.damage_gold = 0;
-        effects.opening_enemy_loss = 0;
-        effects.opening_front_shield = 0;
-        effects.reduction = 0;
-        if matches!(node, CompletedNode::Battle(_)) {
-            effects.risk_increase = 0;
-            let rewards = std::mem::take(&mut effects.risk_rewards);
-            if perfect && rewards > 0 {
-                self.grant_free_refreshes(3 * u32::from(rewards));
-                for _ in 0..rewards {
-                    self.grant_reward_box(EquipmentBoxKind::Basic);
-                }
-            }
-        }
     }
 }

@@ -3,28 +3,32 @@ mod bind;
 mod economy;
 mod events;
 mod health;
-pub(crate) use economy::{CuratedShop, ShopReward};
-mod conditions;
 mod member;
-pub(crate) use conditions::BasisPoints;
-mod participation;
-pub use member::MemberTarget;
-pub(crate) use participation::Participation;
 mod modifiers;
+mod participation;
 mod refresh;
 mod rewards;
-pub(crate) use refresh::RefreshGoal;
 mod source;
 #[cfg(test)]
 mod source_tests;
-pub use source::{EffectHandle, EffectRecord, EffectSource, EffectStatus};
 mod timed;
 mod triggers;
 mod variables;
 
+pub use member::MemberTarget;
+pub use source::{EffectHandle, EffectRecord, EffectSource, EffectStatus};
+
+pub(crate) use economy::{CuratedShop, ShopReward};
+pub(crate) use health::CombatHealth;
+pub(crate) use member::BasisPoints;
+pub(crate) use participation::Participation;
+pub(crate) use refresh::RefreshGoal;
+
 use crate::{
-    CharacterId, Consumable, EquipmentBoxKind, EquipmentKind, RunState,
-    environment::InvestmentQuality, route::NodeKind,
+    CharacterId, RunState,
+    environment::InvestmentQuality,
+    items::{Consumable, EquipmentBoxKind, EquipmentKind},
+    route::NodeKind,
 };
 use modifiers::Modifiers;
 use std::sync::{Arc, LazyLock};
@@ -68,9 +72,9 @@ pub(crate) enum Reward {
         pool: &'static [u32],
         count: u8,
     },
-    Orb(crate::CrystalQuality, u32),
+    Orb(crate::items::CrystalQuality, u32),
     Equipment(u32, u8),
-    Crystal(crate::CrystalQuality),
+    Crystal(crate::items::CrystalQuality),
     Item(Consumable, u8),
     Boxes(EquipmentBoxKind, u8),
     Random(EquipmentKind, u8),
@@ -332,7 +336,7 @@ pub(crate) enum Replacement {
     PromotePurchase { cost: u8, stars: u8 },
     ExtraSupply,
     TakeAllSupply { fewer: u8, supplies: u8 },
-    Dissolve(&'static crate::session::Dissolution),
+    Dissolve(&'static crate::route::session::Dissolution),
     TemporaryPrivilege(u8),
     FuseEquipment,
     AutoInvestment(InvestmentQuality),
@@ -350,7 +354,7 @@ pub(crate) enum Replacement {
     UpgradeBasic,
     AhaTemplates { damage: u8, choices: u8 },
     DisableInterest,
-    XpPayment(crate::ShopXpPrice),
+    XpPayment(crate::transaction::ShopXpPrice),
     Endorsement { materials: [u32; 2], product: u32 },
     TraitCap(u8),
     LevelCap(u8),
@@ -425,7 +429,7 @@ pub(crate) enum MemberRule {
     FrontEidolons(u8),
     Targeted {
         target: MemberTarget,
-        bonuses: crate::session::MemberBonuses,
+        bonuses: crate::route::session::MemberBonuses,
     },
     Isolated {
         power: u8,
@@ -437,7 +441,7 @@ pub(crate) enum MemberRule {
     },
     WornBonus {
         item: u32,
-        bonuses: crate::session::MemberBonuses,
+        bonuses: crate::route::session::MemberBonuses,
     },
 }
 
@@ -494,7 +498,7 @@ struct Bindings {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Effects {
+pub struct Effects {
     due: participation::Due,
     retained: Vec<crate::UnitId>,
     bindings: Arc<Bindings>,

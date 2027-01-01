@@ -1,7 +1,10 @@
 //! 已绑定的效果按事件存储。高频操作只遍历对应事件，变量通过局内槽位读写。
 use super::*;
-use crate::session::{BattleStats, ReportNeeds};
-use crate::shop::DealTarget;
+use crate::{
+    route::session::{BattleStats, ReportNeeds},
+    shop::DealTarget,
+};
+
 #[derive(Clone, Debug)]
 pub(super) struct Rebate {
     pub cost: u8,
@@ -51,7 +54,7 @@ pub(super) struct Triggers {
     pub first: Vec<([u8; 5], Variable)>,
     pub promote: Vec<(u8, u8, Variable)>,
     pub purchase: Vec<Rebate>,
-    pub refresh: Vec<(Variable, u8, bool, Option<crate::CharacterCost>)>,
+    pub refresh: Vec<(Variable, u8, bool, Option<crate::board::CharacterCost>)>,
     pub timer: Option<(u8, u8, Variable)>,
     pub income: Vec<(u8, Option<Variable>)>,
     /// 剩余入场数、重复周期（零为单次）、到期奖励。
@@ -68,7 +71,7 @@ pub(crate) struct StatsRewards {
 }
 
 impl RunState {
-    /// 下一场结算需要哪些统计。战斗开始后以签发的 [crate::session::BattleStart::required_stats] 为准。
+    /// 下一场结算需要哪些统计。战斗开始后以签发的 [crate::route::session::BattleStart::required_stats] 为准。
     pub fn required_battle_stats(&self) -> ReportNeeds {
         let triggers = &self.effects.bindings.triggers;
         ReportNeeds {
@@ -78,8 +81,166 @@ impl RunState {
                 .any(|&(_, _, claimed)| self.effects.vars.read(claimed) == 0),
             kills: !triggers.kill_drop.is_empty(),
             ticket_gold: self.has_skill_ticket(),
-            train_strikes: self.train_fuel() > 0,
+            train_strikes: self.traits.train_fuel() > 0,
             ..triggers.needs
+        }
+    }
+
+    pub(crate) fn equipment_crafted(&mut self, count: usize) {
+        self.economy.grant_free_refreshes(
+            (count.min(u32::MAX as usize) as u32)
+                .saturating_mul(self.effects.bindings.modifiers.craft_refresh),
+        );
+    }
+    pub(crate) fn offers_dealt(&mut self, mut below: impl FnMut(usize) -> usize) {
+        let chance = self.effects.shop().refund_chance;
+        if chance != 0 && below(100) < usize::from(chance) {
+            self.economy.grant_free_refreshes(1);
+        }
+        let gold = self.effects.bindings.modifiers.duplicate_gold;
+        if gold > 0
+            && self
+                .shop
+                .offers()
+                .iter()
+                .enumerate()
+                .any(|(i, offer)| offer.is_some() && self.shop.offers()[..i].contains(offer))
+        {
+            self.economy.credit(gold);
+        }
+    }
+    /// 每次实际刷新推进全部来源。限定货架优先时仍保留本次计数。
+    pub(crate) fn advance_refresh_tier(&mut self) -> Option<DealTarget> {
+        let rules = &self.effects.bindings.triggers.refresh;
+        let mut tier = None;
+        for &(slot, every, first, cost) in rules {
+            let n = self.effects.vars.read(slot).saturating_add(1);
+            self.effects.vars.set(slot, n);
+            if tier.is_none() && ((first && n == 1) || n.is_multiple_of(every.into())) {
+                tier = cost.map(DealTarget::ExactCost).or_else(|| {
+                    self.board
+                        .bench()
+                        .iter()
+                        .flatten()
+                        .find_map(|e| e.unit())
+                        .map(|id| {
+                            DealTarget::ShopTier(
+                                self.actual_cost(self.unit(id).character).shop_tier(),
+                            )
+                        })
+                });
+            }
+        }
+        tier
+    }
+
+    /// 未签发敌人名单的手工回放仍由调用方提供矿的品质与内容。
+    pub(crate) fn roll_kill_drops(&mut self, kills: u16, draw: Draw<'_>) {
+        let mut pending = self.crystals.pending_loot;
+        self.effects
+            .each_kill_drop(kills, draw, |_| pending = pending.saturating_add(1));
+        self.crystals.pending_loot = pending;
+    }
+    pub(crate) fn apply_loss_rewards(&mut self, loss: u32, draw: Draw<'_>) {
+        let count = self.effects.consume_loss(loss);
+        self.grant_basic_items(count, draw);
+    }
+    /// 人脉进阶当前的非独立羁绊数和下次领奖门槛。
+    pub fn network_progress(&self) -> Option<(u16, u32)> {
+        let (initial, _, claimed) = self.effects.bindings.triggers.progressive_traits?;
+        Some((
+            self.active_traits(false),
+            self.effects
+                .vars
+                .read(claimed)
+                .saturating_add(initial.into()),
+        ))
+    }
+    pub(crate) fn record_battle_goals(&mut self, draw: Draw<'_>) {
+        if let Some((_, rewards, claimed)) = self.effects.bindings.triggers.progressive_traits
+            && let Some((active, goal)) = self.network_progress()
+            && u32::from(active) >= goal
+        {
+            let index = self.effects.vars.read(claimed) as usize;
+            if let Some(&reward) = rewards.get(index).or_else(|| rewards.last()) {
+                self.effects.vars.add(claimed, 1);
+                self.grant_effect_reward(reward, draw);
+            }
+        }
+        for &(minimum, reward, claimed) in &self.effects.bindings.triggers.trait_goal {
+            if self.effects.vars.read(claimed) == 0
+                && self.active_traits(true) >= u16::from(minimum)
+            {
+                self.effects.vars.set(claimed, 1);
+                self.effects.timed.next_entry.push(reward);
+            }
+        }
+    }
+    pub(crate) fn ownership_changed(&mut self, ch: CharacterId) {
+        self.check_ownership(Some(ch));
+    }
+    pub(super) fn check_ownership(&mut self, changed: Option<CharacterId>) {
+        for i in 0..self.effects.bindings.triggers.ownership.len() {
+            let (copies, item, count, claimed) = self.effects.bindings.triggers.ownership[i];
+            if self.effects.vars.read(claimed) != 0 {
+                continue;
+            }
+            let reached = if let Some(ch) = changed {
+                self.units()
+                    .filter(|(id, u)| u.character == ch && !self.is_summoned(*id))
+                    .map(|(_, u)| u.copies())
+                    .fold(0u32, u32::saturating_add)
+                    >= u32::from(copies)
+            } else {
+                let mut totals = vec![0u32; self.catalog.tier_range(4).end];
+                self.units().any(|(id, u)| {
+                    if self.is_summoned(id) {
+                        return false;
+                    }
+                    let n = &mut totals[u.character.index()];
+                    *n = n.saturating_add(u.copies());
+                    *n >= u32::from(copies)
+                })
+            };
+            if reached {
+                self.effects.vars.set(claimed, 1);
+                for _ in 0..count {
+                    self.grant_consumable(item)
+                }
+            }
+        }
+    }
+
+    pub(crate) fn next_boss_gold(&self) -> u32 {
+        let state = &self.effects;
+        if !state
+            .bindings
+            .triggers
+            .next_boss
+            .iter()
+            .any(|&(reward, slot)| {
+                matches!(reward, BossReward::SaleValue) && state.vars.read(slot) > 0
+            })
+        {
+            return 0;
+        }
+        self.sellable_units()
+            .map(|id| self.sale_price(id))
+            .fold(0u32, u32::saturating_add)
+    }
+
+    pub(crate) fn finish_boss_rewards(&mut self) {
+        for i in 0..self.effects.bindings.triggers.next_boss.len() {
+            let (reward, slot) = self.effects.bindings.triggers.next_boss[i];
+            if self.effects.vars.tick(slot)
+                && let BossReward::BasicSet(count) = reward
+            {
+                for definition in crate::generated_run_catalog::BASIC_EQUIPMENT {
+                    for _ in 0..count {
+                        self.grant_equipment(definition);
+                    }
+                }
+            }
         }
     }
 }
@@ -240,60 +401,14 @@ impl Effects {
             }
         }
     }
-}
 
-impl RunState {
     pub(crate) fn record_spending(&mut self, charge: u32) {
-        self.effects.spent |= charge != 0;
+        self.spent |= charge != 0;
     }
-    pub(crate) fn equipment_crafted(&mut self, count: usize) {
-        self.grant_free_refreshes(
-            (count.min(u32::MAX as usize) as u32)
-                .saturating_mul(self.effects.bindings.modifiers.craft_refresh),
-        );
-    }
-    pub(crate) fn offers_dealt(&mut self, mut below: impl FnMut(usize) -> usize) {
-        let chance = self.effects.shop().refund_chance;
-        if chance != 0 && below(100) < usize::from(chance) {
-            self.grant_free_refreshes(1);
-        }
-        let gold = self.effects.bindings.modifiers.duplicate_gold;
-        if gold > 0
-            && self
-                .offers()
-                .iter()
-                .enumerate()
-                .any(|(i, offer)| offer.is_some() && self.offers()[..i].contains(offer))
-        {
-            self.credit(gold);
-        }
-    }
-    /// 每次实际刷新推进全部来源。限定货架优先时仍保留本次计数。
-    pub(crate) fn advance_refresh_tier(&mut self) -> Option<DealTarget> {
-        let rules = &self.effects.bindings.triggers.refresh;
-        let mut tier = None;
-        for &(slot, every, first, cost) in rules {
-            let n = self.effects.vars.read(slot).saturating_add(1);
-            self.effects.vars.set(slot, n);
-            if tier.is_none() && ((first && n == 1) || n.is_multiple_of(every.into())) {
-                tier = cost.map(DealTarget::ExactCost).or_else(|| {
-                    self.bench()
-                        .iter()
-                        .flatten()
-                        .find_map(|e| e.unit())
-                        .map(|id| {
-                            DealTarget::ShopTier(
-                                self.actual_cost(self.unit(id).character).shop_tier(),
-                            )
-                        })
-                });
-            }
-        }
-        tier
-    }
+
     /// 每次击败按绑定顺序分别判定，新增击败不会改变前面已经命中的记录。
     pub(crate) fn each_kill_drop(&self, kills: u16, draw: Draw<'_>, mut grant: impl FnMut(u16)) {
-        let chances = &self.effects.bindings.triggers.kill_drop;
+        let chances = &self.bindings.triggers.kill_drop;
         if chances.is_empty() {
             return;
         }
@@ -305,131 +420,18 @@ impl RunState {
             }
         }
     }
-    /// 未签发敌人名单的手工回放仍由调用方提供矿的品质与内容。
-    pub(crate) fn roll_kill_drops(&mut self, kills: u16, draw: Draw<'_>) {
-        let mut pending = self.crystals.pending_loot;
-        self.each_kill_drop(kills, draw, |_| pending = pending.saturating_add(1));
-        self.crystals.pending_loot = pending;
-    }
-    pub(crate) fn apply_loss_rewards(&mut self, loss: u32, draw: Draw<'_>) {
-        let count = self.effects.consume_loss(loss);
-        self.grant_basic_items(count, draw);
-    }
-    /// 人脉进阶当前的非独立羁绊数和下次领奖门槛。
-    pub fn network_progress(&self) -> Option<(u16, u32)> {
-        let (initial, _, claimed) = self.effects.bindings.triggers.progressive_traits?;
-        Some((
-            self.active_traits(false),
-            self.effects
-                .vars
-                .read(claimed)
-                .saturating_add(initial.into()),
-        ))
-    }
-    pub(crate) fn record_battle_goals(&mut self, draw: Draw<'_>) {
-        if let Some((_, rewards, claimed)) = self.effects.bindings.triggers.progressive_traits
-            && let Some((active, goal)) = self.network_progress()
-            && u32::from(active) >= goal
-        {
-            let index = self.effects.vars.read(claimed) as usize;
-            if let Some(&reward) = rewards.get(index).or_else(|| rewards.last()) {
-                self.effects.vars.add(claimed, 1);
-                self.grant_effect_reward(reward, draw);
-            }
-        }
-        for &(minimum, reward, claimed) in &self.effects.bindings.triggers.trait_goal {
-            if self.effects.vars.read(claimed) == 0
-                && self.active_traits(true) >= u16::from(minimum)
-            {
-                self.effects.vars.set(claimed, 1);
-                self.effects.timed.next_entry.push(reward);
-            }
-        }
-    }
-    pub(crate) fn ownership_changed(&mut self, ch: CharacterId) {
-        self.check_ownership(Some(ch));
-    }
-    pub(super) fn check_ownership(&mut self, changed: Option<CharacterId>) {
-        for i in 0..self.effects.bindings.triggers.ownership.len() {
-            let (copies, item, count, claimed) = self.effects.bindings.triggers.ownership[i];
-            if self.effects.vars.read(claimed) != 0 {
-                continue;
-            }
-            let reached = if let Some(ch) = changed {
-                self.units()
-                    .filter(|(id, u)| u.character == ch && !self.is_summoned(*id))
-                    .map(|(_, u)| u.copies())
-                    .fold(0u32, u32::saturating_add)
-                    >= u32::from(copies)
-            } else {
-                let mut totals = vec![0u32; self.catalog.tier_range(4).end];
-                self.units().any(|(id, u)| {
-                    if self.is_summoned(id) {
-                        return false;
-                    }
-                    let n = &mut totals[u.character.index()];
-                    *n = n.saturating_add(u.copies());
-                    *n >= u32::from(copies)
-                })
-            };
-            if reached {
-                self.effects.vars.set(claimed, 1);
-                for _ in 0..count {
-                    self.grant_consumable(item)
-                }
-            }
-        }
-    }
-}
 
-impl RunState {
     /// 免战牌剩余次数。普通战斗以外的节点保留次数。
     pub fn remaining_battle_skips(&self) -> u32 {
-        let state = &self.effects;
-        state
-            .bindings
+        self.bindings
             .triggers
             .skips
-            .map_or(0, |slot| state.vars.read(slot))
+            .map_or(0, |slot| self.vars.read(slot))
     }
 
     pub(crate) fn use_battle_skip(&mut self) {
-        let state = &mut self.effects;
-        if let Some(slot) = state.bindings.triggers.skips {
-            state.vars.tick(slot);
-        }
-    }
-
-    pub(crate) fn next_boss_gold(&self) -> u32 {
-        let state = &self.effects;
-        if !state
-            .bindings
-            .triggers
-            .next_boss
-            .iter()
-            .any(|&(reward, slot)| {
-                matches!(reward, BossReward::SaleValue) && state.vars.read(slot) > 0
-            })
-        {
-            return 0;
-        }
-        self.sellable_units()
-            .map(|id| self.sale_price(id))
-            .fold(0u32, u32::saturating_add)
-    }
-
-    pub(crate) fn finish_boss_rewards(&mut self) {
-        for i in 0..self.effects.bindings.triggers.next_boss.len() {
-            let (reward, slot) = self.effects.bindings.triggers.next_boss[i];
-            if self.effects.vars.tick(slot)
-                && let BossReward::BasicSet(count) = reward
-            {
-                for definition in crate::generated_run_catalog::BASIC_EQUIPMENT {
-                    for _ in 0..count {
-                        self.grant_equipment(definition);
-                    }
-                }
-            }
+        if let Some(slot) = self.bindings.triggers.skips {
+            self.vars.tick(slot);
         }
     }
 }
@@ -437,9 +439,10 @@ impl RunState {
 #[test]
 fn kill_drop_rolls_belong_to_the_last_signed_attempt() {
     use crate::{
-        NodeResult,
-        route::RouteProgress,
-        session::{BattleReport, MatchSession},
+        route::{
+            NodeResult, RouteProgress,
+            session::{BattleReport, MatchSession},
+        },
         simulation::SpawnOutcome,
     };
     let play = |reenter: Option<u64>, retry: bool, fill: usize| {
@@ -488,8 +491,8 @@ fn kill_drop_rolls_belong_to_the_last_signed_attempt() {
             );
             seen = now.investment;
         }
-        let before = game.run().pending_crystals().len();
-        assert_eq!(game.run().pending_loot(), 0);
+        let before = game.run().crystals.pending().len();
+        assert_eq!(game.run().crystals.pending_loot(), 0);
         let report = |kills| BattleReport {
             stats: Some(BattleStats {
                 kills,
@@ -509,12 +512,12 @@ fn kill_drop_rolls_belong_to_the_last_signed_attempt() {
             )
             .is_err()
         );
-        assert_eq!(game.run().pending_crystals().len(), before);
+        assert_eq!(game.run().crystals.pending().len(), before);
         let mut branch = game.clone();
         branch
             .finish_battle_with_report(last, NodeResult::Loss, 0., report(0), &mut vec![], |_| 0)
             .unwrap();
-        assert_eq!(branch.run().pending_crystals().len(), before);
+        assert_eq!(branch.run().crystals.pending().len(), before);
         game.finish_battle_with_report(
             last,
             NodeResult::Loss,
@@ -526,12 +529,13 @@ fn kill_drop_rolls_belong_to_the_last_signed_attempt() {
         .unwrap();
         let actual: Vec<_> = game
             .run()
-            .pending_crystals()
+            .crystals
+            .pending()
             .skip(before)
             .map(|(_, q)| q)
             .collect();
         assert_eq!(actual, seen.iter().map(|d| d.quality).collect::<Vec<_>>());
-        assert_eq!(game.run().pending_loot(), 0);
+        assert_eq!(game.run().crystals.pending_loot(), 0);
         seen
     };
     let first = play(None, false, 0);

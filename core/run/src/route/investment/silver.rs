@@ -1,12 +1,16 @@
-use crate::Consumable::{EmployeeProjector, Furnace, PerfectProjector, RemovalWrench};
-use crate::EquipmentBoxKind::{Basic as BasicBox, Privilege};
-use crate::EquipmentKind::{Basic, StarEmblem};
 use crate::effect::{
     Buff::*, Effect, Effect::*, EntryAction::*, Modifier::*, Replacement::*, Reward::*,
     StatReward::*, TeamRule::*, Trigger::*,
 };
-use crate::environment::InvestmentQuality::Gold as GoldTier;
-use crate::route::NodeKind::Encounter;
+use crate::{
+    environment::InvestmentQuality::Gold as GoldTier,
+    items::{
+        Consumable::{EmployeeProjector, Furnace, PerfectProjector, RemovalWrench},
+        EquipmentBoxKind::{Basic as BasicBox, Privilege},
+        EquipmentKind::{Basic, StarEmblem},
+    },
+    route::NodeKind::Encounter,
+};
 
 /// 特战资金。
 pub(super) const fn special_funding(gold: u8) -> [Effect; 1] {
@@ -339,7 +343,7 @@ pub(super) const fn difficulty_modifier(levels: u8) -> [Effect; 1] {
 /// 精密拆装·银。
 pub(super) const fn precision_tools(wrenches: u8, items: u8) -> [Effect; 2] {
     [
-        Grant(Item(crate::Consumable::PrecisionWrench, wrenches)),
+        Grant(Item(crate::items::Consumable::PrecisionWrench, wrenches)),
         Grant(Random(Basic, items)),
     ]
 }
@@ -348,7 +352,7 @@ pub(super) const fn precision_tools(wrenches: u8, items: u8) -> [Effect; 2] {
 pub(super) const fn lucky_token(nodes: u8, count: u8) -> [Effect; 1] {
     [On(AfterEntries(
         nodes,
-        Item(crate::Consumable::LuckyToken, count),
+        Item(crate::items::Consumable::LuckyToken, count),
     ))]
 }
 
@@ -402,7 +406,7 @@ pub(super) const fn upgrade_investment() -> [Effect; 1] {
 
 /// 实习生培养计划。
 pub(super) const fn interns(now: u8, nodes: u8, power: u8, later: u8) -> [Effect; 3] {
-    use crate::Consumable::InternProjector;
+    use crate::items::Consumable::InternProjector;
     [
         Grant(Item(InternProjector, now)),
         On(AfterEntries(nodes, Item(InternProjector, later))),

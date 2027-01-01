@@ -18,7 +18,7 @@ impl EquipmentCatalog {
     /// 复用 S2 静态配方，按传入的装备池和升级表开放重铸、补全和特权升级。
     ///
     /// ```
-    /// use run_core::{CharacterCatalog, EquipmentCatalog, Layout, ReforgePool, RunState};
+    /// use run_core::{Layout, RunState, board::CharacterCatalog, items::{EquipmentCatalog, ReforgePool}};
     /// let pool = ReforgePool::new(vec![350207], vec![], vec![], vec![355200502], [350601, 350602]);
     /// let catalog = EquipmentCatalog::s2(pool, Default::default());
     /// let roles = CharacterCatalog::new(Default::default());
@@ -26,7 +26,7 @@ impl EquipmentCatalog {
     /// let mut run = RunState::empty(layout, roles.into()).with_equipment_catalog(catalog.into());
     /// let [a, b] = [350602, 350207].map(|id| run.add_equipment(id));
     /// assert!(run.combine_in_bag(a, b));
-    /// assert_eq!(run.equipment()[0].definition_id, 355200502);
+    /// assert_eq!(run.items().equipment()[0].definition_id, 355200502);
     /// ```
     pub fn s2(reforge_pool: ReforgePool, privilege_upgrades: HashMap<u32, u32>) -> Self {
         Self::build(None, reforge_pool, privilege_upgrades)
@@ -101,7 +101,7 @@ impl EquipmentCatalog {
     pub(super) fn converted(
         &self,
         definition: u32,
-        rule: Option<&'static crate::session::Dissolution>,
+        rule: Option<&'static crate::route::session::Dissolution>,
     ) -> u32 {
         let Some(rule) = rule else { return definition };
         match self.kind(definition) {
@@ -206,7 +206,7 @@ impl super::Items {
     pub(crate) fn complete_equipment(
         &mut self,
         ascended: bool,
-        dissolution: Option<&'static crate::session::Dissolution>,
+        dissolution: Option<&'static crate::route::session::Dissolution>,
         mut below: impl FnMut(usize) -> usize,
     ) -> bool {
         use super::EquipmentLocation;
@@ -262,13 +262,27 @@ impl super::Items {
         }
         true
     }
+
+    // 共享装备保留原穿戴者，只在该角色身上统计一次。
+    pub(crate) fn worn_material_count(
+        &self,
+        unit: crate::UnitId,
+        gear: &[super::Equipment],
+        material: u32,
+    ) -> u16 {
+        gear.iter()
+            .filter(|item| item.worn_by(unit))
+            .map(|item| self.material_count(item.definition_id, material))
+            .sum()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        Consumable, CrystalQuality, CrystalReward, EquipmentLocation, ReforgeTarget, Unit,
+        Unit,
+        items::{Consumable, CrystalQuality, CrystalReward, EquipmentLocation, ReforgeTarget},
     };
     use std::sync::Arc;
 
@@ -286,7 +300,7 @@ mod tests {
         let rewards = [Consumable::Furnace, Consumable::PrivilegeCard].map(CrystalReward::Item);
         let crystal = run.add_crystal(CrystalQuality::White, rewards);
         run.open_crystal(crystal).unwrap();
-        let card = run.consumables()[0].id;
+        let card = run.items.consumables()[0].id;
         let first = run.add_equipment(1);
         let second = run.add_equipment(2);
         assert!(run.combine_in_bag(first, second));
@@ -297,11 +311,11 @@ mod tests {
         });
         assert!(run.equip_from_bag(first, unit));
         assert!(run.use_privilege_card(card, first));
-        let item = run.equipment()[0];
+        let item = run.items.equipment()[0];
         assert_eq!(
             (item.instance_id, item.definition_id, item.location),
             (first, 5, EquipmentLocation::Bag)
         );
-        assert!(other.equipment().is_empty());
+        assert!(other.items.equipment().is_empty());
     }
 }

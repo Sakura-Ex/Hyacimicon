@@ -1,5 +1,9 @@
-use crate::event::RunEvent;
-use crate::{AhaEquipment, AhaEquipmentId, ConsumableId, RunState, TraitId};
+use crate::{
+    RunState,
+    event::RunEvent,
+    items::{AhaEquipment, AhaEquipmentId, ConsumableId},
+    traits::TraitId,
+};
 
 const TIERS: [usize; 4] = [3, 5, 6, 8];
 
@@ -13,6 +17,29 @@ pub(super) struct Aha {
     templates: Option<[u32; 4]>,
     // 初始实例及后来合入该实例的材料。第四个奖励格独立。
     initial: [(AhaEquipmentId, Option<AhaEquipment>); 3],
+}
+
+impl super::Traits {
+    pub(super) fn sync_aha(&mut self) {
+        let Some(aha) = &mut self.aha else {
+            return;
+        };
+        let tier = self.counts[aha.trait_id.index()].active_threshold;
+        aha.stars = TIERS.partition_point(|&min| min <= tier);
+        aha.unlocked = aha.unlocked.max(aha.stars);
+    }
+
+    /// 0 表示尚未激活。当前星级也是生效的装备栏数量。
+    pub fn aha_stars(&self) -> usize {
+        self.aha.as_ref().map_or(0, |aha| aha.stars)
+    }
+
+    pub fn aha_slots(&self) -> &[Option<AhaEquipment>] {
+        let Some(aha) = &self.aha else {
+            return &[];
+        };
+        &aha.slots[..aha.stars]
+    }
 }
 
 impl RunState {
@@ -36,29 +63,8 @@ impl RunState {
             templates: None,
             initial: [a, b, c].map(|piece| (piece.instance_id, None)),
         }));
-        self.sync_aha();
+        self.traits.sync_aha();
         true
-    }
-
-    pub(super) fn sync_aha(&mut self) {
-        let Some(aha) = &mut self.traits.aha else {
-            return;
-        };
-        let tier = self.traits.counts[aha.trait_id.index()].active_threshold;
-        aha.stars = TIERS.partition_point(|&min| min <= tier);
-        aha.unlocked = aha.unlocked.max(aha.stars);
-    }
-
-    /// 0 表示尚未激活。当前星级也是生效的装备栏数量。
-    pub fn aha_stars(&self) -> usize {
-        self.traits.aha.as_ref().map_or(0, |aha| aha.stars)
-    }
-
-    pub fn aha_slots(&self) -> &[Option<AhaEquipment>] {
-        let Some(aha) = &self.traits.aha else {
-            return &[];
-        };
-        &aha.slots[..aha.stars]
     }
 
     /// 欢愉已激活且本局尚未选择模板时，返回可见候选的数量。
@@ -69,7 +75,7 @@ impl RunState {
             .as_ref()
             .is_some_and(|a| a.stars > 0 && !a.template_chosen)
         {
-            usize::from(self.effects.aha_choices())
+            usize::from(self.effects.modifiers().aha_choices)
         } else {
             0
         }
@@ -78,7 +84,9 @@ impl RunState {
         if self.aha_template_count() != 4 || self.aha_templates().is_some() {
             return;
         }
-        let basic = self.items.aha_definitions(crate::EquipmentKind::Basic);
+        let basic = self
+            .items
+            .aha_definitions(crate::items::EquipmentKind::Basic);
         let indices = crate::sampling::distinct_indices::<4>(basic.len(), below);
         self.traits.aha.as_mut().expect("active Aha").templates = Some(indices.map(|i| basic[i]));
     }
@@ -102,7 +110,9 @@ impl RunState {
         if options.len() != self.aha_template_count() || choice >= options.len() {
             return false;
         }
-        let basic = self.items.aha_definitions(crate::EquipmentKind::Basic);
+        let basic = self
+            .items
+            .aha_definitions(crate::items::EquipmentKind::Basic);
         if !options.iter().flatten().all(|id| basic.contains(id)) {
             return false;
         }
@@ -148,6 +158,7 @@ impl RunState {
         below: impl FnMut(usize) -> usize,
     ) -> Option<[u32; 4]> {
         let piece = self
+            .traits
             .aha_slots()
             .iter()
             .flatten()

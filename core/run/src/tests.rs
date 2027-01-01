@@ -1,4 +1,11 @@
 use crate::*;
+use crate::{
+    board::{CharacterCatalog, CharacterSpec},
+    items::{Equipment, EquipmentLocation},
+    route::{health::OrdinaryTimedNodeHpRule, session},
+    shop::{CardPool, PurchaseError},
+    traits::{TraitKind, TraitStatus},
+};
 
 pub(super) fn catalog(counts: [usize; 5], cap: u8) -> std::sync::Arc<CharacterCatalog> {
     CharacterCatalog::new(counts.map(|count| vec![CharacterSpec { max_stars: cap }; count])).into()
@@ -17,7 +24,7 @@ pub(super) fn place_equipment(
     definition: u32,
     location: EquipmentLocation,
 ) -> u32 {
-    let index = run.equipment().len();
+    let index = run.items.equipment().len();
     let id = run.add_equipment(definition);
     run.set_equipment_location(index, location);
     id
@@ -73,7 +80,7 @@ fn scalar_values_are_independent() {
         maximum: 100,
     });
     run.set_shop_progress(4, 3);
-    assert_eq!(run.coins(), 12);
+    assert_eq!(run.economy.coins(), 12);
     assert_eq!(
         run.health(),
         Health {
@@ -81,7 +88,7 @@ fn scalar_values_are_independent() {
             maximum: 100
         }
     );
-    assert_eq!((run.shop_level(), run.shop_experience()), (4, 3));
+    assert_eq!((run.economy.level(), run.economy.experience()), (4, 3));
 }
 
 #[test]
@@ -100,24 +107,24 @@ fn swapping_positions_preserves_instances_and_equipment() {
         slot: 0,
     };
     place_equipment(&mut run, 13, location);
-    let item = run.equipment()[0];
+    let item = run.items.equipment()[0];
     run.swap_positions(Position::Field(0), Position::Bench(1))
         .unwrap();
     assert_eq!(
-        run.bench(),
-        &[Some(crate::BenchOccupant::Unit(first)), None]
+        run.board.bench(),
+        &[Some(crate::board::BenchOccupant::Unit(first)), None]
     );
-    assert_eq!(run.field(), &[Some(second)]);
+    assert_eq!(run.board.field(), &[Some(second)]);
     run.swap_positions(Position::Field(0), Position::Bench(0))
         .unwrap();
     assert_eq!(
-        run.bench(),
-        &[Some(crate::BenchOccupant::Unit(second)), None]
+        run.board.bench(),
+        &[Some(crate::board::BenchOccupant::Unit(second)), None]
     );
-    assert_eq!(run.field(), &[Some(first)]);
+    assert_eq!(run.board.field(), &[Some(first)]);
     assert_eq!(run.unit(first), &unit);
     assert_eq!(run.unit(second), &Unit { stars: 2, ..unit });
-    assert_eq!(run.equipment(), &[item]);
+    assert_eq!(run.items.equipment(), &[item]);
     run.set_equipment_location(0, EquipmentLocation::Bag);
     run.set_position(Position::Bench(0), None).unwrap();
     assert_eq!(run.remove_unit(second), Unit { stars: 2, ..unit });
@@ -146,11 +153,11 @@ fn shop_prices_by_cost_and_stars() {
                 stars,
             };
             assert_eq!(
-                unit.purchase_price(crate::CharacterCost::new(base_cost).unwrap()),
+                unit.purchase_price(crate::board::CharacterCost::new(base_cost).unwrap()),
                 u32::from(base_cost) * [1, 3, 9, 27][usize::from(stars - 1)]
             );
             assert_eq!(
-                unit.sale_price(crate::CharacterCost::new(base_cost).unwrap()),
+                unit.sale_price(crate::board::CharacterCost::new(base_cost).unwrap()),
                 price
             );
         }
@@ -177,7 +184,7 @@ fn four_star_sale_returns_all_copies_and_credits_configured_gold() {
     run.set_coins(3);
     assert_eq!(run.sale_price(id), 132);
     assert_eq!(run.sell_unit(id), 132);
-    assert_eq!(run.coins(), 135);
+    assert_eq!(run.economy.coins(), 135);
     assert_eq!(run.card_pool().unwrap().remaining(character), 9);
     assert_eq!(run.sell_unit(id), 0);
 }
@@ -205,18 +212,19 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
             place_equipment(&mut run, id, location);
         }
         assert_eq!(run.sell_unit(sold), 8);
-        assert_eq!(run.coins(), 15);
-        assert_eq!(run.field(), &[None]);
+        assert_eq!(run.economy.coins(), 15);
+        assert_eq!(run.board.field(), &[None]);
         assert_eq!(
-            run.bench(),
-            &[None, Some(crate::BenchOccupant::Unit(other))]
+            run.board.bench(),
+            &[None, Some(crate::board::BenchOccupant::Unit(other))]
         );
         assert_eq!(
             run.units().map(|(id, u)| (id, u.stars)).collect::<Vec<_>>(),
             [(other, 1)]
         );
         assert_eq!(
-            run.equipment()
+            run.items
+                .equipment()
                 .iter()
                 .map(|e| (e.definition_id, e.location))
                 .collect::<Vec<_>>(),
@@ -230,13 +238,13 @@ fn sale_clears_only_the_sold_instance_and_appends_gear_in_slot_order() {
         run.set_offer(0, Some(unit.character));
         let bought = run.buy_shop_offer(0).unwrap();
         assert_eq!(
-            run.bench(),
+            run.board.bench(),
             &[
-                Some(crate::BenchOccupant::Unit(bought)),
-                Some(crate::BenchOccupant::Unit(other))
+                Some(crate::board::BenchOccupant::Unit(bought)),
+                Some(crate::board::BenchOccupant::Unit(other))
             ]
         );
-        assert_eq!(run.coins(), 12);
+        assert_eq!(run.economy.coins(), 12);
     }
 }
 
@@ -263,6 +271,7 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
     );
     let verify = |run: &RunState| {
         let reserved = run
+            .shop
             .offers()
             .iter()
             .filter(|&&card| card == Some(id))
@@ -288,7 +297,7 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
     }
     verify(&run);
     run.refresh_shop(|_| 0);
-    assert_eq!(run.offers(), &[Some(id), Some(id)]);
+    assert_eq!(run.shop.offers(), &[Some(id), Some(id)]);
     assert_eq!(run.card_pool().unwrap().remaining(id), 20);
     assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::InsufficientCoins));
     verify(&run);
@@ -296,13 +305,13 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
     let upgraded = run.buy_shop_offer(0).unwrap();
     assert_eq!(run.unit(upgraded).stars, 3);
     verify(&run);
-    assert_eq!(run.offers(), &[None, Some(id)]);
+    assert_eq!(run.shop.offers(), &[None, Some(id)]);
     run.refresh_shop(|_| unreachable!("all copies excluded"));
-    assert_eq!(run.offers(), &[None, None]);
+    assert_eq!(run.shop.offers(), &[None, None]);
     verify(&run);
-    assert_eq!(run.field()[0], Some(upgraded));
+    assert_eq!(run.board.field()[0], Some(upgraded));
     assert_eq!(
-        run.trait_status(faction),
+        run.traits.status(faction),
         TraitStatus {
             members: 1,
             active_threshold: 1
@@ -310,7 +319,7 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
     );
     assert_eq!(run.sell_unit(upgraded), 9);
     assert_eq!(
-        run.trait_status(faction),
+        run.traits.status(faction),
         TraitStatus {
             members: 0,
             active_threshold: 0
@@ -319,7 +328,7 @@ fn pool_conserves_stock_through_refresh_promotion_and_sale() {
     assert_eq!(run.card_pool().unwrap().remaining(id), 30);
     verify(&run);
     run.refresh_shop(|_| 0);
-    assert_eq!(run.offers(), &[Some(id), Some(id)]);
+    assert_eq!(run.shop.offers(), &[Some(id), Some(id)]);
     assert_eq!(run.card_pool().unwrap().remaining(id), 28);
     verify(&run);
 }
@@ -343,7 +352,7 @@ fn pool_keeps_both_paid_cards_reserved_on_full_bench_purchase() {
     run.refresh_shop(|_| 0);
     let second = run.buy_shop_offer(1).unwrap();
     assert_eq!(first, second);
-    assert_eq!(run.offers(), &[None, None]);
+    assert_eq!(run.shop.offers(), &[None, None]);
     assert_eq!(run.card_pool().unwrap().remaining(id), 27);
     run.sell_unit(second);
     assert_eq!(run.card_pool().unwrap().remaining(id), 30);
@@ -377,7 +386,7 @@ fn two_runs_share_definitions_and_trade_from_separate_pools() {
         run.set_offer(slot, Some(id));
     }
     run.buy_shop_offer(0).unwrap();
-    assert_eq!(run.coins(), 4);
+    assert_eq!(run.economy.coins(), 4);
     run.buy_shop_offer(1).unwrap();
     let upgraded = run.buy_shop_offer(2).unwrap();
     assert_eq!(
@@ -391,7 +400,7 @@ fn two_runs_share_definitions_and_trade_from_separate_pools() {
     assert_eq!(other.card_pool().unwrap().remaining(id), 25);
     assert_eq!(run.sale_price(upgraded), 5);
     assert_eq!(run.sell_unit(upgraded), 5);
-    assert_eq!(run.coins(), 5);
+    assert_eq!(run.economy.coins(), 5);
     assert_eq!(run.card_pool().unwrap().remaining(id), 25);
 }
 
@@ -415,7 +424,7 @@ fn field_silver_wolf(stars: u8) -> RunState {
 
 #[test]
 fn console_enemy_effects_use_the_actual_node_and_active_star_tier() {
-    use crate::session::{MatchSession, SilverWolfEffects};
+    use crate::route::session::{MatchSession, SilverWolfEffects};
     let mut run = field_silver_wolf(3);
     for id in [353303, 353405, 353503] {
         run.choose_silver_wolf_console(id).unwrap();

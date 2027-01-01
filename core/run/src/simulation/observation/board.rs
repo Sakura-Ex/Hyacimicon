@@ -1,9 +1,13 @@
 use crate::{
-    AhaEquipment, AhaEquipmentId, BenchOccupant, CharacterForm, CharacterId, ConsumableId,
-    ConsumableInstance, CrystalId, CrystalQuality, Equipment, EquipmentBoxKind, FieldOccupant, Npc,
-    RunState, TraitId, Unit, UnitId,
+    CharacterId, RunState, Unit, UnitId,
+    board::{BenchOccupant, CharacterForm, FieldOccupant, Npc},
     environment::{EvolutionBoost, GrowthGain, ReserveBoost},
+    items::{
+        AhaEquipment, AhaEquipmentId, ConsumableId, ConsumableInstance, CrystalId, CrystalQuality,
+        Equipment, EquipmentBoxKind,
+    },
     spotlight::SpotlightImplant,
+    traits::TraitId,
 };
 
 /// 局内角色定义。以 [CharacterId::index] 查询，保留阿哈当前的费用和游戏角色编号。
@@ -82,7 +86,7 @@ pub struct Board {
     pub field: Vec<Option<FieldOccupant>>,
     pub front_len: usize,
     /// 当前已激活的连击地格。下标与 field 一致，包括尚未占用的地格。
-    pub combo_tiles: Option<crate::ComboTiles>,
+    pub combo_tiles: Option<crate::traits::ComboTiles>,
     pub npcs: Vec<Npc>,
     pub bench: Vec<Option<Reserve>>,
     pub overflow: Vec<Option<Reserve>>,
@@ -102,7 +106,7 @@ impl From<&RunState> for Board {
                     form: run.character_form(id),
                     max_stars: def.max_stars,
                     innate: def.innate_traits.clone(),
-                    extra: run.extra_traits(id).to_vec(),
+                    extra: run.traits.extra_traits(id).to_vec(),
                 }
             })
             .collect();
@@ -119,7 +123,7 @@ impl From<&RunState> for Board {
                 locked_implant: run.spotlight_implant(id),
                 mentor: run.spotlight_mentor(id),
                 retreat_remaining: run.retreat_remaining(id),
-                retained: run.is_retained(id),
+                retained: run.effects.is_retained(id),
                 growth: run.growth_gains(id).unwrap_or_default().to_vec(),
                 evolution: run.evolution_boost(id),
                 reserve: run.reserve_boost(id),
@@ -129,12 +133,12 @@ impl From<&RunState> for Board {
         Self {
             characters,
             cards,
-            field: run.field_slots().collect(),
-            front_len: run.front().len(),
-            combo_tiles: run.combo_tiles(),
-            npcs: run.npcs().to_vec(),
-            bench: reserve(run, run.bench()),
-            overflow: reserve(run, run.overflow()),
+            field: run.board.field_slots().collect(),
+            front_len: run.board.front().len(),
+            combo_tiles: crate::traits::ComboTiles::for_lineup(run),
+            npcs: run.board.npcs().to_vec(),
+            bench: reserve(run, run.board.bench()),
+            overflow: reserve(run, run.board.overflow()),
             field_slot_limit: run.field_slot_limit(),
             population_limit: run.population_limit(),
             field_overflow: run.field_overflow(),
@@ -168,7 +172,7 @@ pub struct Inventory {
     pub furnace_uses: u32,
     pub lucky_tokens: u32,
     /// 各类投影仪分别计数，包括当前找不到使用对象的种类。
-    pub projectors: [(crate::ProjectorKind, u32); crate::ProjectorKind::ALL.len()],
+    pub projectors: [(crate::items::ProjectorKind, u32); crate::items::ProjectorKind::ALL.len()],
     pub battle_skips: u32,
     pub crystals: Vec<(CrystalId, CrystalQuality)>,
     pub aha_bag: Vec<AhaEquipment>,
@@ -181,6 +185,7 @@ impl From<&RunState> for Inventory {
         Self {
             craft_waste_pending: run.craft_waste_pending(),
             equipment: run
+                .items
                 .equipment()
                 .iter()
                 .map(|&item| EquipmentView {
@@ -188,15 +193,16 @@ impl From<&RunState> for Inventory {
                     item,
                 })
                 .collect(),
-            consumables: run.consumables().to_vec(),
-            removal_wrench_uses: run.removal_wrench_uses(),
-            furnace_uses: run.furnace_uses(),
-            lucky_tokens: run.lucky_tokens(),
-            projectors: crate::ProjectorKind::ALL.map(|kind| (kind, run.projector_uses(kind))),
-            battle_skips: run.remaining_battle_skips(),
-            crystals: run.pending_crystals().collect(),
-            aha_bag: run.aha_bag().to_vec(),
-            aha_slots: run.aha_slots().to_vec(),
+            consumables: run.items.consumables().to_vec(),
+            removal_wrench_uses: run.items.removal_wrench_uses(),
+            furnace_uses: run.items.furnace_uses(),
+            lucky_tokens: run.items.lucky_tokens(),
+            projectors: crate::items::ProjectorKind::ALL
+                .map(|kind| (kind, run.items.projector_uses(kind))),
+            battle_skips: run.effects.remaining_battle_skips(),
+            crystals: run.crystals.pending().collect(),
+            aha_bag: run.items.aha_bag().to_vec(),
+            aha_slots: run.traits.aha_slots().to_vec(),
             reforges: run
                 .items
                 .revealed_reforges()

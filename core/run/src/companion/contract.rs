@@ -1,6 +1,6 @@
 //! 不死狼。4.8 GridFightPrayQuest / GridFightPrayQuestFinishWay / GridFightBonfireEventOption。
 use super::{RunState, State};
-use crate::{EquipmentKind, UnitId, event::BattleOutcome, session::BattlePromotion};
+use crate::{UnitId, event::BattleOutcome, items::EquipmentKind, route::session::BattlePromotion};
 
 /// 由不死狼发布的委托编号，与奇遇伙伴的效果编号分开。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,13 +73,13 @@ impl State {
             c.progress = c.progress.saturating_add(1);
         }
     }
+
+    pub fn contract(&self) -> Option<Contract> {
+        self.contract
+    }
 }
 
 impl RunState {
-    pub fn companion_contract(&self) -> Option<Contract> {
-        self.companion.contract
-    }
-
     pub(crate) fn begin_contract(&mut self, draw: &mut impl FnMut(usize) -> usize) {
         if self.companion.contract.is_some() {
             return;
@@ -157,9 +157,9 @@ impl RunState {
             return;
         }
         c.progress = match c.id.0 {
-            10800102 | 10800304 | 10800403 | 10800503 => self.coins(),
+            10800102 | 10800304 | 10800403 | 10800503 => self.economy.coins(),
             10800103 | 10800201 | 10800301 | 10800203 | 10800303 if !entry => return,
-            10800103 | 10800201 | 10800301 | 10800407 | 10800507 => u32::from(self.shop_level()),
+            10800103 | 10800201 | 10800301 | 10800407 | 10800507 => u32::from(self.economy.level()),
             10800104 => u32::from(self.active_traits(true)),
             10800202 => u32::from(self.has_gold_trait()),
             10800203 => self.worn_advanced(),
@@ -177,7 +177,7 @@ impl RunState {
         c.complete = c.progress >= c.goal;
         self.companion.contract = Some(c);
         if c.complete {
-            self.credit(c.id.reward_coins());
+            self.economy.credit(c.id.reward_coins());
         }
     }
 
@@ -185,7 +185,8 @@ impl RunState {
         self.board
             .fielded_units()
             .map(|unit| {
-                self.equipment()
+                self.items
+                    .equipment()
                     .iter()
                     .filter(|piece| {
                         piece.worn_by(unit)
@@ -203,12 +204,12 @@ impl RunState {
         // GridFightTraitLayer.Quality=Gold。千星商会的颜色取三星人数档。
         matches!(self.chamber_rank(), 4 | 5)
             || (0..self.catalog().trait_count()).any(|i| {
-                let id = crate::TraitId::from_index(i);
+                let id = crate::traits::TraitId::from_index(i);
                 let Some(number) = self.catalog().trait_definition(id).s2_id else {
                     return false;
                 };
                 matches!(
-                    (number, self.trait_status(id).active_threshold),
+                    (number, self.traits.status(id).active_threshold),
                     (100102, 6)
                         | (100202 | 100302, 7)
                         | (100402, 5..=8)

@@ -1,12 +1,16 @@
 use run_core::{
-    CharacterCatalog, CharacterSpec, Layout, NodeResult, OpeningBonuses, OpeningError, Position,
-    PurchaseError, RunState, StandardOpening, SupplyOption,
+    Layout, Position, RunState,
+    board::{BenchOccupant, CharacterCatalog, CharacterSpec},
     environment::{
-        EnvironmentAction, EnvironmentError, EnvironmentId, EnvironmentInputs,
-        EnvironmentSelection, UnusedRefreshes,
+        AffixError, EnvironmentAction, EnvironmentError, EnvironmentId, EnvironmentInputs,
+        EnvironmentSelection, ReplayError, RequiredInput, SelectionError, UnusedRefreshes,
     },
-    route::{FinishNodeError, RouteStage},
-    session::MatchSession,
+    items::{CrystalQuality, EquipmentBoxKind, EquipmentCatalog, ReforgePool},
+    route::{
+        FinishNodeError, NodeResult, OpeningBonuses, OpeningError, RouteStage, StandardOpening,
+        SupplyOption, session::MatchSession,
+    },
+    shop::PurchaseError,
 };
 
 fn opening() -> StandardOpening {
@@ -73,7 +77,7 @@ fn full_refresh_replaces_all_options_once_when_unlocked() {
     );
     assert_eq!(
         locked.refresh(action(0, 1), [102, 101, 150]),
-        Err(RefreshSpent)
+        Err(Selection(SelectionError::RefreshSpent))
     );
     let mut selection =
         EnvironmentSelection::with_full_refresh(91, 2, [103, 104, 105], true).unwrap();
@@ -82,17 +86,22 @@ fn full_refresh_replaces_all_options_once_when_unlocked() {
         selection_id: 92,
         ..action(0, 0)
     };
-    assert_eq!(selection.refresh(foreign, [150; 3]), Err(WrongSelection));
+    assert_eq!(
+        selection.refresh(foreign, [150; 3]),
+        Err(Selection(SelectionError::WrongSelection))
+    );
     assert_eq!(
         selection.refresh(action(0, 0), [102, 101, 9999]),
-        Err(OutsideSeason(id(9999)))
+        Err(Selection(SelectionError::OutsideSeason(id(9999))))
     );
     assert_eq!(selection.options(), Some(&first));
     assert_eq!(selection.revision(), 0);
     for duplicate in [103, 104, 105, 101] {
         assert_eq!(
             selection.refresh(action(0, 1), [101, 102, duplicate]),
-            Err(DuplicateEnvironment(id(duplicate)))
+            Err(Selection(SelectionError::DuplicateEnvironment(id(
+                duplicate
+            ))))
         );
         assert_eq!(selection.options(), Some(&first));
         assert_eq!(selection.revision(), 0);
@@ -106,7 +115,7 @@ fn full_refresh_replaces_all_options_once_when_unlocked() {
         assert!(!o.refresh_available);
         assert_eq!(
             selection.refresh(action(1, o.option_id), [101; 3]),
-            Err(RefreshSpent)
+            Err(Selection(SelectionError::RefreshSpent))
         );
     }
     assert_eq!(selection.options(), Some(&after));
@@ -116,13 +125,22 @@ fn full_refresh_replaces_all_options_once_when_unlocked() {
             .choose(act, &opening(), &input, |_| unreachable!())
             .unwrap_err()
     };
-    assert_eq!(try_choose(action(0, 2)), StaleRevision);
-    assert_eq!(try_choose(action(1, 2)), UnknownOption);
-    assert_eq!(try_choose(foreign), WrongSelection);
+    assert_eq!(
+        try_choose(action(0, 2)),
+        Selection(SelectionError::StaleRevision)
+    );
+    assert_eq!(
+        try_choose(action(1, 2)),
+        Selection(SelectionError::UnknownOption)
+    );
+    assert_eq!(
+        try_choose(foreign),
+        Selection(SelectionError::WrongSelection)
+    );
     let (run, route) = selection
         .choose(action(1, 5), &opening(), &input, |_| 0)
         .unwrap();
-    assert_eq!(run.environment(), Some(id(150)));
+    assert_eq!(run.environment().map(|env| env.id), Some(id(150)));
     assert_eq!((route.current().id, route.entered_nodes()), ("1-1", 1));
     assert!(selection.options().is_none());
     assert_eq!(selection.revision(), 2);
@@ -130,11 +148,11 @@ fn full_refresh_replaces_all_options_once_when_unlocked() {
         selection
             .choose(action(1, 5), &opening(), &input, |_| unreachable!())
             .unwrap_err(),
-        AlreadyConfirmed
+        Selection(SelectionError::AlreadyConfirmed)
     );
     assert_eq!(
         selection.refresh(action(2, 0), [101; 3]),
-        Err(AlreadyConfirmed)
+        Err(Selection(SelectionError::AlreadyConfirmed))
     );
 }
 
@@ -147,12 +165,15 @@ fn unsupported_or_invalid_inputs_keep_the_same_choice_and_do_not_draw() {
     };
     assert_eq!(
         EnvironmentSelection::new(91, 1, [150, 101, 102]).unwrap_err(),
-        OutsideSeason(wrong)
+        Selection(SelectionError::OutsideSeason(wrong))
     );
     let mut selection = EnvironmentSelection::new(91, 2, [150, 1015, 2208]).unwrap();
     let before = *selection.options().unwrap();
     let input = inputs(UnusedRefreshes::Carry);
-    for (slot, expected) in [(1, Unsupported(id(1015))), (2, MissingConceptBalance)] {
+    for (slot, expected) in [
+        (1, Unsupported(id(1015))),
+        (2, Missing(RequiredInput::ConceptBalance)),
+    ] {
         assert_eq!(
             selection
                 .choose(action(0, slot), &opening(), &input, |_| unreachable!())
@@ -169,7 +190,7 @@ fn unsupported_or_invalid_inputs_keep_the_same_choice_and_do_not_draw() {
                 |_| unreachable!()
             )
             .unwrap_err(),
-        MissingRefreshPolicy
+        Missing(RequiredInput::RefreshPolicy)
     );
     let mut bad = opening();
     bad.lineup[3].1 = Position::Field(0);
@@ -217,16 +238,16 @@ fn opening_and_paid_refresh_keep_the_standard_shop_stream_and_stock() {
             deal(&mut draws),
         )
         .unwrap();
-    assert_eq!(plain.environment(), None);
+    assert_eq!(plain.environment().map(|env| env.id), None);
     assert_eq!(plain.free_shop_refreshes(), 0);
     assert_eq!(plain_route.current(), route.current());
     assert_eq!(plain_route.entered_nodes(), route.entered_nodes());
     assert_eq!(plain_route.stage(), route.stage());
     assert_eq!(draws, [100, 88, 100, 87, 100, 86, 100, 85, 100, 84]);
     assert_eq!(draws, plain_draws);
-    assert_eq!(plain.offers(), run.offers());
-    assert_eq!(plain.field(), run.field());
-    assert_eq!(plain.bench(), run.bench());
+    assert_eq!(plain.shop().offers(), run.shop().offers());
+    assert_eq!(plain.board().field(), run.board().field());
+    assert_eq!(plain.board().bench(), run.board().bench());
     let stock = |run: &RunState| {
         (0..3)
             .map(|n| {
@@ -240,20 +261,29 @@ fn opening_and_paid_refresh_keep_the_standard_shop_stream_and_stock() {
     let other = run.clone();
     for (coins, free) in [(3, 1), (3, 0), (1, 0)] {
         run.buy_shop_refresh(|_| 0).unwrap();
-        assert_eq!((run.coins(), run.free_shop_refreshes()), (coins, free));
+        assert_eq!(
+            (run.economy().coins(), run.free_shop_refreshes()),
+            (coins, free)
+        );
     }
-    assert_eq!((other.coins(), other.free_shop_refreshes()), (3, 2));
-    let before = (stock(&run), run.offers().to_vec());
+    assert_eq!(
+        (other.economy().coins(), other.free_shop_refreshes()),
+        (3, 2)
+    );
+    let before = (stock(&run), run.shop().offers().to_vec());
     run.set_shop_locked(true);
     assert_eq!(
         run.buy_shop_refresh(|_| unreachable!()),
         Err(PurchaseError::InsufficientCoins)
     );
-    assert_eq!((stock(&run), run.offers().to_vec()), before);
-    assert!(run.shop_locked());
+    assert_eq!((stock(&run), run.shop().offers().to_vec()), before);
+    assert!(run.shop().locked());
     let game = MatchSession::new(run, route).unwrap();
     assert_eq!(
-        (game.run().coins(), game.run().free_shop_refreshes()),
+        (
+            game.run().economy().coins(),
+            game.run().free_shop_refreshes()
+        ),
         (1, 0)
     );
 }
@@ -296,11 +326,11 @@ fn plane_grants_follow_formal_entry_and_never_spend_on_automatic_deals() {
             if n > 0 {
                 counts.push((node, n));
             }
-            let before = run.coins();
+            let before = run.economy().coins();
             for _ in 0..n {
                 run.buy_shop_refresh(|_| 0).unwrap();
             }
-            assert_eq!(run.coins(), before);
+            assert_eq!(run.economy().coins(), before);
         }
         advance(&mut game);
     }
@@ -335,7 +365,7 @@ fn lock_retry_pause_and_stale_results_preserve_remaining_credits() {
             ),
             Err(FinishNodeError::StaleAttempt)
         );
-        assert!(game.run().shop_locked());
+        assert!(game.run().shop().locked());
         assert_eq!(game.run().free_shop_refreshes(), 1);
         game.finish_battle(
             last.id,
@@ -345,7 +375,7 @@ fn lock_retry_pause_and_stale_results_preserve_remaining_credits() {
             |_| unreachable!(),
         )
         .unwrap();
-        assert!(!game.run().shop_locked());
+        assert!(!game.run().shop().locked());
         assert_eq!(game.run().free_shop_refreshes(), 1);
         for (node, n) in [("2-1", second), ("3-1", third)] {
             while game.route().current().id != node {
@@ -355,8 +385,6 @@ fn lock_retry_pause_and_stale_results_preserve_remaining_credits() {
         }
     }
 }
-
-use run_core::{BenchOccupant, CrystalQuality, EquipmentBoxKind, EquipmentCatalog, ReforgePool};
 
 fn box_inputs() -> EnvironmentInputs {
     EnvironmentInputs {
@@ -377,9 +405,10 @@ fn box_inputs() -> EnvironmentInputs {
 }
 
 fn boxes(run: &RunState) -> Vec<EquipmentBoxKind> {
-    run.bench()
+    run.board()
+        .bench()
         .iter()
-        .chain(run.overflow())
+        .chain(run.board().overflow())
         .filter_map(|slot| match slot {
             Some(BenchOccupant::Box(b)) => Some(b.kind),
             _ => None,
@@ -417,9 +446,9 @@ fn different_environments_share_the_same_deal_but_grant_only_their_own_rewards()
     assert!(boxes(free.run()).is_empty());
     for game in [&basic, &privilege] {
         assert_eq!(game.run().free_shop_refreshes(), 0);
-        assert_eq!(game.run().offers(), free.run().offers());
-        assert_eq!(game.run().pending_crystals().len(), 1);
-        assert!(game.run().equipment().is_empty());
+        assert_eq!(game.run().shop().offers(), free.run().shop().offers());
+        assert_eq!(game.run().crystals().pending().len(), 1);
+        assert!(game.run().items().equipment().is_empty());
     }
     assert_eq!(boxes(basic.run()), [Basic, Basic]);
     assert!(boxes(privilege.run()).is_empty());
@@ -433,7 +462,7 @@ fn different_environments_share_the_same_deal_but_grant_only_their_own_rewards()
     );
     assert!(run.open_equipment_box(pos, 2).is_some());
     assert!(run.open_equipment_box(pos, 2).is_none());
-    assert_eq!(run.equipment()[0].definition_id, 13);
+    assert_eq!(run.items().equipment()[0].definition_id, 13);
     assert_eq!(boxes(run), [Basic]);
 
     for (node, crystals) in [("2-1", 2), ("3-1", 3)] {
@@ -445,7 +474,8 @@ fn different_environments_share_the_same_deal_but_grant_only_their_own_rewards()
         assert_eq!(boxes(basic.run()), [Basic]);
         let run = privilege.preparation().unwrap();
         assert_eq!(
-            run.pending_crystals()
+            run.crystals()
+                .pending()
                 .map(|(_, quality)| quality)
                 .collect::<Vec<_>>(),
             vec![CrystalQuality::White; crystals]
@@ -455,7 +485,7 @@ fn different_environments_share_the_same_deal_but_grant_only_their_own_rewards()
             let pos = Position::Bench(2);
             assert_eq!(run.view_equipment_box(pos, |_| 0), Some([21, 22, 23, 24]));
             assert!(run.open_equipment_box(pos, 1).is_some());
-            assert_eq!(run.equipment()[0].definition_id, 22);
+            assert_eq!(run.items().equipment()[0].definition_id, 22);
         }
         assert!(boxes(run).is_empty());
     }
@@ -477,7 +507,7 @@ fn box_pool_is_checked_before_dealing_and_full_bench_uses_overflow() {
                     |_| unreachable!()
                 )
                 .unwrap_err(),
-            EnvironmentError::MissingBoxOffers(kind)
+            EnvironmentError::Missing(RequiredInput::BoxOffers(kind))
         );
     }
     let mut start = opening();
@@ -485,7 +515,7 @@ fn box_pool_is_checked_before_dealing_and_full_bench_uses_overflow() {
     let (run, route) = selection
         .choose(action(0, 0), &start, &box_inputs(), |_| 0)
         .unwrap();
-    assert_eq!(run.overflow().len(), 2);
+    assert_eq!(run.board().overflow().len(), 2);
     let mut game = MatchSession::new(run, route).unwrap();
     assert_eq!(
         game.start_battle(|| unreachable!()),
@@ -562,7 +592,7 @@ fn regression_replaying_an_old_route_cannot_repeat_a_plane_entry() {
         let before = (
             run.free_shop_refreshes(),
             boxes(&run),
-            run.pending_crystals().len(),
+            run.crystals().pending().len(),
         );
         let mut calls = 0;
         let error = stale
@@ -576,7 +606,7 @@ fn regression_replaying_an_old_route_cannot_repeat_a_plane_entry() {
             (
                 run.free_shop_refreshes(),
                 boxes(&run),
-                run.pending_crystals().len()
+                run.crystals().pending().len()
             ),
             before
         );

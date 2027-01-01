@@ -1,5 +1,4 @@
 //! 从已核对资格的候选中按整数权重抽取，按输入顺序划分区间。
-
 use std::collections::HashSet;
 use std::hash::Hash;
 

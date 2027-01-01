@@ -1,5 +1,5 @@
 //! 运营资源和发牌规则。固定数值按来源合并，各次升级的随机奖励在同一操作末尾结算。
-use super::{Effects, RunState, Variable};
+use super::{Effects, Variable};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug)]
@@ -19,7 +19,7 @@ pub(crate) struct ShopRules {
     pub level_cap: Option<u8>,
     pub no_interest: bool,
     pub discount: [u8; 11],
-    pub xp_payment: Option<crate::ShopXpPrice>,
+    pub xp_payment: Option<crate::transaction::ShopXpPrice>,
     pub paid_xp: u8,
     pub refund_chance: u8,
     pub level_gold: u32,
@@ -132,11 +132,10 @@ impl Effects {
             }
         }
     }
-}
-impl RunState {
+
     /// 当前利息上限。买断制优先，其余策略取较高上限。
     pub fn interest_cap(&self) -> u32 {
-        let r = self.effects.shop();
+        let r = self.shop();
         if r.no_interest {
             0
         } else {
@@ -146,39 +145,46 @@ impl RunState {
             )
         }
     }
+
     /// 给定可计息余额，计入已选策略的上限。
     pub fn interest_for(&self, coins: u32) -> u32 {
         (coins / crate::generated_run_catalog::economy::INTEREST_STEP).min(self.interest_cap())
     }
+
     /// 有随机结果尚未发放时，调用 resolve_shop_rewards 并传入本次随机源。
     pub fn has_pending_shop_rewards(&self) -> bool {
-        !self.effects.pending.shop.is_empty()
+        !self.pending.shop.is_empty()
     }
 
-    pub(crate) fn enter_contracts(&mut self, reward_node: bool) {
-        if std::mem::take(&mut self.effects.pending.employees) {
-            self.clear_employee_projectors();
-        }
-        if reward_node {
-            for orb in std::mem::take(&mut self.effects.pending.crystals) {
-                self.request_crystal(crate::CrystalQuality::Rainbow, Some(orb));
-            }
-        }
-    }
     /// 限时刷新剩余的备战毫秒。到期后保留之后新获得的刷新次数。
     pub fn refresh_time_left(&self) -> Option<u32> {
-        self.effects
-            .pending
-            .expiry
-            .map(|id| self.effects.vars.read(id))
+        self.pending.expiry.map(|id| self.vars.read(id))
     }
-    pub(crate) fn elapse_free_refreshes(&mut self, ms: u32) {
-        if let Some(id) = self.effects.pending.expiry {
-            let left = self.effects.vars.read(id).saturating_sub(ms);
-            self.effects.vars.set(id, left);
+
+    pub(crate) fn expire_refreshes(&mut self, ms: u32) -> bool {
+        if let Some(id) = self.pending.expiry {
+            let left = self.vars.read(id).saturating_sub(ms);
+            self.vars.set(id, left);
             if left == 0 {
-                self.effects.pending.expiry = None;
-                self.clear_shop_refreshes();
+                self.pending.expiry = None;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn enter_contracts(
+        &mut self,
+        reward_node: bool,
+        items: &mut crate::items::Items,
+        crystals: &mut crate::items::Crystals,
+    ) {
+        if std::mem::take(&mut self.pending.employees) {
+            items.clear_employee_projectors();
+        }
+        if reward_node {
+            for orb in std::mem::take(&mut self.pending.crystals) {
+                crystals.request(crate::items::CrystalQuality::Rainbow, Some(orb));
             }
         }
     }

@@ -1,11 +1,17 @@
 //! 只保留当前步骤已经展示的候选和可见的刷新信息。
 use super::super::{PortalId, View};
 use crate::{
-    CrystalQuality, EffectHandle, InvestmentId, Recruitment, UnitId,
+    UnitId,
     companion::SupplyReward,
+    effect::EffectHandle,
     environment::InvestmentRequirements,
-    session::{AttemptId, Decision, EncounterPool},
+    items::CrystalQuality,
+    route::{
+        InvestmentId,
+        session::{AttemptId, Decision, EncounterPool},
+    },
     spotlight::{SpotlightMode, SpotlightOption},
+    traits::Recruitment,
 };
 
 /// 按界面顺序排列。伙伴替换角色后这里只保留实际展示的奖励。
@@ -39,13 +45,13 @@ pub enum Menu {
         can_open_crystal: bool,
     },
     Chimeras(Recruitment),
-    ChamberTreasury(crate::ChamberVault),
+    ChamberTreasury(crate::traits::ChamberVault),
     SilverWolf {
         star: u8,
-        options: [crate::ConsoleId; 2],
+        options: [crate::traits::ConsoleId; 2],
     },
     /// 从左到右保留每个选项和标价，金币不足的选项仍然可见。
-    Svarog(Vec<(crate::EnhancementId, u32)>),
+    Svarog(Vec<(crate::board::EnhancementId, u32)>),
     AhaTemplates([u32; 4]),
     Preparation,
     NeedInvestments {

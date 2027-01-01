@@ -1,8 +1,8 @@
 //! 星徽随在场实例生效。普通角色和佩佩共用穿戴记录，额外羁绊仍按角色登记。
 use super::update_count;
 use crate::{
-    CharacterId, EquipmentLocation, FieldOccupant, RunState, TraitId,
-    generated_run_catalog::star_emblem,
+    CharacterId, RunState, board::FieldOccupant, generated_run_catalog::star_emblem,
+    items::EquipmentLocation, traits::TraitId,
 };
 
 type Numbers = [Option<u32>; 3];
@@ -16,8 +16,8 @@ pub(super) struct WornEmblems {
 impl RunState {
     pub(crate) fn has_non_emblem_trait(&self, character: CharacterId, id: TraitId) -> bool {
         self.catalog.get(character).innate_traits.contains(&id)
-            || self.extra_traits(character).contains(&id)
-            || self.imbibitor_contributes(character, id)
+            || self.traits.extra_traits(character).contains(&id)
+            || self.traits.imbibitor_contributes(character, id)
     }
 
     pub(super) fn worn_emblems(&self, character: CharacterId) -> impl Iterator<Item = u32> + '_ {
@@ -38,11 +38,11 @@ impl RunState {
         let equipment = match owner {
             FieldOccupant::Npc(id) => self.board.npc_equipment(id),
             FieldOccupant::Unit(unit) => {
-                if self.equipment().is_empty() || !self.field().contains(&Some(unit)) {
+                if self.items.equipment().is_empty() || !self.board.field().contains(&Some(unit)) {
                     return [None; 3];
                 }
                 let mut slots = [None; 3];
-                for piece in self.equipment() {
+                for piece in self.items.equipment() {
                     if let EquipmentLocation::Equipped { unit: who, slot } = piece.location
                         && who == unit
                     {
@@ -135,7 +135,7 @@ impl RunState {
         if self.companion.effect() != 103001 {
             return;
         }
-        let Some(&npc) = self.npcs().iter().find(|n| n.npc_id == 201) else {
+        let Some(&npc) = self.board.npcs().iter().find(|n| n.npc_id == 201) else {
             return;
         };
         let previous = npc.equipment[0];
@@ -144,7 +144,7 @@ impl RunState {
                 let id = TraitId::from_index(i);
                 let def = self.catalog.trait_definition(id);
                 let item = def.emblem()?;
-                let members = self.trait_status(id).members - usize::from(previous == Some(item));
+                let members = self.traits.status(id).members - usize::from(previous == Some(item));
                 let layer = def.active_threshold(members, self.effects.trait_cap());
                 // 暂以门槛、人数、较小编号依次决定最高层级。只调用一次 update_emblems。
                 (layer > 0).then_some((layer, members, std::cmp::Reverse(item)))
@@ -178,13 +178,51 @@ impl RunState {
     pub(crate) fn sync_equipped_emblems(&mut self, unit: crate::UnitId) {
         self.sync_emblems(FieldOccupant::Unit(unit));
     }
+
+    // 仅在光环生效或失效时遍历当前角色的原始归属。换位和穿戴仍沿用逐项增减。
+    pub(crate) fn change_contribution(
+        &mut self,
+        ch: CharacterId,
+        rule: super::Contribution,
+        active: bool,
+    ) {
+        if rule == super::Contribution::Normal
+            || !self.character_is_fielded(ch)
+            || self
+                .twin_dragons()
+                .is_some_and(|(_, back)| self.unit(back).character == ch)
+        {
+            return;
+        }
+        for i in 0..self.catalog.trait_count() {
+            let id = TraitId::from_index(i);
+            let amount = rule.members(&self.catalog, id);
+            if amount == 1 || (!self.has_non_emblem_trait(ch, id) && !self.wears_trait(ch, id)) {
+                continue;
+            }
+            super::update_count(
+                &mut self.traits.counts,
+                &mut self.traits.changes,
+                self.effects.trait_cap(),
+                &self.catalog,
+                id,
+                active == (amount > 1),
+                1,
+            );
+        }
+        self.sync_trait_effects();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        CharacterCatalog, CharacterSpec, EquipmentLocation, Layout, Position::*, RunState,
-        TraitKind, Unit,
+        Layout,
+        Position::*,
+        RunState, Unit,
+        board::{CharacterCatalog, CharacterSpec},
+        items::EquipmentLocation,
+        traits::TraitKind,
     };
 
     #[test]
@@ -231,47 +269,50 @@ mod tests {
         assert!(run.equip_from_bag(first, copy));
         assert!(!run.equip_from_bag(duplicate, copy));
         assert!(run.equip_from_bag(other, copy));
-        assert_eq!(run.trait_status(break_trait).members, 1);
+        assert_eq!(run.traits.status(break_trait).members, 1);
         assert!(run.battle_trait_ids(welt).is_empty());
         run.swap_positions(Field(0), Bench(0)).unwrap();
-        assert_eq!(run.trait_status(break_trait).active_threshold, 2);
-        assert_eq!(run.trait_status(traveler).members, 1);
+        assert_eq!(run.traits.status(break_trait).active_threshold, 2);
+        assert_eq!(run.traits.status(traveler).members, 1);
         assert_eq!(run.battle_trait_ids(welt), [200502, 100402]);
         let mut merged = run.clone();
         assert!(merged.equip_from_bag(duplicate, active));
         merged.grant_reward_character(welt);
         assert_eq!(merged.unit(copy).stars, 2);
-        assert_eq!(merged.trait_status(break_trait).members, 2);
+        assert_eq!(merged.traits.status(break_trait).members, 2);
         assert!(
-            merged.equipment().iter().any(
+            merged.items.equipment().iter().any(
                 |item| item.instance_id == duplicate && item.location == EquipmentLocation::Bag
             )
         );
-        merged.grant_consumable(crate::Consumable::RemovalWrench);
+        merged.grant_consumable(crate::items::Consumable::RemovalWrench);
         assert!(merged.use_removal_wrench(copy));
-        assert_eq!(merged.trait_status(break_trait).members, 1);
-        assert_eq!(merged.trait_status(traveler).members, 0);
+        assert_eq!(merged.traits.status(break_trait).members, 1);
+        assert_eq!(merged.traits.status(traveler).members, 0);
         assert!(merged.equip_from_bag(first, copy));
-        merged.grant_consumable(crate::Consumable::Furnace);
-        assert!(merged.use_furnace(crate::ReforgeTarget::Character(copy), |_| unreachable!()));
-        assert_eq!(merged.trait_status(break_trait).members, 1);
+        merged.grant_consumable(crate::items::Consumable::Furnace);
+        assert!(merged.use_furnace(
+            crate::items::ReforgeTarget::Character(copy),
+            |_| unreachable!()
+        ));
+        assert_eq!(merged.traits.status(break_trait).members, 1);
 
         assert!(run.equip_from_bag(duplicate, active));
         run.add_extra_trait(welt, break_trait);
         for id in [first, duplicate] {
             assert!(
-                run.equipment().iter().any(
+                run.items.equipment().iter().any(
                     |piece| piece.instance_id == id && piece.location == EquipmentLocation::Bag
                 )
             );
         }
-        assert_eq!(run.trait_status(traveler).members, 1);
-        assert_eq!(run.trait_status(break_trait).members, 2);
+        assert_eq!(run.traits.status(traveler).members, 1);
+        assert_eq!(run.traits.status(break_trait).members, 2);
         assert!(!run.equip_from_bag(first, copy));
         run.remove_extra_trait(welt, break_trait);
-        assert_eq!(run.trait_status(break_trait).members, 1);
+        assert_eq!(run.traits.status(break_trait).members, 1);
         run.sell_unit(copy);
-        assert_eq!(run.trait_status(traveler).members, 0);
+        assert_eq!(run.traits.status(traveler).members, 0);
         assert_eq!(run.drain_trait_changes().count(), 0);
 
         // 先消耗下标更小的材料，成品仍沿用身上材料的实例。
@@ -281,18 +322,25 @@ mod tests {
         for (state, unit) in [(&mut run, native), (&mut repeated, active)] {
             assert!(state.equip_from_bag(a, unit));
             assert!(state.equip_from_bag(b, unit));
-            assert!(!state.equipment().iter().any(|piece| piece.instance_id == b));
+            assert!(
+                !state
+                    .items
+                    .equipment()
+                    .iter()
+                    .any(|piece| piece.instance_id == b)
+            );
             let result = state
+                .items
                 .equipment()
                 .iter()
                 .find(|piece| piece.instance_id == a)
                 .unwrap();
             assert_eq!(result.definition_id, 355200502);
             assert_eq!(result.location, EquipmentLocation::Bag);
-            assert_eq!(state.trait_status(break_trait).members, 1);
+            assert_eq!(state.traits.status(break_trait).members, 1);
         }
         assert!(run.equip_from_bag(a, active));
         run.swap_positions(Field(0), Bench(0)).unwrap();
-        assert_eq!(run.trait_status(break_trait).members, 2);
+        assert_eq!(run.traits.status(break_trait).members, 2);
     }
 }

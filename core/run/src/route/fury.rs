@@ -29,7 +29,7 @@ impl std::fmt::Debug for FuryPlan {
 impl FuryPlan {
     pub(super) fn draw(run: &RunState, below: &mut impl FnMut(usize) -> usize) -> Self {
         let mut plan = Self::default();
-        if !run.difficulty().has_fury() {
+        if !run.shop.difficulty().has_fury() {
             return plan;
         }
         plan.state = NodeFury::Furious;

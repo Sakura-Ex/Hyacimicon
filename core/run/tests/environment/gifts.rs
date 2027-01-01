@@ -1,5 +1,5 @@
 use super::*;
-use run_core::{EquipmentKind, EquipmentLocation};
+use run_core::items::{EquipmentKind, EquipmentLocation};
 
 // 4.7 S2 的邀请奖励按季表物品编号验收，不用效果参数推算。
 const INVITATIONS: [(u32, u32); 18] = [
@@ -47,23 +47,23 @@ fn every_invitation_grants_the_season_item_once_and_allows_equipping_it() {
     for (portal, definition) in INVITATIONS {
         let mut game = start(portal, &inputs);
         let run = game.preparation().unwrap();
-        assert_eq!(run.environment(), Some(id(portal)));
+        assert_eq!(run.environment().map(|env| env.id), Some(id(portal)));
         assert!(boxes(run).is_empty());
-        assert_eq!(run.equipment().len(), 1);
-        assert_eq!(run.equipment()[0].definition_id, definition);
-        assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
-        let instance = run.equipment()[0].instance_id;
-        let unit = run.field()[0].unwrap();
+        assert_eq!(run.items().equipment().len(), 1);
+        assert_eq!(run.items().equipment()[0].definition_id, definition);
+        assert_eq!(run.items().equipment()[0].location, EquipmentLocation::Bag);
+        let instance = run.items().equipment()[0].instance_id;
+        let unit = run.board().field()[0].unwrap();
         assert!(run.equip_from_bag(instance, unit));
         assert!(!run.equip_from_bag(instance, unit));
         assert_eq!(
-            run.equipment()[0].location,
+            run.items().equipment()[0].location,
             EquipmentLocation::Equipped { unit, slot: 0 }
         );
         while game.route().current().id != "3-1" {
             advance(&mut game);
         }
-        assert_eq!(game.run().equipment().len(), 1);
+        assert_eq!(game.run().items().equipment().len(), 1);
     }
 }
 
@@ -73,21 +73,21 @@ fn diamond_and_unopened_box_are_separate_rewards_that_can_be_combined_later() {
         let mut game = start(portal, &reward_inputs());
         let run = game.preparation().unwrap();
         assert_eq!(boxes(run), [EquipmentBoxKind::Basic]);
-        assert_eq!(run.equipment().len(), 1);
-        assert_eq!(run.equipment()[0].definition_id, diamond);
-        let first = run.equipment()[0].instance_id;
+        assert_eq!(run.items().equipment().len(), 1);
+        assert_eq!(run.items().equipment()[0].definition_id, diamond);
+        let first = run.items().equipment()[0].instance_id;
         let pos = Position::Bench(1);
         assert_eq!(run.view_equipment_box(pos, |_| 0), Some([11, 12, 13, 14]));
         let second = run.open_equipment_box(pos, 0).unwrap();
         assert_ne!(first, second);
         assert!(run.combine_in_bag(first, second));
-        assert_eq!(run.equipment()[0].definition_id, product);
-        assert_eq!(run.equipment().len(), 1);
+        assert_eq!(run.items().equipment()[0].definition_id, product);
+        assert_eq!(run.items().equipment().len(), 1);
         while game.route().current().id != "3-1" {
             advance(&mut game);
         }
         assert!(boxes(game.run()).is_empty());
-        assert_eq!(game.run().equipment().len(), 1);
+        assert_eq!(game.run().items().equipment().len(), 1);
     }
 }
 
@@ -99,10 +99,10 @@ fn wrong_item_kind_cannot_consume_a_choice_or_deal_cards() {
         selection
             .choose(action(0, 2), &opening(), &box_inputs(), |_| unreachable!())
             .unwrap_err(),
-        EnvironmentError::MissingEquipment {
+        EnvironmentError::Missing(RequiredInput::Equipment {
             definition: 350601,
             expected: EquipmentKind::Diamond,
-        }
+        })
     );
     let input = EnvironmentInputs {
         equipment: EquipmentCatalog::new(
@@ -124,17 +124,17 @@ fn wrong_item_kind_cannot_consume_a_choice_or_deal_cards() {
             selection
                 .choose(action(0, i), &opening(), &input, |_| unreachable!())
                 .unwrap_err(),
-            EnvironmentError::MissingEquipment {
+            EnvironmentError::Missing(RequiredInput::Equipment {
                 definition,
                 expected: EquipmentKind::StarEmblem
-            }
+            })
         );
     }
     assert_eq!(
         selection
             .choose(action(0, 2), &opening(), &input, |_| unreachable!())
             .unwrap_err(),
-        EnvironmentError::MissingBoxOffers(EquipmentBoxKind::Basic)
+        EnvironmentError::Missing(RequiredInput::BoxOffers(EquipmentBoxKind::Basic))
     );
     assert_eq!(selection.revision(), 0);
     assert_eq!(selection.options(), Some(&before));
@@ -173,12 +173,12 @@ fn refreshed_gifts_preserve_the_blessing_and_opening_shop() {
         let (run, _) = selection
             .choose(action(1, chosen), &opening, &reward_inputs(), |_| 0)
             .unwrap();
-        assert_eq!(run.environment(), Some(id(portal)));
-        assert_eq!(run.equipment()[0].definition_id, definition);
-        assert_eq!(run.offers(), control.offers());
+        assert_eq!(run.environment().map(|env| env.id), Some(id(portal)));
+        assert_eq!(run.items().equipment()[0].definition_id, definition);
+        assert_eq!(run.shop().offers(), control.shop().offers());
         assert_eq!(
-            run.pending_crystals().collect::<Vec<_>>(),
-            control.pending_crystals().collect::<Vec<_>>()
+            run.crystals().pending().collect::<Vec<_>>(),
+            control.crystals().pending().collect::<Vec<_>>()
         );
         assert_eq!(run.free_shop_refreshes(), 0);
     }
@@ -196,7 +196,7 @@ fn extra_four_cost_recruit_reserves_a_copy_before_play_and_can_be_sold() {
         selection
             .choose(action(0, 0), &start, &input, |_| unreachable!())
             .unwrap_err(),
-        EnvironmentError::MissingRecruit
+        EnvironmentError::Missing(RequiredInput::Recruit)
     );
     let wrong = start.catalog.character_id(3, 0);
     input.recruit = Some(wrong);
@@ -204,7 +204,7 @@ fn extra_four_cost_recruit_reserves_a_copy_before_play_and_can_be_sold() {
         selection
             .choose(action(0, 0), &start, &input, |_| unreachable!())
             .unwrap_err(),
-        EnvironmentError::InvalidRecruit(wrong)
+        EnvironmentError::Replay(ReplayError::Recruit(wrong))
     );
     let foreign =
         CharacterCatalog::new([8, 2, 1, 1, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]))
@@ -214,7 +214,7 @@ fn extra_four_cost_recruit_reserves_a_copy_before_play_and_can_be_sold() {
         selection
             .choose(action(0, 0), &start, &input, |_| unreachable!())
             .unwrap_err(),
-        EnvironmentError::InvalidRecruit(foreign)
+        EnvironmentError::Replay(ReplayError::Recruit(foreign))
     );
     assert_eq!(selection.revision(), 0);
     let recruit = start.catalog.character_id(4, 1);
@@ -223,7 +223,7 @@ fn extra_four_cost_recruit_reserves_a_copy_before_play_and_can_be_sold() {
         .choose(action(0, 0), &start, &input, |_| 0)
         .unwrap();
     assert_eq!(run.units().count(), 5);
-    let unit = run.bench()[1].unwrap().unit().unwrap();
+    let unit = run.board().bench()[1].unwrap().unit().unwrap();
     assert_eq!(run.unit(unit).character, recruit);
     assert_eq!(run.unit(unit).stars, 1);
     assert_eq!(run.card_pool().unwrap().remaining(recruit), 9);
@@ -239,7 +239,7 @@ fn extra_four_cost_recruit_reserves_a_copy_before_play_and_can_be_sold() {
 
 #[test]
 fn reward_nodes_do_not_increment_streak_and_only_first_five_wins_grant_a_crown() {
-    use run_core::CompletedNode;
+    use run_core::route::CompletedNode;
     let mut game = start(104, &Default::default());
     for _ in 0..2 {
         advance(&mut game);
@@ -253,7 +253,7 @@ fn reward_nodes_do_not_increment_streak_and_only_first_five_wins_grant_a_crown()
         .run()
         .preview_node(CompletedNode::Battle(NodeResult::Win), 0);
     assert_eq!(preview.gold.streak_after, 5);
-    assert!(game.run().equipment().is_empty());
+    assert!(game.run().items().equipment().is_empty());
     let old = game.start_battle(|| 4).unwrap();
     let retry = game.restart_battle().unwrap();
     assert_eq!(
@@ -266,11 +266,11 @@ fn reward_nodes_do_not_increment_streak_and_only_first_five_wins_grant_a_crown()
         ),
         Err(FinishNodeError::StaleAttempt)
     );
-    assert!(game.run().equipment().is_empty());
+    assert!(game.run().items().equipment().is_empty());
     game.finish_battle(retry.id, NodeResult::Win, 100.0, &mut vec![], |_| 0)
         .unwrap();
-    assert_eq!(game.run().equipment().len(), 1);
-    assert_eq!(game.run().equipment()[0].definition_id, 350701);
+    assert_eq!(game.run().items().equipment().len(), 1);
+    assert_eq!(game.run().items().equipment()[0].definition_id, 350701);
     let loss = game.start_battle(|| 5).unwrap();
     game.finish_battle(loss.id, NodeResult::Loss, 90.0, &mut vec![], |_| 0)
         .unwrap();
@@ -279,31 +279,34 @@ fn reward_nodes_do_not_increment_streak_and_only_first_five_wins_grant_a_crown()
         advance(&mut game);
     }
     assert!(game.run().win_streak() > 5);
-    assert_eq!(game.run().equipment().len(), 1);
+    assert_eq!(game.run().items().equipment().len(), 1);
 }
 
 #[test]
 fn arena_reward_can_be_equipped_and_removal_does_not_reset_the_milestone() {
-    use run_core::CompletedNode::Battle;
+    use run_core::route::CompletedNode::Battle;
     for portal in [104, 138] {
         let mut game = start(portal, &Default::default());
         let run = game.preparation().unwrap();
         // 预先持有一件同号装备不应吞掉首次五连胜的奖励。
         run.add_equipment(350701);
         for _ in 0..6 {
-            run.settle_node(Battle(NodeResult::Win), run.coins());
+            run.settle_node(Battle(NodeResult::Win), run.economy().coins());
         }
-        assert_eq!(run.equipment().len(), if portal == 104 { 2 } else { 1 });
-        let item = run.equipment().last().unwrap().instance_id;
-        let first = run.field()[0].unwrap();
+        assert_eq!(
+            run.items().equipment().len(),
+            if portal == 104 { 2 } else { 1 }
+        );
+        let item = run.items().equipment().last().unwrap().instance_id;
+        let first = run.board().field()[0].unwrap();
         assert!(run.equip_from_bag(item, first));
-        while !run.equipment().is_empty() {
+        while !run.items().equipment().is_empty() {
             run.remove_equipment(0);
         }
-        run.settle_node(Battle(NodeResult::Loss), run.coins());
+        run.settle_node(Battle(NodeResult::Loss), run.economy().coins());
         for _ in 0..5 {
-            run.settle_node(Battle(NodeResult::Win), run.coins());
+            run.settle_node(Battle(NodeResult::Win), run.economy().coins());
         }
-        assert!(run.equipment().is_empty());
+        assert!(run.items().equipment().is_empty());
     }
 }

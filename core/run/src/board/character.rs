@@ -1,8 +1,10 @@
-use crate::{TraitDefinition, TraitId, TraitKind};
 mod form;
-pub use form::{CharacterCost, CharacterForm, PoolEntryId, ShopTier};
 mod s2;
+
+pub use form::{CharacterCost, CharacterForm, PoolEntryId, ShopTier};
 pub use s2::S2RoleError;
+
+use crate::traits::{TraitDefinition, TraitId, TraitKind};
 
 /// 由角色定义表签发的角色定义 ID，适用于采用同一角色排列的局面。
 ///
@@ -42,7 +44,7 @@ pub struct CharacterCatalog {
 
     offsets: [usize; 6],
     traits: Vec<TraitDefinition>,
-    target_rules: Vec<(TraitId, crate::TargetRule)>,
+    target_rules: Vec<(TraitId, crate::traits::TargetRule)>,
 }
 
 impl CharacterCatalog {
@@ -95,7 +97,7 @@ impl CharacterCatalog {
         id
     }
 
-    pub fn set_target_rule(&mut self, id: TraitId, rule: crate::TargetRule) {
+    pub fn set_target_rule(&mut self, id: TraitId, rule: crate::traits::TargetRule) {
         assert!(id.index() < self.trait_count());
         if let Some(entry) = self.target_rules.iter_mut().find(|entry| entry.0 == id) {
             entry.1 = rule;
@@ -104,7 +106,7 @@ impl CharacterCatalog {
         }
     }
 
-    pub(crate) fn target_rule(&self, id: TraitId) -> Option<crate::TargetRule> {
+    pub(crate) fn target_rule(&self, id: TraitId) -> Option<crate::traits::TargetRule> {
         self.target_rules
             .iter()
             .find(|entry| entry.0 == id)

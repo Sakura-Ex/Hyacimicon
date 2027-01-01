@@ -1,7 +1,8 @@
 //! 开拓商店。整局按实际货位购买和补货，固定商品回放按传入库存出售。
 mod shelf;
 use crate::{
-    CharacterId, Consumable, RunState, TraitId, generated_run_catalog as data, session::TrainRules,
+    CharacterId, RunState, generated_run_catalog as data, items::Consumable,
+    route::session::TrainRules, traits::TraitId,
 };
 
 pub(crate) enum TrainEffect {
@@ -152,6 +153,56 @@ impl TrailblazeShop {
     }
 }
 
+impl super::Traits {
+    pub fn trailblaze_shop(&self) -> Option<&TrailblazeShop> {
+        self.trailblaze.as_deref()
+    }
+
+    pub(super) fn sync_trailblaze(&mut self) {
+        let Some(shop) = &mut self.trailblaze else {
+            return;
+        };
+        shop.tier = self.counts[shop.trait_id.index()].active_threshold;
+        if shop.tier == 0 {
+            shop.open = false;
+        } else if shop.slots.is_some() && shop.upgrades.is_empty() {
+            shop.upgrades
+                .push(TrailblazeProduct::TrainUpgrade(data::INITIAL_TRAIN));
+        }
+    }
+
+    pub(crate) fn grant_trailblaze_power(&mut self, power: u32) {
+        if let Some(shop) = &mut self.trailblaze {
+            shop.power = shop.power.saturating_add(power);
+        }
+    }
+
+    pub(crate) fn train_fuel(&self) -> u32 {
+        self.trailblaze_shop()
+            .filter(|shop| shop.tier > 0)
+            .map_or(0, |shop| shop.train.fuel.into())
+    }
+
+    pub(crate) fn trailblaze_income(&self) -> u32 {
+        self.trailblaze_shop()
+            .map_or(0, |shop| data::trailblaze_income(shop.tier))
+    }
+
+    pub(crate) fn open_trailblaze_shop(&mut self) -> bool {
+        let Some(shop) = &mut self.trailblaze else {
+            return false;
+        };
+        shop.open = shop.tier > 0;
+        shop.open
+    }
+
+    pub(crate) fn close_trailblaze_shop(&mut self) {
+        if let Some(shop) = &mut self.trailblaze {
+            shop.open = false;
+        }
+    }
+}
+
 impl RunState {
     pub(crate) fn enable_s2_trailblaze_shop(&mut self) {
         let id = self.catalog.s2_trait(100502).unwrap();
@@ -164,7 +215,7 @@ impl RunState {
         if let Some(shop) = &mut self.traits.trailblaze {
             shop.pam = pam;
         }
-        self.sync_trailblaze();
+        self.traits.sync_trailblaze();
     }
 
     /// 传入本局固定商品。首次绑定后保留库存和累计消费。固定货架不接受随机刷新的商品。
@@ -204,7 +255,7 @@ impl RunState {
         }
         let mut shop = TrailblazeShop {
             trait_id: id,
-            tier: self.trait_status(id).active_threshold,
+            tier: self.traits.status(id).active_threshold,
             power: 0,
             train: TrainRules::default(),
             acceleration: 0,
@@ -219,29 +270,6 @@ impl RunState {
         true
     }
 
-    pub fn trailblaze_shop(&self) -> Option<&TrailblazeShop> {
-        self.traits.trailblaze.as_deref()
-    }
-
-    pub(crate) fn train_fuel(&self) -> u32 {
-        self.trailblaze_shop()
-            .filter(|shop| shop.tier > 0)
-            .map_or(0, |shop| shop.train.fuel.into())
-    }
-
-    pub(super) fn sync_trailblaze(&mut self) {
-        let Some(shop) = &mut self.traits.trailblaze else {
-            return;
-        };
-        shop.tier = self.traits.counts[shop.trait_id.index()].active_threshold;
-        if shop.tier == 0 {
-            shop.open = false;
-        } else if shop.slots.is_some() && shop.upgrades.is_empty() {
-            shop.upgrades
-                .push(TrailblazeProduct::TrainUpgrade(data::INITIAL_TRAIN));
-        }
-    }
-
     pub(crate) fn join_trailblaze(&mut self, character: CharacterId, power: u32) -> bool {
         let Some(shop) = &mut self.traits.trailblaze else {
             return false;
@@ -254,22 +282,12 @@ impl RunState {
 
     pub(crate) fn enter_trailblaze_node(&mut self) {
         // 开拓力随节点结算。换节点保留未售的商品，开店时再检查角色库存和羁绊。
-        self.grant_trailblaze_power(self.pam_trailblaze_power());
-    }
-
-    pub(crate) fn grant_trailblaze_power(&mut self, power: u32) {
-        if let Some(shop) = &mut self.traits.trailblaze {
-            shop.power = shop.power.saturating_add(power);
-        }
-    }
-
-    pub(crate) fn trailblaze_income(&self) -> u32 {
-        self.trailblaze_shop()
-            .map_or(0, |shop| data::trailblaze_income(shop.tier))
+        self.traits
+            .grant_trailblaze_power(self.pam_trailblaze_power());
     }
 
     pub(crate) fn show_trailblaze_shop(&mut self, below: crate::effect::Draw<'_>) -> bool {
-        if !self.open_trailblaze_shop() {
+        if !self.traits.open_trailblaze_shop() {
             return false;
         }
         if let Some(shop) = &mut self.traits.trailblaze {
@@ -278,23 +296,13 @@ impl RunState {
         true
     }
 
-    pub fn open_trailblaze_shop(&mut self) -> bool {
-        let Some(shop) = &mut self.traits.trailblaze else {
-            return false;
-        };
-        shop.open = shop.tier > 0;
-        shop.open
-    }
-
-    pub fn close_trailblaze_shop(&mut self) {
-        if let Some(shop) = &mut self.traits.trailblaze {
-            shop.open = false;
-        }
-    }
-
     /// 购买固定回放商品。整局的随机货架用 [Self::buy_trailblaze_offer_with]。
     pub fn buy_trailblaze_offer(&mut self, index: usize) -> bool {
-        if self.trailblaze_shop().is_none_or(|s| s.slots.is_some()) {
+        if self
+            .traits
+            .trailblaze_shop()
+            .is_none_or(|s| s.slots.is_some())
+        {
             return false;
         }
         self.purchase_trailblaze(index)
@@ -342,11 +350,11 @@ impl RunState {
             Power(amount) => shop.power = shop.power.saturating_add(amount),
             StatBonus(id) => {
                 use crate::effect::{Effect, MemberRule, Modifier};
-                let target = crate::MemberTarget::ActiveTrait(shop.trait_id);
+                let target = crate::effect::MemberTarget::ActiveTrait(shop.trait_id);
                 shop.upgrades.push(offer.product);
                 if let Some(bonuses) = data::trailblaze_stat(id) {
                     self.bind_effects(
-                        crate::EffectSource::TrailblazeGood(id),
+                        crate::effect::EffectSource::TrailblazeGood(id),
                         &[Effect::Modify(Modifier::Member(MemberRule::Targeted {
                             target,
                             bonuses,

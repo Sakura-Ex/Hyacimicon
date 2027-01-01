@@ -10,18 +10,18 @@ mod fury;
 mod observation;
 #[path = "simulation/preparation.rs"]
 mod preparation;
-
 use run_core::{
-    NodeResult,
-    route::{NodeKind, ROUTE},
-    session::{ActionResult, BattleReport, Decision},
+    route::{
+        NodeKind, NodeResult, ROUTE,
+        session::{ActionResult, BattleReport, Decision},
+    },
     simulation::{Error, Operation as Op, RunAccount, RunSession, View},
     spotlight::SpotlightMode,
 };
 
 #[test]
 fn second_hand_reward_is_usable_from_the_same_session() {
-    use run_core::{CrystalDrop, CrystalQuality, CrystalReward, ProjectorKind};
+    use run_core::items::{CrystalDrop, CrystalQuality, CrystalReward, ProjectorKind};
     let mut g = opening(106);
     let ActionResult::Battle(start) = step(&mut g, Op::Start) else {
         panic!()
@@ -39,16 +39,34 @@ fn second_hand_reward_is_usable_from_the_same_session() {
             }],
         },
     );
-    let (id, _) = g.game().unwrap().run().pending_crystals().next().unwrap();
+    let (id, _) = g.game().unwrap().run().crystals().pending().next().unwrap();
     step(&mut g, Op::OpenCrystal(id));
     for _ in 0..19 {
         step(&mut g, Op::RefreshShop);
     }
-    assert_eq!(g.game().unwrap().run().employee_projector_uses(), 0);
+    assert_eq!(
+        g.game()
+            .unwrap()
+            .run()
+            .items()
+            .projector_uses(run_core::items::ProjectorKind::Employee),
+        0
+    );
     step(&mut g, Op::RefreshShop);
     let run = g.game().unwrap().run();
-    assert_eq!(run.employee_projector_uses(), 1);
-    let target = run.field().iter().flatten().next().copied().unwrap();
+    assert_eq!(
+        run.items()
+            .projector_uses(run_core::items::ProjectorKind::Employee),
+        1
+    );
+    let target = run
+        .board()
+        .field()
+        .iter()
+        .flatten()
+        .next()
+        .copied()
+        .unwrap();
     step(
         &mut g,
         Op::UseProjector {
@@ -56,7 +74,14 @@ fn second_hand_reward_is_usable_from_the_same_session() {
             target,
         },
     );
-    assert_eq!(g.game().unwrap().run().employee_projector_uses(), 0);
+    assert_eq!(
+        g.game()
+            .unwrap()
+            .run()
+            .items()
+            .projector_uses(run_core::items::ProjectorKind::Employee),
+        0
+    );
 }
 #[test]
 fn first_slot_is_an_enhancement_and_preview_survives_refresh_and_difficulty_changes() {
@@ -118,17 +143,24 @@ fn default_stage_rolls_two_affixes_and_sabotage_disables_only_one() {
     for portal in [101, 146] {
         let mut game = opening(portal);
         let run = game.game().unwrap().run();
-        assert_eq!(run.difficulty_stage().id(), Some(20601));
+        assert_eq!(run.shop().stage().id(), Some(20601));
         let active = run.enemy_affixes().unwrap().to_vec();
         assert!(!active.contains(&2004));
         if portal == 146 {
-            let disabled = run.disabled_enemy_affix().unwrap();
+            let disabled = run
+                .environment()
+                .and_then(|env| env.disabled_enemy_affix())
+                .unwrap();
             assert_eq!(active.len(), 1);
             assert!(disabled.slot < 2 && disabled.id != 2004 && !active.contains(&disabled.id));
         } else {
             assert_eq!(active.len(), 2);
             assert_ne!(active[0], active[1]);
-            assert!(run.disabled_enemy_affix().is_none());
+            assert!(
+                run.environment()
+                    .and_then(|env| env.disabled_enemy_affix())
+                    .is_none()
+            );
         }
         let mut fork = game.fork().unwrap();
         for g in [&mut game, &mut fork] {
@@ -167,7 +199,15 @@ fn choose_difficulty_before_confirming_environment() {
         assert_eq!(game.difficulty_stage(), stage);
         assert_eq!(
             game.game().unwrap().run().enemy_affixes().unwrap().len(),
-            usize::from(level / 2) - game.game().unwrap().run().absorbed_enemy_affixes().len()
+            usize::from(level / 2)
+                - game
+                    .game()
+                    .unwrap()
+                    .run()
+                    .environment()
+                    .map(|env| env.absorbed_enemy_affixes())
+                    .unwrap_or_default()
+                    .len()
         );
         assert!(
             game.submit(game.decision().0, Op::SetDifficulty(stage))
@@ -206,10 +246,21 @@ fn sabotage_handles_zero_to_four_affixes() {
         let active = run.enemy_affixes().unwrap();
         assert_eq!(
             active.len(),
-            (count - run.absorbed_enemy_affixes().len()).saturating_sub(1)
+            (count
+                - run
+                    .environment()
+                    .map(|env| env.absorbed_enemy_affixes())
+                    .unwrap_or_default()
+                    .len())
+            .saturating_sub(1)
         );
-        assert_eq!(run.disabled_enemy_affix().is_some(), count > 0);
-        if let Some(removed) = run.disabled_enemy_affix() {
+        assert_eq!(
+            run.environment()
+                .and_then(|env| env.disabled_enemy_affix())
+                .is_some(),
+            count > 0
+        );
+        if let Some(removed) = run.environment().and_then(|env| env.disabled_enemy_affix()) {
             assert!(!active.contains(&removed.id));
             assert!(removed.slot < count);
         }
@@ -255,14 +306,15 @@ fn verify_actions(g: &RunSession, expected: &Op) {
 #[test]
 fn action_query_obeys_bench_capacity_even_for_a_coin_crystal() {
     use run_core::{
-        CrystalDrop, CrystalQuality, CrystalReward as Reward, EquipmentBoxKind,
-        session::ActionError,
+        items::{CrystalDrop, CrystalQuality, CrystalReward as Reward, EquipmentBoxKind},
+        route::session::ActionError,
     };
     let mut g = opening(135);
     let vacant = g
         .game()
         .unwrap()
         .run()
+        .board()
         .bench()
         .iter()
         .filter(|item| item.is_none())
@@ -293,7 +345,8 @@ fn action_query_obeys_bench_capacity_even_for_a_coin_crystal() {
         .game()
         .unwrap()
         .run()
-        .pending_crystals()
+        .crystals()
+        .pending()
         .map(|(id, _)| id)
         .collect::<Vec<_>>();
     step(&mut g, Op::OpenCrystal(ids[0]));
@@ -323,14 +376,17 @@ fn action_query_obeys_bench_capacity_even_for_a_coin_crystal() {
     step(&mut g, Op::ViewBox(pos));
     step(&mut g, Op::ChooseBox(pos, 0));
     assert!(g.legal_actions().operations.contains(&op));
-    let coins = g.game().unwrap().run().coins();
+    let coins = g.game().unwrap().run().economy().coins();
     step(&mut g, op);
-    assert_eq!(g.game().unwrap().run().coins(), coins + 4);
+    assert_eq!(g.game().unwrap().run().economy().coins(), coins + 4);
 }
 
 #[test]
 fn action_query_covers_opening_attempts_and_restricted_preparation() {
-    use run_core::{Position, route::FinishNodeError, session::ActionError};
+    use run_core::{
+        Position,
+        route::{FinishNodeError, session::ActionError},
+    };
     let mut opening_menu = RunSession::new(6);
     verify_actions(
         &opening_menu,
@@ -426,8 +482,10 @@ fn action_query_covers_opening_attempts_and_restricted_preparation() {
 #[test]
 fn menu_reveals_box_choices_only_after_viewing_and_preserves_actual_draws() {
     use run_core::{
-        BenchOccupant, CrystalDrop, CrystalQuality, CrystalReward as Reward, EquipmentBoxKind,
         Position,
+        board::BenchOccupant,
+        items::{CrystalDrop, CrystalQuality, CrystalReward as Reward, EquipmentBoxKind},
+        simulation::observation::{BoxContents, Reserve},
     };
     let mut g = opening(135);
     let ActionResult::Battle(battle) = step(&mut g, Op::Start) else {
@@ -446,17 +504,26 @@ fn menu_reveals_box_choices_only_after_viewing_and_preserves_actual_draws() {
             }],
         },
     );
-    let id = g.game().unwrap().run().pending_crystals().next().unwrap().0;
+    let id = g
+        .game()
+        .unwrap()
+        .run()
+        .crystals()
+        .pending()
+        .next()
+        .unwrap()
+        .0;
     verify_actions(&g, &Op::OpenCrystal(id));
     step(&mut g, Op::OpenCrystal(id));
     let run = g.game().unwrap().run();
     let slot = Position::Bench(
-        run.bench()
+        run.board()
+            .bench()
             .iter()
             .position(|x| matches!(x, Some(BenchOccupant::Box(_))))
             .unwrap(),
     );
-    use run_core::simulation::observation::{BoxContents, Reserve};
+
     let Position::Bench(index) = slot else {
         panic!()
     };
@@ -500,11 +567,19 @@ fn menu_reveals_box_choices_only_after_viewing_and_preserves_actual_draws() {
     step(&mut g, Op::ChooseBox(slot, 1));
     let run = g.game().unwrap().run();
     let gear = run
+        .items()
         .equipment()
         .iter()
         .find(|x| x.definition_id == options[1])
         .unwrap();
-    let unit = run.field().iter().flatten().next().copied().unwrap();
+    let unit = run
+        .board()
+        .field()
+        .iter()
+        .flatten()
+        .next()
+        .copied()
+        .unwrap();
     verify_actions(
         &g,
         &Op::Equip {
@@ -521,8 +596,8 @@ fn menu_reveals_box_choices_only_after_viewing_and_preserves_actual_draws() {
         .unwrap();
     step(&mut g, Op::RefreshShop);
     assert_eq!(
-        g.game().unwrap().run().offers(),
-        control.game().unwrap().run().offers()
+        g.game().unwrap().run().shop().offers(),
+        control.game().unwrap().run().shop().offers()
     );
     #[cfg(feature = "diagnostics")]
     assert_eq!(g.trace(), control.trace());
@@ -532,7 +607,7 @@ fn menu_reveals_box_choices_only_after_viewing_and_preserves_actual_draws() {
 fn battle_input_stays_bound_to_the_issued_attempt_across_branch_changes() {
     use run_core::{
         Position,
-        session::{BattleInputError::StaleAttempt, TraitRecipient, UltimateTargets},
+        route::session::{BattleInputError::StaleAttempt, TraitRecipient, UltimateTargets},
     };
     let g = opening(135);
     let mut game = g.game().unwrap().clone();
@@ -616,7 +691,9 @@ fn battle_input_stays_bound_to_the_issued_attempt_across_branch_changes() {
 #[test]
 fn battle_input_preserves_growth_and_applies_each_environment_once() {
     use run_core::{
-        CrystalDrop, CrystalQuality, CrystalReward, Position, session::DamageReduction,
+        Position,
+        items::{CrystalDrop, CrystalQuality, CrystalReward},
+        route::session::DamageReduction,
     };
     for portal in [136, 137] {
         let mut game = opening(portal);
@@ -624,6 +701,7 @@ fn battle_input_preserves_growth_and_applies_each_environment_once() {
         let (unit, n) = run.growth_triggers().unwrap();
         assert_eq!(n, 1);
         if let Some(i) = run
+            .board()
             .bench()
             .iter()
             .position(|slot| slot.and_then(|s| s.unit()) == Some(unit))
@@ -634,7 +712,7 @@ fn battle_input_preserves_growth_and_applies_each_environment_once() {
                 .unwrap()
                 .number();
             let field = if currency_wars_rules::requires_back_row(role) {
-                run.front().len()
+                run.board().front().len()
             } else {
                 0
             };
@@ -680,7 +758,7 @@ fn battle_input_preserves_growth_and_applies_each_environment_once() {
     };
     let run = game.game().unwrap().run();
     let c = run
-        .unit(*run.field().iter().flatten().next().unwrap())
+        .unit(*run.board().field().iter().flatten().next().unwrap())
         .character;
     step(
         &mut game,
@@ -699,7 +777,8 @@ fn battle_input_preserves_growth_and_applies_each_environment_once() {
         .game()
         .unwrap()
         .run()
-        .pending_crystals()
+        .crystals()
+        .pending()
         .next()
         .unwrap()
         .0;
@@ -758,7 +837,7 @@ fn divergent_forks_reject_foreign_input_even_at_the_same_step() {
     assert!(matches!(parent.submit(b, Op::Choose(0)), Err(Error::Stale)));
     assert_eq!(child.decision().0, b);
     assert_eq!(parent.decision().0, a);
-    assert!(!child.game().unwrap().run().shop_locked());
+    assert!(!child.game().unwrap().run().shop().locked());
     child.submit(b, Op::LockShop(true)).unwrap();
     parent.submit(a, Op::Choose(0)).unwrap();
     let mut nested = child.fork().unwrap();
@@ -802,8 +881,8 @@ fn opening_refresh_is_atomic_and_forks_keep_random_progress() {
     assert!(fork.game().is_none());
     step(&mut fork, Op::Choose(1));
     assert_eq!(
-        game.game().unwrap().run().environment(),
-        fork.game().unwrap().run().environment()
+        game.game().unwrap().run().environment().map(|env| env.id),
+        fork.game().unwrap().run().environment().map(|env| env.id)
     );
 }
 
@@ -925,18 +1004,20 @@ fn clear_overflow(game: &mut RunSession) {
     while game.game().unwrap().run().has_overflow_occupants() {
         let run = game.game().unwrap().run();
         if let Some(i) = run
+            .board()
             .overflow()
             .iter()
-            .position(|v| matches!(v, Some(run_core::BenchOccupant::Box(_))))
+            .position(|v| matches!(v, Some(run_core::board::BenchOccupant::Box(_))))
         {
             let pos = run_core::Position::Overflow(i);
             step(game, Op::ViewBox(pos));
             step(game, Op::ChooseBox(pos, 0));
         } else {
             let unit = run
+                .board()
                 .overflow()
                 .iter()
-                .chain(run.bench())
+                .chain(run.board().bench())
                 .flatten()
                 .find_map(|v| v.unit())
                 .unwrap();
@@ -961,7 +1042,12 @@ fn play_three_planes_with_player_operations() {
             step(&mut game, Op::Choose(0));
         }
         if node.kind == NodeKind::Supply {
-            let size = game.game().unwrap().run().supply_group_count(true);
+            let size = game
+                .game()
+                .unwrap()
+                .run()
+                .effects()
+                .supply_group_count(true);
             step(&mut game, Op::Reveal);
             assert!(
                 matches!(game.decision().1, View::Playing(Decision::RefreshableSupply(groups)) if groups.len() == size)
@@ -976,7 +1062,7 @@ fn play_three_planes_with_player_operations() {
         clear_overflow(&mut game);
         #[cfg(feature = "diagnostics")]
         if !checked_reselection
-            && let Some(record) = game.game().unwrap().run().owned_spotlights().next()
+            && let Some(record) = game.game().unwrap().run().spotlights().owned().next()
         {
             let mode = SpotlightMode::Reselect(record.handle);
             if game.game().unwrap().can_offer_spotlights(mode) {
@@ -988,7 +1074,8 @@ fn play_three_planes_with_player_operations() {
                     .game()
                     .unwrap()
                     .run()
-                    .owned_spotlights()
+                    .spotlights()
+                    .owned()
                     .next()
                     .unwrap()
                     .handle;
@@ -1010,6 +1097,7 @@ fn play_three_planes_with_player_operations() {
                 .game()
                 .unwrap()
                 .run()
+                .board()
                 .field()
                 .iter()
                 .flatten()
@@ -1090,7 +1178,8 @@ fn play_three_planes_with_player_operations() {
         game.game()
             .unwrap()
             .run()
-            .spotlight_history()
+            .spotlights()
+            .history()
             .iter()
             .map(|r| r.selected)
             .collect::<Vec<_>>(),
@@ -1112,7 +1201,7 @@ fn trace_rejects_opposite_lock_without_consuming_step() {
         Err(Error::ReplayMismatch { step: 2 })
     ));
     assert_eq!(input, replay.decision().0);
-    assert!(!replay.game().unwrap().run().shop_locked());
+    assert!(!replay.game().unwrap().run().shop().locked());
     replay.submit(input, Op::LockShop(true)).unwrap();
     replay.verify_complete().unwrap();
 }
@@ -1120,7 +1209,7 @@ fn trace_rejects_opposite_lock_without_consuming_step() {
 #[cfg(feature = "diagnostics")]
 #[test]
 fn replay_binds_new_attempt_and_keeps_exact_rewards() {
-    use run_core::{Consumable, CrystalDrop, CrystalQuality, CrystalReward};
+    use run_core::items::{Consumable, CrystalDrop, CrystalQuality, CrystalReward};
     let mut g = opening(106);
     step(&mut g, Op::Start);
     step(&mut g, Op::Restart);
@@ -1130,7 +1219,7 @@ fn replay_binds_new_attempt_and_keeps_exact_rewards() {
     };
     let run = g.game().unwrap().run();
     let role = run
-        .unit(*run.field().iter().flatten().next().unwrap())
+        .unit(*run.board().field().iter().flatten().next().unwrap())
         .character;
     let drops = vec![CrystalDrop {
         quality: CrystalQuality::White,
@@ -1158,7 +1247,15 @@ fn replay_binds_new_attempt_and_keeps_exact_rewards() {
     };
     step(&mut g, finish(start.id, report, drops.clone()));
     for _ in 0..2 {
-        let id = g.game().unwrap().run().pending_crystals().next().unwrap().0;
+        let id = g
+            .game()
+            .unwrap()
+            .run()
+            .crystals()
+            .pending()
+            .next()
+            .unwrap()
+            .0;
         step(&mut g, Op::OpenCrystal(id));
     }
     let bytes = serde_json::to_vec(g.trace().unwrap()).unwrap();
@@ -1179,7 +1276,7 @@ fn replay_binds_new_attempt_and_keeps_exact_rewards() {
             Err(Error::ReplayMismatch { step: 6 })
         ));
         assert_eq!(replay.decision().0, id);
-        assert_eq!(replay.game().unwrap().run().pending_crystals().len(), 0);
+        assert_eq!(replay.game().unwrap().run().crystals().pending().len(), 0);
     }
     while replay.replay_next().unwrap().is_some() {}
     replay.verify_complete().unwrap();
@@ -1213,12 +1310,12 @@ fn corrupt_trace_is_retryable_and_a_fork_can_continue_recording() {
                 Err(Error::ReplayMismatch { step: 2 })
             ));
             assert_eq!(replay.decision().0, id);
-            assert!(!replay.game().unwrap().run().shop_locked());
+            assert!(!replay.game().unwrap().run().shop().locked());
         }
         fork.resume_recording().unwrap();
         fork.submit(id, Op::LockShop(false)).unwrap();
         let fresh = RunSession::replay_all(fork.trace().unwrap().clone()).unwrap();
-        assert!(!fresh.game().unwrap().run().shop_locked());
+        assert!(!fresh.game().unwrap().run().shop().locked());
         assert_eq!(fresh.trace(), fork.trace());
     }
 }
@@ -1330,10 +1427,12 @@ fn play_to_end(portal: u32, mut g: RunSession) {
             clear_overflow(&mut g);
             continue;
         }
-        if view == Decision::Preparation && session.run().front().iter().all(Option::is_none) {
+        if view == Decision::Preparation
+            && session.run().board().front().iter().all(Option::is_none)
+        {
             use run_core::Position::{Bench, Field};
             let run = session.run();
-            let Some(i) = run.bench().iter().position(|item| {
+            let Some(i) = run.board().bench().iter().position(|item| {
                 item.is_some_and(|v| {
                     v.unit().is_some_and(|u| {
                         !currency_wars_rules::requires_back_row(
@@ -1342,7 +1441,7 @@ fn play_to_end(portal: u32, mut g: RunSession) {
                     })
                 })
             }) else {
-                if let Some(i) = run.offers().iter().position(|o| {
+                if let Some(i) = run.shop().offers().iter().position(|o| {
                     o.is_some_and(|c| {
                         !currency_wars_rules::requires_back_row(run.catalog().s2_role(c).unwrap())
                     })
@@ -1353,7 +1452,12 @@ fn play_to_end(portal: u32, mut g: RunSession) {
                 }
                 continue;
             };
-            let pos = run.field().iter().position(Option::is_some).unwrap_or(0);
+            let pos = run
+                .board()
+                .field()
+                .iter()
+                .position(Option::is_some)
+                .unwrap_or(0);
             step(&mut g, Op::Swap(Bench(i), Field(pos)));
             if pos != 0 {
                 step(&mut g, Op::Swap(Field(pos), Field(0)));
@@ -1426,7 +1530,10 @@ fn play_to_end(portal: u32, mut g: RunSession) {
                 Decision::Supply(groups) | Decision::RefreshableSupply(groups) => {
                     assert_eq!(
                         groups.len(),
-                        session.run().supply_group_count(account.extra_supply)
+                        session
+                            .run()
+                            .effects()
+                            .supply_group_count(account.extra_supply)
                     );
                     assert_eq!(
                         matches!(view, Decision::RefreshableSupply(_)),
@@ -1447,7 +1554,7 @@ fn play_to_end(portal: u32, mut g: RunSession) {
                     ..
                 } => {
                     assert_eq!(
-                        pool == run_core::session::EncounterPool::AllFour,
+                        pool == run_core::route::session::EncounterPool::AllFour,
                         account.risk_hedge
                     );
                     assert!(!refresh_available || account.group_refresh);
@@ -1483,7 +1590,8 @@ fn play_to_end(portal: u32, mut g: RunSession) {
                     .iter()
                     .enumerate()
                     .find_map(|(index, &option)| {
-                        run.field()
+                        run.board()
+                            .field()
                             .iter()
                             .flatten()
                             .copied()
@@ -1493,7 +1601,9 @@ fn play_to_end(portal: u32, mut g: RunSession) {
                     .expect("至少有一组合法的光环和场上角色")
             }
             Decision::Preparation if node.kind == NodeKind::Encounter => Op::Reveal,
-            Decision::Preparation if session.run().treasury().is_some() => Op::ClaimTreasury,
+            Decision::Preparation if session.run().companion().treasury().is_some() => {
+                Op::ClaimTreasury
+            }
             Decision::Preparation if session.route().tea_due() => Op::TeaBreak,
             Decision::Preparation if session.can_skip_battle() => Op::SkipBattle,
             Decision::Preparation => Op::Start,
@@ -1521,7 +1631,10 @@ fn play_to_end(portal: u32, mut g: RunSession) {
             for spawn in &group.members {
                 assert!((1..=4).contains(&spawn.stars));
                 if group.hacked_trotters.contains(&spawn.id) {
-                    assert_eq!(session.run().chosen_tea_event().unwrap().0, 111003);
+                    assert_eq!(
+                        session.run().companion().chosen_tea_event().unwrap().0,
+                        111003
+                    );
                     assert!(matches!(node.kind, NodeKind::Battle | NodeKind::Encounter));
                     assert_eq!(spawn.monster.0, 800205075);
                     assert_ne!(Some(spawn.id), group.bonus_trotter);
@@ -1559,6 +1672,7 @@ fn play_to_end(portal: u32, mut g: RunSession) {
             let actual = input.roster.members.iter().map(|m| (m.field, m.unit));
             let expected = session
                 .run()
+                .board()
                 .field()
                 .iter()
                 .enumerate()
@@ -1573,24 +1687,32 @@ fn play_to_end(portal: u32, mut g: RunSession) {
         }
         if op == Op::ClaimTreasury {
             let mut fork = g.fork().unwrap();
-            let old = session.run().coins();
+            let old = session.run().economy().coins();
             assert!(!session.route().tea_due());
             assert!(g.legal_actions().operations.contains(&Op::ClaimTreasury));
             assert!(g.validate_action(id, &Op::Start).is_err());
             assert!(g.validate_action(id, &Op::TeaBreak).is_err());
             if old > 0 {
                 step(&mut fork, Op::RefreshTreasury);
-                assert_eq!(fork.game().unwrap().run().coins(), old - 1);
+                assert_eq!(fork.game().unwrap().run().economy().coins(), old - 1);
             }
-            let before = fork.game().unwrap().run().pending_crystals().len();
-            let ores = fork.game().unwrap().run().treasury().unwrap().ores;
+            let before = fork.game().unwrap().run().crystals().pending().len();
+            let ores = fork
+                .game()
+                .unwrap()
+                .run()
+                .companion()
+                .treasury()
+                .unwrap()
+                .ores;
             step(&mut fork, Op::ClaimTreasury);
-            assert!(fork.game().unwrap().run().treasury().is_none());
+            assert!(fork.game().unwrap().run().companion().treasury().is_none());
             assert!(
                 fork.game()
                     .unwrap()
                     .run()
-                    .pending_crystals()
+                    .crystals()
+                    .pending()
                     .skip(before)
                     .map(|(_, q)| q)
                     .eq(ores)
@@ -1653,7 +1775,7 @@ fn play_to_end(portal: u32, mut g: RunSession) {
 /// 开局的两枚实习生投影仪可在正式备战中消耗，并通过普通升星路径合成二星。
 #[test]
 fn intern_projectors_respect_preparation_and_fork() {
-    use run_core::ProjectorKind::{Employee, Intern};
+    use run_core::items::ProjectorKind::{Employee, Intern};
     let mut g = opening(152);
     assert!(
         g.observe()
@@ -1665,6 +1787,7 @@ fn intern_projectors_respect_preparation_and_fork() {
     );
     let run = g.game().unwrap().run();
     let target = run
+        .board()
         .field()
         .iter()
         .flatten()
@@ -1691,7 +1814,7 @@ fn intern_projectors_respect_preparation_and_fork() {
     step(&mut g, use_intern());
     step(&mut g, use_intern());
     let run = g.game().unwrap().run();
-    assert_eq!(run.projector_uses(Intern), 0);
+    assert_eq!(run.items().projector_uses(Intern), 0);
     assert_eq!(run.unit(target).stars, 2);
     for _ in 0..2 {
         step(&mut f, Op::Start);
@@ -1701,7 +1824,7 @@ fn intern_projectors_respect_preparation_and_fork() {
     step(&mut f, Op::ReturnToPreparation);
     let id = f.decision().0;
     assert!(f.submit(id, use_intern()).is_err());
-    assert_eq!(f.game().unwrap().run().projector_uses(Intern), 2);
+    assert_eq!(f.game().unwrap().run().items().projector_uses(Intern), 2);
     step(&mut f, Op::ReturnToSelection);
 }
 
@@ -1740,16 +1863,17 @@ fn account_gates_opening_and_survives_fork_and_replay() {
         let run = g.game().unwrap().run();
         assert_eq!(run.insurance_available(), account.insurance);
         let count = |q| {
-            run.pending_crystals()
+            run.crystals()
+                .pending()
                 .filter(|(_, quality)| *quality == q)
                 .count()
         };
         assert_eq!(
-            count(run_core::CrystalQuality::White),
+            count(run_core::items::CrystalQuality::White),
             usize::from(account.cleared_first_plane_last_run)
         );
         assert_eq!(
-            count(run_core::CrystalQuality::Blue),
+            count(run_core::items::CrystalQuality::Blue),
             usize::from(account.long_campaign)
         );
         play_to_end(135, g);

@@ -1,5 +1,4 @@
-use crate::event::RunEvent;
-use crate::{CharacterId, RunState};
+use crate::{CharacterId, RunState, event::RunEvent};
 
 /// 仅在分配它的局面及其副本中使用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -23,14 +22,14 @@ impl Unit {
         3u32.saturating_pow(u32::from(self.stars.saturating_sub(1)))
     }
 
-    pub(crate) fn purchase_price(&self, cost: crate::CharacterCost) -> u32 {
+    pub(crate) fn purchase_price(&self, cost: crate::board::CharacterCost) -> u32 {
         let cost = cost.number();
         crate::generated_run_catalog::economy::shop_prices(cost, self.stars)
             .map_or_else(|| u32::from(cost).saturating_mul(self.copies()), |p| p.0)
     }
 
     /// 按当前费用与星级查询售价。配置外的自定义形态沿用原有估价。
-    pub(crate) fn sale_price(&self, cost: crate::CharacterCost) -> u32 {
+    pub(crate) fn sale_price(&self, cost: crate::board::CharacterCost) -> u32 {
         let base_cost = cost.number();
         debug_assert!(base_cost > 0 && self.stars > 0);
         crate::generated_run_catalog::economy::shop_prices(base_cost, self.stars).map_or_else(
@@ -49,7 +48,7 @@ pub(crate) struct Units(Vec<Option<Unit>>);
 
 impl RunState {
     pub(crate) fn grant_reward_character(&mut self, character: CharacterId) {
-        self.grant_resolved(crate::ResolvedReward::Character(character));
+        self.grant_resolved(crate::reward::ResolvedReward::Character(character));
     }
 
     /// 复制奖励走普通库存和合成流程，跳过会再次抽取副本的监听。
@@ -69,8 +68,8 @@ impl RunState {
     }
 
     fn place_reward_unit(&mut self, unit: Unit) -> UnitId {
-        debug_assert!((1..=self.special_star_cap(unit.character)).contains(&unit.stars));
-        if let Some(body) = self.moon_lord_body(unit.character) {
+        debug_assert!((1..=self.catalog.special_star_cap(unit.character)).contains(&unit.stars));
+        if let Some(body) = self.traits.moon_lord_body(unit.character) {
             debug_assert_eq!(unit.stars, 1);
             self.absorb_moon_lord();
             return body;
@@ -85,7 +84,7 @@ impl RunState {
     }
 
     pub fn insert_unit(&mut self, unit: Unit) -> UnitId {
-        debug_assert!((1..=self.special_star_cap(unit.character)).contains(&unit.stars));
+        debug_assert!((1..=self.catalog.special_star_cap(unit.character)).contains(&unit.stars));
         if let Some(pool) = &mut self.pool {
             let copies = unit.copies();
             if copies > pool.capacity(unit.character) {
@@ -110,15 +109,9 @@ impl RunState {
         if let Some(pool) = &mut self.pool {
             pool.acquire_reserved(unit.character, unit.copies());
         }
-        let id = self.allocate_unit(unit);
-        self.track_moon_lord(unit.character, id);
+        let id = self.units.allocate(unit);
+        self.traits.track_moon_lord(unit.character, id);
         self.ownership_changed(unit.character);
-        id
-    }
-
-    pub(super) fn allocate_unit(&mut self, unit: Unit) -> UnitId {
-        let id = UnitId(self.units.0.len());
-        self.units.0.push(Some(unit));
         id
     }
 
@@ -136,19 +129,11 @@ impl RunState {
     }
     /// id 必须指向本局仍在场或备战的实例，也可以是尚未放置的存活实例。
     pub fn unit(&self, id: UnitId) -> &Unit {
-        self.units.0[id.0].as_ref().expect("live unit ID")
-    }
-    /// 使用与 unit 相同的存活 ID 约定。
-    pub(crate) fn unit_mut(&mut self, id: UnitId) -> &mut Unit {
-        self.units.0[id.0].as_mut().expect("live unit ID")
-    }
-
-    pub(crate) fn has_unit(&self, id: UnitId) -> bool {
-        self.units.0.get(id.0).is_some_and(Option::is_some)
+        self.units.get(id)
     }
 
     pub fn sale_price(&self, id: UnitId) -> u32 {
-        if !self.has_unit(id) || self.is_summoned(id) {
+        if !self.units.contains(id) || self.is_summoned(id) {
             return 0;
         }
         let unit = self.unit(id);
@@ -157,9 +142,9 @@ impl RunState {
 
     /// 当前实例可由玩家出售。闭关、终身雇佣和召唤物限制均在这里检查。
     pub fn can_sell_unit(&self, id: UnitId) -> bool {
-        self.has_unit(id)
+        self.units.contains(id)
             && !self.is_summoned(id)
-            && !self.is_retained(id)
+            && !self.effects.is_retained(id)
             && self.retreat_remaining(id).is_none()
     }
 
@@ -170,7 +155,7 @@ impl RunState {
         }
         let price = self.sale_price(id);
         self.withdraw_sale(id);
-        self.credit(price);
+        self.economy.credit(price);
         price
     }
 
@@ -200,22 +185,36 @@ impl RunState {
     }
 
     pub(crate) fn remove_reserved_unit(&mut self, id: UnitId) -> Unit {
-        debug_assert!(
-            !self.field().contains(&Some(id))
-                && !self.bench().contains(&Some(crate::BenchOccupant::Unit(id)))
-                && !self
-                    .overflow()
-                    .contains(&Some(crate::BenchOccupant::Unit(id)))
-        );
-        debug_assert!(!self.equipment().iter().any(
-            |e| matches!(e.location, crate::EquipmentLocation::Equipped { unit, .. } if unit == id)
+        debug_assert!(self.board.position_of(id).is_none());
+        debug_assert!(!self.items.equipment().iter().any(
+            |e| matches!(e.location, crate::items::EquipmentLocation::Equipped { unit, .. } if unit == id)
         ));
-        self.forget_participant(id);
-        self.forget_moon_lord(id);
+        self.effects.forget_participant(id);
+        self.traits.forget_moon_lord(id);
         self.units.0[id.0].take().expect("live unit ID")
     }
 }
 
+impl Units {
+    pub(crate) fn get(&self, id: UnitId) -> &Unit {
+        self.0[id.0].as_ref().expect("live unit ID")
+    }
+
+    pub(super) fn allocate(&mut self, unit: Unit) -> UnitId {
+        let id = UnitId(self.0.len());
+        self.0.push(Some(unit));
+        id
+    }
+
+    /// 使用与 unit 相同的存活 ID 约定。
+    pub(crate) fn get_mut(&mut self, id: UnitId) -> &mut Unit {
+        self.0[id.0].as_mut().expect("live unit ID")
+    }
+
+    pub(crate) fn contains(&self, id: UnitId) -> bool {
+        self.0.get(id.0).is_some_and(Option::is_some)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,12 +232,12 @@ mod tests {
         assert_ne!(first, third);
         assert_eq!(run.unit(second), &unit);
         assert_eq!(run.unit_slots(), &[None, Some(unit), Some(unit)]);
-        run.unit_mut(second).stars = 2;
+        run.units.get_mut(second).stars = 2;
         assert_eq!(run.unit(second).stars, 2);
         let ids: Vec<_> = run.units().map(|(id, _)| id).collect();
         assert_eq!(ids, [second, third]);
         run.set_position(crate::Position::Field(0), Some(ids[0]))
             .unwrap();
-        assert_eq!(run.field(), &[Some(second)]);
+        assert_eq!(run.board.field(), &[Some(second)]);
     }
 }

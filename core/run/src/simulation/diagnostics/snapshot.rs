@@ -1,9 +1,12 @@
 //! 逐步校验对决策和战斗有影响的局面。只在记录或回放时采集。
 use super::{AhaNumber, CrystalNumber, ItemNumber, UnitNumber};
 use crate::{
-    AhaProduct, BenchOccupant, EquipmentLocation, MemberTarget, Position, ShopOffer,
-    route::{NodeFury, NodeId},
-    session::MatchSession,
+    Position,
+    board::BenchOccupant,
+    effect::MemberTarget,
+    items::EquipmentLocation,
+    route::{NodeFury, NodeId, session::MatchSession},
+    shop::{AhaProduct, ShopOffer},
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,15 +17,15 @@ pub struct Snapshot {
     pub shop_locked: bool,
     pub sold_out: Vec<usize>,
     pub train_shop: Option<TrainShopState>,
-    pub chamber: crate::Chamber,
-    pub jade: Option<crate::JadeMarket>,
-    pub projectors: [(crate::ProjectorKind, u32); 6],
+    pub chamber: crate::traits::Chamber,
+    pub jade: Option<crate::traits::JadeMarket>,
+    pub projectors: [(crate::items::ProjectorKind, u32); 6],
     pub furnace_uses: u32,
     pub lucky_tokens: u32,
     pub wrench_uses: u32,
     pub shop_prices: Vec<Option<u32>>,
-    pub moon_game: Option<crate::MoonGame>,
-    pub trait_equipment: Option<crate::TraitEquipment>,
+    pub moon_game: Option<crate::traits::MoonGame>,
+    pub trait_equipment: Option<crate::items::TraitEquipment>,
     pub financing_refreshes_left: Option<u8>,
     pub craft_waste_pending: bool,
     pub companion_effect: u32,
@@ -44,14 +47,14 @@ pub struct Snapshot {
     pub market: Option<crate::companion::MarketTimer>,
     pub aha_offer: Option<SpecialOffer>,
     pub units: Vec<PlacedUnit>,
-    pub boxes: Vec<(Position, crate::EquipmentBoxKind)>,
+    pub boxes: Vec<(Position, crate::items::EquipmentBoxKind)>,
     pub investments: Vec<u32>,
     pub silver_wolf_console: Vec<u32>,
     pub svarog: Vec<u32>,
     pub spotlights: Vec<OwnedSpotlight>,
     pub affixes: Vec<u32>,
-    pub crystals: Vec<(CrystalNumber, crate::CrystalQuality)>,
-    pub items: Vec<(ItemNumber, crate::Consumable)>,
+    pub crystals: Vec<(CrystalNumber, crate::items::CrystalQuality)>,
+    pub items: Vec<(ItemNumber, crate::items::Consumable)>,
     pub equipment: Vec<(u32, u32, Location)>,
     pub aha_bag: Vec<(AhaNumber, u32)>,
     pub aha_slots: Vec<Option<(AhaNumber, u32)>>,
@@ -73,7 +76,7 @@ pub struct TrainShopState {
 pub struct OwnedSpotlight {
     pub id: u32,
     pub role: Option<u32>,
-    pub status: crate::EffectStatus,
+    pub status: crate::effect::EffectStatus,
     pub progress: u8,
     pub refresh_stacks: u16,
 }
@@ -132,18 +135,20 @@ impl Snapshot {
                 stars: unit.stars,
             });
         };
-        for (i, &slot) in run.field().iter().enumerate() {
+        for (i, &slot) in run.board.field().iter().enumerate() {
             if let Some(id) = slot {
                 place(id, Position::Field(i));
             }
         }
         for (position, slot) in run
+            .board
             .bench()
             .iter()
             .enumerate()
             .map(|(i, s)| (Position::Bench(i), s))
             .chain(
-                run.overflow()
+                run.board
+                    .overflow()
                     .iter()
                     .enumerate()
                     .map(|(i, s)| (Position::Overflow(i), s)),
@@ -155,23 +160,25 @@ impl Snapshot {
                 None => {}
             }
         }
-        let aha = |e: &crate::AhaEquipment| (AhaNumber(e.instance_id.number()), e.definition_id);
+        let aha =
+            |e: &crate::items::AhaEquipment| (AhaNumber(e.instance_id.number()), e.definition_id);
         Self {
             health: run.health().current,
             max_health: run.health().maximum,
-            shop_locked: run.shop_locked(),
+            shop_locked: run.shop.locked(),
             chamber: run.chamber(),
             jade: run.jade_market().copied(),
-            projectors: crate::ProjectorKind::ALL.map(|kind| (kind, run.projector_uses(kind))),
-            furnace_uses: run.furnace_uses(),
-            lucky_tokens: run.lucky_tokens(),
-            wrench_uses: run.removal_wrench_uses(),
-            shop_prices: (0..run.offers().len())
+            projectors: crate::items::ProjectorKind::ALL
+                .map(|kind| (kind, run.items.projector_uses(kind))),
+            furnace_uses: run.items.furnace_uses(),
+            lucky_tokens: run.items.lucky_tokens(),
+            wrench_uses: run.items.removal_wrench_uses(),
+            shop_prices: (0..run.shop.offers().len())
                 .map(|i| run.shop_unit_price(i))
                 .collect(),
             moon_game: run.moon_game(),
             trait_equipment: run.trait_equipment(),
-            train_shop: run.trailblaze_shop().map(|s| TrainShopState {
+            train_shop: run.traits.trailblaze_shop().map(|s| TrainShopState {
                 power: s.power(),
                 spent: s.spent(),
                 engine: s.train().map(|t| t.id),
@@ -181,25 +188,26 @@ impl Snapshot {
                 open: s.is_open(),
                 shelf: s.offers().map(|(i, offer)| (i, offer.price)).collect(),
             }),
-            sold_out: (0..run.offers().len())
-                .filter(|&i| run.shop_offer(i) == Some(ShopOffer::SoldOut))
+            sold_out: (0..run.shop.offers().len())
+                .filter(|&i| run.shop.offer(i) == Some(ShopOffer::SoldOut))
                 .collect(),
             financing_refreshes_left: run.financing_refreshes_left(),
             craft_waste_pending: run.craft_waste_pending(),
             companion_effect: run.companion.effect(),
             hacked_trotter: run.companion.hacked_trotter,
-            chosen_tea_event: run.chosen_tea_event().map(|e| e.0),
-            black_hole_slot: run.black_hole_slot(),
-            turbulent_bench: run.turbulent_bench(),
+            chosen_tea_event: run.companion.chosen_tea_event().map(|e| e.0),
+            black_hole_slot: run.companion.black_hole_slot(),
+            turbulent_bench: run.companion.turbulent_bench(),
             singularity: run.singularity(),
             npcs: run
+                .board
                 .npcs()
                 .iter()
                 .map(|npc| (npc.npc_id, npc.field, npc.equipment))
                 .collect(),
-            investment_refresh_upgrade: run.investment_refresh_upgrade(),
-            tea_mimic: run.tea_mimic().map(|v| v.0),
-            contract: run.companion_contract(),
+            investment_refresh_upgrade: run.companion.investment_refresh_upgrade(),
+            tea_mimic: run.companion.tea_mimic().map(|v| v.0),
+            contract: run.companion.contract(),
             tea: if game.route().tea_due() {
                 run.tea_options()
             } else {
@@ -207,21 +215,22 @@ impl Snapshot {
             },
             fury: game.route().current().fury,
             plane_fury: game.route().plane_fury().collect(),
-            level: run.shop_level(),
-            experience: run.shop_experience(),
+            level: run.economy.level(),
+            experience: run.economy.experience(),
             free_refreshes: run.free_shop_refreshes(),
-            market: run.market_refreshes(),
-            aha_offer: (0..run.offers().len()).find_map(|i| match run.shop_offer(i)? {
+            market: run.companion.market_refreshes(),
+            aha_offer: (0..run.shop.offers().len()).find_map(|i| match run.shop.offer(i)? {
                 ShopOffer::Aha(product) => Some(product.into()),
                 ShopOffer::Character(_) | ShopOffer::SoldOut => None,
             }),
             units,
             boxes,
             investments: run.investments().iter().map(|i| i.id()).collect(),
-            silver_wolf_console: run.silver_wolf_console().to_vec(),
-            svarog: run.svarog_progress().enhancements.clone(),
+            silver_wolf_console: run.traits.silver_wolf_console().to_vec(),
+            svarog: run.traits.svarog_progress().enhancements.clone(),
             spotlights: run
-                .owned_spotlights()
+                .spotlights
+                .owned()
                 .map(|r| OwnedSpotlight {
                     id: r.selected.id,
                     role: match r.target {
@@ -229,7 +238,8 @@ impl Snapshot {
                         _ => None,
                     },
                     status: run
-                        .effect_status(r.handle)
+                        .effects
+                        .status(r.handle)
                         .expect("owned spotlight has an effect"),
                     progress: r.progress,
                     refresh_stacks: r.refresh_stacks,
@@ -237,15 +247,18 @@ impl Snapshot {
                 .collect(),
             affixes: run.enemy_affixes().unwrap_or_default().to_vec(),
             crystals: run
-                .pending_crystals()
+                .crystals
+                .pending()
                 .map(|(id, q)| (CrystalNumber(id.number()), q))
                 .collect(),
             items: run
+                .items
                 .consumables()
                 .iter()
                 .map(|i| (ItemNumber(i.id.number()), i.kind))
                 .collect(),
             equipment: run
+                .items
                 .equipment()
                 .iter()
                 .map(|e| {
@@ -264,8 +277,9 @@ impl Snapshot {
                     )
                 })
                 .collect(),
-            aha_bag: run.aha_bag().iter().map(aha).collect(),
+            aha_bag: run.items.aha_bag().iter().map(aha).collect(),
             aha_slots: run
+                .traits
                 .aha_slots()
                 .iter()
                 .map(|slot| slot.as_ref().map(aha))

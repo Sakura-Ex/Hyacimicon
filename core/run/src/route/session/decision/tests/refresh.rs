@@ -29,7 +29,7 @@ fn rabbit(mixed: bool) -> DecisionSession {
         EnvironmentRoute::Standard
     };
     let g = investment_session(107005, env, 1);
-    assert!(g.session.run.investment_refresh_upgrade());
+    assert!(g.session.run.companion.investment_refresh_upgrade());
     g
 }
 
@@ -96,7 +96,7 @@ fn bubble_overrides_regular_rounds_but_preserves_environment_rerolls_and_the_acc
             assert_eq!(r.investments().len(), 1);
             assert_eq!(
                 r.battle_effects.quality_increase,
-                r.difficulty().investment_difficulty_rate()
+                r.shop.difficulty().investment_difficulty_rate()
             );
         }
     }
@@ -108,7 +108,7 @@ fn bubble_keeps_scheduled_gold_and_master_extra_picks_separate() {
     let mut g = investment_session(111005, StrategyMaster, 1);
     let mut initial = g.draw_investments(Silver, |_| 1, |_| 0).unwrap();
     initial[0] = InvestmentId::from_id(302201).unwrap();
-    let before = g.session.run.coins();
+    let before = g.session.run.economy.coins();
     submit(
         &mut g,
         Action::OfferInvestmentSlots {
@@ -117,7 +117,7 @@ fn bubble_keeps_scheduled_gold_and_master_extra_picks_separate() {
         },
     );
     submit(&mut g, Action::Choose(0));
-    assert_eq!(g.session.run.coins(), before + 2);
+    assert_eq!(g.session.run.economy.coins(), before + 2);
     let extra = g.draw_investments(Silver, |_| 1, |_| 0).unwrap();
     assert_eq!(extra.map(InvestmentId::quality), [Gold; 3]);
     assert_eq!(g.session.route.fixed_investment_refreshes(), Some([3; 3]));
@@ -133,7 +133,7 @@ fn bubble_keeps_scheduled_gold_and_master_extra_picks_separate() {
     let r = &g.session.run;
     assert_eq!(
         r.battle_effects.quality_increase,
-        2 * r.difficulty().investment_difficulty_rate()
+        2 * r.shop.difficulty().investment_difficulty_rate()
     );
     let g = investment_session(111005, StrategyMaster, 19);
     let extra = g.draw_investments(Silver, |_| 1, |_| 0).unwrap();
@@ -170,7 +170,7 @@ fn first_slot_reroll_per_plane_promotes_only_that_slot_in_a_fixed_menu() {
     assert_eq!(old, g.decision().1);
     let mut cap = g.clone();
     assert_eq!(replace(&mut cap, 2).quality(), Prismatic);
-    assert!(!cap.session.run.investment_refresh_upgrade());
+    assert!(!cap.session.run.companion.investment_refresh_upgrade());
     assert_eq!(replace(&mut cap, 0).quality(), Silver);
     for bad in [initial[0], initial[1]] {
         assert!(
@@ -184,7 +184,7 @@ fn first_slot_reroll_per_plane_promotes_only_that_slot_in_a_fixed_menu() {
             )
             .is_err()
         );
-        assert!(g.session.run.investment_refresh_upgrade());
+        assert!(g.session.run.companion.investment_refresh_upgrade());
     }
     assert_eq!(replace(&mut g, 0), replacement);
     let Decision::InvestmentSlots { options, refreshes } = g.decision().1 else {
@@ -192,19 +192,19 @@ fn first_slot_reroll_per_plane_promotes_only_that_slot_in_a_fixed_menu() {
     };
     assert_eq!(options, [replacement, initial[1], initial[2]]);
     assert_eq!(refreshes, [2, 3, 3]);
-    assert!(!g.session.run.investment_refresh_upgrade());
+    assert!(!g.session.run.companion.investment_refresh_upgrade());
     assert_eq!(replace(&mut g, 0).quality(), Gold);
     assert_eq!(replace(&mut g, 1).quality(), Gold);
     g.session.run.companion.set_plane(1);
-    assert!(!g.session.run.investment_refresh_upgrade());
+    assert!(!g.session.run.companion.investment_refresh_upgrade());
     submit(&mut g, Action::Choose(0));
     assert_eq!(
         g.session.run.battle_effects.quality_increase,
-        g.session.run.difficulty().investment_difficulty_rate()
+        g.session.run.shop.difficulty().investment_difficulty_rate()
     );
     g.session.route.index = 8;
     g.session.route.advance(&mut g.session.run, |_| 0);
-    assert!(g.session.run.investment_refresh_upgrade());
+    assert!(g.session.run.companion.investment_refresh_upgrade());
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn bonus_and_regular_investments_share_upgrade_but_keep_distinct_difficulty_and_
             .draw_investment_replacement(1, |_| panic!(), |_| panic!())
             .is_err()
     );
-    assert!(locked.session.run.investment_refresh_upgrade());
+    assert!(locked.session.run.companion.investment_refresh_upgrade());
     submit(
         &mut g,
         Action::OfferInvestmentSlots {
@@ -297,15 +297,15 @@ fn partner_promotion_follows_investment_upgrade_and_preserves_legacy_group_repla
     let refresh = group.draw_investment_group(|_| 1, |_| 0).unwrap();
     assert_eq!(refresh.map(InvestmentId::quality), [Gold; 3]);
     submit(&mut group, Action::RefreshInvestments(refresh));
-    assert!(!group.session.run.investment_refresh_upgrade());
+    assert!(!group.session.run.companion.investment_refresh_upgrade());
     let again = group.draw_investment_group(|_| 1, |_| 0).unwrap();
     assert_eq!(again.map(InvestmentId::quality), [Gold; 3]);
 }
 
 #[test]
 fn generated_choices_use_current_eligibility_and_require_a_separate_commit() {
-    use crate::choice::PoolError;
-    use crate::environment::InvestmentQuality::Prismatic;
+    use crate::{choice::PoolError, environment::InvestmentQuality::Prismatic};
+
     let mut game = after_battle(16);
     let id = game.decision().0;
     let only_two = |id: InvestmentId| usize::from(matches!(id.id(), 302901 | 303001 | 302501));
@@ -481,7 +481,6 @@ fn mixed_quality_preflights_every_pool_and_draws_in_slot_order() {
         }
     );
 }
-
 use crate::choice::ChoiceError;
 
 fn after_battle(index: usize) -> DecisionSession {

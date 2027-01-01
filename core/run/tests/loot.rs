@@ -1,6 +1,9 @@
 use run_core::{
-    Consumable, CrystalQuality as Q, CrystalReward as R, NodeResult,
-    session::{ActionResult, BattleReport, BattleStart, Decision},
+    items::{Consumable, CrystalQuality as Q, CrystalReward as R},
+    route::{
+        NodeResult,
+        session::{ActionResult, BattleReport, BattleStart, Decision},
+    },
     simulation::{Operation as Op, RunSession, View},
 };
 
@@ -45,15 +48,21 @@ fn apology_contains_one_gold_trash_bag_and_pays_on_open() {
     for effect in [106005, 106006] {
         let mut g = open_matching(135, |e| e == effect);
         let run = g.game().unwrap().run();
-        let before = run.coins();
-        let (id, q) = run.pending_crystals().next().unwrap();
+        let before = run.economy().coins();
+        let (id, q) = run.crystals().pending().next().unwrap();
         assert_eq!(q, Q::Gold);
-        assert!(run.equipment().iter().all(|e| e.definition_id != 352201));
+        assert!(
+            run.items()
+                .equipment()
+                .iter()
+                .all(|e| e.definition_id != 352201)
+        );
         step(&mut g, Op::OpenCrystal(id));
         let run = g.game().unwrap().run();
-        assert_eq!(run.coins(), before + 15);
+        assert_eq!(run.economy().coins(), before + 15);
         assert_eq!(
-            run.equipment()
+            run.items()
+                .equipment()
                 .iter()
                 .filter(|e| e.definition_id == 352201)
                 .count(),
@@ -66,7 +75,8 @@ fn pending(game: &RunSession) -> Vec<Q> {
     game.game()
         .unwrap()
         .run()
-        .pending_crystals()
+        .crystals()
+        .pending()
         .map(|(_, q)| q)
         .collect()
 }
@@ -191,21 +201,21 @@ fn refresh_rewards_wait_for_opening_and_replay_the_manual_spend() {
     let Op::Finish { drops, .. } = &mut op else {
         unreachable!()
     };
-    *drops = vec![run_core::CrystalDrop {
+    *drops = vec![run_core::items::CrystalDrop {
         quality: Q::Blue,
         contents: Box::new([R::ShopRefreshes(4)]),
     }];
     step(&mut game, op);
     let run = game.game().unwrap().run();
     assert_eq!(run.free_shop_refreshes(), 0);
-    let crystal = run.pending_crystals().next().unwrap().0;
-    let coins = run.coins();
+    let crystal = run.crystals().pending().next().unwrap().0;
+    let coins = run.economy().coins();
     step(&mut game, Op::OpenCrystal(crystal));
     assert_eq!(game.game().unwrap().run().free_shop_refreshes(), 4);
     step(&mut game, Op::RefreshShop);
     let run = game.game().unwrap().run();
     assert_eq!(run.free_shop_refreshes(), 3);
-    assert_eq!(run.coins(), coins);
+    assert_eq!(run.economy().coins(), coins);
     #[cfg(feature = "diagnostics")]
     assert_eq!(
         RunSession::replay_all(game.trace().unwrap().clone())

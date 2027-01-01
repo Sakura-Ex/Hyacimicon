@@ -2,7 +2,7 @@
 //!
 //! ```
 //! use run_core::simulation::{Operation, RunSession};
-//! use run_core::session::ActionResult;
+//! use run_core::route::session::ActionResult;
 //! let mut run = RunSession::new(42);
 //! let first = run.rivals()[0];
 //! run.submit(run.decision().0, Operation::Choose(0)).unwrap();

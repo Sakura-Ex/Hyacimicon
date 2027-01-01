@@ -71,13 +71,14 @@ impl Event {
                         Decision::LuckyToken { options, .. } => options.to_vec(),
                         Decision::Endorsement { options } => options.to_vec(),
                         Decision::SilverWolf { options, .. } => {
-                            options.map(crate::ConsoleId::number).to_vec()
+                            options.map(crate::traits::ConsoleId::number).to_vec()
                         }
                         Decision::Svarog(options) => options.iter().map(|id| id.number()).collect(),
                         Decision::AhaTemplates(options) => options.to_vec(),
-                        Decision::Chimeras(r) => {
-                            r.choices.map(crate::RecruitmentChoice::pool_id).to_vec()
-                        }
+                        Decision::Chimeras(r) => r
+                            .choices
+                            .map(crate::traits::RecruitmentChoice::pool_id)
+                            .to_vec(),
                         Decision::Supply(groups) | Decision::RefreshableSupply(groups) => groups
                             .iter()
                             .filter_map(|g| run.catalog().s2_role(g.character))
@@ -85,7 +86,11 @@ impl Event {
                         _ => vec![],
                     },
                 };
-                (visible, session.route().entered_nodes(), run.coins())
+                (
+                    visible,
+                    session.route().entered_nodes(),
+                    run.economy.coins(),
+                )
             }
         };
         Self {
@@ -98,14 +103,14 @@ impl Event {
             environment: state
                 .game()
                 .and_then(|g| g.run().environment())
-                .map(|env| env.portal_id),
+                .map(|env| env.id.portal_id),
             shop: state
                 .game()
                 .map(|game| {
                     let run = game.run();
-                    (0..run.offers().len())
+                    (0..run.shop.offers().len())
                         .map(|i| {
-                            let u = run.shop_unit(i)?;
+                            let u = run.shop.unit(i)?;
                             Some((run.battle_role(u.character)?, u.stars))
                         })
                         .collect()
@@ -220,7 +225,7 @@ impl RunSession {
     /// game.submit(game.decision().0, Operation::Choose(0)).unwrap();
     /// game.submit(game.decision().0, Operation::LockShop(true)).unwrap();
     /// let replay = RunSession::replay_all(game.trace().unwrap().clone()).unwrap();
-    /// assert!(replay.game().unwrap().run().shop_locked());
+    /// assert!(replay.game().unwrap().run().shop().locked());
     /// replay.verify_complete().unwrap();
     /// ```
     pub fn replay_all(trace: Trace) -> Result<Self, Error> {
@@ -346,11 +351,11 @@ pub fn portal_name(id: PortalId) -> &'static str {
     }
 }
 /// 幻月游戏三条子规则的图鉴名称。
-pub fn moon_name(route: crate::MoonRoute) -> &'static str {
+pub fn moon_name(route: crate::traits::MoonRoute) -> &'static str {
     match route {
-        crate::MoonRoute::Wish => "愿力",
-        crate::MoonRoute::Experience => "经验",
-        crate::MoonRoute::Calling => "唱名",
+        crate::traits::MoonRoute::Wish => "愿力",
+        crate::traits::MoonRoute::Experience => "经验",
+        crate::traits::MoonRoute::Calling => "唱名",
     }
 }
 /// 4.8 主角光环名。

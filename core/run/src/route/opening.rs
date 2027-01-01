@@ -1,9 +1,8 @@
-use std::sync::Arc;
-
 use crate::{
-    CardPool, CharacterCatalog, CharacterId, Health, Layout, Position, RunState, Unit,
-    route::RouteProgress,
+    CharacterId, Health, Layout, Position, RunState, Unit, board::CharacterCatalog,
+    route::RouteProgress, shop::CardPool,
 };
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OpeningBonuses {
@@ -29,7 +28,7 @@ pub enum OpeningError {
     InvalidCosts([u8; 4]),
     UnknownCharacter(CharacterId),
     DuplicatePosition(Position),
-    Position(crate::PositionError),
+    Position(crate::board::PositionError),
 }
 
 impl<const N: usize> StandardOpening<N> {
@@ -60,7 +59,7 @@ impl<const N: usize> StandardOpening<N> {
             if matches!(position, Position::Field(_)) && run.is_imbibitor(unit) {
                 if summoner.replace((position, unit)).is_some() {
                     return Err(OpeningError::Position(
-                        crate::PositionError::CharacterAlreadyFielded,
+                        crate::board::PositionError::CharacterAlreadyFielded,
                     ));
                 }
                 continue;
@@ -151,8 +150,8 @@ mod tests {
                 run.grant_reward_character(extra);
             } else {
                 run.add_crystal(
-                    crate::CrystalQuality::Blue,
-                    [crate::CrystalReward::Character(extra)],
+                    crate::items::CrystalQuality::Blue,
+                    [crate::items::CrystalReward::Character(extra)],
                 );
             }
             let mut draws = Vec::new();
@@ -222,9 +221,13 @@ mod tests {
         );
         assert_eq!(draws, [100, 88, 100, 87, 100, 86, 100, 85, 100, 84]);
         assert_eq!(draws, copy_draws);
-        assert_eq!(run.offers(), copy.offers());
+        assert_eq!(run.shop.offers(), copy.shop.offers());
         assert_eq!(
-            (run.coins(), run.shop_level(), run.shop_experience()),
+            (
+                run.economy.coins(),
+                run.economy.level(),
+                run.economy.experience()
+            ),
             (3, 3, 0)
         );
         assert_eq!(
@@ -236,8 +239,10 @@ mod tests {
         );
         for (id, pos) in lineup {
             let slot = match pos {
-                Position::Field(i) => run.field()[i],
-                Position::Bench(i) => run.bench()[i].and_then(crate::BenchOccupant::unit),
+                Position::Field(i) => run.board.field()[i],
+                Position::Bench(i) => {
+                    run.board.bench()[i].and_then(crate::board::BenchOccupant::unit)
+                }
                 Position::Overflow(_) => unreachable!(),
             };
             assert_eq!(
@@ -255,13 +260,18 @@ mod tests {
             .chain([catalog.character_id(3, 0)])
         {
             let held = lineup.iter().filter(|(ch, _)| *ch == id).count() as u32;
-            let offered = run.offers().iter().filter(|ch| **ch == Some(id)).count() as u32;
+            let offered = run
+                .shop
+                .offers()
+                .iter()
+                .filter(|ch| **ch == Some(id))
+                .count() as u32;
             assert_eq!(pool.remaining(id), pool.capacity(id) - held - offered);
             assert_eq!(pool.remaining(id), copy.card_pool().unwrap().remaining(id));
         }
         run.buy_shop_offer(0).unwrap();
-        assert_eq!(run.coins(), 2);
-        assert_eq!(copy.coins(), 3);
-        assert!(copy.offers()[0].is_some());
+        assert_eq!(run.economy.coins(), 2);
+        assert_eq!(copy.economy.coins(), 3);
+        assert!(copy.shop.offers()[0].is_some());
     }
 }

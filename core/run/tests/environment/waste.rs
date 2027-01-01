@@ -1,6 +1,9 @@
 //! 4.8 变宝为废。显式控制首次判定和稀有产物两次抽取。
 use super::*;
-use run_core::{EquipmentCatalog, EquipmentLocation, InvestmentId, ReforgePool};
+use run_core::{
+    items::{EquipmentCatalog, EquipmentLocation, ReforgePool},
+    route::InvestmentId,
+};
 
 fn waste_inputs() -> EnvironmentInputs {
     EnvironmentInputs {
@@ -45,7 +48,8 @@ fn setup(keep: bool, rare: usize) -> MatchSession {
 fn combine(run: &mut RunState) -> u32 {
     let [a, b] = [350201; 2].map(|id| run.add_equipment(id));
     assert!(run.combine_in_bag(b, a));
-    run.equipment()
+    run.items()
+        .equipment()
         .iter()
         .find(|e| e.instance_id == b)
         .unwrap()
@@ -56,7 +60,7 @@ fn combine(run: &mut RunState) -> u32 {
 fn aha_dedicated_craft_leaves_the_ordinary_equipment_roll_pending() {
     let mut opening = opening();
     let catalog = std::sync::Arc::get_mut(&mut opening.catalog).unwrap();
-    let elation = catalog.define_trait(run_core::TraitKind::Style, [3, 5, 6, 8]);
+    let elation = catalog.define_trait(run_core::traits::TraitKind::Style, [3, 5, 6, 8]);
     for (ch, _) in opening.lineup {
         catalog.set_innate_traits(ch, [elation]);
     }
@@ -67,7 +71,7 @@ fn aha_dedicated_craft_leaves_the_ordinary_equipment_roll_pending() {
     assert!(run.enable_aha(elation, |_| 0));
     let material = run.add_aha_equipment(350201).unwrap();
     assert!(run.equip_aha(material));
-    assert_eq!(run.aha_slots()[0].unwrap().definition_id, 47030101);
+    assert_eq!(run.traits().aha_slots()[0].unwrap().definition_id, 47030101);
     assert!(run.craft_waste_pending());
     assert_eq!(combine(&mut run), 352201);
     assert!(!run.craft_waste_pending());
@@ -85,12 +89,12 @@ fn only_the_first_valid_advanced_recipe_spends_the_chance_even_if_unchanged() {
         assert!(run.combine_in_bag(a, b));
         run.add_equipment(47030101);
         assert!(run.craft_waste_pending());
-        let before = run.coins();
+        let before = run.economy().coins();
         assert_eq!(combine(run), expected);
         assert!(!run.craft_waste_pending());
         assert_eq!(combine(run), 47030101);
         assert_eq!(
-            run.coins() - before,
+            run.economy().coins() - before,
             if expected == 352201 { 15 } else { 0 }
         );
     }
@@ -100,12 +104,13 @@ fn only_the_first_valid_advanced_recipe_spends_the_chance_even_if_unchanged() {
 fn wearing_uses_the_actual_product_for_slot_conflicts_and_shares_the_bag_roll() {
     let mut game = setup(false, 999);
     let run = game.preparation().unwrap();
-    let unit = run.field()[0].unwrap();
+    let unit = run.board().field()[0].unwrap();
     let [other, incoming, worn] = [35030308, 350204, 350204].map(|id| run.add_equipment(id));
     for item in [other, worn, incoming] {
         assert!(run.equip_from_bag(item, unit));
     }
     let piece = run
+        .items()
         .equipment()
         .iter()
         .find(|e| e.instance_id == worn)
@@ -123,7 +128,7 @@ fn wearing_uses_the_actual_product_for_slot_conflicts_and_shares_the_bag_roll() 
 fn promotion_crafts_spend_the_same_roll_and_pay_gold_once() {
     let mut game = setup(false, 0);
     let run = game.preparation().unwrap();
-    let main = run.field()[0].unwrap();
+    let main = run.board().field()[0].unwrap();
     let ch = run.unit(main).character;
     run.set_offer(0, Some(ch));
     let copy = run.buy_shop_offer(0).unwrap();
@@ -132,17 +137,22 @@ fn promotion_crafts_spend_the_same_roll_and_pay_gold_once() {
         assert!(run.equip_from_bag(piece, unit));
     }
     assert!(run.craft_waste_pending());
-    let before = run.coins();
+    let before = run.economy().coins();
     run.set_offer(0, Some(ch));
     let upgraded = run.buy_shop_offer(0).unwrap();
     assert_eq!(run.unit(upgraded).stars, 2);
-    assert_eq!(run.coins(), before - 1 + 15);
-    assert!(run.equipment().iter().any(|e| e.definition_id == 352201
-        && e.location
-            == EquipmentLocation::Equipped {
-                unit: upgraded,
-                slot: 0
-            }));
+    assert_eq!(run.economy().coins(), before - 1 + 15);
+    assert!(
+        run.items()
+            .equipment()
+            .iter()
+            .any(|e| e.definition_id == 352201
+                && e.location
+                    == EquipmentLocation::Equipped {
+                        unit: upgraded,
+                        slot: 0
+                    })
+    );
     assert!(!run.craft_waste_pending());
     assert_eq!(combine(run), 47030101);
 }
@@ -156,9 +166,12 @@ fn plane_entry_renews_one_chance_and_the_third_golden_bag_pays_the_bonus() {
         }
         let run = game.preparation().unwrap();
         assert!(run.craft_waste_pending());
-        let before = run.coins();
+        let before = run.economy().coins();
         assert_eq!(combine(run), 352201);
-        assert_eq!(run.coins() - before, if plane == 3 { 348 } else { 15 });
+        assert_eq!(
+            run.economy().coins() - before,
+            if plane == 3 { 348 } else { 15 }
+        );
         assert_eq!(combine(run), 47030101);
     }
 }
@@ -185,15 +198,16 @@ fn lucky_token_takes_precedence_and_leaves_the_first_advanced_roll_pending() {
     let choices = [231601, 200201, 260601].map(|id| InvestmentId::from_id(id).unwrap());
     game.take_investment(choices, 0, |_| 0).unwrap();
     let run = game.preparation().unwrap();
-    let before = run.coins();
+    let before = run.economy().coins();
     let [a, b] = [350201; 2].map(|id| run.add_equipment(id));
     assert!(run.combine_in_bag(a, b));
     assert!(
-        run.equipment()
+        run.items()
+            .equipment()
             .iter()
             .all(|e| ![a, b].contains(&e.instance_id))
     );
-    assert_eq!(run.lucky_tokens(), 1);
+    assert_eq!(run.items().lucky_tokens(), 1);
     assert!(run.craft_waste_pending());
-    assert_eq!(run.coins(), before);
+    assert_eq!(run.economy().coins(), before);
 }

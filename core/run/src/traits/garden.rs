@@ -1,4 +1,9 @@
-use crate::{CharacterCatalog, Consumable, RunState, TraitId, TraitKind};
+use crate::{
+    RunState,
+    board::CharacterCatalog,
+    items::Consumable,
+    traits::{TraitId, TraitKind},
+};
 use std::sync::Arc;
 
 const MAX_STARS: u8 = 3;
@@ -257,22 +262,9 @@ impl CharacterCatalog {
     }
 }
 
-impl RunState {
+impl super::Traits {
     pub fn garden(&self) -> Option<&Garden> {
-        self.traits.garden.as_deref()
-    }
-
-    /// 后台赛飞儿的基础点数加成，只统计当前花园未被合成消耗的个体。
-    pub fn cipher_bonus_coins(&self) -> u32 {
-        if self.cipher_field().is_none() {
-            return 0;
-        }
-        self.active_residents()
-            .filter_map(|r| match *r.effect {
-                ChimeraEffect::Exclusive { cipher_coins, .. } => Some(u32::from(cipher_coins)),
-                _ => None,
-            })
-            .fold(0u32, u32::saturating_add)
+        self.garden.as_deref()
     }
 
     /// 花园提供的全队幸运一击率，0.1 表示 10%。已含在 [BattleGarden::team] 中。
@@ -289,10 +281,10 @@ impl RunState {
 
     /// 在完整换人结束后检查，避免临时人数触发首次奖励。
     pub(super) fn sync_garden(&mut self) {
-        let Some(garden) = &mut self.traits.garden else {
+        let Some(garden) = &mut self.garden else {
             return;
         };
-        let tier = self.traits.counts[garden.definition.trait_id.index()].active_threshold;
+        let tier = self.counts[garden.definition.trait_id.index()].active_threshold;
         let reached = TIERS.partition_point(|&min| min <= tier);
         if reached <= garden.unlocked {
             return;
@@ -309,9 +301,34 @@ impl RunState {
     }
 
     fn active_garden(&mut self) -> Option<(&mut Garden, usize)> {
-        let garden = self.traits.garden.as_deref_mut()?;
-        let tier = self.traits.counts[garden.definition.trait_id.index()].active_threshold;
+        let garden = self.garden.as_deref_mut()?;
+        let tier = self.counts[garden.definition.trait_id.index()].active_threshold;
         (tier > 0).then_some((garden, tier))
+    }
+
+    pub(crate) fn grant_garden_energy(&mut self, amount: u32) {
+        if let Some(garden) = &mut self.garden {
+            garden.energy = garden.energy.saturating_add(amount);
+        }
+    }
+
+    pub(crate) fn garden_refreshes(&self) -> u32 {
+        self.active_residents()
+            .filter_map(|r| match *r.effect {
+                ChimeraEffect::ImperfectRefresh(count) => Some(u32::from(count)),
+                _ => None,
+            })
+            .fold(0u32, u32::saturating_add)
+    }
+
+    pub(crate) fn garden_five_cost(&self) -> u8 {
+        self.active_residents()
+            .filter_map(|r| match *r.effect {
+                ChimeraEffect::FiveCostChance(points) => Some(points),
+                _ => None,
+            })
+            .fold(0u8, u8::saturating_add)
+            .min(100)
     }
 
     pub(crate) fn apply_garden_item(&mut self, item: Consumable, target: Chimera) -> bool {
@@ -339,59 +356,19 @@ impl RunState {
         true
     }
 
-    pub(crate) fn grant_garden_energy(&mut self, amount: u32) {
-        if let Some(garden) = &mut self.traits.garden {
-            garden.energy = garden.energy.saturating_add(amount);
-        }
-    }
-
     pub(crate) fn recruitment(&self) -> Option<Recruitment> {
         let garden = self.garden()?;
-        if self
-            .trait_status(garden.definition.trait_id)
-            .active_threshold
-            == 0
-        {
+        if self.status(garden.definition.trait_id).active_threshold == 0 {
             return None;
         }
         garden.offer()
     }
 
-    pub(crate) fn garden_refreshes(&self) -> u32 {
-        self.active_residents()
-            .filter_map(|r| match *r.effect {
-                ChimeraEffect::ImperfectRefresh(count) => Some(u32::from(count)),
-                _ => None,
-            })
-            .fold(0u32, u32::saturating_add)
-    }
-
-    pub(crate) fn garden_five_cost(&self) -> u8 {
-        self.active_residents()
-            .filter_map(|r| match *r.effect {
-                ChimeraEffect::FiveCostChance(points) => Some(points),
-                _ => None,
-            })
-            .fold(0u8, u8::saturating_add)
-            .min(100)
-    }
-
-    pub(crate) fn enter_garden_node(&mut self) {
-        let Some((garden, tier)) = self.active_garden() else {
-            return;
-        };
-        garden.energy = garden.energy.saturating_add(1);
-        let cost = crate::generated_run_catalog::recruitment_cost(tier);
-        if garden.energy >= cost {
-            garden.energy = garden.energy.saturating_sub(cost);
-            garden.pending = garden.pending.saturating_add(1);
-        }
-        let gold = garden.entry_gold();
-        self.credit(gold);
-    }
-
     /// 重复打开保留候选和刷新次数。
-    pub fn open_recruitment(&mut self, below: impl FnMut(usize) -> usize) -> Option<Recruitment> {
+    pub(crate) fn open_recruitment(
+        &mut self,
+        below: impl FnMut(usize) -> usize,
+    ) -> Option<Recruitment> {
         let (garden, tier) = self.active_garden()?;
         if garden.pending == 0 {
             return None;
@@ -405,7 +382,7 @@ impl RunState {
         garden.offer
     }
 
-    pub fn refresh_recruitment(
+    pub(crate) fn refresh_recruitment(
         &mut self,
         below: impl FnMut(usize) -> usize,
     ) -> Option<Recruitment> {
@@ -419,6 +396,36 @@ impl RunState {
         });
         garden.offer
     }
+}
+
+impl RunState {
+    /// 后台赛飞儿的基础点数加成，只统计当前花园未被合成消耗的个体。
+    pub fn cipher_bonus_coins(&self) -> u32 {
+        if self.cipher_field().is_none() {
+            return 0;
+        }
+        self.traits
+            .active_residents()
+            .filter_map(|r| match *r.effect {
+                ChimeraEffect::Exclusive { cipher_coins, .. } => Some(u32::from(cipher_coins)),
+                _ => None,
+            })
+            .fold(0u32, u32::saturating_add)
+    }
+
+    pub(crate) fn enter_garden_node(&mut self) {
+        let Some((garden, tier)) = self.traits.active_garden() else {
+            return;
+        };
+        garden.energy = garden.energy.saturating_add(1);
+        let cost = crate::generated_run_catalog::recruitment_cost(tier);
+        if garden.energy >= cost {
+            garden.energy = garden.energy.saturating_sub(cost);
+            garden.pending = garden.pending.saturating_add(1);
+        }
+        let gold = garden.entry_gold();
+        self.economy.credit(gold);
+    }
 
     /// 从当前候选招聘一只。选中「严酷恶魔」时交换生命与金币，扣血产生的随机奖励
     /// 由 [Self::resolve_shop_rewards] 结清。选中「自由之角」时按原有成员的总星数结算。
@@ -428,7 +435,7 @@ impl RunState {
 
     /// 按当前一轮的候选领取一格。道具进入部品栏，之后使用时再选择居民。
     pub fn choose_recruitment(&mut self, choice: RecruitmentChoice) -> bool {
-        let Some((garden, _)) = self.active_garden() else {
+        let Some((garden, _)) = self.traits.active_garden() else {
             return false;
         };
         if !garden
@@ -442,7 +449,7 @@ impl RunState {
         let id = match choice {
             RecruitmentChoice::Chimera(id) => id,
             RecruitmentChoice::Coins(amount) => {
-                self.credit(amount);
+                self.economy.credit(amount);
                 return true;
             }
             RecruitmentChoice::Projector => {
@@ -467,7 +474,7 @@ impl RunState {
         if matches!(effect, Some(ChimeraEffect::Exchange)) {
             self.exchange_health_and_coins();
         } else {
-            self.credit(payout);
+            self.economy.credit(payout);
         }
         true
     }

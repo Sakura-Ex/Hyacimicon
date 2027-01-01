@@ -24,21 +24,12 @@ impl super::SpotlightRecord {
             .saturating_mul(5 * factor)
             .min(u64::from(u16::MAX)) as u16
     }
-}
-impl RunState {
-    pub(crate) fn holder_spotlight(&self, id: UnitId) -> Option<&super::SpotlightRecord> {
-        self.active_lights().find(|r| r.target.matches(id, self))
-    }
 
-    pub(crate) fn battle_spotlight(
-        &self,
-        id: UnitId,
-        r: &super::SpotlightRecord,
-    ) -> Option<super::SpotlightPayload> {
+    pub(crate) fn payload(&self, run: &RunState, id: UnitId) -> Option<super::SpotlightPayload> {
         use super::{BattleSpotlight::*, SpotlightImplant, TicketPrize};
-        let ch = self.unit(id).character;
+        let ch = run.unit(id).character;
 
-        let rule = match r.rule() {
+        let rule = match self.rule() {
             Rule::Soul => SoulStrike { percent: 50 },
             Rule::Eye => WindEye { max_hp_percent: 60 },
             Rule::Savior => Savior,
@@ -66,7 +57,7 @@ impl RunState {
                 limit: 99,
             },
             Rule::Guardian => Guardian {
-                front_share: if self.front().contains(&Some(id)) {
+                front_share: if run.board.front().contains(&Some(id)) {
                     30
                 } else {
                     0
@@ -81,12 +72,12 @@ impl RunState {
             },
             Rule::Reaper => Reaper { below_percent: 12 },
             Rule::Apprentice => Apprentice {
-                mentor: self.spotlight_mentor(id),
+                mentor: run.spotlight_mentor(id),
             },
-            Rule::JointFollowUp if self.can_follow_up(id) => JointFollowUp {
+            Rule::JointFollowUp if run.can_follow_up(id) => JointFollowUp {
                 chance: 15,
                 advance: 100,
-                ko_multiplier: if self.spotlight_tier(Rule::JointFollowUp) >= 2 {
+                ko_multiplier: if run.spotlight_tier(Rule::JointFollowUp) >= 2 {
                     2
                 } else {
                     1
@@ -97,7 +88,7 @@ impl RunState {
                 team_damage_vs_weak: 20,
             },
             Rule::Weak => {
-                let amount = 7 * self.character_cost(ch);
+                let amount = 7 * run.character_cost(ch);
                 WeakHunter {
                     weakness: amount,
                     vulnerability_vs_fragile: amount,
@@ -162,7 +153,7 @@ impl RunState {
             _ => return None,
         };
         Some(super::SpotlightPayload {
-            source: r.selected.key(),
+            source: self.selected.key(),
             holder: id,
             rule,
         })

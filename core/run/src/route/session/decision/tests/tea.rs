@@ -31,15 +31,15 @@ fn morph_can_unlock_bubble_waves_without_changing_the_original_companion() {
         })
         .unwrap();
         let r = g.session().run();
-        assert_eq!(r.tea_mimic(), Some(CompanionEffectId(111003)));
-        assert_eq!(r.chosen_tea_event(), None);
+        assert_eq!(r.companion.tea_mimic(), Some(CompanionEffectId(111003)));
+        assert_eq!(r.companion.chosen_tea_event(), None);
         assert_eq!(r.tea_options(), [Event, Heal]);
         submit(&mut g, Action::TeaOption(choice, &mut vec![]));
         let mut r = g.session().run().clone();
-        assert_eq!(r.tea_mimic(), None);
+        assert_eq!(r.companion.tea_mimic(), None);
         assert_eq!(r.companion.effect(), 107001);
         assert_eq!(
-            r.chosen_tea_event(),
+            r.companion.chosen_tea_event(),
             active.then_some(CompanionEffectId(111003))
         );
         for node in crate::route::ROUTE.into_iter().skip(8) {
@@ -63,13 +63,13 @@ fn morph_keeps_rewards_until_second_action_and_uses_the_offered_tier() {
         .enumerate()
     {
         let mut g = tea(107001);
-        let mut drops = vec![crate::CrystalDrop {
-            quality: crate::CrystalQuality::White,
+        let mut drops = vec![crate::items::CrystalDrop {
+            quality: crate::items::CrystalQuality::White,
             contents: Box::new([CrystalReward::Coins(2)]),
         }];
         let id = g.decision().0;
         assert_eq!(g.session().run().tea_options(), [Event, Heal]);
-        assert_eq!(g.session().run().tea_mimic(), None);
+        assert_eq!(g.session().run().companion.tea_mimic(), None);
         assert!(
             g.step(id, Action::TeaBreak(&mut drops), |_| panic!())
                 .is_err()
@@ -83,13 +83,13 @@ fn morph_keeps_rewards_until_second_action_and_uses_the_offered_tier() {
         assert!(matches!(out, ActionResult::Applied));
         assert_eq!(g.session().route().current().key, NodeId(1, 8));
         assert_eq!(
-            g.session().run().tea_mimic(),
+            g.session().run().companion.tea_mimic(),
             Some(CompanionEffectId(effect))
         );
         let options = g.session().run().tea_options();
         assert_eq!(options.len(), 2);
-        assert_eq!(g.session().run().pending_crystals().len(), 0);
-        assert_eq!(g.session().run().coins(), 0);
+        assert_eq!(g.session().run().crystals.pending().len(), 0);
+        assert_eq!(g.session().run().economy.coins(), 0);
         let step = g.decision().0;
         for action in [Action::RevealMimic, Action::TeaOption(Heal, &mut drops)] {
             assert!(g.step(step, action, |_| panic!()).is_err());
@@ -102,8 +102,8 @@ fn morph_keeps_rewards_until_second_action_and_uses_the_offered_tier() {
         assert!(drops.is_empty());
         assert_eq!(g.session().route().current().key, NodeId(1, 9));
         let run = g.session().run();
-        assert_eq!(run.pending_crystals().len(), 1);
-        assert_eq!(run.tea_mimic(), None);
+        assert_eq!(run.crystals.pending().len(), 1);
+        assert_eq!(run.companion.tea_mimic(), None);
         assert_eq!(run.companion.effect(), 107001);
         match effect {
             104001 | 104002 => {
@@ -111,6 +111,7 @@ fn morph_keeps_rewards_until_second_action_and_uses_the_offered_tier() {
                 let tier = if i == 0 { 4 } else { 5 };
                 assert_eq!(run.health.current, 99 - u32::from(tier));
                 let units: Vec<_> = run
+                    .board
                     .bench()
                     .iter()
                     .filter_map(|b| b.and_then(|b| b.unit()))
@@ -123,7 +124,7 @@ fn morph_keeps_rewards_until_second_action_and_uses_the_offered_tier() {
                 );
             }
             104003 | 104004 => assert_eq!(options, [FullHeal, Boots]),
-            _ => assert_eq!(run.companion_contract().unwrap().id.number() / 100, effect),
+            _ => assert_eq!(run.companion.contract().unwrap().id.number() / 100, effect),
         }
     }
 }
@@ -135,10 +136,10 @@ fn boss_supply_clears_the_previous_tea_or_market_before_showing_its_own_menu() {
         game.session.route.environment = crate::route::EnvironmentRoute::SupplyBeforeBoss;
         if effect == 107001 {
             submit(&mut game, Action::RevealMimic);
-            assert!(game.session().run().tea_mimic().is_some());
+            assert!(game.session().run().companion.tea_mimic().is_some());
             submit(&mut game, Action::TeaBreak(&mut vec![]));
         } else {
-            assert!(game.session().run().market_refreshes().is_some());
+            assert!(game.session().run().companion.market_refreshes().is_some());
             game.session
                 .route
                 .complete_node(&mut game.session.run, |_| 0)
@@ -148,8 +149,8 @@ fn boss_supply_clears_the_previous_tea_or_market_before_showing_its_own_menu() {
             game.session().route().stage(),
             crate::route::RouteStage::SupplyChoice
         );
-        assert_eq!(game.session().run().market_refreshes(), None);
-        assert_eq!(game.session().run().tea_mimic(), None);
+        assert_eq!(game.session().run().companion.market_refreshes(), None);
+        assert_eq!(game.session().run().companion.tea_mimic(), None);
     }
 }
 
@@ -165,7 +166,7 @@ fn ordinary_coffee_offers_one_recipe_and_one_fallback_while_healing_skips_mimic(
     );
     let mut g = tea(107001);
     submit(&mut g, Action::TeaOption(Heal, &mut vec![]));
-    assert_eq!(g.session().run().tea_mimic(), None);
+    assert_eq!(g.session().run().companion.tea_mimic(), None);
     assert_eq!(g.session().route().current().key, NodeId(1, 9));
 }
 
@@ -174,14 +175,22 @@ fn market_blocks_manual_rerolls_until_expiry_or_leaving_the_node() {
     let mut g = tea(107002);
     assert!(g.check_command(Action::RefreshShop).is_err());
     submit(&mut g, Action::Wait(27_999));
-    assert_eq!(g.session().run().market_refreshes().unwrap().remaining, 1);
+    assert_eq!(
+        g.session()
+            .run()
+            .companion
+            .market_refreshes()
+            .unwrap()
+            .remaining,
+        1
+    );
     assert!(g.check_command(Action::RefreshShop).is_err());
     submit(&mut g, Action::Wait(1));
-    assert_eq!(g.session().run().market_refreshes(), None);
+    assert_eq!(g.session().run().companion.market_refreshes(), None);
     assert!(matches!(
         g.check_command(Action::RefreshShop),
         Err(ActionError::Purchase(
-            crate::PurchaseError::InsufficientCoins
+            crate::shop::PurchaseError::InsufficientCoins
         ))
     ));
 }

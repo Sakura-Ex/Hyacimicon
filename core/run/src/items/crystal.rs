@@ -1,7 +1,7 @@
 #[cfg(test)]
-use crate::Consumable;
+use crate::items::Consumable;
 pub use crate::reward::{ResolvedReward as CrystalReward, RewardReceipt as GrantedCrystalReward};
-use crate::{CharacterCatalog, EquipmentCatalog, RunState};
+use crate::{RunState, board::CharacterCatalog, items::EquipmentCatalog};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +37,7 @@ impl CrystalReward {
                 CrystalReward::Equipment(id) => {
                     *id == super::WEALTH_DIAMOND || equipment.kind(*id).is_some()
                 }
-                CrystalReward::Box(crate::EquipmentBoxKind::Hiring(cost)) => {
+                CrystalReward::Box(crate::items::EquipmentBoxKind::Hiring(cost)) => {
                     (1..=5).contains(cost)
                         && characters.tier_range(usize::from(*cost - 1)).len() >= 4
                 }
@@ -80,7 +80,7 @@ pub struct InvestmentCrystal {
     pub orb_id: Option<u32>,
 }
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Crystals {
+pub struct Crystals {
     requests: VecDeque<InvestmentCrystal>,
     mining: VecDeque<CrystalQuality>,
     pub(crate) pending_loot: u32,
@@ -103,32 +103,45 @@ impl Crystals {
         });
         id
     }
+
+    pub(crate) fn request(&mut self, quality: CrystalQuality, orb_id: Option<u32>) {
+        self.requests
+            .push_back(InvestmentCrystal { quality, orb_id });
+    }
+
+    /// 查看下一枚已确定品质、等待补充内容的投资晶矿。
+    pub fn next_investment(&self) -> Option<InvestmentCrystal> {
+        self.requests.front().copied()
+    }
+
+    /// 已开启、尚待判定黄晶矿工额外产出的母矿品质。
+    pub fn pending_mining(&self) -> impl ExactSizeIterator<Item = CrystalQuality> + '_ {
+        self.mining.iter().copied()
+    }
+
+    /// 已命中投资策略掉落、等待提供品质和内容的晶矿数。
+    pub fn pending_loot(&self) -> u32 {
+        self.pending_loot
+    }
+
+    /// 按获得顺序列出尚未开启的晶矿。
+    pub fn pending(&self) -> impl ExactSizeIterator<Item = (CrystalId, CrystalQuality)> + '_ {
+        self.pending.iter().map(|c| (c.id, c.quality))
+    }
 }
 
 impl RunState {
-    pub(crate) fn request_crystal(&mut self, quality: CrystalQuality, orb_id: Option<u32>) {
-        self.crystals
-            .requests
-            .push_back(InvestmentCrystal { quality, orb_id });
-    }
-    /// 查看下一枚已确定品质、等待补充内容的投资晶矿。
-    pub fn next_investment_crystal(&self) -> Option<InvestmentCrystal> {
-        self.crystals.requests.front().copied()
-    }
     /// 按获得顺序补充掉落内容。品质不符、内容为空或目录校验失败时保留原请求。
     pub fn resolve_investment_crystal(&mut self, drop: CrystalDrop) -> Option<CrystalId> {
-        if self.next_investment_crystal()?.quality != drop.quality || !drop.valid_for(self) {
+        if self.crystals.next_investment()?.quality != drop.quality || !drop.valid_for(self) {
             return None;
         }
         self.crystals.requests.pop_front();
         Some(self.add_crystal(drop.quality, drop.contents))
     }
-    /// 已开启、尚待判定黄晶矿工额外产出的母矿品质。
-    pub fn pending_mining(&self) -> impl ExactSizeIterator<Item = CrystalQuality> + '_ {
-        self.crystals.mining.iter().copied()
-    }
+
     /// 结算最早一次开矿。由调用方提供稀有棱彩命中结果，其余按配置抽取低一档晶矿。
-    /// 命中时将结果追加到 [Self::next_investment_crystal] 对应的队列。
+    /// 命中时将结果追加到 [crate::items::Crystals::next_investment] 对应的队列。
     pub fn resolve_mining(
         &mut self,
         rare: bool,
@@ -150,14 +163,10 @@ impl RunState {
             }
             lower
         };
-        self.request_crystal(quality, None);
+        self.crystals.request(quality, None);
         Some(quality)
     }
 
-    /// 已命中投资策略掉落、等待提供品质和内容的晶矿数。
-    pub fn pending_loot(&self) -> u32 {
-        self.crystals.pending_loot
-    }
     /// 将一次已命中的掉落转为可开晶矿。表内白、蓝、金分别对应 21006、21007、21008。
     /// 品质或内容无效时保留待发数量。
     pub fn resolve_loot(&mut self, drop: CrystalDrop) -> Option<CrystalId> {
@@ -179,15 +188,8 @@ impl RunState {
         self.crystals.grant(quality, contents.into())
     }
 
-    /// 按获得顺序列出尚未开启的晶矿。
-    pub fn pending_crystals(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (CrystalId, CrystalQuality)> + '_ {
-        self.crystals.pending.iter().map(|c| (c.id, c.quality))
-    }
-
     pub(crate) fn openable_crystal_index(&self, id: CrystalId) -> Option<usize> {
-        self.bench().contains(&None).then_some(())?;
+        self.board.bench().contains(&None).then_some(())?;
         self.crystals
             .pending
             .iter()
@@ -195,7 +197,7 @@ impl RunState {
     }
 
     /// 备战席有空位时发放整枚矿。满席或编号无效时返回 None。
-    /// 持有黄晶矿工时，成功开启会登记一次 [Self::pending_mining]，由 [Self::resolve_mining] 处理。
+    /// 持有黄晶矿工时，成功开启会登记一次 [crate::items::Crystals::pending_mining]，由 [Self::resolve_mining] 处理。
     pub fn open_crystal(&mut self, id: CrystalId) -> Option<Box<[GrantedCrystalReward]>> {
         let index = self.openable_crystal_index(id)?;
         let crystal = self.crystals.pending.remove(index);
@@ -254,15 +256,15 @@ mod tests {
         };
         assert_ne!(first, second);
         assert_eq!(
-            run.pending_crystals().collect::<Vec<_>>(),
+            run.crystals.pending().collect::<Vec<_>>(),
             [(waiting, White), (first, Blue), (second, Blue)]
         );
         assert!(run.open_crystal(first).is_none());
-        assert_eq!(run.coins(), 0);
+        assert_eq!(run.economy.coins(), 0);
         let sale = run.sell_unit(filler);
         assert!(run.open_crystal(parent).is_none());
         run.open_crystal(second).unwrap();
-        assert_eq!(run.coins(), sale + 2);
+        assert_eq!(run.economy.coins(), sale + 2);
         let receipt = run.open_crystal(first).unwrap();
         let [
             GrantedCrystalReward::Coins(7),
@@ -271,14 +273,14 @@ mod tests {
         else {
             panic!("expected grandchild")
         };
-        assert_eq!(run.coins(), sale + 9);
+        assert_eq!(run.economy.coins(), sale + 9);
         assert_eq!(
-            run.pending_crystals().collect::<Vec<_>>(),
+            run.crystals.pending().collect::<Vec<_>>(),
             [(waiting, White), (grandchild, Gold)]
         );
-        assert!(run.equipment().is_empty());
+        assert!(run.items.equipment().is_empty());
         run.open_crystal(grandchild).unwrap();
-        assert_eq!(run.equipment()[0].definition_id, 42);
+        assert_eq!(run.items.equipment()[0].definition_id, 42);
         assert!(run.open_crystal(grandchild).is_none());
     }
 
@@ -297,13 +299,13 @@ mod tests {
         });
         let crystal = run.add_crystal(CrystalQuality::White, [CrystalReward::Coins(3)]);
         assert!(run.open_crystal(crystal).is_none());
-        assert_eq!(run.pending_crystals().len(), 1);
-        assert_eq!(run.coins(), 0);
+        assert_eq!(run.crystals.pending().len(), 1);
+        assert_eq!(run.economy.coins(), 0);
         let price = run.sell_unit(units[0]);
         assert!(run.open_crystal(crystal).is_some());
-        assert_eq!(run.coins(), price + 3);
+        assert_eq!(run.economy.coins(), price + 3);
         assert!(run.open_crystal(crystal).is_none());
-        assert_eq!(run.coins(), price + 3);
+        assert_eq!(run.economy.coins(), price + 3);
     }
 
     #[test]
@@ -316,7 +318,7 @@ mod tests {
                 bench: 1,
                 offers: 0,
             },
-            crate::CardPool::new(catalog),
+            crate::shop::CardPool::new(catalog),
         );
         let crystal = run.add_crystal(
             CrystalQuality::Gold,
@@ -325,9 +327,10 @@ mod tests {
         let pool = run.card_pool().unwrap();
         let before = [a, b].map(|id| pool.remaining(id));
         assert!(run.open_crystal(crystal).is_some());
-        let kept = run.unit(run.bench()[0].unwrap().unit().unwrap());
+        let kept = run.unit(run.board.bench()[0].unwrap().unit().unwrap());
         assert_eq!((kept.character, kept.stars), (a, 2));
         let overflow: Vec<_> = run
+            .board
             .overflow()
             .iter()
             .flatten()
@@ -361,30 +364,32 @@ mod tests {
             Some(rewards().as_slice())
         );
         assert!(
-            run.consumables()
+            run.items
+                .consumables()
                 .iter()
                 .map(|item| item.kind)
                 .eq([Consumable::Other(4)])
         );
-        assert_eq!(run.equipment().len(), 2);
+        assert_eq!(run.items.equipment().len(), 2);
         assert_ne!(
-            run.equipment()[0].instance_id,
-            run.equipment()[1].instance_id
+            run.items.equipment()[0].instance_id,
+            run.items.equipment()[1].instance_id
         );
         let third = run.add_crystal(CrystalQuality::Gold, []);
         assert_eq!(run.open_crystal(second), None);
         assert_eq!(
-            run.pending_crystals().collect::<Vec<_>>(),
+            run.crystals.pending().collect::<Vec<_>>(),
             [(first, CrystalQuality::Blue), (third, CrystalQuality::Gold)]
         );
-        assert_eq!(run.coins(), 10);
+        assert_eq!(run.economy.coins(), 10);
         assert_eq!(
             run.open_crystal(first).as_deref(),
             Some([CrystalReward::Coins(3)].as_slice())
         );
-        assert_eq!(run.coins(), 13);
+        assert_eq!(run.economy.coins(), 13);
         assert!(
-            run.consumables()
+            run.items
+                .consumables()
                 .iter()
                 .map(|item| item.kind)
                 .eq([Consumable::Other(4)])

@@ -1,10 +1,11 @@
 //! 136、137 的永久增量回放。随机来源和战斗属性结算由调用方处理。
+use super::{EnvironmentError, EnvironmentInputs, ReplayError, RequiredInput};
 pub(crate) const DPS: [u32; 10] = [
     100402, 111202, 120402, 121002, 122402, 130702, 131502, 140502, 150102, 141302,
 ];
-use super::{Effect, EnvironmentError, EnvironmentInputs};
 use crate::{
-    CharacterCatalog, CharacterId, RunState, UnitId,
+    CharacterId,
+    board::CharacterCatalog,
     route::{NodeKind, ROUTE},
 };
 use std::{fmt, sync::Arc};
@@ -117,19 +118,24 @@ impl GrowthReplay {
         inputs: &EnvironmentInputs,
     ) -> Result<Arc<Self>, EnvironmentError> {
         use EnvironmentError::*;
-        let record = inputs.growth_replay.as_ref().ok_or(MissingGrowthReplay)?;
+        let record = inputs
+            .growth_replay
+            .as_ref()
+            .ok_or(Missing(RequiredInput::GrowthReplay))?;
         let recruit = record.recruit;
         let tier = usize::from(portal == 137);
         if !catalog.tier_range(tier).contains(&recruit.index())
             || catalog.get(recruit).max_stars < 2
         {
-            return Err(InvalidGrowthRecruit(recruit));
+            return Err(Replay(ReplayError::GrowthRecruit(recruit)));
         }
         if portal == 136 {
             // 4.7 S2 试算口径。只取一费中前后台技能展示均含 DPS 标签的角色。
-            let role = catalog.s2_role(recruit).ok_or(MissingS2Roles)?;
+            let role = catalog
+                .s2_role(recruit)
+                .ok_or(Missing(RequiredInput::S2Roles))?;
             if !DPS.contains(&role) {
-                return Err(InvalidGrowthRecruit(recruit));
+                return Err(Replay(ReplayError::GrowthRecruit(recruit)));
             }
         }
         let skip = record.start.skipped_entries();
@@ -139,53 +145,16 @@ impl GrowthReplay {
             .count()
             - skip;
         if record.gains.len() != expected {
-            return Err(EnvironmentError::InvalidGrowthLength {
+            return Err(EnvironmentError::Replay(ReplayError::GrowthLength {
                 expected,
                 actual: record.gains.len(),
-            });
+            }));
         }
         if let Some(i) = record.gains.iter().position(|gain| gain.micros == 0) {
-            return Err(EnvironmentError::EmptyGrowthGain {
+            return Err(EnvironmentError::Replay(ReplayError::EmptyGrowthGain {
                 entry: i + 1 + skip,
-            });
+            }));
         }
         Ok(Arc::new(record.clone()))
-    }
-}
-
-impl RunState {
-    /// 当前获赠实例与生效次数。若已被消耗或售出，后来的同名角色不继承。
-    pub fn growth_triggers(&self) -> Option<(UnitId, usize)> {
-        match self.environment.as_ref()?.effect {
-            Effect::Growth {
-                unit: Some(unit),
-                count,
-                ..
-            } if self.has_unit(unit) => Some((unit, count)),
-            _ => None,
-        }
-    }
-
-    /// 只读当前已生效的增量。其他实例和已离局的角色返回 None。
-    pub fn growth_gains(&self, unit: UnitId) -> Option<&[GrowthGain]> {
-        let (holder, count) = self.growth_triggers()?;
-        if holder != unit {
-            return None;
-        }
-        let Effect::Growth { replay: record, .. } = &self.environment.as_ref()?.effect else {
-            return None;
-        };
-        Some(&record.gains[..count])
-    }
-
-    /// 相同属性按原始单位累计，最多 20 个 u32 增量。属性之间的换算由战斗侧负责。
-    pub fn growth_bonus_micros(&self, unit: UnitId, property: GrowthProperty) -> Option<u64> {
-        Some(
-            self.growth_gains(unit)?
-                .iter()
-                .filter(|gain| gain.property == property)
-                .map(|gain| u64::from(gain.micros))
-                .sum(),
-        )
     }
 }

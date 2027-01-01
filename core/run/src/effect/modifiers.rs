@@ -1,47 +1,47 @@
 //! 固定加成在安装时合并，依赖阵容的部分在签发战斗时计算。
 use super::*;
-use crate::session::InvestmentBonuses;
+use crate::route::session::InvestmentBonuses;
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct Modifiers {
-    pub battle_stars: Vec<(u8, u8, u8)>,
+pub(crate) struct Modifiers {
+    pub(super) battle_stars: Vec<(u8, u8, u8)>,
     pub keep_streak: Option<u8>,
-    pub plane_xp: u8,
-    pub plane_rolls: u8,
-    pub shop_stars: Option<(u8, u8)>,
+    pub(super) plane_xp: u8,
+    pub(super) plane_rolls: u8,
+    pub(super) shop_stars: Option<(u8, u8)>,
     pub recommended_dice: bool,
     pub welcome_package: Option<(u8, u8)>,
-    pub endorsement: Option<([u32; 2], u32)>,
-    pub trait_cap: Option<u8>,
+    pub(super) endorsement: Option<([u32; 2], u32)>,
+    pub(super) trait_cap: Option<u8>,
     pub basic_box: Option<EquipmentBoxKind>,
-    pub pay_companions: bool,
+    pub(super) pay_companions: bool,
     pub extra_supply: bool,
-    pub supply_reduction: u8,
+    pub(super) supply_reduction: u8,
     pub lucky_craft: bool,
     pub slot_damage: u8,
     pub slot_hp: u8,
-    pub final_healing: u8,
-    pub duplicate_gold: u32,
-    pub boss_gold: u32,
-    pub supply_gold: u32,
-    pub craft_refresh: u32,
-    pub reduction: i16,
-    pub elite_reduction: i16,
+    pub(super) final_healing: u8,
+    pub(super) duplicate_gold: u32,
+    pub(super) boss_gold: u32,
+    pub(super) supply_gold: u32,
+    pub(super) craft_refresh: u32,
+    pub(super) reduction: i16,
+    pub(super) elite_reduction: i16,
     base: InvestmentBonuses,
-    pub dissolution: Option<&'static crate::session::Dissolution>,
+    pub dissolution: Option<&'static crate::route::session::Dissolution>,
     pub fusion: bool,
-    pub population: u8,
+    pub(super) population: u8,
     pub fleet_privilege: u8,
     pub temporary_privilege: Option<u8>,
-    pub dynamic: Vec<TeamRule>,
-    pub members: Vec<MemberRule>,
+    pub(super) dynamic: Vec<TeamRule>,
+    pub(super) members: Vec<MemberRule>,
     pub disassemble: bool,
     pub upgrade_basic: bool,
-    pub aha_damage: u8,
+    pub(super) aha_damage: u8,
     pub aha_choices: u8,
-    pub entry_growth: Vec<(Variable, u8, u8, u8)>,
-    pub row_power: Option<(u8, [u8; 2])>,
-    pub diamond_damage: u8,
+    pub(super) entry_growth: Vec<(Variable, u8, u8, u8)>,
+    pub(super) row_power: Option<(u8, [u8; 2])>,
+    pub(super) diamond_damage: u8,
 }
 impl Modifiers {
     // 同目标的静态加成在登记时合并，战斗名单中每个成员只需匹配一次。
@@ -179,33 +179,14 @@ impl Modifiers {
     }
 }
 impl Effects {
-    pub(crate) fn disassemble_on_sale(&self) -> bool {
-        self.bindings.modifiers.disassemble
+    pub(crate) fn modifiers(&self) -> &Modifiers {
+        &self.bindings.modifiers
     }
-    pub(crate) fn upgrade_basic(&self) -> bool {
-        self.bindings.modifiers.upgrade_basic
-    }
-    pub(crate) fn aha_choices(&self) -> u8 {
-        self.bindings.modifiers.aha_choices
-    }
-    pub(crate) fn lucky_craft(&self) -> bool {
-        self.bindings.modifiers.lucky_craft
-    }
-    pub(crate) fn extra_supply(&self) -> bool {
-        self.bindings.modifiers.extra_supply
-    }
-    pub(crate) fn slot_damage(&self) -> u8 {
-        self.bindings.modifiers.slot_damage
-    }
-    pub(crate) fn slot_hp(&self) -> u8 {
-        self.bindings.modifiers.slot_hp
-    }
+
     pub(crate) fn final_healing(&self) -> u32 {
         self.bindings.modifiers.final_healing.into()
     }
-    pub(crate) fn loss_penalty(&self) -> Option<u8> {
-        self.bindings.modifiers.keep_streak
-    }
+
     pub(crate) fn plane_xp(&self) -> u32 {
         self.bindings.modifiers.plane_xp.into()
     }
@@ -215,29 +196,11 @@ impl Effects {
             .trait_cap
             .map_or(usize::MAX, usize::from)
     }
-    pub(crate) fn recommended_dice(&self) -> bool {
-        self.bindings.modifiers.recommended_dice
-    }
-    pub(crate) fn welcome_package(&self) -> Option<(u8, u8)> {
-        self.bindings.modifiers.welcome_package
-    }
-    pub(crate) fn dissolution(&self) -> Option<&'static crate::session::Dissolution> {
-        self.bindings.modifiers.dissolution
-    }
-    pub(crate) fn fusion(&self) -> bool {
-        self.bindings.modifiers.fusion
-    }
+
     pub(crate) fn population_bonus(&self) -> usize {
         self.bindings.modifiers.population.into()
     }
 
-    pub(crate) fn fleet_privilege(&self) -> u8 {
-        self.bindings.modifiers.fleet_privilege
-    }
-
-    pub(crate) fn temporary_privilege(&self) -> Option<u8> {
-        self.bindings.modifiers.temporary_privilege
-    }
     pub(crate) fn received_item(&self, item: u32) -> u32 {
         if let Some((materials, product)) = self.bindings.modifiers.endorsement
             && materials.contains(&item)
@@ -248,9 +211,6 @@ impl Effects {
         }
     }
 
-    pub(crate) fn basic_box(&self) -> Option<EquipmentBoxKind> {
-        self.bindings.modifiers.basic_box
-    }
     pub(crate) fn two_star_chance(&self, level: u8) -> u8 {
         self.bindings
             .modifiers
@@ -268,30 +228,29 @@ impl Effects {
         };
         (-m.reduction).saturating_sub(elite)
     }
-}
-impl RunState {
+
     /// S2 每屏补给组数。extra_unlocked 表示账号已解锁「额外补给」。
     pub fn supply_group_count(&self, extra_unlocked: bool) -> usize {
         use crate::generated_run_catalog::economy::{BASE_SUPPLY_GROUPS, EXTRA_SUPPLY_GROUPS};
         let base = BASE_SUPPLY_GROUPS + usize::from(extra_unlocked) * EXTRA_SUPPLY_GROUPS;
-        base.saturating_sub(self.effects.bindings.modifiers.supply_reduction.into())
+        base.saturating_sub(self.bindings.modifiers.supply_reduction.into())
             .max(1)
     }
 
     /// 从下次补给起还能连续领齐几屏。多个来源同时计次，每组发放一次。
     pub fn remaining_full_supplies(&self) -> u32 {
-        self.effects
-            .bindings
+        self.bindings
             .triggers
             .all_supply
             .iter()
-            .map(|&slot| self.effects.vars.read(slot))
+            .map(|&slot| self.vars.read(slot))
             .fold(0, u32::max)
     }
-
+}
+impl RunState {
     pub(crate) fn victory_bonus(&self, loss: u32) -> u32 {
         if loss == 0 && self.effects.bindings.modifiers.pay_companions {
-            self.peppy_count()
+            self.board.peppy_count()
         } else {
             0
         }
@@ -302,8 +261,8 @@ impl RunState {
     }
     pub(crate) fn investment_bonuses_with(
         &self,
-        temporary_stars: &[crate::session::BattlePromotion],
-        temporary_gear: &[crate::Equipment],
+        temporary_stars: &[crate::route::session::BattlePromotion],
+        temporary_gear: &[crate::items::Equipment],
     ) -> InvestmentBonuses {
         let m = &self.effects.bindings.modifiers;
         let mut b = m.base;
@@ -322,28 +281,27 @@ impl RunState {
             if self.s2_tier(200602) == 0 {
                 t.power_per_companion = 0;
             } else {
-                let companions = self.npcs().len()
+                let companions = self.board.npcs().len()
                     + self
-                        .field()
-                        .iter()
-                        .flatten()
-                        .filter(|&&unit| self.is_summoned(unit))
+                        .board
+                        .fielded_units()
+                        .filter(|&unit| self.is_summoned(unit))
                         .count();
                 t.summon_power = t.total_summon_bonus(companions.min(usize::from(u16::MAX)) as u16);
             }
         }
         if let Some(rule) = m.dissolution {
             let worn = self
-                .field()
-                .iter()
-                .flatten()
-                .flat_map(|&unit| {
+                .board
+                .fielded_units()
+                .flat_map(|unit| {
                     self.battle_equipment_with(unit, temporary_gear)
                         .into_iter()
                         .filter(move |item| item.worn_by(unit))
                 })
                 .map(|piece| piece.definition_id);
             let fixed = self
+                .board
                 .npcs()
                 .iter()
                 .flat_map(|npc| npc.equipment.into_iter().flatten());
@@ -354,7 +312,7 @@ impl RunState {
             }
         }
         self.add_spotlight_team_bonuses(&mut b, temporary_gear);
-        if self.aha_stars() > 0 {
+        if self.traits.aha_stars() > 0 {
             b.aha_damage = m.aha_damage;
         }
         for &(slot, speed, power, hp) in &m.entry_growth {
@@ -374,7 +332,7 @@ impl RunState {
         for &buff in &m.dynamic {
             match buff {
                 TeamRule::CompanionPower { npc_id, power } => {
-                    if self.npcs().iter().any(|npc| npc.npc_id == npc_id) {
+                    if self.board.npcs().iter().any(|npc| npc.npc_id == npc_id) {
                         b.team_power = b.team_power.saturating_add(power.into());
                     }
                 }
@@ -392,15 +350,15 @@ impl RunState {
                         .add_source(n.saturating_mul(reduction.into()));
                 }
                 TeamRule::WindVolley { multiplier, extra } => {
-                    b.entry.wind_arrows = stars_in(self.field()).saturating_add(extra.into());
+                    b.entry.wind_arrows = stars_in(self.board.field()).saturating_add(extra.into());
                     b.entry.wind_damage_multiplier = multiplier;
                 }
                 TeamRule::BackStarPower(power) => {
-                    let gain = stars_in(self.back()).saturating_mul(power.into());
+                    let gain = stars_in(self.board.back()).saturating_mul(power.into());
                     b.back_power = b.back_power.saturating_add(gain);
                 }
                 TeamRule::BackRowTiers { speed, power } => {
-                    let index = match self.back().iter().flatten().count() {
+                    let index = match self.board.back().iter().flatten().count() {
                         0..=2 => continue,
                         3..=4 => 0,
                         _ => 1,
@@ -409,7 +367,7 @@ impl RunState {
                     b.team_power = b.team_power.saturating_add(power[index].into());
                 }
                 TeamRule::BackRowSpeed { minimum, speed } => {
-                    if self.back().iter().flatten().count() >= usize::from(minimum) {
+                    if self.board.back().iter().flatten().count() >= usize::from(minimum) {
                         b.speed = b.speed.saturating_add(u16::from(speed))
                     }
                 }
@@ -420,7 +378,7 @@ impl RunState {
                     scale,
                 } => {
                     let mut count = 0u16;
-                    for &id in self.field().iter().flatten() {
+                    for id in self.board.fielded_units() {
                         let unit = self.unit(id);
                         if self.character_cost(unit.character) == cost {
                             count += if self.combat_stars(temporary_stars, id) == 3 {
@@ -442,10 +400,9 @@ impl RunState {
                     reduction,
                 } => {
                     let n = self
-                        .field()
-                        .iter()
-                        .flatten()
-                        .filter(|&&id| self.combat_stars(temporary_stars, id) == stars)
+                        .board
+                        .fielded_units()
+                        .filter(|&id| self.combat_stars(temporary_stars, id) == stars)
                         .count() as u16;
                     b.team_power = b.team_power.saturating_add(n.saturating_mul(power.into()));
                     b.damage_reduction
@@ -465,23 +422,24 @@ impl RunState {
         b
     }
     pub(crate) fn reserve_equipment_empty(&self) -> bool {
-        !self.equipment().iter().any(|e| match e.location {
-            crate::EquipmentLocation::Implant { .. } => false,
-            crate::EquipmentLocation::Bag => true,
-            crate::EquipmentLocation::Equipped { unit, .. } => self
+        !self.items.equipment().iter().any(|e| match e.location {
+            crate::items::EquipmentLocation::Implant { .. } => false,
+            crate::items::EquipmentLocation::Bag => true,
+            crate::items::EquipmentLocation::Equipped { unit, .. } => self
+                .board
                 .bench()
-                .contains(&Some(crate::BenchOccupant::Unit(unit))),
+                .contains(&Some(crate::board::BenchOccupant::Unit(unit))),
         })
     }
     pub(crate) fn temporary_stars(
         &self,
         below: Draw<'_>,
-    ) -> Arc<[crate::session::BattlePromotion]> {
-        use crate::session::BattlePromotion;
+    ) -> Arc<[crate::route::session::BattlePromotion]> {
+        use crate::route::session::BattlePromotion;
         let rules = &self.effects.bindings.modifiers.battle_stars;
         let mut selected: Vec<BattlePromotion> = Vec::with_capacity(rules.len());
         for &(cost, stars, power) in rules {
-            let eligible = self.field().iter().flatten().copied().filter(|&id| {
+            let eligible = self.board.fielded_units().filter(|&id| {
                 self.character_cost(self.unit(id).character) == cost && !self.is_summoned(id)
             });
             // 优先抽尚未被提拔的角色。只剩同一人可选时，星级取高，强度叠加。
@@ -507,17 +465,16 @@ impl RunState {
             selected.into()
         }
     }
-}
-impl RunState {
+
     pub(crate) fn active_traits(&self, include_unique: bool) -> u16 {
         (0..self.catalog().trait_count())
-            .map(crate::TraitId::from_index)
+            .map(crate::traits::TraitId::from_index)
             .filter(|&id| {
-                self.trait_status(id).active_threshold > 0
+                self.traits.status(id).active_threshold > 0
                     && (include_unique
                         || matches!(
                             self.catalog().trait_definition(id).kind,
-                            crate::TraitKind::Style | crate::TraitKind::Faction
+                            crate::traits::TraitKind::Style | crate::traits::TraitKind::Faction
                         ))
             })
             .count()

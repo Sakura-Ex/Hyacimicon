@@ -1,6 +1,6 @@
 //! 杨叔开局道具、备战席和后台机器人。依据 4.8 GridFightPetPalEff 105001、105002、105005。
 use super::RunState;
-use crate::{EquipmentLocation, effect::Draw, event::BattleOutcome};
+use crate::{effect::Draw, event::BattleOutcome, items::EquipmentLocation};
 
 const SINGULARITY: u32 = 353005;
 
@@ -21,13 +21,20 @@ pub struct RobotSupport {
     pub fire_damage_percent: u16,
 }
 
-impl crate::Npc {
+impl crate::board::Npc {
     /// 读取战斗名单中的机器人参数。定点发牌的两种机械支援没有这次战斗行动。
     pub fn robot_support(&self) -> Option<RobotSupport> {
         (self.npc_id == 204).then_some(RobotSupport {
             speed: 150,
             fire_damage_percent: 400,
         })
+    }
+}
+
+impl super::State {
+    /// 备战席上的黑洞乱流格，按零起始下标返回。下一次正式入场时转换该格的实际占用者。
+    pub fn turbulent_bench(&self) -> Option<usize> {
+        self.turbulent_bench
     }
 }
 
@@ -54,16 +61,11 @@ impl RunState {
         }
     }
 
-    /// 备战席上的黑洞乱流格，按零起始下标返回。下一次正式入场时转换该格的实际占用者。
-    pub fn turbulent_bench(&self) -> Option<usize> {
-        self.companion.turbulent_bench
-    }
-
     pub(super) fn move_turbulence(&mut self, draw: Draw<'_>) {
         if self.companion.effect() != 105002 {
             return;
         }
-        let len = self.bench().len();
+        let len = self.board.bench().len();
         if let Some(i) = self.companion.turbulent_bench.take().filter(|&i| i < len) {
             self.reroll_bench(i..i + 1, &mut *draw);
         }
@@ -75,7 +77,8 @@ impl RunState {
 
     fn singularity_item(&self) -> Option<(Singularity, EquipmentLocation)> {
         let piece = self.companion.singularity?;
-        self.equipment()
+        self.items
+            .equipment()
             .iter()
             .find(|e| e.instance_id == piece.instance && e.definition_id == SINGULARITY)
             .map(|e| (piece, e.location))
@@ -90,7 +93,7 @@ impl RunState {
         let (piece, EquipmentLocation::Equipped { unit, .. }) = self.singularity_item()? else {
             return None;
         };
-        self.field().contains(&Some(unit)).then_some(piece)
+        self.board.field().contains(&Some(unit)).then_some(piece)
     }
 
     pub(crate) fn settle_singularity(&mut self, outcome: BattleOutcome) {

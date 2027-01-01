@@ -1,9 +1,22 @@
 //! 对局持有运营状态。每次尝试只将只读局面与战斗种子交给战斗端。
 //! 用 [MatchSession::into_decisions] 开始决策，读取 [DecisionSession::decision] 后用 [DecisionSession::step] 提交一个动作。
+mod attempt;
 mod counters;
 mod decision;
 mod input;
+mod roster;
+
+pub use crate::traits::{
+    BattleChimera, BattleGarden, ChimeraEffect, ChimeraTrigger, CounterKing, EnergyRules,
+    UltimateTargets,
+};
+pub use attempt::{AttemptId, BattleCounters, BattlePromotion, BattleReport, BattleStart};
 pub use counters::{CharacterGrowth, CounterFields};
+pub use currency_wars_rules::investment::{
+    BattleStats, DamageReduction, Dissolution, EntryRules, HitRules, ImplantTrigger,
+    InvestmentBonuses, MemberBonuses, PowerRules, ReportNeeds, TrailblazeImplant, TrainRules,
+    TraitRules, WaveTarget,
+};
 pub use decision::{
     Action, ActionError, ActionResult, Decision, DecisionId, DecisionSession, EncounterPool,
     InvestmentDrawError, SupplyGroup,
@@ -11,542 +24,22 @@ pub use decision::{
 pub use input::{
     BattleInput, BattleInputError, BattleUnitInput, SilverWolfEffects, TraitRecipient,
 };
+pub use roster::{BattleMember, BattleRoster, EnvironmentBonus};
 
-use crate::event::{BattleRolls, RunEvent};
-use crate::route::{
-    FinishNodeError, RouteChange, RouteProgress, RouteStage, StartBattleError, WrongRouteStage,
-};
 use crate::{
-    CrystalDrop, CrystalId, GrantedCrystalReward, NodeResult, NodeSettlement, Position,
-    PositionError, RunState, SupplyOption, TakeSupplyError,
-    environment::{EnvironmentAction, EnvironmentId, InvestmentChoiceError, InvestmentQuality},
+    Position, RunState,
+    board::PositionError,
+    environment::{InvestmentChoiceError, InvestmentQuality},
+    event::{BattleRolls, RunEvent},
+    generated_run_catalog::LEVEL_BASE_ATTACK,
+    items::{CrystalDrop, CrystalId, GrantedCrystalReward},
+    route::{
+        FinishNodeError, NodeResult, NodeSettlement, RouteChange, RouteProgress, RouteStage,
+        StartBattleError, SupplyOption, TakeSupplyError, WrongRouteStage,
+    },
 };
-use currency_wars_rules::{ImbibitorLunaePath, LineupTrait};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct AttemptId {
-    // 确认动作、所选环境和实际生效环境共同标识开局。
-    opening: Option<(EnvironmentAction, EnvironmentId, EnvironmentId)>,
-    number: u64,
-}
-
-impl std::fmt::Debug for AttemptId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // 隐藏进程内签发顺序，让相同局面的调试输出保持一致。
-        f.debug_struct("AttemptId")
-            .field("opening", &self.opening)
-            .finish_non_exhaustive()
-    }
-}
-
-impl AttemptId {
-    pub(crate) fn initial(
-        opening: Option<(EnvironmentAction, EnvironmentId, EnvironmentId)>,
-    ) -> Self {
-        Self { opening, number: 0 }
-    }
-}
-
-pub use crate::traits::{
-    BattleChimera, BattleGarden, ChimeraEffect, ChimeraTrigger, CounterKing, EnergyRules,
-    UltimateTargets,
-};
-pub use currency_wars_rules::investment::{
-    BattleStats, DamageReduction, Dissolution, EntryRules, HitRules, ImplantTrigger,
-    InvestmentBonuses, MemberBonuses, PowerRules, ReportNeeds, TrailblazeImplant, TrainRules,
-    TraitRules, WaveTarget,
-};
-
-/// 一名成员在本次战斗中的临时提拔。重开战斗沿用同一份结果。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BattlePromotion {
-    pub unit: crate::UnitId,
-    /// 合并各次提拔和原卡星级后的最终星数。
-    pub stars: u8,
-    /// 本次提拔额外提供的前后台强度百分数。
-    pub power: u16,
-}
-
-impl BattlePromotion {
-    /// 星级按原卡分别求值并取最高值，额外强度相加。每个场上实例只保留一项。
-    pub(crate) fn merge(self, list: &mut Vec<Self>) {
-        if let Some(current) = list.iter_mut().find(|p| p.unit == self.unit) {
-            current.stars = current.stars.max(self.stars);
-            current.power = current.power.saturating_add(self.power);
-        } else {
-            list.push(self);
-        }
-    }
-}
-
-impl RunState {
-    pub(crate) fn combat_stars(&self, temporary: &[BattlePromotion], id: crate::UnitId) -> u8 {
-        temporary
-            .iter()
-            .find(|p| p.unit == id)
-            .map_or_else(|| self.unit(id).stars, |p| p.stars)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BattleStart {
-    /// 按本次签发时的场上阵容计算。
-    pub investment: InvestmentBonuses,
-    /// 本场需要战斗端统计的项目。提交战果时缺少所需统计可以补交。
-    pub required_stats: ReportNeeds,
-    /// 本场投资和光环合并后的临时提拔。战斗名单和队伍效果已使用该星级。
-    pub temporary_stars: Arc<[BattlePromotion]>,
-    /// GridFightLevelBaseValue 的关卡基础攻击，按实际路线节点签发。
-    pub level_base_attack: u32,
-    pub id: AttemptId,
-    pub seed: u64,
-    /// 遭遇二选一确定的分支难度（1 至 4），由战斗端选用对应敌人。其他战斗和未提供分支的回放为 None。
-    pub encounter_difficulty: Option<u8>,
-    /// 选择分支后的奖励档位。免费升舱可将遭遇 4 提至第 5 档，敌人仍按原难度出现。
-    pub encounter_reward_level: Option<u8>,
-    /// 本次尝试的节点状态。重开、暂离再进保留原标记。
-    pub fury: super::NodeFury,
-    /// 当前小难度对应的敌人基础难度。临时修正单独传递。
-    pub base_enemy_difficulty: u64,
-    /// 本次尝试使用的敌人难度增减值，包含选定的遭遇分支。
-    pub enemy_difficulty_delta: i16,
-    /// 已应用当局修正的敌人难度，最低为配置表的 0 级。
-    pub enemy_difficulty: u64,
-    /// 按本次位面和最终难度计算的倍率。生命倍率溢出时为 None。
-    pub enemy_stats: Option<crate::EnemyDifficultyStats>,
-    pub front_damage: super::FrontDamage,
-    /// 前台 1 号格（场格下标 0）的生命增幅百分数，空格不转移。
-    pub first_slot_hp_bonus: u8,
-    pub opening_enemy_loss: u16,
-    pub opening_front_shield: u16,
-}
-
-use crate::generated_run_catalog::LEVEL_BASE_ATTACK;
-
-impl RunState {
-    /// 备战时可读的装备效果来源。复制不生成库存实例，卸装后立即消失。
-    pub fn battle_equipment(&self, recipient: crate::UnitId) -> Vec<crate::Equipment> {
-        self.battle_equipment_with(recipient, &[])
-    }
-
-    pub(crate) fn battle_equipment_with(
-        &self,
-        recipient: crate::UnitId,
-        temporary: &[crate::Equipment],
-    ) -> Vec<crate::Equipment> {
-        self.battle_loadout(recipient, temporary).0
-    }
-    fn battle_loadout(
-        &self,
-        recipient: crate::UnitId,
-        temporary: &[crate::Equipment],
-    ) -> (Vec<crate::Equipment>, Option<crate::Equipment>) {
-        let mut implant = None;
-        let copied = self
-            .twin_dragons()
-            .and_then(|(moon, companion)| (moon == recipient).then_some(companion));
-        let mut items: Vec<_> = self
-            .equipment()
-            .iter()
-            .filter(|piece| !temporary.iter().any(|t| t.instance_id == piece.instance_id))
-            .chain(temporary)
-            .filter_map(|&item| {
-                if item.location == (crate::EquipmentLocation::Implant { unit: recipient }) {
-                    implant = Some(item);
-                    return None;
-                }
-                let crate::EquipmentLocation::Equipped { unit, slot } = item.location else {
-                    return None;
-                };
-                (unit == recipient || Some(unit) == copied).then_some((
-                    unit != recipient,
-                    slot,
-                    item,
-                ))
-            })
-            .collect();
-        for unit in std::iter::once(recipient).chain(copied) {
-            if let Some(pieces) = self.suit_equipment(unit) {
-                items.extend(
-                    pieces
-                        .into_iter()
-                        .enumerate()
-                        .map(|(slot, piece)| (unit != recipient, slot, piece)),
-                );
-            }
-        }
-        items.sort_by_key(|&(copy, slot, _)| (copy, slot));
-        let mut ordered: Vec<_> = items.into_iter().map(|(_, _, item)| item).collect();
-        self.append_dice_gear(&mut ordered);
-        self.apply_pam_privilege(implant, &mut ordered);
-        (ordered, implant)
-    }
-}
-
-/// 当前成员从投资环境获得的生效数值。每局只有一个实际生效的环境。
-#[derive(Debug, PartialEq, Eq)]
-pub enum EnvironmentBonus {
-    /// 战力提升或战力飙升，按生效顺序保留原始百万分值。身高单独见 [BattleMember::extra_height]。
-    Growth(Vec<crate::environment::GrowthGain>),
-    /// 人才储备，按持有角色的实际星级读取百分数。
-    Reserve(crate::environment::ReserveBoost),
-    /// 进化算法，保留层数及累计百分点。
-    Evolution(crate::environment::EvolutionBoost),
-}
-
-impl RunState {
-    fn battle_environment_bonus(&self, id: crate::UnitId) -> Option<EnvironmentBonus> {
-        if let Some(gains) = self.growth_gains(id) {
-            let gains: Vec<_> = gains
-                .iter()
-                .copied()
-                .filter(|gain| gain.property != crate::environment::GrowthProperty::ExtraHeight)
-                .collect();
-            return (!gains.is_empty()).then_some(EnvironmentBonus::Growth(gains));
-        }
-        self.reserve_boost(id)
-            .map(EnvironmentBonus::Reserve)
-            .or_else(|| {
-                self.evolution_boost(id)
-                    .filter(|boost| boost.stacks > 0)
-                    .map(EnvironmentBonus::Evolution)
-            })
-    }
-}
-
-/// 按实际场格顺序导出的参战成员，装备保留实例及原穿戴者。
-#[derive(Debug)]
-pub struct BattleMember {
-    /// 由该成员触发的主角光环战斗规则。
-    pub spotlight: Option<crate::spotlight::BattleSpotlight>,
-    /// 当前生效的主角光环编号。包含只提供静态加成的光环。
-    pub spotlight_id: Option<crate::spotlight::SpotlightId>,
-    /// 普通改件。锁定改件记录在光环战斗规则中。
-    pub implant: Option<crate::Equipment>,
-    /// 投资、光环和开拓商店对该成员的加成。
-    pub investment: MemberBonuses,
-    /// 生效羁绊的常驻属性，包含全队部分和借用的成员效果。
-    pub trait_bonuses: MemberBonuses,
-    /// 来自本局实际环境的加成，与投资策略和光环分别传递。
-    pub environment: Option<EnvironmentBonus>,
-    pub unit: crate::UnitId,
-    pub field: usize,
-    pub role: u32,
-    pub stars: u8,
-    /// 本局贡献的羁绊 S2 编号，按固有、额外、个人选择、星徽槽位的顺序保留首次出现的编号，包含未激活项。
-    pub trait_ids: Vec<u32>,
-    /// 从师和救世主借用的已激活羁绊。统一读取入口见 [Self::borrowed_traits]。
-    pub mentor_traits: Vec<u32>,
-    pub equipment: Vec<crate::Equipment>,
-    pub extra_height: u32,
-    pub silver_wolf_console: Vec<u32>,
-}
-
-impl BattleMember {
-    /// 开拓改件单独提供常驻属性和触发条件，按本次战斗实际穿戴读取。
-    pub fn trailblaze_implant(&self) -> Option<&'static TrailblazeImplant> {
-        crate::generated_run_catalog::trailblaze_implant(self.implant?.definition_id)
-    }
-
-    /// 穿戴的垃圾袋和金垃圾袋提供的六项属性，独立于投资和环境。
-    pub fn trash_bonuses(&self) -> MemberBonuses {
-        let bonus = self
-            .equipment
-            .iter()
-            .map(|piece| crate::generated_run_catalog::trash_bonus(piece.definition_id))
-            .fold(0u16, u16::saturating_add);
-        MemberBonuses {
-            front_power: bonus,
-            back_power: bonus,
-            speed: bonus,
-            damage: bonus.into(),
-            lucky_chance: bonus,
-            lucky_damage: bonus,
-            ..MemberBonuses::ZERO
-        }
-    }
-
-    /// 返回携带来源的战斗光环规则。
-    pub fn spotlight_payload(&self) -> Option<crate::spotlight::SpotlightPayload> {
-        Some(crate::spotlight::SpotlightPayload {
-            holder: self.unit,
-            source: self.spotlight_id?,
-            rule: self.spotlight?,
-        })
-    }
-
-    /// 只提供战斗效果的羁绊编号。人数由原始成员贡献决定。
-    pub fn borrowed_traits(&self) -> &[u32] {
-        &self.mentor_traits
-    }
-}
-
-/// 结算时同时提交累计计数和本场统计。[BattleStart::required_stats] 有要求时须提供统计。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
-pub struct BattleReport {
-    pub counters: BattleCounters,
-    pub stats: Option<BattleStats>,
-}
-
-/// 本局跨战斗保留的累计值。每项都包含进入本场前已结算的部分。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
-pub struct BattleCounters {
-    /// 飞霄实际获得的战勋，星级赠送由战斗另算。
-    pub feixiao_merit: u32,
-    /// 后台赛飞儿通过消灭敌人积攒的翻飞之币充能。
-    pub cipher_coins: u32,
-    /// 除战勋与翻飞之币外的角色成长。
-    #[cfg_attr(feature = "diagnostics", serde(default))]
-    pub growth: CharacterGrowth,
-}
-
-#[derive(Debug)]
-pub struct BattleRoster<M = BattleMember> {
-    /// 按阿哈星级截取已激活的装备栏，含空位。未激活时为空。
-    pub aha_slots: Vec<Option<crate::AhaEquipment>>,
-    /// 绑定 S2 编号且已经有成员入住的生效花园。
-    pub garden: Option<BattleGarden>,
-    /// 已揭晓的剧本、同名加成范围与菜单。剧本的静态增伤已计入成员。
-    pub trait_equipment: Option<crate::TraitEquipment>,
-    /// 幻月游戏路线、档位、愿力进度与实际商店等级。静态强度和速度已计入成员。
-    pub moon_game: Option<crate::MoonGame>,
-    /// 开拓银轨生效时的本场列车，撞击倍率由 [TraitRules::train_multiplier] 计算。
-    pub train: Option<TrainRules>,
-    /// 当前档位提供的召唤力。含伙伴总动员的合计见 [Self::summon_power]。
-    pub base_summon_power: u16,
-    /// 本场反击王。后台队员提供的增伤和生命已计入该成员的羁绊属性。
-    pub counter_king: Option<CounterKing>,
-    /// 能量羁绊的充能规则。全队常驻增伤已计入各成员的羁绊属性。
-    pub energy: Option<EnergyRules>,
-    /// 连击地格和本场触发参数。地格的普攻与战技常驻增伤已计入站位成员。
-    pub combo_tiles: Option<crate::ComboTiles>,
-    /// 「分解万物」为名单内的两种分解液追加伤害。团队减伤已计入开战加成。
-    pub dissolution: Option<&'static Dissolution>,
-    /// 场上的特殊单位，包含实际位置和可见装备。
-    pub npcs: Vec<crate::Npc>,
-    pub members: Vec<M>,
-    pub traits: Vec<LineupTrait>,
-    /// 梦境交织两位有效舞伴的本场实例。
-    pub dance_partners: Option<[crate::UnitId; 2]>,
-    /// 当前被任命且仍在前台的巡海游侠。
-    pub ranger: Option<crate::UnitId>,
-    pub phainon_flame: u32,
-    /// 本次尝试开始前已结算的飞霄战勋。
-    pub feixiao_merit: u32,
-    /// 本次尝试开始前已结算的赛飞儿翻飞之币充能。
-    pub cipher_coins: u32,
-    /// 从已接受的战果继承的跨场成长。
-    pub growth: CharacterGrowth,
-    /// 当前花园为后台赛飞儿提供的基础点数。暂离后换位重进时重新计算。
-    pub cipher_bonus_coins: u32,
-    pub imbibitor_paths: Vec<ImbibitorLunaePath>,
-    pub twin_dragons: Option<(crate::UnitId, crate::UnitId)>,
-    pub svarog: Vec<u32>,
-}
-
-impl MatchSession {
-    /// 只允许正在战斗的当前尝试读取本局名单。
-    pub fn battle_roster(&self, id: AttemptId) -> Result<BattleRoster, String> {
-        let issued = self
-            .active_attempt(id)
-            .map_err(|_| "stale battle attempt")?;
-        self.assemble_roster(issued, |members, _| members)
-            .map_err(|e| e.to_string())
-    }
-
-    // 先完成依赖整支阵容的羁绊、借用和反击王判定，再按消费方需要导出成员。
-    fn assemble_roster<M>(
-        &self,
-        issued: &BattleStart,
-        finish: impl FnOnce(Vec<BattleMember>, Option<&BattleGarden>) -> Vec<M>,
-    ) -> Result<BattleRoster<M>, BattleInputError> {
-        let run = &self.run;
-        let Formation {
-            members,
-            traits,
-            train,
-            moon_game,
-            trait_equipment,
-            garden,
-            counter_king,
-            combo_tiles,
-        } = run.formation(
-            &self.rolls,
-            Some((issued.enemy_difficulty, self.route.current().kind)),
-        )?;
-        let upgrades = run.svarog_progress();
-        Ok(BattleRoster {
-            moon_game,
-            trait_equipment,
-            members: finish(members, garden.as_ref()),
-            aha_slots: run.aha_slots().to_vec(),
-            garden,
-            train,
-            base_summon_power: crate::generated_run_catalog::summon_power(run.s2_tier(200602)),
-            counter_king,
-            energy: crate::generated_run_catalog::energy_rules(run.s2_tier(200902)),
-            combo_tiles,
-            dissolution: run.effects.dissolution(),
-            npcs: run.npcs().to_vec(),
-            traits,
-            dance_partners: run.active_trait_units(crate::traits::DANCE),
-            ranger: run
-                .active_trait_units(crate::traits::RANGER)
-                .map(|[target]| target),
-            phainon_flame: run.phainon_flame(),
-            feixiao_merit: run.feixiao_merit(),
-            cipher_coins: run.cipher_coins(),
-            growth: run.battle_counters().growth,
-            cipher_bonus_coins: run.cipher_bonus_coins(),
-            imbibitor_paths: run.checked_imbibitor_paths()?,
-            twin_dragons: run.twin_dragons(),
-            svarog: if upgrades.active {
-                upgrades.enhancements.clone()
-            } else {
-                Vec::new()
-            },
-        })
-    }
-}
-
-struct Formation {
-    members: Vec<BattleMember>,
-    traits: Vec<LineupTrait>,
-    train: Option<TrainRules>,
-    moon_game: Option<crate::MoonGame>,
-    trait_equipment: Option<crate::TraitEquipment>,
-    garden: Option<BattleGarden>,
-    counter_king: Option<CounterKing>,
-    combo_tiles: Option<crate::ComboTiles>,
-}
-impl RunState {
-    /// 与签发名单共用羁绊、装备、光环、花园计算，跳过随机提拔和战斗条件。
-    pub(crate) fn preparation_members(
-        &self,
-    ) -> Result<(Vec<BattleMember>, Option<BattleGarden>), BattleInputError> {
-        let Formation {
-            members, garden, ..
-        } = self.formation(&BattleRolls::default(), None)?;
-        Ok((members, garden))
-    }
-    fn formation(
-        &self,
-        rolls: &BattleRolls,
-        context: Option<(u64, super::NodeKind)>,
-    ) -> Result<Formation, BattleInputError> {
-        let run = self;
-        let mut train = run.trailblaze_shop().and_then(crate::TrailblazeShop::train);
-        let mut members = Vec::new();
-        for (field, &occupant) in run.field().iter().enumerate() {
-            let Some(id) = occupant else { continue };
-            let unit = run.unit(id);
-            let role = run
-                .battle_role(unit.character)
-                .ok_or(BattleInputError::MissingRole { field })?;
-            let height = run
-                .growth_bonus_micros(id, crate::environment::GrowthProperty::ExtraHeight)
-                .unwrap_or(0);
-            if !height.is_multiple_of(1_000_000) {
-                return Err(BattleInputError::FractionalHeight { field });
-            }
-            let (equipment, implant) = run.battle_loadout(id, &rolls.gear);
-            let promotion = rolls.stars.iter().find(|p| p.unit == id);
-            let stars = promotion.map_or(unit.stars, |p| p.stars);
-            let mut investment =
-                run.member_bonuses(id, stars, &equipment, &rolls.stars, &rolls.gear);
-            let active = run.holder_spotlight(id);
-            if let (Some(record), Some((difficulty, node))) = (active, context) {
-                investment.power = investment
-                    .power
-                    .saturating_add(record.challenge_power(difficulty));
-                investment.lucky_damage = investment
-                    .lucky_damage
-                    .saturating_add(record.node_lucky_damage(node));
-            }
-            if let Some(promotion) = promotion {
-                investment.power = investment.power.saturating_add(promotion.power);
-            }
-            if let Some(&(_, power)) = rolls.row_power.iter().find(|&&(unit, _)| unit == id) {
-                let value = if field < run.front().len() {
-                    &mut investment.front_power
-                } else {
-                    &mut investment.back_power
-                };
-                *value = value.saturating_add(power.into());
-            }
-            let light = active.and_then(|record| run.battle_spotlight(id, record));
-            let member = BattleMember {
-                spotlight: light.map(|light| light.rule),
-                spotlight_id: active.map(|record| record.selected.key()),
-                implant,
-                mentor_traits: active.map_or_else(Vec::new, |r| run.borrowed_spotlight_traits(r)),
-                investment,
-                trait_bonuses: MemberBonuses::ZERO,
-                environment: run.battle_environment_bonus(id),
-                unit: id,
-                field,
-                role,
-                stars,
-                trait_ids: run.battle_trait_ids(unit.character),
-                equipment,
-                silver_wolf_console: run.console_for(id).to_vec(),
-                extra_height: u32::try_from(height / 1_000_000)
-                    .map_err(|_| BattleInputError::HeightOverflow { field })?,
-            };
-            if let Some(train) = &mut train
-                && let Some(TrailblazeImplant {
-                    trigger: ImplantTrigger::SummonTrain { limit, power },
-                    ..
-                }) = member.trailblaze_implant()
-            {
-                train.add_track(*limit, 1, *power);
-            }
-            members.push(member);
-        }
-        let traits: Vec<_> = (0..run.catalog().trait_count())
-            .map(|index| {
-                let local = crate::TraitId::from_index(index);
-                let status = run.trait_status(local);
-                LineupTrait {
-                    id: run.catalog().trait_definition(local).s2_id,
-                    members: status.members,
-                    active_threshold: status.active_threshold,
-                }
-            })
-            .collect();
-
-        crate::traits::apply_trait_properties(&traits, &mut members);
-        let combo_tiles = run.combo_tiles();
-        if let Some(tiles) = combo_tiles {
-            tiles.apply(&mut members);
-        }
-        run.apply_chamber_bonuses(&mut members);
-        let moon_game = run.moon_game();
-        if let Some(moon) = moon_game {
-            moon.apply(run, &mut members);
-        }
-        let trait_equipment = run.trait_equipment();
-        if let Some(gear) = trait_equipment {
-            gear.apply_script_bonuses(&mut members);
-        }
-        let garden = run.battle_garden(&members);
-        let counter_king = crate::traits::select_counter_king(run.s2_tier(200802), &mut members);
-        Ok(Formation {
-            members,
-            traits,
-            train,
-            moon_game,
-            trait_equipment,
-            garden,
-            counter_king,
-            combo_tiles,
-        })
-    }
-}
 #[derive(Clone, Debug)]
 pub struct MatchSession {
     run: RunState,
@@ -593,6 +86,7 @@ impl MatchSession {
         // 一次推进跨过到期点时，先清空到期前累积的次数，再保留后续刷新返还。
         let before = self
             .run
+            .effects
             .refresh_time_left()
             .map_or(milliseconds, |left| left.min(milliseconds));
         let count = self
@@ -639,7 +133,7 @@ impl MatchSession {
         &mut self,
         rare: bool,
         below: impl FnMut(usize) -> usize,
-    ) -> Option<crate::CrystalQuality> {
+    ) -> Option<crate::items::CrystalQuality> {
         self.between_battles()?.resolve_mining(rare, below)
     }
 
@@ -659,7 +153,7 @@ impl MatchSession {
     /// 选择可见策略，领取奖励后进入当前节点或继续额外选择。
     pub fn take_investment(
         &mut self,
-        options: [crate::InvestmentId; 3],
+        options: [crate::route::InvestmentId; 3],
         choice: usize,
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, InvestmentChoiceError> {
@@ -697,7 +191,7 @@ impl MatchSession {
     /// 按已知策略和实际计奖持有数完成环境 147 的发放。选择出错时保留待发阶段。
     pub fn take_counted_investment(
         &mut self,
-        id: crate::InvestmentId,
+        id: crate::route::InvestmentId,
         owned_count: u32,
         below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, InvestmentChoiceError> {
@@ -744,8 +238,8 @@ impl MatchSession {
         let base_enemy_difficulty = self
             .route
             .enemy_base
-            .unwrap_or_else(|| self.run.difficulty_stage().enemy_difficulty());
-        let branch = encounter.map_or(0, |grade| self.run.difficulty().encounter_bonus(grade));
+            .unwrap_or_else(|| self.run.shop.stage().enemy_difficulty());
+        let branch = encounter.map_or(0, |grade| self.run.shop.difficulty().encounter_bonus(grade));
         let enemy_difficulty_delta = self
             .run
             .enemy_difficulty_delta(node.kind)
@@ -779,24 +273,7 @@ impl MatchSession {
     }
 
     fn issue(&mut self, seed: u64, encounter: Option<u8>) -> BattleStart {
-        // 克隆的局面共享上次编号。每次签发从进程内取唯一序号，0 留给开局。
-        // 序号仅用于身份校验，无需同步其他内存，也不参与战斗随机过程。
-        static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
-        let id = &mut self.run.last_attempt;
-        let mut current = NEXT_ATTEMPT.load(Ordering::Relaxed);
-        id.number = loop {
-            let next = current.checked_add(1).expect("attempt IDs exhausted");
-            match NEXT_ATTEMPT.compare_exchange_weak(
-                current,
-                next,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(number) => break number,
-                Err(observed) => current = observed,
-            }
-        };
-        let id = *id;
+        let id = self.run.last_attempt.issue();
         self.route.sync_version(&self.run);
         self.trotter_drops_claimed = false;
         let node = self.route.current();
@@ -810,7 +287,7 @@ impl MatchSession {
             encounter_reward_level: encounter
                 .map(|level| level.saturating_add(self.run.effects.node().encounter_upgrade)),
             front_damage: self.run.front_damage(),
-            first_slot_hp_bonus: self.run.effects.slot_hp(),
+            first_slot_hp_bonus: self.run.effects.modifiers().slot_hp,
             investment: self
                 .run
                 .investment_bonuses_with(&self.rolls.stars, &self.rolls.gear),
@@ -822,7 +299,7 @@ impl MatchSession {
             base_enemy_difficulty,
             enemy_difficulty_delta,
             enemy_difficulty,
-            enemy_stats: crate::EnemyDifficultyStats::lookup(node.plane(), enemy_difficulty),
+            enemy_stats: crate::route::EnemyDifficultyStats::lookup(node.plane(), enemy_difficulty),
         };
         self.run.contract_attempt(encounter, &self.rolls.stars);
         self.issued = Some(Arc::new(start.clone()));
@@ -865,7 +342,7 @@ impl MatchSession {
             return Err(StartBattleError::MissingEncounter);
         }
         self.route.begin_attempt(&self.run)?;
-        self.run.close_trailblaze_shop();
+        self.run.traits.close_trailblaze_shop();
         Ok(self.enter_battle(seed(), encounter))
     }
 
@@ -1043,7 +520,10 @@ impl MatchSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CrystalQuality, CrystalReward, Health};
+    use crate::{
+        Health,
+        items::{CrystalQuality, CrystalReward},
+    };
     use Position::*;
 
     #[test]
@@ -1062,7 +542,7 @@ mod tests {
             assert_eq!(first.enemy_difficulty, expected);
             assert_eq!(
                 first.enemy_stats,
-                crate::EnemyDifficultyStats::for_plane(1, expected)
+                crate::route::EnemyDifficultyStats::for_plane(1, expected)
             );
             assert_eq!(
                 game.restart_battle().unwrap().enemy_stats,
@@ -1096,7 +576,7 @@ mod tests {
         let retry = game.reenter_battle(|| 43).unwrap();
         assert_eq!(
             retry.enemy_stats,
-            crate::EnemyDifficultyStats::for_plane(1, 300)
+            crate::route::EnemyDifficultyStats::for_plane(1, 300)
         );
         game.finish_battle(retry.id, NodeResult::Win, 1.0, &mut vec![], |_| 0)
             .unwrap();
@@ -1149,8 +629,8 @@ mod tests {
             Err(FinishNodeError::InvalidProgress)
         );
         assert_eq!(game.route().stage(), RouteStage::BattleStarted);
-        assert_eq!(game.run().coins(), 29);
-        assert_eq!(game.run().pending_crystals().len(), 0);
+        assert_eq!(game.run().economy.coins(), 29);
+        assert_eq!(game.run().crystals.pending().len(), 0);
         let mut final_drops = vec![CrystalDrop {
             quality: CrystalQuality::Gold,
             contents: [CrystalReward::Coins(7)].into(),
@@ -1161,16 +641,16 @@ mod tests {
         assert_eq!(paid.gold.interest, 2);
         assert!(final_drops.is_empty());
         stale(&mut game, current.id, &mut drops);
-        let (id, quality) = game.run().pending_crystals().next().unwrap();
+        let (id, quality) = game.run().crystals.pending().next().unwrap();
         assert_eq!(quality, CrystalQuality::Gold);
         let second = game.start_battle(|| 3).unwrap();
         assert!(game.open_crystal(id).is_none());
         game.finish_battle(second.id, NodeResult::Win, 100.0, &mut vec![], |_| 0)
             .unwrap();
         assert_eq!(game.route().stage(), RouteStage::InvestmentChoice);
-        let before = game.run().coins();
+        let before = game.run().economy.coins();
         game.open_crystal(id).unwrap();
-        assert_eq!(game.run().coins(), before + 7);
+        assert_eq!(game.run().economy.coins(), before + 7);
         game.complete_investment(|_| 0).unwrap();
         let first = game.start_battle(|| 5).unwrap();
         let retry = game.restart_battle().unwrap();
@@ -1191,7 +671,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(game.route().stage(), RouteStage::SupplyChoice);
-        assert!(game.run().shop_locked());
+        assert!(game.run().shop.locked());
         assert!(game.preparation().is_err());
         let supply = SupplyOption {
             character: crate::tests::character(0),
@@ -1199,8 +679,8 @@ mod tests {
         };
         game.take_supply(&[supply], 0, |_| unreachable!()).unwrap();
         assert_eq!(game.route().current().id, "1-6");
-        assert!(!game.run().shop_locked());
-        assert_eq!(game.run().equipment()[0].definition_id, 10);
+        assert!(!game.run().shop.locked());
+        assert_eq!(game.run().items.equipment()[0].definition_id, 10);
         assert!(game.preparation().is_ok());
     }
 
@@ -1250,6 +730,6 @@ mod tests {
         }
         assert_eq!(game.route().stage(), RouteStage::Finished);
         assert_eq!(game.run().health().current, 100);
-        assert_eq!(game.run().pending_crystals().len(), 20);
+        assert_eq!(game.run().crystals.pending().len(), 20);
     }
 }

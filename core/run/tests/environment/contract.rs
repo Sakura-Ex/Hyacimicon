@@ -1,6 +1,8 @@
 use super::*;
 use run_core::{
-    CrystalReward, EquipmentKind, EquipmentLocation, TraitKind, environment::ContractDraws,
+    environment::ContractDraws,
+    items::{CrystalReward, EquipmentKind, EquipmentLocation},
+    traits::TraitKind,
 };
 
 const GUARD: u32 = 355201102;
@@ -63,8 +65,12 @@ fn contract_checks_the_entire_replay_before_consuming_the_choice_or_dealing() {
         assert_eq!(selection.options(), Some(&before));
         assert_eq!(selection.revision(), 0);
     };
-    reject(&start, &Default::default(), MissingContractDraws);
-    reject(&setup(false).0, &input, MissingS2Roles);
+    reject(
+        &start,
+        &Default::default(),
+        Missing(RequiredInput::ContractDraws),
+    );
+    reject(&setup(false).0, &input, Missing(RequiredInput::S2Roles));
     let missing = EnvironmentInputs {
         contract: Some(valid),
         ..Default::default()
@@ -72,13 +78,17 @@ fn contract_checks_the_entire_replay_before_consuming_the_choice_or_dealing() {
     reject(
         &start,
         &missing,
-        MissingEquipment {
+        Missing(RequiredInput::Equipment {
             definition: GUARD,
             expected: EquipmentKind::StarEmblem,
-        },
+        }),
     );
     input.contract.as_mut().unwrap().emblem = 355101102;
-    reject(&start, &input, InvalidContractEmblem(355101102));
+    reject(
+        &start,
+        &input,
+        Replay(ReplayError::ContractEmblem(355101102)),
+    );
     input.contract = Some(valid);
     let foreign =
         CharacterCatalog::new([9, 0, 0, 0, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]))
@@ -88,10 +98,10 @@ fn contract_checks_the_entire_replay_before_consuming_the_choice_or_dealing() {
         reject(
             &start,
             &input,
-            InvalidContractMember {
+            Replay(ReplayError::ContractMember {
                 plane: 3,
                 character,
-            },
+            }),
         );
     }
     input.contract = Some(valid);
@@ -110,15 +120,15 @@ fn only_formal_boss_entries_grant_the_three_recruits_in_order() {
         let (run, route) = selection
             .choose(action(0, 0), &start, &input, |_| 0)
             .unwrap();
-        assert_eq!(run.selected_environment(), Some(id(portal)));
-        assert_eq!(run.environment(), Some(id(118)));
-        assert_eq!(run.coins(), if portal == 113 { 9 } else { 3 });
-        assert_eq!(run.equipment()[0].definition_id, GUARD);
-        assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
+        assert_eq!(run.environment().map(|env| env.selected), Some(id(portal)));
+        assert_eq!(run.environment().map(|env| env.id), Some(id(118)));
+        assert_eq!(run.economy().coins(), if portal == 113 { 9 } else { 3 });
+        assert_eq!(run.items().equipment()[0].definition_id, GUARD);
+        assert_eq!(run.items().equipment()[0].location, EquipmentLocation::Bag);
         let mut game = MatchSession::new(run, route).unwrap();
         let mut received = 0;
         let check = |run: &RunState, n| {
-            assert_eq!(run.equipment().len(), 1);
+            assert_eq!(run.items().equipment().len(), 1);
             for (i, &character) in recruits.iter().enumerate() {
                 let owned = run
                     .units()
@@ -183,11 +193,16 @@ fn a_full_bench_keeps_the_reward_and_a_ninth_copy_promotes_before_the_deal() {
             let drop = run.add_crystal(CrystalQuality::Gold, rewards);
             run.open_crystal(drop).unwrap();
         }
-        let empty = run.bench().iter().filter(|slot| slot.is_none()).count();
+        let empty = run
+            .board()
+            .bench()
+            .iter()
+            .filter(|slot| slot.is_none())
+            .count();
         let boxes = vec![CrystalReward::Box(EquipmentBoxKind::Basic); empty];
         let drop = run.add_crystal(CrystalQuality::White, boxes);
         run.open_crystal(drop).unwrap();
-        assert!(!run.bench().contains(&None));
+        assert!(!run.board().bench().contains(&None));
         run.set_shop_locked(copies == 0);
         let mut draws = vec![];
         let attempt = game.start_battle(|| 42).unwrap();
@@ -211,7 +226,7 @@ fn a_full_bench_keeps_the_reward_and_a_ninth_copy_promotes_before_the_deal() {
         );
         if copies == 0 {
             assert_eq!(
-                run.overflow()[0].and_then(BenchOccupant::unit),
+                run.board().overflow()[0].and_then(BenchOccupant::unit),
                 Some(reward)
             );
             assert!(draws.is_empty());

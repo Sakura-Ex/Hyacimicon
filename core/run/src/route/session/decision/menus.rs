@@ -128,9 +128,11 @@ impl Menu {
         let Self::Investments(menu) = self else {
             return Err(ActionError::RefreshUnavailable);
         };
-        let expected = menu
-            .options()
-            .map(|id| game.run().investment_refresh_quality(id.quality()));
+        let expected = menu.options().map(|id| {
+            game.run()
+                .companion
+                .investment_refresh_quality(id.quality())
+        });
         game.route()
             .check_investment_menu(game.run(), options, Some(expected))
             .map_err(ActionError::Investment)?;
@@ -164,7 +166,10 @@ impl Menu {
             _ => return Err(ActionError::UnexpectedAction),
         };
         let mut qualities = options.map(InvestmentId::quality);
-        let expected = game.run().investment_refresh_quality(qualities[index]);
+        let expected = game
+            .run()
+            .companion
+            .investment_refresh_quality(qualities[index]);
         qualities[index] = expected;
         let actual = replacement.quality();
         if actual != expected {

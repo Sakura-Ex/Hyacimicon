@@ -1,11 +1,14 @@
 //! 通过公开接口回放同一局的各类选择。战果、账号权限、候选权重和光环数值都是确定的测试输入。
 use super::*;
 use run_core::{
-    EffectSource, InvestmentId,
+    effect::EffectSource,
     environment::InvestmentQuality::{Gold, Prismatic, Silver},
-    route::{NodeKind, ROUTE},
-    session::{
-        Action, ActionResult, BattleReport, Decision, DecisionSession, EncounterPool, MemberBonuses,
+    route::{
+        InvestmentId, NodeKind, ROUTE,
+        session::{
+            Action, ActionResult, BattleReport, Decision, DecisionSession, EncounterPool,
+            MemberBonuses,
+        },
     },
     spotlight::{SpotlightMode, SpotlightOption, SpotlightRules},
 };
@@ -96,7 +99,7 @@ fn supply(game: &mut DecisionSession) {
 }
 
 fn spotlight(game: &mut DecisionSession, plane: u8) {
-    let target = game.session().run().field()[0].unwrap();
+    let target = game.session().run().board().field()[0].unwrap();
     let option = |offset| SpotlightOption {
         id: u32::from(plane) * 10 + offset,
         difficulty: plane,
@@ -109,7 +112,7 @@ fn spotlight(game: &mut DecisionSession, plane: u8) {
     let pool = [0, 1, 2].map(|i| (option(i), 1));
     let options = game.draw_spotlights(mode, pool, |_| 0).unwrap();
     step(game, Action::OfferSpotlights { mode, options });
-    let before = game.session().run().coins();
+    let before = game.session().run().economy().coins();
     let replacement = game.draw_spotlight_replacement(0, pool, |n| n - 1).unwrap();
     step(
         game,
@@ -125,7 +128,7 @@ fn spotlight(game: &mut DecisionSession, plane: u8) {
             unit: target,
         },
     );
-    assert_eq!(game.session().run().coins(), before - 1);
+    assert_eq!(game.session().run().economy().coins(), before - 1);
 }
 
 fn at_node(game: &mut MatchSession, id: &str) {
@@ -159,21 +162,21 @@ fn truce_waits_for_early_spotlight_before_skipping_and_keeps_the_charge() {
     for action in [Action::SkipBattle, Action::Start { seed: 5 }] {
         assert!(matches!(
             d.step(id, action, |_| panic!("rejected action drew randomness")),
-            Err(run_core::session::ActionError::Start(
+            Err(run_core::route::session::ActionError::Start(
                 run_core::route::StartBattleError::MissingSpotlight
             ))
         ));
         assert_eq!(d.decision().0, id);
-        assert_eq!(d.session().run().remaining_battle_skips(), 1);
+        assert_eq!(d.session().run().effects().remaining_battle_skips(), 1);
     }
     spotlight(&mut d, 2);
     assert!(d.session().can_skip_battle());
     step(&mut d, Action::SkipBattle);
-    assert_eq!(d.session().run().remaining_battle_skips(), 0);
+    assert_eq!(d.session().run().effects().remaining_battle_skips(), 0);
     let mut game = d.session().clone();
     at_node(&mut game, "2-7");
     assert!(!game.can_offer_spotlights(SpotlightMode::Boss));
-    assert_eq!(game.run().owned_spotlights().count(), 2);
+    assert_eq!(game.run().spotlights().owned().count(), 2);
     game.start_battle(|| 1).unwrap();
 }
 
@@ -202,7 +205,7 @@ fn early_spotlights_move_both_choices_and_leave_bosses_clear() {
             assert!(!game.can_offer_spotlights(SpotlightMode::Boss));
             advance(&mut game);
         }
-        assert_eq!(game.run().spotlight_history().len(), 2);
+        assert_eq!(game.run().spotlights().history().len(), 2);
     }
 }
 #[test]
@@ -231,14 +234,14 @@ fn purchase_gives_six_free_refreshes_each_round_including_reselection() {
         replacement: option(id),
     };
     step(&mut game, offer(SpotlightMode::Boss));
-    let unit = game.session().run().field()[0].unwrap();
-    let coins = game.session().run().coins();
+    let unit = game.session().run().board().field()[0].unwrap();
+    let coins = game.session().run().economy().coins();
     assert!(
         game.step(game.decision().0, refresh(2), |_| panic!())
             .is_err()
     );
     let check_round = |game: &mut DecisionSession| {
-        let before = game.session().run().coins();
+        let before = game.session().run().economy().coins();
         for used in 0..9 {
             assert!(
                 matches!(game.decision().1,Decision::Spotlights{price,used:shown,..} if shown==used && price==u32::from(used>=6))
@@ -251,12 +254,12 @@ fn purchase_gives_six_free_refreshes_each_round_including_reselection() {
                 },
             );
         }
-        assert_eq!(game.session().run().coins(), before - 3);
+        assert_eq!(game.session().run().economy().coins(), before - 3);
     };
-    assert_eq!(game.session().run().coins(), coins);
+    assert_eq!(game.session().run().economy().coins(), coins);
     check_round(&mut game);
     step(&mut game, Action::ChooseSpotlight { index: 0, unit });
-    let handle = game.session().run().spotlight_history()[0].handle;
+    let handle = game.session().run().spotlights().history()[0].handle;
     let mut session = game.session().clone();
     at_node(&mut session, "2-1");
     let mut game = session.into_decisions(|_| 0);
@@ -345,15 +348,17 @@ fn mixed_investments_supply_encounters_and_spotlights_share_one_three_plane_run(
             .collect::<Vec<_>>(),
         [100101, 100102, 100301]
     );
-    assert_eq!(run.spotlight_history().len(), 2);
+    assert_eq!(run.spotlights().history().len(), 2);
     assert_eq!(
-        run.effect_records()
+        run.effects()
+            .records()
             .filter(|r| r.active && matches!(r.source, EffectSource::Spotlight(_)))
             .count(),
         1
     );
     assert_eq!(
-        run.equipment()
+        run.items()
+            .equipment()
             .iter()
             .map(|e| e.definition_id)
             .collect::<Vec<_>>(),

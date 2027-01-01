@@ -86,34 +86,40 @@ fn explicit_schedule_errors_preserve_candidates_and_do_not_deal() {
             assert_eq!(selection.options(), Some(&before));
             assert_eq!(selection.revision(), 0);
         };
-        reject(EnvironmentInputs::default(), MissingGrowthReplay);
+        reject(
+            EnvironmentInputs::default(),
+            Missing(RequiredInput::GrowthReplay),
+        );
         for (start, expected) in [(GrowthStart::Opening, 20), (GrowthStart::AfterOpening, 19)] {
             for actual in [0, expected - 1, expected + 1] {
                 let mut input = schedule(target, start);
                 let r = input.growth_replay.as_mut().unwrap();
                 r.gains = vec![r.gains[0]; actual].into();
-                reject(input, InvalidGrowthLength { expected, actual });
+                reject(
+                    input,
+                    Replay(ReplayError::GrowthLength { expected, actual }),
+                );
             }
             for slot in [0, expected - 1] {
                 let mut input = schedule(target, start);
                 input.growth_replay.as_mut().unwrap().gains[slot].micros = 0;
                 reject(
                     input,
-                    EmptyGrowthGain {
+                    Replay(ReplayError::EmptyGrowthGain {
                         entry: 21 - expected + slot,
-                    },
+                    }),
                 );
             }
         }
         let mut wrong = schedule(target, GrowthStart::Opening);
         let other = opening().catalog.character_id(3, 0);
         wrong.growth_replay.as_mut().unwrap().recruit = other;
-        reject(wrong, InvalidGrowthRecruit(other));
+        reject(wrong, Replay(ReplayError::GrowthRecruit(other)));
         if target == 136 {
             let mut wrong = schedule(target, GrowthStart::Opening);
             let recruit = opening().catalog.character_id(1, 0);
             wrong.growth_replay.as_mut().unwrap().recruit = recruit;
-            reject(wrong, InvalidGrowthRecruit(recruit));
+            reject(wrong, Replay(ReplayError::GrowthRecruit(recruit)));
         }
         let mut valid = initial;
         valid.blue_ocean_result = Some(target);
@@ -121,14 +127,14 @@ fn explicit_schedule_errors_preserve_candidates_and_do_not_deal() {
             .choose(action(0, 1), &bound(), &valid, |_| 0)
             .unwrap();
         assert_eq!(route.current().id, "1-1");
-        assert_eq!(run.environment(), Some(id(target)));
-        assert_eq!(run.selected_environment(), Some(id(chosen)));
+        assert_eq!(run.environment().map(|env| env.id), Some(id(target)));
+        assert_eq!(run.environment().map(|env| env.selected), Some(id(chosen)));
     }
 }
 
 #[test]
 fn battle_members_get_only_active_environment_gains_and_height_once() {
-    use run_core::session::EnvironmentBonus;
+    use run_core::route::session::EnvironmentBonus;
     for portal in [136, 137] {
         let mut input = schedule(portal, GrowthStart::Opening);
         let gains = &mut input.growth_replay.as_mut().unwrap().gains;
@@ -172,13 +178,14 @@ fn only_the_current_prefix_is_active_on_the_original_instance() {
         let mut input = schedule(portal, GrowthStart::Opening);
         input.growth_replay.as_mut().unwrap().gains[1].micros = 987654321;
         let mut game = game_for(portal, &input);
-        let holder = game.run().bench()[1].unwrap().unit().unwrap();
+        let holder = game.run().board().bench()[1].unwrap().unit().unwrap();
         let record = input.growth_replay.as_mut().unwrap();
         assert_eq!(game.run().unit(holder).stars, 2);
         let pool = game.run().card_pool().unwrap();
         let initial = if portal == 136 { 30 } else { 25 - 1 };
         let on_shelf = game
             .run()
+            .shop()
             .offers()
             .iter()
             .filter(|&&c| c == Some(record.recruit))
@@ -188,7 +195,7 @@ fn only_the_current_prefix_is_active_on_the_original_instance() {
         record.gains[1].micros = 1234567;
         visible(game.run(), holder, &gains[..1]);
         assert!(!format!("{:?}", game.run()).contains("987654321"));
-        let other = game.run().bench()[0].unwrap().unit().unwrap();
+        let other = game.run().board().bench()[0].unwrap().unit().unwrap();
         if portal == 137 {
             assert_eq!(
                 game.run().unit(holder).character,
@@ -231,7 +238,7 @@ fn all_formal_nodes_apply_a_single_record_and_totals_do_not_wrap() {
                 };
                 input.growth_replay.as_mut().unwrap().gains.fill(max);
                 let mut game = game_for(selected, &input);
-                let holder = game.run().bench()[1].unwrap().unit().unwrap();
+                let holder = game.run().board().bench()[1].unwrap().unit().unwrap();
                 let mut entered = 0;
                 let mut last = None;
                 let mut choices = 0;

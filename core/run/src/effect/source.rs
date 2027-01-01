@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EffectSource {
     /// 本局已获得的投资。
-    Investment(crate::InvestmentId),
+    Investment(crate::route::InvestmentId),
     /// 实际生效的环境，蓝海使用转入后的编号。
     Environment(crate::environment::EnvironmentId),
     /// 购买时确认的阿哈神迹。重复购买分别登记。
-    Miracle(crate::Miracle),
+    Miracle(crate::shop::Miracle),
     /// 主角光环的定义 ID。
     Spotlight(u32),
     /// 本局装备的实例 ID。
@@ -18,13 +18,13 @@ pub enum EffectSource {
     /// 本次买入开拓商店属性的商品编号，重复购买使用独立句柄。
     TrailblazeGood(u32),
     /// 本局羁绊目录中的条目。
-    Trait(crate::TraitId),
+    Trait(crate::traits::TraitId),
     /// 已确认解锁的优势布局条目。
     Advantage(u32),
 }
 
-impl From<crate::InvestmentId> for EffectSource {
-    fn from(id: crate::InvestmentId) -> Self {
+impl From<crate::route::InvestmentId> for EffectSource {
+    fn from(id: crate::route::InvestmentId) -> Self {
         Self::Investment(id)
     }
 }
@@ -158,21 +158,27 @@ struct Contribution {
     counters: variables::VariableCursor,
 }
 
-impl RunState {
+impl super::Effects {
     /// 按本局登记顺序读取来源和生效状态。查询保留所有计数与待发收益。
-    pub fn effect_records(&self) -> impl ExactSizeIterator<Item = EffectRecord> + '_ {
-        self.effects.sources.iter().map(Registration::record)
+    pub fn records(&self) -> impl ExactSizeIterator<Item = EffectRecord> + '_ {
+        self.sources.iter().map(Registration::record)
     }
 
     /// 查询本局来源的具体状态。其他分支独立登记的编号返回 None。
-    pub fn effect_status(&self, handle: EffectHandle) -> Option<EffectStatus> {
-        self.effects
-            .sources
+    pub fn status(&self, handle: EffectHandle) -> Option<EffectStatus> {
+        self.sources
             .get(handle.index)
             .filter(|entry| entry.handle == handle)
             .map(Registration::status)
     }
 
+    /// 当前局面中该批持续效果是否仍生效。编号须来自本局。
+    pub fn active(&self, handle: EffectHandle) -> bool {
+        self.status(handle) == Some(EffectStatus::Active)
+    }
+}
+
+impl RunState {
     pub(crate) fn retire_effect(&mut self, handle: EffectHandle) {
         self.change_effect(handle, Change::Retire);
     }
@@ -183,11 +189,6 @@ impl RunState {
 
     pub(crate) fn suppress_effect(&mut self, handle: EffectHandle, covered: bool) {
         self.change_effect(handle, Change::Cover(covered));
-    }
-
-    /// 当前局面中该批持续效果是否仍生效。编号须来自本局。
-    pub fn effect_active(&self, handle: EffectHandle) -> bool {
-        self.effect_status(handle) == Some(EffectStatus::Active)
     }
 
     /// 交易已完成即时结算。此处只登记监听、修正、替换并处理首次登记时的动作。
@@ -233,13 +234,13 @@ impl RunState {
                 self.effects.schedule(nodes, Expiration::Grant(reward))
             }
             On(LevelEquipment(level, id)) => {
-                if self.shop_level() >= level {
+                if self.economy.level() >= level {
                     self.grant_equipment(id)
                 } else {
                     self.effects.timed.levels.push((level, id))
                 }
             }
-            On(LevelGold { level, gold }) if self.shop_level() < level => {
+            On(LevelGold { level, gold }) if self.economy.level() < level => {
                 self.effects.timed.gold_levels.push((level, gold))
             }
             On(OwnedCopies { .. }) => self.check_ownership(None),
@@ -272,7 +273,7 @@ impl RunState {
 
     /// 在局面试算中切换同一实例的持续规则。编号不存在或来自另一个分支的独立登记时返回 false。
     ///
-    /// 已撤销、到期或仍被覆盖的效果无法手动启用。仅使用本局 [Self::effect_records] 提供的编号。重复设置保留进度。停用期间按事件计数的
+    /// 已撤销、到期或仍被覆盖的效果无法手动启用。仅使用本局 [crate::effect::Effects::records] 提供的编号。重复设置保留进度。停用期间按事件计数的
     /// 监听暂停，已排程的节点奖励和已发放的限时次数仍按期兑现或到期。重新启用会立即应用更低的商店等级上限。
     /// 玩家动作由各玩法校验，实际对局应通过会话提交选择。
     pub fn set_effect_active(&mut self, handle: EffectHandle, active: bool) -> bool {
@@ -319,8 +320,9 @@ impl RunState {
         let previous_trait_cap = state.trait_cap();
         let population_changed =
             state.bindings.modifiers.population != bindings.modifiers.population;
-        let changed = (state.dissolution().is_none() && bindings.modifiers.dissolution.is_some())
-            || (!state.fusion() && bindings.modifiers.fusion);
+        let changed = (state.modifiers().dissolution.is_none()
+            && bindings.modifiers.dissolution.is_some())
+            || (!state.modifiers().fusion && bindings.modifiers.fusion);
         state.bindings = Arc::new(bindings);
         let trait_cap_changed = previous_trait_cap != state.trait_cap();
         if let Some(level) = state.shop().level_cap

@@ -1,34 +1,9 @@
 //! 常规选择、主动重选与额外重选共用同一套提交校验。
 use super::*;
-impl RunState {
-    pub(crate) fn spotlight_price(&self) -> RefreshPrice {
-        if self.spotlight_environment() == Some(Environment::Purchase) {
-            RefreshPrice::Tiered {
-                count: 6,
-                initial: 0,
-                later: 1,
-            }
-        } else {
-            RefreshPrice::Tiered {
-                count: if self
-                    .spotlights
-                    .as_ref()
-                    .is_some_and(|book| book.rules.extended_discount)
-                {
-                    8
-                } else {
-                    6
-                },
-                initial: 1,
-                later: 2,
-            }
-        }
-    }
-}
 
 impl MatchSession {
     /// 核对路线时点和重选资格。使用决策会话时，通过
-    /// [crate::session::DecisionSession::can_offer_spotlights] 同时检查待选和奖励。
+    /// [crate::route::session::DecisionSession::can_offer_spotlights] 同时检查待选和奖励。
     pub fn can_offer_spotlights(&self, mode: SpotlightMode) -> bool {
         if self.route().stage() != RouteStage::NodeEntered {
             return false;
@@ -42,23 +17,24 @@ impl MatchSession {
             return mode == run.triggered_spotlight_mode(h);
         }
         if mode.is_voluntary()
-            && !run
-                .spotlights
-                .as_ref()
-                .is_some_and(|book| book.standard_reselection(node.plane()) || book.changes > 0)
+            && !run.spotlights.standard_reselection(node.plane())
+            && run.spotlights.extra_changes() == 0
         {
             return false;
         }
         match mode {
             SpotlightMode::Promotion(_) | SpotlightMode::Defeat(_) => false,
             SpotlightMode::Boss => run.needs_spotlight(node),
-            SpotlightMode::Moon => run.has_calling() && run.moon_spotlight().is_none(),
-            SpotlightMode::Recast => run.spotlight_vacancies() != 0,
-            SpotlightMode::Reselect(handle) => run.owned_spotlights().any(|r| {
+            SpotlightMode::Moon => run.has_calling() && run.spotlights.moon().is_none(),
+            SpotlightMode::Recast => run.spotlights.vacancies() != 0,
+            SpotlightMode::Reselect(handle) => run.spotlights.owned().any(|r| {
                 r.handle == handle
                     && matches!(
-                        run.effect_status(handle),
-                        Some(crate::EffectStatus::Active | crate::EffectStatus::Expired)
+                        run.effects.status(handle),
+                        Some(
+                            crate::effect::EffectStatus::Active
+                                | crate::effect::EffectStatus::Expired
+                        )
                     )
             }),
         }
@@ -95,16 +71,9 @@ impl Round {
             RefreshRule::single(RefreshLimit::Unlimited).priced(price),
         )
         .map_err(SpotlightError::Refresh)?
-        .with_free_refreshes(run.free_spotlight_refreshes());
-        let book = run.spotlights.get_or_insert_default();
-        if mode.is_voluntary() {
-            if book.standard_reselection(plane) {
-                book.spent = true;
-            } else {
-                book.changes = book.changes.saturating_sub(1);
-            }
-        }
-        let seen = if book.rules.great_victory {
+        .with_free_refreshes(run.spotlights.free_refreshes());
+        let rules = run.spotlights.begin_round(mode, plane);
+        let seen = if rules.great_victory {
             options.map(|opt| opt.id).to_vec()
         } else {
             Vec::new()
@@ -112,8 +81,8 @@ impl Round {
         Ok(Self { mode, menu, seen })
     }
 
-    pub(crate) fn decision(&self) -> crate::session::Decision<'_> {
-        crate::session::Decision::Spotlights {
+    pub(crate) fn decision(&self) -> crate::route::session::Decision<'_> {
+        crate::route::session::Decision::Spotlights {
             mode: self.mode,
             options: *self.menu.options(),
             used: self.menu.used(),
@@ -131,7 +100,7 @@ impl Round {
         }
         self.menu
             .preview(RefreshTarget::Slot(index))
-            .and_then(|quote| quote.check_balance(run.coins()))
+            .and_then(|quote| quote.check_balance(run.economy.coins()))
             .map_err(SpotlightError::Refresh)
     }
 
@@ -160,12 +129,13 @@ impl Round {
         self.menu
             .refresh(RefreshTarget::Slot(index), next, Some(run))
             .map_err(SpotlightError::Refresh)?;
-        if uses_credit && let Some(book) = run.spotlights.as_mut() {
+        if uses_credit {
+            let book = &mut run.spotlights;
             book.free_refreshes = book.free_refreshes.saturating_sub(1);
         }
         let rolls = run.effects.shop().spotlight_rolls;
         if rolls > 0 {
-            run.grant_free_refreshes(rolls);
+            run.economy.grant_free_refreshes(rolls);
         }
         if !self.seen.is_empty() {
             if self.seen.len() == 12 {
@@ -192,6 +162,7 @@ impl Round {
         run.validate_spotlight_pick(selected, unit)?;
         let upgrade = if selected.rule() == catalog::Rule::Legacy {
             let slot = run
+                .board
                 .field()
                 .iter()
                 .position(|u| *u == Some(unit))

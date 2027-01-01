@@ -1,8 +1,7 @@
 use super::{aha_transform::ascended, *};
-use crate::route::ROUTE;
 use crate::{
-    CompletedNode, NodeResult, Position,
-    route::{RouteProgress, session::MatchSession},
+    Position,
+    route::{CompletedNode, NodeResult, ROUTE, RouteProgress, session::MatchSession},
 };
 
 #[test]
@@ -15,7 +14,7 @@ fn damage_miracles_pay_once_for_an_actual_perfect_win() {
     ] {
         let mut run = ascended();
         buy(&mut run, id);
-        assert_eq!(run.coins(), 30 - price);
+        assert_eq!(run.economy.coins(), 30 - price);
         for node in [CompletedNode::Supply, CompletedNode::TeaBreak] {
             assert_eq!(run.settle_node(node, 0).gold.miracle_gold, 0);
         }
@@ -40,7 +39,7 @@ fn damage_miracles_pay_once_for_an_actual_perfect_win() {
             (NodeResult::Loss, 100.0, 0),
         ] {
             let mut game = MatchSession::new(run.clone(), RouteProgress::default()).unwrap();
-            let before = game.run().coins();
+            let before = game.run().economy.coins();
             let first = game.start_battle(|| 7).unwrap();
             let last = game.restart_battle().unwrap();
             assert_eq!(last.front_damage, pending);
@@ -54,7 +53,7 @@ fn damage_miracles_pay_once_for_an_actual_perfect_win() {
                 .unwrap();
             assert_eq!(paid.gold.miracle_gold, expected);
             assert_eq!(paid.gold.interest, (before / 10).min(5));
-            assert_eq!(game.run().coins(), before + paid.gold.total());
+            assert_eq!(game.run().economy.coins(), before + paid.gold.total());
             assert_eq!(
                 game.start_battle(|| 9).unwrap().front_damage,
                 Default::default()
@@ -87,6 +86,7 @@ fn bounty_follows_the_first_slot_on_reentry_and_can_stack_after_tea() {
     let last = game.reenter_battle(|| 2).unwrap();
     let occupied = game
         .run()
+        .board
         .field()
         .iter()
         .enumerate()

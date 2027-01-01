@@ -1,6 +1,9 @@
 use super::DrawGroup;
-use crate::generated_run_catalog::economy::COPIES_PER_CHARACTER;
-use crate::{CharacterCatalog, CharacterId, PoolEntryId, ShopTier};
+use crate::{
+    CharacterId,
+    board::{CharacterCatalog, PoolEntryId, ShopTier},
+    generated_run_catalog::economy::COPIES_PER_CHARACTER,
+};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]

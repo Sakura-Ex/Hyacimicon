@@ -34,9 +34,9 @@ impl DifficultyStage {
     /// assert_eq!(Difficulty::A8.stage(21).unwrap().level_ratios().hp_percent, 140);
     /// ```
     pub fn level_ratios(self) -> LevelRatios {
-        let index = usize::from(self.difficulty.0);
+        let index = usize::from(self.difficulty().level());
         let curve = ATTACK[index];
-        let rank = ((self.progress - 1) as usize).min(curve.len() - 1);
+        let rank = ((self.progress() - 1) as usize).min(curve.len() - 1);
         LevelRatios {
             hp_percent: HP[index],
             attack_percent: curve[rank],

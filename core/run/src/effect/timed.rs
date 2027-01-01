@@ -40,13 +40,16 @@ impl Effects {
                 })
             })
     }
-    pub(crate) fn level_income(&self, level: u8) -> u32 {
+    pub(crate) fn level_income(&self, previous: u8, level: u8) -> u32 {
+        if level <= previous {
+            return 0;
+        }
         self.timed
             .gold_levels
             .iter()
             .filter(|&&(at, _)| level >= at)
             .map(|&(_, amount)| u32::from(amount))
-            .fold(0u32, u32::saturating_add)
+            .fold(self.level_gold(level - previous), u32::saturating_add)
     }
     pub(crate) fn reset_preparation(&mut self) {
         if let Some((_, _, slot)) = self.bindings.triggers.timer {
@@ -62,18 +65,23 @@ impl Effects {
             .map(|&(gold, _)| u32::from(gold))
             .fold(0u32, u32::saturating_add)
     }
-}
-impl RunState {
+
     /// 购物和手动刷新是否受限。锁店效果分别到期。
     pub fn shop_actions_blocked(&self) -> bool {
-        self.effects
-            .timed
+        self.timed
             .pending
             .iter()
             .any(|(_, action)| matches!(action, Expiration::Unlock(_)))
     }
+
+    /// 按登记顺序返回每次正式入场会招募的角色。停用投资或神迹后暂停对应招募。
+    pub fn recurring_recruits(&self) -> &[CharacterId] {
+        &self.bindings.triggers.recurring_recruits
+    }
+}
+impl RunState {
     pub(super) fn limit_bench(&mut self, nodes: u8, seats: u8, items: u8) {
-        let current = self.bench().len();
+        let current = self.board.bench().len();
         self.effects.timed.original_bench.get_or_insert(current);
         let limit = usize::from(seats);
         self.effects
@@ -159,7 +167,7 @@ impl RunState {
         for reward in std::mem::take(&mut self.effects.timed.next_entry) {
             self.grant_effect_reward(reward, draw);
         }
-        self.credit(self.effects.income());
+        self.economy.credit(self.effects.income());
         for &(_, slot) in &self.effects.bindings.triggers.income {
             if let Some(id) = slot {
                 self.effects.vars.tick(id);
@@ -191,9 +199,9 @@ impl RunState {
             match self.effects.bindings.triggers.enter[i] {
                 EntryAction::UnspentInterest => {
                     if !spent {
-                        let interest = self.interest_cap();
+                        let interest = self.effects.interest_cap();
                         self.effects.earned_interest(interest);
-                        self.credit(interest);
+                        self.economy.credit(interest);
                     }
                 }
                 EntryAction::SurplusRolls {
@@ -201,50 +209,47 @@ impl RunState {
                     step,
                     cap,
                 } => {
-                    let n = self.coins().saturating_sub(threshold.into()) / u32::from(step);
-                    self.grant_free_refreshes(n.min(cap.into()));
+                    let n = self.economy.coins().saturating_sub(threshold.into()) / u32::from(step);
+                    self.economy.grant_free_refreshes(n.min(cap.into()));
                 }
                 EntryAction::AlwaysXp(xp) => {
                     self.add_shop_xp(xp.into());
                 }
                 EntryAction::LeftBenchXp => {
-                    if let Some(id) = self.bench().iter().flatten().find_map(|e| e.unit()) {
+                    if let Some(id) = self.board.bench().iter().flatten().find_map(|e| e.unit()) {
                         let cost = self.actual_cost(self.unit(id).character);
                         self.add_shop_xp(cost.number().into());
                     }
                 }
                 EntryAction::RerollLeft(n) => {
-                    self.reroll_bench(0..self.bench().len().min(n.into()), &mut *draw)
+                    self.reroll_bench(0..self.board.bench().len().min(n.into()), &mut *draw)
                 }
                 EntryAction::RerollRight(n) => {
-                    let end = self.bench().len();
+                    let end = self.board.bench().len();
                     self.reroll_bench(end.saturating_sub(n.into())..end, &mut *draw);
                 }
                 EntryAction::RerollBag => self.reroll_bag(&mut *draw),
-                EntryAction::FreeRolls(n) => self.grant_free_refreshes(n.into()),
+                EntryAction::FreeRolls(n) => self.economy.grant_free_refreshes(n.into()),
                 EntryAction::UnspentRolls(n) => {
                     if !spent {
-                        self.grant_free_refreshes(n.into())
+                        self.economy.grant_free_refreshes(n.into())
                     }
                 }
             }
         }
     }
     fn bench_members(&self) -> usize {
-        self.bench()
+        self.board
+            .bench()
             .iter()
             .flatten()
             .filter(|e| e.unit().is_some())
             .count()
     }
-    /// 按登记顺序返回每次正式入场会招募的角色。停用投资或神迹后暂停对应招募。
-    pub fn recurring_recruits(&self) -> &[CharacterId] {
-        &self.effects.bindings.triggers.recurring_recruits
-    }
 
     pub(crate) fn grant_entry_recruits(&mut self) {
-        for i in 0..self.recurring_recruits().len() {
-            self.grant_reward_character(self.recurring_recruits()[i]);
+        for i in 0..self.effects.recurring_recruits().len() {
+            self.grant_reward_character(self.effects.recurring_recruits()[i]);
         }
     }
 
@@ -265,7 +270,7 @@ impl RunState {
             .level_energy
             .saturating_mul(level.saturating_sub(old).into());
         if energy != 0 {
-            self.grant_garden_energy(energy);
+            self.traits.grant_garden_energy(energy);
         }
         let mut i = 0;
         while i < self.effects.timed.levels.len() {
@@ -281,7 +286,8 @@ impl RunState {
     }
     pub(crate) fn grant_plane_reward(&mut self) {
         self.add_shop_xp(self.effects.plane_xp());
-        self.grant_free_refreshes(self.effects.bindings.modifiers.plane_rolls.into());
+        self.economy
+            .grant_free_refreshes(self.effects.bindings.modifiers.plane_rolls.into());
     }
     pub(crate) fn advance_refresh_timer(&mut self, ms: u32, draw: Draw<'_>) -> u8 {
         let Some((interval, count, slot)) = self.effects.bindings.triggers.timer else {

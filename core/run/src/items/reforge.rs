@@ -94,6 +94,12 @@ impl ReforgePool {
     }
 }
 
+impl super::Items {
+    pub fn furnace_uses(&self) -> u32 {
+        self.furnace_uses
+    }
+}
+
 impl RunState {
     pub(crate) fn reroll_bag(&mut self, mut below: impl FnMut(usize) -> usize) {
         let items = &mut self.items;
@@ -104,14 +110,12 @@ impl RunState {
                     .reforge_pool
                     .replacement(item.definition_id, &mut below)
             {
-                item.definition_id = items.catalog.converted(new, self.effects.dissolution());
+                item.definition_id = items
+                    .catalog
+                    .converted(new, self.effects.modifiers().dissolution);
             }
         }
         self.sync_diamonds();
-    }
-
-    pub fn furnace_uses(&self) -> u32 {
-        self.items.furnace_uses
     }
 
     /// 随机源返回 0..n 中的整数。对角色使用时按装备槽位顺序处理。
@@ -120,7 +124,7 @@ impl RunState {
         target: ReforgeTarget,
         mut below: impl FnMut(usize) -> usize,
     ) -> bool {
-        let upgrade = self.effects.upgrade_basic();
+        let upgrade = self.effects.modifiers().upgrade_basic;
         let items = &mut self.items;
         let borrowed = match target {
             ReforgeTarget::BagEquipment(id) => items.is_borrowed(id),
@@ -145,7 +149,9 @@ impl RunState {
                 ) else {
                     return false;
                 };
-                item.definition_id = items.catalog.converted(new, self.effects.dissolution());
+                item.definition_id = items
+                    .catalog
+                    .converted(new, self.effects.modifiers().dissolution);
             }
             ReforgeTarget::Character(unit) => {
                 if upgrade && items.catalog.reforge_pool.definitions(EquipmentKind::Advanced).is_empty()
@@ -165,8 +171,9 @@ impl RunState {
                         upgrade,
                         &mut below,
                     ) {
-                        item.definition_id =
-                            items.catalog.converted(new, self.effects.dissolution());
+                        item.definition_id = items
+                            .catalog
+                            .converted(new, self.effects.modifiers().dissolution);
                     }
                 }
                 for item in &mut items.aha_bag[returned.aha] {
@@ -192,7 +199,10 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Consumable, CrystalQuality, CrystalReward, EquipmentLocation, Unit};
+    use crate::{
+        Unit,
+        items::{Consumable, CrystalQuality, CrystalReward, EquipmentLocation},
+    };
 
     #[test]
     fn pools_select_every_other_definition_and_swap_diamonds() {
@@ -217,7 +227,7 @@ mod tests {
     #[test]
     fn bag_and_character_targets_charge_once_and_only_reroll_eligible_gear() {
         let mut run = crate::tests::state().with_equipment_catalog(
-            crate::EquipmentCatalog::new(
+            crate::items::EquipmentCatalog::new(
                 [],
                 ReforgePool::new(vec![1, 2, 3], vec![], vec![], vec![], [10, 11]),
                 Default::default(),
@@ -241,19 +251,21 @@ mod tests {
         let first = crate::tests::place_equipment(&mut run, 11, worn(0));
         assert!(!run.use_furnace(ReforgeTarget::BagEquipment(other), |_| unreachable!()));
         assert!(run.use_furnace(ReforgeTarget::BagEquipment(bag), |_| unreachable!()));
-        assert_eq!(run.furnace_uses(), 2);
+        assert_eq!(run.items.furnace_uses(), 2);
         assert!(run.use_furnace(ReforgeTarget::Character(unit), |n| {
             assert_eq!(n, 2);
             1
         }));
-        assert_eq!(run.furnace_uses(), 1);
+        assert_eq!(run.items.furnace_uses(), 1);
         assert!(
-            run.equipment()
+            run.items
+                .equipment()
                 .iter()
                 .all(|e| e.location == EquipmentLocation::Bag)
         );
         assert_eq!(
-            run.equipment()
+            run.items
+                .equipment()
                 .iter()
                 .map(|e| (e.instance_id, e.definition_id))
                 .collect::<Vec<_>>(),
@@ -262,15 +274,16 @@ mod tests {
         assert!(!run.use_furnace(ReforgeTarget::Character(unit), |_| unreachable!()));
         assert!(run.equip_from_bag(middle, unit));
         assert!(run.use_furnace(ReforgeTarget::Character(unit), |_| unreachable!()));
-        assert_eq!(run.furnace_uses(), 0);
-        assert_eq!(run.equipment().last().unwrap().definition_id, 99);
+        assert_eq!(run.items.furnace_uses(), 0);
+        assert_eq!(run.items.equipment().last().unwrap().definition_id, 99);
         assert!(!run.use_furnace(ReforgeTarget::BagEquipment(bag), |_| unreachable!()));
     }
     #[test]
     fn losing_two_diamonds_waits_for_the_player_to_reposition_the_twin_dragons() {
         use crate::{
-            BenchOccupant, EquipmentCatalog, FieldOccupant, Layout, Position, Unit,
-            items::WEALTH_DIAMOND,
+            Layout, Position, Unit,
+            board::{BenchOccupant, FieldOccupant},
+            items::{EquipmentCatalog, WEALTH_DIAMOND},
         };
         let mut catalog = crate::tests::catalog([2, 0, 0, 0, 2], 3);
         std::sync::Arc::get_mut(&mut catalog)
@@ -304,27 +317,27 @@ mod tests {
         let peppy = run.add_npc(1, [None; 3]);
         let worn = run.add_equipment(42);
         assert!(run.equip_from_bag(worn, dragon));
-        let before = run.field().to_vec();
+        let before = run.board.field().to_vec();
         let pair = run.twin_dragons();
         run.reroll_bag(|_| 0);
         assert!(run.has_overflow_occupants());
         assert_eq!(run.twin_dragons(), pair);
-        assert_eq!(run.field(), &before[..7]);
-        assert_eq!(run.field_occupant(6), Some(FieldOccupant::Npc(peppy)));
+        assert_eq!(run.board.field(), &before[..7]);
+        assert_eq!(run.board.field_occupant(6), Some(FieldOccupant::Npc(peppy)));
         assert_eq!(run.field_overflow(), 2);
-        assert_eq!(run.bench(), &[None]);
-        assert!(run.overflow().is_empty());
+        assert_eq!(run.board.bench(), &[None]);
+        assert!(run.board.overflow().is_empty());
         run.swap_positions(Position::Field(5), Position::Bench(0))
             .unwrap();
         assert!(run.has_overflow_occupants());
         assert_eq!(run.sell_unit(other), 1);
         assert!(!run.has_overflow_occupants());
         assert_eq!(run.twin_dragons(), None);
-        assert_eq!((run.population_limit(), run.field().len()), (2, 6));
-        assert_eq!(run.front()[0], Some(front));
-        assert_eq!(run.field_occupant(5), Some(FieldOccupant::Npc(peppy)));
-        assert_eq!(run.bench(), &[Some(BenchOccupant::Unit(dragon))]);
-        assert!(run.overflow().is_empty());
+        assert_eq!((run.population_limit(), run.board.field().len()), (2, 6));
+        assert_eq!(run.board.front()[0], Some(front));
+        assert_eq!(run.board.field_occupant(5), Some(FieldOccupant::Npc(peppy)));
+        assert_eq!(run.board.bench(), &[Some(BenchOccupant::Unit(dragon))]);
+        assert!(run.board.overflow().is_empty());
         assert_eq!(run.battle_equipment(dragon)[0].instance_id, worn);
     }
 }

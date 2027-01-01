@@ -4,7 +4,7 @@ use crate::generated_enemy_difficulty::ENEMY_RATIOS;
 /// 难度对攻击、生命值和速度的倍率。防御与韧性倍率恒为 1。
 ///
 /// ```
-/// use run_core::EnemyDifficultyStats;
+/// use run_core::route::EnemyDifficultyStats;
 /// let stats = EnemyDifficultyStats::for_plane(3, 301).ok_or("invalid multipliers")?;
 /// assert!((stats.attack() - 3.46768).abs() < 1e-10);
 /// assert!((stats.speed() - 4.612).abs() < 1e-10);

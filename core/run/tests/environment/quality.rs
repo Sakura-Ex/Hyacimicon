@@ -80,11 +80,11 @@ fn misplaced_qualities_or_stale_routes_do_not_spend_the_choice_or_deal() {
             actual: RouteStage::Stale
         }))
     );
-    let coin_drop = game.run().pending_crystals().next().unwrap().0;
-    let coins = game.run().coins();
+    let coin_drop = game.run().crystals().pending().next().unwrap().0;
+    let coins = game.run().economy().coins();
     assert!(game.open_crystal(coin_drop).is_some());
-    assert_eq!(game.run().coins(), coins + 2);
-    let before = game.run().offers().to_vec();
+    assert_eq!(game.run().economy().coins(), coins + 2);
+    let before = game.run().shop().offers().to_vec();
     assert_eq!(
         game.complete_quality_investment([a, b, c], 3, |_| panic!()),
         Err(InvalidChoice)
@@ -98,7 +98,7 @@ fn misplaced_qualities_or_stale_routes_do_not_spend_the_choice_or_deal() {
         })
     );
     assert_eq!(game.route().stage(), RouteStage::QualityInvestmentChoice);
-    assert_eq!(game.run().offers(), before);
+    assert_eq!(game.run().shop().offers(), before);
     assert!(game.start_battle(|| panic!()).is_err());
     game.complete_quality_investment([a, b, c], 0, |_| 0)
         .unwrap();

@@ -1,5 +1,4 @@
-use crate::event::RunEvent;
-use crate::{CharacterId, Position, RunState, Unit, UnitId};
+use crate::{CharacterId, Position, RunState, UnitId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
@@ -32,9 +31,48 @@ impl ProjectorKind {
             Self::Perfect | Self::PerfectTrailblaze => true,
         }
     }
+
+    pub(super) fn placement(
+        self,
+        run: &RunState,
+        target: UnitId,
+    ) -> Option<(CharacterId, ProjectorPlacement)> {
+        if run.items.projector_uses(self) == 0
+            || !run.units.contains(target)
+            || run.is_summoned(target)
+        {
+            return None;
+        }
+        let character = run.unit(target).character;
+        let definition = run.catalog.get(character);
+        if !self.accepts(run.character_cost(character))
+            || (matches!(
+                self,
+                Self::Trailblaze | Self::PerfectTrailblaze | Self::InternTrailblaze
+            ) && !run.battle_trait_ids(character).contains(&100502))
+        {
+            return None;
+        }
+        if run.traits.moon_lord_body(character).is_some() {
+            return Some((character, ProjectorPlacement::MoonLord));
+        }
+        let placement = if let Some(slot) = run.board.bench().iter().position(Option::is_none) {
+            ProjectorPlacement::Bench(slot)
+        } else {
+            if definition.max_stars < 2 {
+                return None;
+            }
+            let mut copies = run.positioned_copies(character, 1);
+            ProjectorPlacement::Promote {
+                survivor: copies.next()?,
+                material: copies.next()?,
+            }
+        };
+        Some((character, placement))
+    }
 }
 
-enum ProjectorPlacement {
+pub(super) enum ProjectorPlacement {
     MoonLord,
     Bench(usize),
     Promote {
@@ -43,119 +81,28 @@ enum ProjectorPlacement {
     },
 }
 
-impl RunState {
+impl super::Items {
     pub(crate) fn clear_employee_projectors(&mut self) {
-        self.items.projector_uses[ProjectorKind::Employee as usize] = 0;
+        self.projector_uses[ProjectorKind::Employee as usize] = 0;
     }
+
     pub fn projector_uses(&self, kind: ProjectorKind) -> u32 {
-        self.items.projector_uses[kind as usize]
+        self.projector_uses[kind as usize]
     }
 
-    pub fn employee_projector_uses(&self) -> u32 {
-        self.projector_uses(ProjectorKind::Employee)
-    }
-
-    pub fn use_employee_projector(&mut self, target: UnitId) -> bool {
-        self.use_projector(ProjectorKind::Employee, target)
-    }
-
-    fn projector_placement(
-        &self,
-        kind: ProjectorKind,
-        target: UnitId,
-    ) -> Option<(CharacterId, ProjectorPlacement)> {
-        if self.projector_uses(kind) == 0 || !self.has_unit(target) || self.is_summoned(target) {
-            return None;
-        }
-        let character = self.unit(target).character;
-        let definition = self.catalog.get(character);
-        if !kind.accepts(self.character_cost(character))
-            || (matches!(
-                kind,
-                ProjectorKind::Trailblaze
-                    | ProjectorKind::PerfectTrailblaze
-                    | ProjectorKind::InternTrailblaze
-            ) && !self.battle_trait_ids(character).contains(&100502))
-        {
-            return None;
-        }
-        if self.moon_lord_body(character).is_some() {
-            return Some((character, ProjectorPlacement::MoonLord));
-        }
-        let placement = if let Some(slot) = self.bench().iter().position(Option::is_none) {
-            ProjectorPlacement::Bench(slot)
-        } else {
-            if definition.max_stars < 2 {
-                return None;
-            }
-            let mut copies = self.positioned_copies(character, 1);
-            ProjectorPlacement::Promote {
-                survivor: copies.next()?,
-                material: copies.next()?,
-            }
-        };
-        Some((character, placement))
-    }
-
-    /// 查询当前局面中指定投影仪能否对目标使用。
-    pub fn can_use_projector(&self, kind: ProjectorKind, target: UnitId) -> bool {
-        self.projector_placement(kind, target).is_some()
-    }
-
-    /// 消耗一个对应投影仪。满席时副本直接作为第三张一星材料。
-    pub fn use_projector(&mut self, kind: ProjectorKind, target: UnitId) -> bool {
-        let Some((character, placement)) = self.projector_placement(kind, target) else {
-            return false;
-        };
-        let promoted = match placement {
-            ProjectorPlacement::MoonLord => {
-                self.dispatch(RunEvent::CardAcquired {
-                    character,
-                    count: 1,
-                });
-                self.absorb_moon_lord();
-                self.items.projector_uses[kind as usize] =
-                    self.items.projector_uses[kind as usize].saturating_sub(1);
-                return true;
-            }
-            ProjectorPlacement::Bench(slot) => {
-                let copy = self.insert_reserved_unit(Unit {
-                    character,
-                    stars: 1,
-                });
-                let position = Position::Bench(slot);
-                self.write_position(position, Some(copy));
-                (position, copy)
-            }
-            ProjectorPlacement::Promote {
-                survivor,
-                material: (position, consumed),
-            } => {
-                self.dispatch(RunEvent::CardAcquired {
-                    character,
-                    count: 1,
-                });
-                self.consume_promotion_material(survivor.1, position, consumed);
-                self.promote_unit(survivor);
-                if let Some(pool) = &mut self.pool {
-                    pool.acquire_reserved(character, 1);
-                }
-                survivor
-            }
-        };
-        if let Some(pool) = &mut self.pool {
-            pool.claim_reward_copies(character, 1);
-        }
-        self.items.projector_uses[kind as usize] =
-            self.items.projector_uses[kind as usize].saturating_sub(1);
-        self.finish_promotion(promoted, character);
-        true
+    pub(super) fn spend_projector(&mut self, kind: ProjectorKind) {
+        let count = &mut self.projector_uses[kind as usize];
+        *count = count.saturating_sub(1);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::*;
+    use crate::{
+        items::{Consumable, CrystalQuality, CrystalReward, ProjectorKind},
+        shop::CardPool,
+    };
 
     fn setup(cost: u8, charges: usize, item: Consumable) -> (RunState, CharacterId) {
         let pool = CardPool::new(crate::tests::catalog([1; 5], 3));
@@ -197,14 +144,14 @@ mod tests {
                 let eligible = cost <= max;
                 assert_eq!(run.can_use_projector(kind, id), eligible);
                 assert_eq!(run.use_projector(kind, id), eligible);
-                assert_eq!(run.projector_uses(kind), u32::from(!eligible));
+                assert_eq!(run.items.projector_uses(kind), u32::from(!eligible));
                 assert_eq!(
                     run.card_pool().unwrap().remaining(character),
                     before - u32::from(eligible)
                 );
-                assert_eq!(run.equipment().len(), 1);
+                assert_eq!(run.items.equipment().len(), 1);
                 if eligible {
-                    let copy = run.bench()[0].unwrap().unit().unwrap();
+                    let copy = run.board.bench()[0].unwrap().unit().unwrap();
                     assert_eq!(
                         *run.unit(copy),
                         Unit {
@@ -215,7 +162,7 @@ mod tests {
                     assert!(!run.can_use_projector(kind, id));
                     assert!(!run.use_projector(kind, id));
                 } else {
-                    assert_eq!(run.bench()[0], None);
+                    assert_eq!(run.board.bench()[0], None);
                 }
             }
         }
@@ -235,25 +182,25 @@ mod tests {
         });
         run.set_position(Position::Bench(0), Some(other)).unwrap();
         assert!(!run.can_use_projector(ProjectorKind::Employee, field));
-        assert!(!run.use_employee_projector(field));
-        assert_eq!(run.employee_projector_uses(), 2);
+        assert!(!run.use_projector(ProjectorKind::Employee, field));
+        assert_eq!(run.items.projector_uses(ProjectorKind::Employee), 2);
         assert_eq!(run.card_pool().unwrap().remaining(character), 14);
         assert_eq!(run.unit_slots().len(), 2);
         run.sell_unit(other);
         assert!(!run.can_use_projector(ProjectorKind::Employee, other));
-        assert!(!run.use_employee_projector(other));
+        assert!(!run.use_projector(ProjectorKind::Employee, other));
         let bench = run.insert_unit(Unit {
             character,
             stars: 1,
         });
         run.set_position(Position::Bench(0), Some(bench)).unwrap();
         assert!(run.can_use_projector(ProjectorKind::Employee, field));
-        assert!(run.use_employee_projector(field));
+        assert!(run.use_projector(ProjectorKind::Employee, field));
         assert_eq!(run.unit(field).stars, 2);
-        assert_eq!(run.employee_projector_uses(), 1);
+        assert_eq!(run.items.projector_uses(ProjectorKind::Employee), 1);
         assert_eq!(run.unit_slots().len(), 3);
-        assert_eq!(run.bench()[0], None);
-        assert!(run.overflow().is_empty());
+        assert_eq!(run.board.bench()[0], None);
+        assert!(run.board.overflow().is_empty());
         assert_eq!(run.card_pool().unwrap().remaining(character), 15);
     }
 

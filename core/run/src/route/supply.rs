@@ -24,8 +24,8 @@ impl SupplyOption<'_> {
     pub(crate) fn primary(&self, run: &crate::RunState) -> crate::companion::SupplyReward {
         use crate::companion::SupplyReward::*;
         match run.companion.effect() {
-            110003 => Box(crate::EquipmentBoxKind::Basic),
-            110004 => Box(crate::EquipmentBoxKind::Advanced),
+            110003 => Box(crate::items::EquipmentBoxKind::Basic),
+            110004 => Box(crate::items::EquipmentBoxKind::Advanced),
             effect => {
                 let stars = if Some(self.character) == run.traits.single_star_aha() {
                     1
@@ -53,7 +53,7 @@ impl SupplyOption<'_> {
             Character(unit) => run.grant_reward_character(unit.character),
         }
         for &definition in self.equipment {
-            run.grant_resolved(crate::ResolvedReward::Equipment(definition));
+            run.grant_resolved(crate::reward::ResolvedReward::Equipment(definition));
         }
     }
 }
@@ -62,13 +62,14 @@ impl SupplyOption<'_> {
 mod tests {
     use super::*;
     use crate::{
-        EquipmentLocation, Health, NodeResult,
-        route::{NodeOutcome, ROUTE, RouteChange, RouteProgress, RouteStage},
+        Health,
+        items::EquipmentLocation,
+        route::{NodeOutcome, NodeResult, ROUTE, RouteChange, RouteProgress, RouteStage},
     };
 
     #[test]
     fn exhausted_reward_can_wait_in_overflow_and_sell_back() {
-        use crate::{CardPool, Layout, Position, RunState, Unit};
+        use crate::{Layout, Position, RunState, Unit, shop::CardPool};
         let pool = CardPool::new(crate::tests::catalog([1, 0, 0, 0, 1], 3));
         let character = pool.character_id(5, 0);
         let mut run = RunState::with_card_pool(
@@ -89,8 +90,11 @@ mod tests {
             equipment: &[],
         };
         offer.grant(&mut run);
-        let extra = run.overflow()[0].unwrap().unit().unwrap();
-        assert_eq!(run.bench(), &[Some(crate::BenchOccupant::Unit(owned))]);
+        let extra = run.board.overflow()[0].unwrap().unit().unwrap();
+        assert_eq!(
+            run.board.bench(),
+            &[Some(crate::board::BenchOccupant::Unit(owned))]
+        );
         assert_eq!(run.card_pool().unwrap().remaining(character), 0);
         let mut route = RouteProgress::default();
         assert_eq!(
@@ -106,7 +110,10 @@ mod tests {
         run.swap_positions(Position::Overflow(0), Position::Bench(0))
             .unwrap();
         assert!(!run.has_overflow_occupants());
-        assert_eq!(run.bench(), &[Some(crate::BenchOccupant::Unit(extra))]);
+        assert_eq!(
+            run.board.bench(),
+            &[Some(crate::board::BenchOccupant::Unit(extra))]
+        );
         run.sell_unit(extra);
         assert_eq!(run.card_pool().unwrap().remaining(character), 9);
     }
@@ -136,7 +143,7 @@ mod tests {
             equipment: &[],
         }
         .grant(&mut run);
-        assert_eq!(run.field(), &[Some(field)]);
+        assert_eq!(run.board.field(), &[Some(field)]);
         assert_eq!(run.unit(field).stars, 2);
         assert_eq!(run.units().count(), 1);
         assert!(!run.has_overflow_occupants());
@@ -179,10 +186,10 @@ mod tests {
             ("1-5", RouteStage::SupplyChoice, 4)
         );
         let before = (
-            run.coins(),
+            run.economy.coins(),
             run.win_streak(),
-            run.shop_level(),
-            run.shop_experience(),
+            run.economy.level(),
+            run.economy.experience(),
             run.health(),
         );
         let items = [20, 30, 30];
@@ -199,18 +206,19 @@ mod tests {
         assert_eq!(route.entered_nodes(), 5);
         assert_eq!(run.units().count(), 2);
         assert_eq!(
-            run.unit(run.bench()[0].unwrap().unit().unwrap()).character,
+            run.unit(run.board.bench()[0].unwrap().unit().unwrap())
+                .character,
             offers[1].character
         );
         assert_eq!(
-            run.equipment(),
+            run.items.equipment(),
             &[
-                crate::Equipment {
+                crate::items::Equipment {
                     instance_id: 1,
                     definition_id: 30,
                     location: EquipmentLocation::Bag
                 },
-                crate::Equipment {
+                crate::items::Equipment {
                     instance_id: 2,
                     definition_id: 30,
                     location: EquipmentLocation::Bag
@@ -219,10 +227,10 @@ mod tests {
         );
         assert_eq!(
             (
-                run.coins(),
+                run.economy.coins(),
                 run.win_streak(),
-                run.shop_level(),
-                run.shop_experience(),
+                run.economy.level(),
+                run.economy.experience(),
                 run.health()
             ),
             before

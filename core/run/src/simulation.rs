@@ -7,33 +7,38 @@
 //! let mut branch = game.fork().unwrap();
 //! game.submit(step, Operation::Refresh).unwrap();
 //! branch.submit(step, Operation::Choose(0)).unwrap();
-//! assert_eq!(branch.game().unwrap().run().selected_environment().unwrap().portal_id, options[0].number());
+//! assert_eq!(branch.game().unwrap().run().environment().unwrap().selected.portal_id, options[0].number());
 //! ```
-pub use crate::opponents::{EncounterPreview, EnemyPreview};
-pub use currency_wars_rules::RunAccount;
 mod actions;
 #[cfg(feature = "diagnostics")]
 pub mod diagnostics;
 mod legal;
-pub use legal::{LegalActions, ParameterizedAction};
 pub mod observation;
-pub use observation::{Observation, RunOutcome};
 mod opening;
-#[cfg(test)]
-pub(crate) use opening::s2_fixture;
 mod random;
 mod traits;
-use crate::{
-    environment::EnvironmentError,
-    route::WrongRouteStage,
-    session::{
-        ActionError, ActionResult, Decision, DecisionSession, InvestmentDrawError, MatchSession,
-    },
-};
-pub(crate) use actions::loot::{battle_loot, kill_loot, roll_console};
+
+pub use crate::opponents::{EncounterPreview, EnemyPreview};
 pub use actions::{
     Operation,
     loot::{CrystalSnapshot, DropId, DropRule, DropTrigger, InvestmentDrop, SpawnOutcome},
+};
+pub use currency_wars_rules::RunAccount;
+pub use legal::{LegalActions, ParameterizedAction};
+pub use observation::{Observation, RunOutcome};
+
+pub(crate) use actions::loot::{battle_loot, kill_loot, roll_console};
+#[cfg(test)]
+pub(crate) use opening::s2_fixture;
+
+use crate::{
+    environment::EnvironmentError,
+    route::{
+        WrongRouteStage,
+        session::{
+            ActionError, ActionResult, Decision, DecisionSession, InvestmentDrawError, MatchSession,
+        },
+    },
 };
 use random::{Draws, Stream, Streams};
 
@@ -107,9 +112,9 @@ enum State {
         options: [PortalId; 3],
         refresh_available: bool,
         account: RunAccount,
-        stage: crate::DifficultyStage,
+        stage: crate::shop::DifficultyStage,
         affixes: opening::AffixRoll,
-        moon: crate::MoonRoute,
+        moon: crate::traits::MoonRoute,
         plan: std::sync::Arc<crate::opponents::Plan>,
     },
     Playing(Box<DecisionSession>),
@@ -182,9 +187,9 @@ impl RunSession {
         });
         // 随整局预先抽定，确认环境后公开，刷新环境和切换难度都不重抽。
         let moon = opponents.pick(&[
-            crate::MoonRoute::Wish,
-            crate::MoonRoute::Experience,
-            crate::MoonRoute::Calling,
+            crate::traits::MoonRoute::Wish,
+            crate::traits::MoonRoute::Experience,
+            crate::traits::MoonRoute::Calling,
         ]);
         // 4032 追加判定放在其余预抽之后，保留同种子的对手、额外扑满和幻月路线。
         if account.lucky_escapade {
@@ -243,10 +248,10 @@ impl RunSession {
     }
 
     /// 当前大难度和小难度。开局确认前可用 [Operation::SetDifficulty] 更改。
-    pub fn difficulty_stage(&self) -> crate::DifficultyStage {
+    pub fn difficulty_stage(&self) -> crate::shop::DifficultyStage {
         match &self.state {
             State::Opening { stage, .. } => *stage,
-            State::Playing(game) => game.session().run().difficulty_stage(),
+            State::Playing(game) => game.session().run().shop.stage(),
         }
     }
     /// 按位面返回本局三个竞争对手及首领与怪物候选。刷新环境、切换难度和重开都保留名单。
@@ -271,7 +276,8 @@ impl RunSession {
             State::Playing(game) => game
                 .session()
                 .run()
-                .original_enemy_affixes()
+                .environment()
+                .and_then(|env| env.original_enemy_affixes())
                 .unwrap_or_default(),
         }
     }
@@ -299,7 +305,7 @@ impl RunSession {
     ///
     /// ```
     /// use run_core::{
-    ///     session::{ActionResult, BattleInputError},
+    ///     route::session::{ActionResult, BattleInputError},
     ///     simulation::{Operation, RunSession},
     /// };
     /// let mut game = RunSession::new(42);
@@ -314,10 +320,10 @@ impl RunSession {
     /// ```
     pub fn battle_input(
         &self,
-        id: crate::session::AttemptId,
-    ) -> Result<crate::session::BattleInput, crate::session::BattleInputError> {
+        id: crate::route::session::AttemptId,
+    ) -> Result<crate::route::session::BattleInput, crate::route::session::BattleInputError> {
         self.game()
-            .ok_or(crate::session::BattleInputError::StaleAttempt)?
+            .ok_or(crate::route::session::BattleInputError::StaleAttempt)?
             .battle_input(id)
     }
 

@@ -1,5 +1,8 @@
 use super::*;
-use crate::{SupplyOption, route::NodeKind, tests::state};
+use crate::{
+    route::{NodeKind, SupplyOption},
+    tests::state,
+};
 #[test]
 fn only_the_three_regular_investments_raise_difficulty() {
     use crate::{Difficulty, environment::QualityRule, route::EnvironmentRoute};
@@ -67,7 +70,9 @@ fn pick(run: &mut RunState, index: usize, ids: [u32; 3]) -> RouteProgress {
 #[test]
 fn passive_income_tracks_the_same_aha_through_all_three_forms() {
     use crate::{
-        CharacterCatalog, CharacterSpec, Layout, MoonLordRules, Position, TraitKind, Unit,
+        Layout, Position, Unit,
+        board::{CharacterCatalog, CharacterSpec},
+        traits::{MoonLordRules, TraitKind},
     };
     let mut catalog =
         CharacterCatalog::new([0, 0, 0, 1, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
@@ -105,7 +110,7 @@ fn passive_income_tracks_the_same_aha_through_all_three_forms() {
         assert!(run.set_shop_progress(5, 0));
         assert_eq!(run.character_form(aha).role.unwrap().number(), role);
         run.enter_investment_node(&mut |_| unreachable!());
-        assert_eq!(run.shop_experience(), expected);
+        assert_eq!(run.economy.experience(), expected);
     };
     check(&mut run, 151112, 4);
     for _ in 0..4 {
@@ -120,7 +125,7 @@ fn passive_income_tracks_the_same_aha_through_all_three_forms() {
     run.swap_positions(Position::Bench(0), Position::Field(0))
         .unwrap();
     route.sync_version(&run);
-    let mut game = crate::session::MatchSession::new(run, route).unwrap();
+    let mut game = crate::route::session::MatchSession::new(run, route).unwrap();
     let start = game.start_battle(|| 23).unwrap();
     let input = game.battle_input(start.id).unwrap();
     let member = &input.roster.members[0];
@@ -218,7 +223,7 @@ fn futures_skip_supply_and_resume_the_original_choice() {
 
 #[test]
 fn purchases_count_rebates_separately_from_owned_copies() {
-    use crate::{Layout, ProjectorKind, Unit};
+    use crate::{Layout, Unit, items::ProjectorKind};
     let mut run = RunState::empty(
         Layout {
             field: 1,
@@ -241,14 +246,18 @@ fn purchases_count_rebates_separately_from_owned_copies() {
         run.set_offer(0, Some(ch));
         run.buy_shop_offer(0).unwrap();
     }
-    assert_eq!(run.coins(), 18);
-    assert_eq!(run.projector_uses(ProjectorKind::Perfect), 1);
+    assert_eq!(run.economy.coins(), 18);
+    assert_eq!(run.items.projector_uses(ProjectorKind::Perfect), 1);
     run.grant_reward_character(ch);
-    assert_eq!(run.projector_uses(ProjectorKind::Perfect), 1);
+    assert_eq!(run.items.projector_uses(ProjectorKind::Perfect), 1);
 }
 #[test]
 fn temporary_limits_preserve_reserves_and_expire_after_three_nodes() {
-    use crate::{EquipmentCatalog, Layout, PurchaseError, ReforgePool, Unit};
+    use crate::{
+        Layout, Unit,
+        items::{EquipmentCatalog, ReforgePool},
+        shop::PurchaseError,
+    };
     let mut run = RunState::empty(
         Layout {
             field: 1,
@@ -272,7 +281,7 @@ fn temporary_limits_preserve_reserves_and_expire_after_three_nodes() {
         });
     }
     pick(&mut run, 2, [101901, 102001, 101601]);
-    assert_eq!(run.bench().len(), 3);
+    assert_eq!(run.board.bench().len(), 3);
     assert!(run.has_overflow_occupants());
     let mut route = pick(&mut run, 2, [102001, 101601, 101401]);
     assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::ShopBlocked));
@@ -283,15 +292,15 @@ fn temporary_limits_preserve_reserves_and_expire_after_three_nodes() {
     for _ in 0..3 {
         route.advance(&mut run, |_| 0);
     }
-    assert!(run.shop_actions_blocked());
+    assert!(run.effects.shop_actions_blocked());
     route.advance(&mut run, |_| 0);
-    assert!(!run.shop_actions_blocked());
+    assert!(!run.effects.shop_actions_blocked());
     assert_eq!(
         (
-            run.bench().len(),
+            run.board.bench().len(),
             run.units().count(),
-            run.equipment().len(),
-            run.coins()
+            run.items.equipment().len(),
+            run.economy.coins()
         ),
         (5, 4, 3, 20)
     );
@@ -299,7 +308,7 @@ fn temporary_limits_preserve_reserves_and_expire_after_three_nodes() {
 
 #[test]
 fn market_counts_deals_and_fund_pays_once_on_level_crossing() {
-    use crate::{CardPool, Layout};
+    use crate::{Layout, shop::CardPool};
     let mut run = RunState::with_card_pool(
         Layout {
             field: 1,
@@ -312,7 +321,8 @@ fn market_counts_deals_and_fund_pays_once_on_level_crossing() {
     pick(&mut run, 10, [102201, 101501, 101602]);
     for cost in [3, 1, 1, 3] {
         assert!(
-            run.offers()
+            run.shop
+                .offers()
                 .iter()
                 .all(|ch| run.character_cost(ch.unwrap()) == cost)
         );
@@ -321,7 +331,7 @@ fn market_counts_deals_and_fund_pays_once_on_level_crossing() {
     assert_eq!(run.free_shop_refreshes(), 1);
     run.add_shop_xp(u32::MAX);
     run.add_shop_xp(5);
-    assert_eq!(run.coins(), 36);
+    assert_eq!(run.economy.coins(), 36);
 }
 
 #[test]
@@ -344,7 +354,7 @@ fn spending_and_entry_rewards_follow_node_transitions() {
     let mut route = pick(&mut run, 10, [100102, 100301, 100601]);
     route.index = 14;
     route.advance(&mut run, |_| 0);
-    assert_eq!(run.coins(), 21);
+    assert_eq!(run.economy.coins(), 21);
     assert_eq!(route.current().kind, super::super::NodeKind::Boss);
 }
 
@@ -360,7 +370,8 @@ fn rewards_use_the_visible_supply_and_grant_before_entry() {
     });
     route.take_supply(&mut run, &options, 1, |n| n - 1).unwrap();
     assert_eq!(
-        run.equipment()
+        run.items
+            .equipment()
             .iter()
             .map(|e| e.definition_id)
             .collect::<Vec<_>>(),
@@ -368,16 +379,16 @@ fn rewards_use_the_visible_supply_and_grant_before_entry() {
     );
     let mut route = pick(&mut run, 10, [100601, 100102, 100301]);
     route.index = 17;
-    let balance = run.coins();
+    let balance = run.economy.coins();
     route.advance(&mut run, |_| 0);
     assert_eq!(route.stage(), RouteStage::SupplyChoice);
-    assert_eq!(run.coins(), balance + 30);
+    assert_eq!(run.economy.coins(), balance + 30);
 
     let mut route = pick(&mut run, 10, [203501, 100102, 100301]);
     for expected in [&[11, 10, 12][..], &[11, 10, 12], &[11, 12]] {
         route.index = 10;
         route.advance(&mut run, |_| 0);
-        let start = run.equipment().len();
+        let start = run.items.equipment().len();
         assert!(
             route
                 .take_supply(&mut run, &[options[0]; 4], 0, |_| panic!())
@@ -390,7 +401,7 @@ fn rewards_use_the_visible_supply_and_grant_before_entry() {
         );
         route.take_supply(&mut run, &options, 1, |n| n - 1).unwrap();
         assert!(
-            run.equipment()[start..]
+            run.items.equipment()[start..]
                 .iter()
                 .map(|e| e.definition_id)
                 .eq(expected.iter().copied())
@@ -400,7 +411,7 @@ fn rewards_use_the_visible_supply_and_grant_before_entry() {
 
 #[test]
 fn purchase_requires_payment_before_rebate_and_consumes_rewards_once() {
-    use crate::{PurchaseError, effect::Trigger};
+    use crate::{effect::Trigger, shop::PurchaseError};
     let mut run = state();
     let ch = run.catalog().character_id(1, 0);
     run.bind_effects(
@@ -420,11 +431,11 @@ fn purchase_requires_payment_before_rebate_and_consumes_rewards_once() {
     );
     run.set_offer(0, Some(ch));
     assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::InsufficientCoins));
-    assert_eq!(run.offers()[0], Some(ch));
+    assert_eq!(run.shop.offers()[0], Some(ch));
     assert_eq!(run.effects.purchase_rewards(1, 1), (3, 1));
     run.set_coins(u32::MAX);
     run.buy_shop_offer(0).unwrap();
-    assert_eq!(run.coins(), u32::MAX);
+    assert_eq!(run.economy.coins(), u32::MAX);
     assert_eq!(run.effects.purchase_rewards(1, 1), (0, 0));
 }
 
@@ -436,10 +447,10 @@ fn branches_keep_purchase_counters_and_new_subscriptions_independent() {
     let mut second = first.clone();
     pick(&mut second, 17, [101202, 101001, 100403]);
     second.pay_for_units(5, 1, 0).unwrap();
-    assert_eq!((first.coins(), second.coins()), (0, 9));
+    assert_eq!((first.economy.coins(), second.economy.coins()), (0, 9));
     first.pay_for_units(5, 4, 0).unwrap();
     second.pay_for_units(5, 2, 0).unwrap();
-    assert_eq!((first.coins(), second.coins()), (6, 12));
+    assert_eq!((first.economy.coins(), second.economy.coins()), (6, 12));
     assert_eq!(
         (first.investments().len(), second.investments().len()),
         (1, 2)
@@ -448,7 +459,7 @@ fn branches_keep_purchase_counters_and_new_subscriptions_independent() {
 
 #[test]
 fn report_rewards_only_use_final_attempt_and_known_statistics() {
-    use crate::session::{BattleReport, BattleStats, MatchSession};
+    use crate::route::session::{BattleReport, BattleStats, MatchSession};
     let mut run = state();
     crate::tests::place_front(&mut run);
     run.set_health(crate::Health {
@@ -478,7 +489,7 @@ fn report_rewards_only_use_final_attempt_and_known_statistics() {
     assert!(
         game.finish_battle_with_report(
             old.id,
-            crate::NodeResult::Win,
+            crate::route::NodeResult::Win,
             100.,
             report,
             &mut vec![],
@@ -486,14 +497,14 @@ fn report_rewards_only_use_final_attempt_and_known_statistics() {
         )
         .is_err()
     );
-    let mut drops = vec![crate::CrystalDrop {
-        quality: crate::CrystalQuality::Blue,
+    let mut drops = vec![crate::items::CrystalDrop {
+        quality: crate::items::CrystalQuality::Blue,
         contents: Box::default(),
     }];
     assert_eq!(
         game.finish_battle(
             last.id,
-            crate::NodeResult::Win,
+            crate::route::NodeResult::Win,
             100.,
             &mut drops,
             |_| unreachable!()
@@ -503,11 +514,11 @@ fn report_rewards_only_use_final_attempt_and_known_statistics() {
         ))
     );
     assert_eq!(drops.len(), 1);
-    assert_eq!(game.run().pending_loot(), 0);
+    assert_eq!(game.run().crystals.pending_loot(), 0);
     let (paid, _) = game
         .finish_battle_with_report(
             last.id,
-            crate::NodeResult::Win,
+            crate::route::NodeResult::Win,
             100.,
             report,
             &mut vec![],
@@ -518,16 +529,16 @@ fn report_rewards_only_use_final_attempt_and_known_statistics() {
         (
             paid.gold.investment_gold,
             paid.shop_xp,
-            game.run().pending_loot()
+            game.run().crystals.pending_loot()
         ),
         (1, 4, 2)
     );
-    let loot = crate::CrystalDrop {
-        quality: crate::CrystalQuality::Blue,
-        contents: Box::new([crate::CrystalReward::Coins(1)]),
+    let loot = crate::items::CrystalDrop {
+        quality: crate::items::CrystalQuality::Blue,
+        contents: Box::new([crate::items::CrystalReward::Coins(1)]),
     };
     assert!(game.resolve_loot(loot).is_some());
-    assert_eq!(game.run().pending_loot(), 1);
+    assert_eq!(game.run().crystals.pending_loot(), 1);
 }
 
 #[test]
@@ -553,7 +564,7 @@ fn recruitment_books_keep_candidates_and_field_promotions_preserve_instances() {
     assert!(run.open_equipment_box(pos, 0).is_none());
     assert_eq!(run.hire_character(pos, 2), Some(offers[2]));
     pick(&mut run, 10, [102701, 102501, 100102]);
-    assert_eq!(run.front()[0], Some(id));
+    assert_eq!(run.board.front()[0], Some(id));
     assert_eq!(
         (
             run.character_cost(run.unit(id).character),
@@ -565,7 +576,10 @@ fn recruitment_books_keep_candidates_and_field_promotions_preserve_instances() {
 
 #[test]
 fn dice_follow_the_wearer_and_never_enter_the_bag_as_loot() {
-    use crate::{EquipmentCatalog, ReforgePool, tests::place_front};
+    use crate::{
+        items::{EquipmentCatalog, ReforgePool},
+        tests::place_front,
+    };
     let mut run = state().with_equipment_catalog(
         EquipmentCatalog::new(
             [],
@@ -575,9 +589,9 @@ fn dice_follow_the_wearer_and_never_enter_the_bag_as_loot() {
         .into(),
     );
     place_front(&mut run);
-    let unit = run.field()[0].unwrap();
+    let unit = run.board.field()[0].unwrap();
     pick(&mut run, 2, [130301, 100101, 100201]);
-    let dice = run.equipment()[0].instance_id;
+    let dice = run.items.equipment()[0].instance_id;
     let item = run.add_equipment(1);
     assert!(run.equip_from_bag(dice, unit));
     assert!(!run.equip_from_bag(item, unit));
@@ -585,20 +599,25 @@ fn dice_follow_the_wearer_and_never_enter_the_bag_as_loot() {
     assert_eq!(gear.len(), 3);
     assert_eq!(gear[1].definition_id, 8);
     assert_eq!(gear, run.battle_equipment(unit));
-    run.roll_dice_gear(|n| n - 1);
+    run.items
+        .roll_dice_gear(run.effects.modifiers().recommended_dice, |n| n - 1);
     assert_eq!(run.battle_equipment(unit)[1].definition_id, 9);
-    run.grant_consumable(crate::Consumable::PrivilegeCard);
-    assert!(run.use_privilege_card(run.consumables()[0].id, dice));
+    run.grant_consumable(crate::items::Consumable::PrivilegeCard);
+    assert!(run.use_privilege_card(run.items.consumables()[0].id, dice));
     assert!(run.equip_from_bag(dice, unit));
     run.prepare_battle_gear(&mut |n| n - 1, &mut vec![]);
     let gear = run.battle_equipment(unit);
     assert_eq!((gear.len(), gear[1].definition_id), (3, 12));
-    assert_eq!(run.equipment().len(), 2);
+    assert_eq!(run.items.equipment().len(), 2);
 }
 
 #[test]
 fn loss_threshold_and_reward_replacement_compose() {
-    use crate::{BenchOccupant, EquipmentBoxKind, EquipmentCatalog, Health, ReforgePool};
+    use crate::{
+        Health,
+        board::BenchOccupant,
+        items::{EquipmentBoxKind, EquipmentCatalog, ReforgePool},
+    };
     let mut run = state().with_equipment_catalog(
         EquipmentCatalog::new(
             [],
@@ -627,13 +646,19 @@ fn loss_threshold_and_reward_replacement_compose() {
         (1, RouteStage::NodeEntered)
     );
     assert!(low.insurance_available());
-    assert_eq!((low.coins(), low.effects.loss_gold(1)), (0, 5));
-    assert!(low.equipment().is_empty());
+    assert_eq!((low.economy.coins(), low.effects.loss_gold(1)), (0, 5));
+    assert!(low.items.equipment().is_empty());
     for _ in 0..3 {
-        assert!(low.bench().iter().all(Option::is_none));
+        assert!(low.board.bench().iter().all(Option::is_none));
         route.start_battle(&low).unwrap();
         route
-            .finish_combat_node(&mut low, crate::NodeResult::Win, 100., &mut vec![], |_| 0)
+            .finish_combat_node(
+                &mut low,
+                crate::route::NodeResult::Win,
+                100.,
+                &mut vec![],
+                |_| 0,
+            )
             .unwrap();
         if route.stage() == RouteStage::SupplyChoice {
             route.complete_supply(&mut low, |_| 0).unwrap();
@@ -642,16 +667,16 @@ fn loss_threshold_and_reward_replacement_compose() {
     fn basic_box(slot: &Option<BenchOccupant>) -> bool {
         matches!(slot, Some(BenchOccupant::Box(b)) if b.kind == EquipmentBoxKind::Basic)
     }
-    assert!(low.bench().iter().all(basic_box));
+    assert!(low.board.bench().iter().all(basic_box));
 
     pick(&mut run, 2, [130601, 100101, 100201]);
     run.apply_loss_rewards(11, &mut |_| panic!());
-    let before = run.coins();
+    let before = run.economy.coins();
     pick(&mut run, 2, [130701, 100101, 100201]);
     assert_eq!(run.health().current, 50);
-    assert_eq!(run.coins(), before + 5);
-    assert!(run.equipment().is_empty());
-    assert!(run.bench().iter().all(basic_box));
+    assert_eq!(run.economy.coins(), before + 5);
+    assert!(run.items.equipment().is_empty());
+    assert!(run.board.bench().iter().all(basic_box));
     assert_eq!(run.effects.loss_gold(19), 5);
 }
 
@@ -675,16 +700,16 @@ fn persistent_difficulty_and_recurring_grants_follow_the_node_kind() {
     assert_eq!(run.enemy_difficulty_delta(NodeKind::Encounter), -7);
     assert_eq!(run.enemy_difficulty_delta(NodeKind::Boss), -7);
     assert_eq!(run.enemy_difficulty_delta(NodeKind::Supply), 0);
-    let before = run.coins();
+    let before = run.economy.coins();
     pick(&mut run, 2, [200101, 100101, 100201]);
-    assert_eq!(run.coins(), before + 4);
+    assert_eq!(run.economy.coins(), before + 4);
     run.enter_investment_node(&mut |_| panic!());
-    assert_eq!(run.coins(), before + 6);
+    assert_eq!(run.economy.coins(), before + 6);
 }
 
 #[test]
 fn shop_star_rolls_reserve_and_return_extra_copies_once() {
-    use crate::{CardPool, Layout};
+    use crate::{Layout, shop::CardPool};
     let pool = CardPool::new(crate::tests::catalog([1, 0, 0, 0, 0], 3));
     let ch = pool.character_id(1, 0);
     let stock = pool.remaining(ch);
@@ -697,7 +722,7 @@ fn shop_star_rolls_reserve_and_return_extra_copies_once() {
         pool,
     );
     pick(&mut run, 2, [200801, 100101, 100201]);
-    assert_eq!(run.shop_unit(0).unwrap().stars, 2);
+    assert_eq!(run.shop.unit(0).unwrap().stars, 2);
     assert_eq!(run.card_pool().unwrap().remaining(ch), stock - 3);
     run.set_shop_locked(true);
     run.auto_refresh_shop(|_| panic!());
@@ -708,7 +733,7 @@ fn shop_star_rolls_reserve_and_return_extra_copies_once() {
 
 #[test]
 fn timed_refresh_stops_after_seven_and_failed_purchases_keep_promotion() {
-    use crate::{CardPool, Layout, session::MatchSession};
+    use crate::{Layout, route::session::MatchSession, shop::CardPool};
     let pool = CardPool::new(crate::tests::catalog([1, 0, 0, 1, 0], 3));
     let four = pool.character_id(4, 0);
     let stock = pool.remaining(four);
@@ -741,8 +766,8 @@ fn timed_refresh_stops_after_seven_and_failed_purchases_keep_promotion() {
 
 #[test]
 fn golden_investment_overrides_prismatic_environment_for_both_bonus_choices() {
-    use crate::environment::QualityRule;
-    use crate::route::EnvironmentRoute;
+    use crate::{environment::QualityRule, route::EnvironmentRoute};
+
     let mut run = state();
     let mut route = RouteProgress {
         index: 2,
@@ -814,17 +839,17 @@ fn deferred_principal_and_capped_stats_are_applied_once() {
     let mut run = state();
     run.set_coins(500);
     let mut route = pick(&mut run, 10, [202501, 100102, 100301]);
-    assert_eq!(run.coins(), 0);
+    assert_eq!(run.economy.coins(), 0);
     for _ in 0..5 {
         route.advance(&mut run, |_| 0);
         if route.stage() == RouteStage::SupplyChoice {
             route.complete_supply(&mut run, |_| 0).unwrap();
         }
     }
-    assert_eq!(run.coins(), 570);
+    assert_eq!(run.economy.coins(), 570);
     pick(&mut run, 2, [202801, 100101, 100201]);
     pick(&mut run, 2, [203001, 100101, 100201]);
-    let stats = crate::session::BattleStats {
+    let stats = crate::route::session::BattleStats {
         peak_power: 500,
         remaining_av: 150,
         ..Default::default()
@@ -838,15 +863,20 @@ fn deferred_principal_and_capped_stats_are_applied_once() {
 }
 
 fn investment_run() -> RunState {
-    use crate::{CardPool, EquipmentCatalog, Health, Layout, ReforgePool};
+    use crate::{
+        Health, Layout,
+        items::{EquipmentCatalog, ReforgePool},
+        shop::CardPool,
+        traits::{ChimeraKind::Exclusive, TraitKind::Faction},
+    };
     let roles = crate::generated_run_catalog::ROLES_BY_COST;
     let mut catalog = crate::tests::catalog(roles.map(<[u32]>::len), 4);
     let definitions = std::sync::Arc::get_mut(&mut catalog).unwrap();
     definitions.bind_s2_roles(&roles.concat()).unwrap();
     definitions
-        .define_s2_trait(100402, crate::TraitKind::Faction, [1, 4, 5])
+        .define_s2_trait(100402, crate::traits::TraitKind::Faction, [1, 4, 5])
         .unwrap();
-    use crate::{ChimeraKind::Exclusive, TraitKind::Faction};
+
     let garden = definitions
         .define_s2_trait(100202, Faction, [3, 5, 7, 10])
         .unwrap();
@@ -860,7 +890,7 @@ fn investment_run() -> RunState {
     for &(id, tiers) in crate::generated_run_catalog::TRAIT_LAYERS {
         if matches!(id, 200602 | 200802 | 200902) {
             definitions
-                .define_s2_trait(id, crate::TraitKind::Style, tiers)
+                .define_s2_trait(id, crate::traits::TraitKind::Style, tiers)
                 .unwrap();
         }
     }
@@ -900,7 +930,7 @@ fn trait_investments_use_actual_members_and_per_battle_counts() {
     use crate::{
         Position::Field,
         Unit,
-        session::{MatchSession, TraitRules},
+        route::session::{MatchSession, TraitRules},
     };
     let mut run = investment_run();
     assert!(run.set_shop_progress(8, 0));
@@ -920,11 +950,11 @@ fn trait_investments_use_actual_members_and_per_battle_counts() {
     for (group, count) in [(200602, 4), (200802, 4), (200902, 3)] {
         let group = run.catalog().s2_trait(group).unwrap();
         for slot in [0, 1, 4, 5].into_iter().take(count) {
-            let ch = run.unit(run.field()[slot].unwrap()).character;
+            let ch = run.unit(run.board.field()[slot].unwrap()).character;
             run.add_extra_trait(ch, group);
         }
     }
-    let king = run.field()[1].unwrap();
+    let king = run.board.field()[1].unwrap();
     let piece = run.add_equipment(350201);
     assert!(run.equip_from_bag(piece, king));
     route.sync_version(&run);
@@ -986,7 +1016,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
         let mut run = baseline.clone();
         if id.id() == 104101 {
             use crate::{
-                session::MatchSession,
+                route::session::MatchSession,
                 spotlight::{Round, SpotlightMode, SpotlightOption, SpotlightRules},
             };
             assert!(
@@ -997,7 +1027,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 reselection: true,
                 ..Default::default()
             });
-            let target = run.front()[0].unwrap();
+            let target = run.board.front()[0].unwrap();
             for (index, plane) in [(8, 1), (15, 2)] {
                 let mut session = MatchSession::new(
                     run,
@@ -1017,7 +1047,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                     .choose(session.preparation().unwrap(), plane, 0, target, &mut |_| 0)
                     .unwrap();
                 run = session.run().clone();
-                assert_eq!(run.spotlight_vacancies(), 0);
+                assert_eq!(run.spotlights.vacancies(), 0);
             }
             assert_eq!(run.spotlight_difficulty(), 6);
         }
@@ -1069,19 +1099,19 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             253901 => {
                 use crate::{
                     Position::{Bench, Field},
-                    PositionError::MovementLocked,
+                    board::PositionError::MovementLocked,
                 };
-                let first = run.front()[0].unwrap();
+                let first = run.board.front()[0].unwrap();
                 let ch = run.unit(first).character;
                 assert!(run.can_sell_unit(first));
                 run.finish_member_battle(true, false, &mut |_| 0);
-                assert!(run.is_retained(first));
+                assert!(run.effects.is_retained(first));
                 assert_eq!(run.sell_unit(first), 0);
                 assert_eq!(run.set_position(Field(0), None), Err(MovementLocked));
                 assert_eq!(run.swap_positions(Bench(0), Field(0)), Err(MovementLocked));
                 run.swap_positions(Field(0), Field(1)).unwrap();
                 run.grant_reward_character(ch);
-                let copy = run.bench()[0].unwrap().unit().unwrap();
+                let copy = run.board.bench()[0].unwrap().unit().unwrap();
                 assert!(run.can_sell_unit(copy));
                 assert_eq!(run.swap_positions(Field(1), Bench(0)), Err(MovementLocked));
                 run.grant_reward_character(ch);
@@ -1100,7 +1130,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 } else {
                     (4, Prismatic, 103)
                 };
-                assert_eq!(run.coins(), coins);
+                assert_eq!(run.economy.coins(), coins);
                 assert_eq!(route.scheduled_choices.len(), 1);
                 assert_eq!(
                     route.scheduled_choices[0].due,
@@ -1129,7 +1159,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 assert_eq!(copies(&run), 9);
             }
             104301 | 254001 => {
-                use crate::{Position::Field, ProjectorKind::Intern};
+                use crate::{Position::Field, items::ProjectorKind::Intern};
                 let interns = id.id() == 104301;
                 let cost = if interns { 1 } else { 5 };
                 assert!(run.set_shop_progress(5, 0));
@@ -1142,22 +1172,22 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 let b = run.member_investment_bonuses(unit).unwrap();
                 assert_eq!((b.power, b.damage), if interns { (8, 0) } else { (15, 15) });
                 assert_eq!(
-                    run.member_investment_bonuses(run.front()[0].unwrap())
+                    run.member_investment_bonuses(run.board.front()[0].unwrap())
                         .unwrap()
                         .power,
                     0
                 );
                 for _ in 0..4 {
-                    assert_eq!(run.projector_uses(Intern), u32::from(interns));
+                    assert_eq!(run.items.projector_uses(Intern), u32::from(interns));
                     run.enter_investment_node(&mut |_| 0);
                 }
                 assert_eq!(
-                    (run.projector_uses(Intern), run.shop_experience()),
+                    (run.items.projector_uses(Intern), run.economy.experience()),
                     if interns { (3, 0) } else { (0, 8) }
                 );
             }
             340401 => {
-                let unit = run.front()[0].unwrap();
+                let unit = run.board.front()[0].unwrap();
                 let recruits: std::collections::HashSet<_> = run
                     .units()
                     .filter(|(id, _)| *id != unit)
@@ -1167,23 +1197,23 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 let item = run.add_aha_equipment(35030104).unwrap();
                 assert!(run.equip_aha_on_character(item, unit));
                 assert!(!run.equip_aha_on_character(item, unit));
-                assert!(run.aha_bag().is_empty());
-                assert!(run.equipment()[0].worn_by(unit));
+                assert!(run.items.aha_bag().is_empty());
+                assert!(run.items.equipment()[0].worn_by(unit));
                 run.items.return_to_bag(unit);
-                assert!(run.equipment().is_empty());
-                assert_eq!(run.aha_bag()[0].instance_id, item);
-                let handle = run.effect_records().last().unwrap().handle;
+                assert!(run.items.equipment().is_empty());
+                assert_eq!(run.items.aha_bag()[0].instance_id, item);
+                let handle = run.effects.records().last().unwrap().handle;
                 assert!(run.set_effect_active(handle, false));
                 assert!(!run.equip_aha_on_character(item, unit));
-                assert_eq!(run.aha_bag()[0].instance_id, item);
+                assert_eq!(run.items.aha_bag()[0].instance_id, item);
                 assert!(run.set_effect_active(handle, true));
                 let basic = run.add_aha_equipment(350201).unwrap();
                 assert!(run.equip_aha_on_character(basic, unit));
                 let normal = run.add_equipment(350204);
                 assert!(run.equip_from_bag(normal, unit));
                 run.sell_unit(unit);
-                assert_eq!(run.equipment()[0].definition_id, 35030104);
-                assert_eq!(run.aha_bag().len(), 1);
+                assert_eq!(run.items.equipment()[0].definition_id, 35030104);
+                assert_eq!(run.items.aha_bag().len(), 1);
             }
             254101 => {
                 let b = run.investment_bonuses();
@@ -1194,7 +1224,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             352101 | 352102 => {
                 let (gold, rolls) = if id.id() == 352101 { (10, 5) } else { (14, 7) };
                 assert_eq!(
-                    (run.coins(), run.free_shop_refreshes()),
+                    (run.economy.coins(), run.free_shop_refreshes()),
                     (100 + gold, rolls)
                 );
                 let original = run.catalog().character_id(2, 1);
@@ -1217,18 +1247,22 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 assert_eq!(run.unit(b).character, original);
             }
             104001 => {
-                assert_eq!(run.employee_projector_uses(), 1);
+                assert_eq!(
+                    run.items
+                        .projector_uses(crate::items::ProjectorKind::Employee),
+                    1
+                );
                 let character = run.catalog().character_id(2, 1);
                 for stars in [3, 3, 2, 2, 2] {
                     run.grant_reward_unit(crate::Unit { character, stars });
                 }
-                assert_eq!(run.coins(), 105);
+                assert_eq!(run.economy.coins(), 105);
                 assert!(
                     run.units()
                         .any(|(_, u)| u.character == character && u.stars == 4)
                 );
             }
-            204701 => assert_eq!(run.equipment().len(), 2),
+            204701 => assert_eq!(run.items.equipment().len(), 2),
             204801..=204803 => {
                 let value = |r: &RunState| {
                     r.units()
@@ -1249,24 +1283,24 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                         roll
                     });
                     assert_eq!(bounds, [2, run.recruitable(expected, 1).count()]);
-                    let id = r.bench()[0].unwrap().unit().unwrap();
+                    let id = r.board.bench()[0].unwrap().unit().unwrap();
                     assert_eq!(r.character_cost(r.unit(id).character), expected);
                 }
             }
             205001 => assert_eq!(
                 (
-                    run.extra_spotlight_changes(),
-                    run.free_spotlight_refreshes()
+                    run.spotlights.extra_changes(),
+                    run.spotlights.free_refreshes()
                 ),
                 (1, 10)
             ),
             205101 | 205102 => {
                 use crate::{
-                    session::{Decision, MatchSession},
+                    route::session::{Decision, MatchSession},
                     spotlight::{Round, SpotlightMode, SpotlightOption},
                 };
                 let n = if plane == 1 { 3 } else { 6 };
-                assert_eq!(run.free_spotlight_refreshes(), n);
+                assert_eq!(run.spotlights.free_refreshes(), n);
                 let option = |id| SpotlightOption {
                     id,
                     difficulty: 0,
@@ -1293,8 +1327,8 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 let r = session.run();
                 assert_eq!(
                     (
-                        r.coins(),
-                        r.free_spotlight_refreshes(),
+                        r.economy.coins(),
+                        r.spotlights.free_refreshes(),
                         r.free_shop_refreshes()
                     ),
                     (99, 0, n + 1)
@@ -1302,19 +1336,19 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             }
             304701 | 304702 => {
                 assert_eq!(
-                    run.bench().iter().flatten().count(),
+                    run.board.bench().iter().flatten().count(),
                     if plane == 1 { 2 } else { 3 }
                 );
                 run.grant_plane_items(2, &mut |_| 0);
-                let basic = run.equipment()[0].instance_id;
+                let basic = run.items.equipment()[0].instance_id;
                 assert_eq!(run.equipment_sale_price(basic), Some(7));
-                let unit = run.field()[0].unwrap();
+                let unit = run.board.field()[0].unwrap();
                 assert!(run.equip_from_bag(basic, unit));
                 assert_eq!(run.sell_equipment(basic), None);
-                let before = run.coins();
+                let before = run.economy.coins();
                 let price = baseline.sale_price(unit);
                 assert_eq!(run.sell_unit(unit), price);
-                assert_eq!(run.coins(), before + price);
+                assert_eq!(run.economy.coins(), before + price);
                 assert_eq!(run.equipment_sale_price(basic), Some(7));
                 for (definition, price) in [
                     (350208, 7),
@@ -1324,41 +1358,41 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                     (350701, 28),
                 ] {
                     let item = run.add_equipment(definition);
-                    let before = run.coins();
+                    let before = run.economy.coins();
                     assert_eq!(run.equipment_sale_price(item), Some(price));
                     assert_eq!(run.sell_equipment(item), Some(price));
-                    assert_eq!(run.coins(), before + price);
+                    assert_eq!(run.economy.coins(), before + price);
                     assert_eq!(run.sell_equipment(item), None);
                 }
                 for definition in [350601, 352101, 352201, 353001, 353101, 353201, 353301] {
                     let item = run.add_equipment(definition);
-                    let before = run.coins();
+                    let before = run.economy.coins();
                     assert_eq!(run.equipment_sale_price(item), None);
                     assert_eq!(run.sell_equipment(item), None);
-                    assert_eq!(run.coins(), before);
+                    assert_eq!(run.economy.coins(), before);
                 }
                 assert_eq!(run.population_limit(), baseline.population_limit());
             }
             104101 => {
                 use crate::{
-                    session::MatchSession,
+                    route::session::MatchSession,
                     spotlight::{Round, SpotlightMode, SpotlightOption},
                 };
                 assert_eq!(
                     (
-                        run.owned_spotlights().count(),
+                        run.spotlights.owned().count(),
                         run.spotlight_difficulty(),
-                        run.spotlight_vacancies(),
-                        run.extra_spotlight_changes()
+                        run.spotlights.vacancies(),
+                        run.spotlights.extra_changes()
                     ),
                     (0, 0, 2, 2)
                 );
-                assert_eq!(run.spotlight_history().len(), 2);
+                assert_eq!(run.spotlights.history().len(), 2);
                 for i in 0..2 {
-                    let h = run.spotlight_history()[i].handle;
+                    let h = run.spotlights.history()[i].handle;
                     assert!(!run.set_effect_active(h, true));
                 }
-                let target = run.front()[0].unwrap();
+                let target = run.board.front()[0].unwrap();
                 let mut session = MatchSession::new(run, route).unwrap();
                 let options = [1, 2].map(|id| SpotlightOption {
                     id,
@@ -1373,37 +1407,41 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 };
                 // 放弃首轮只消耗第二位面的账号机会，空位留到真正选入时填补。
                 Round::open(&mut session, SpotlightMode::Recast, options).unwrap();
-                assert_eq!(session.run().extra_spotlight_changes(), 2);
-                assert_eq!(session.run().spotlight_vacancies(), 2);
+                assert_eq!(session.run().spotlights.extra_changes(), 2);
+                assert_eq!(session.run().spotlights.vacancies(), 2);
                 choose(&mut session, SpotlightMode::Recast);
-                let handle = session.run().owned_spotlights().next().unwrap().handle;
+                let handle = session.run().spotlights.owned().next().unwrap().handle;
                 choose(&mut session, SpotlightMode::Reselect(handle));
-                assert_eq!(session.run().extra_spotlight_changes(), 0);
-                assert_eq!(session.run().spotlight_vacancies(), 1);
+                assert_eq!(session.run().spotlights.extra_changes(), 0);
+                assert_eq!(session.run().spotlights.vacancies(), 1);
                 assert!(!session.can_offer_spotlights(SpotlightMode::Recast));
 
                 session
                     .preparation()
                     .unwrap()
-                    .grant_spotlight_credits(1, 10);
+                    .spotlights
+                    .grant_credits(1, 10);
                 choose(&mut session, SpotlightMode::Recast);
                 assert_eq!(session.run().spotlight_difficulty(), 2);
-                assert_eq!(session.run().spotlight_vacancies(), 0);
+                assert_eq!(session.run().spotlights.vacancies(), 0);
                 assert!(!session.can_offer_spotlights(SpotlightMode::Recast));
             }
             352901 => {
                 assert_eq!(run.population_limit(), baseline.population_limit() + 2);
                 assert_eq!(run.field_slot_limit(), baseline.field_slot_limit() + 2);
-                assert_eq!(run.preview_combat_health(10, 0, 0).remaining, 70);
+                assert_eq!(
+                    crate::effect::CombatHealth::preview(&run, 10, 0, 0).remaining,
+                    70
+                );
                 assert!((run.investment_bonuses().damage_reduction.percent() - 4.).abs() < 1e-5);
-                let handle = run.effect_records().last().unwrap().handle;
+                let handle = run.effects.records().last().unwrap().handle;
                 assert!(run.set_effect_active(handle, false));
                 assert_eq!(run.population_limit(), baseline.population_limit());
-                assert!(run.field_slots().eq(baseline.field_slots()));
+                assert!(run.board.field_slots().eq(baseline.board.field_slots()));
             }
             340301 => {
                 assert!(run.set_shop_progress(4, 0));
-                let first = run.unit(run.front()[0].unwrap()).character;
+                let first = run.unit(run.board.front()[0].unwrap()).character;
                 let other = run.catalog().character_id(2, 1);
                 let unit = run.insert_unit(crate::Unit {
                     character: other,
@@ -1420,7 +1458,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 assert_eq!(run.network_progress(), Some((3, 2)));
                 run.record_battle_goals(&mut |_| 0);
                 assert_eq!(run.network_progress(), Some((3, 3)));
-                assert_eq!(run.next_investment_crystal().unwrap().orb_id, Some(121012));
+                assert_eq!(run.crystals.next_investment().unwrap().orb_id, Some(121012));
             }
             104201 => {
                 use InvestmentQuality::*;
@@ -1448,16 +1486,17 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             }
             240101 => {
                 assert!(
-                    run.consumables()
+                    run.items
+                        .consumables()
                         .iter()
-                        .any(|item| item.kind == crate::Consumable::ChimeraProjector)
+                        .any(|item| item.kind == crate::items::Consumable::ChimeraProjector)
                 );
-                let level = run.shop_level();
+                let level = run.economy.level();
                 run.add_shop_xp(30);
-                let levels = u32::from(run.shop_level() - level);
+                let levels = u32::from(run.economy.level() - level);
                 assert!(levels > 1);
                 assert_eq!(
-                    (run.garden().unwrap().energy(), run.coins()),
+                    (run.traits.garden().unwrap().energy(), run.economy.coins()),
                     (2 * levels, 100 + 6 * levels)
                 );
             }
@@ -1468,7 +1507,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                     .catalog()
                     .s2_trait(if fleet { 100102 } else { 100502 })
                     .unwrap();
-                let first = run.front()[0].unwrap();
+                let first = run.board.front()[0].unwrap();
                 run.add_extra_trait(run.unit(first).character, trait_id);
                 let character = run.catalog().character_id(2, 1);
                 run.add_extra_trait(character, trait_id);
@@ -1488,7 +1527,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                         crate::generated_run_catalog::s2_privilege(35030104),
                         Some(gear[0].definition_id)
                     );
-                    assert_eq!(run.equipment()[0].definition_id, 350201);
+                    assert_eq!(run.items.equipment()[0].definition_id, 350201);
                 } else {
                     let (amount, damage) = if id.id() == 240401 {
                         (60, 200.)
@@ -1497,16 +1536,17 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                     };
                     let traits = run.investment_bonuses().traits;
                     assert_eq!(traits.train_damage(100.), damage);
-                    let train = run.trailblaze_shop().unwrap().train().unwrap();
+                    let train = run.traits.trailblaze_shop().unwrap().train().unwrap();
                     assert_eq!(
                         traits.train_multiplier(&train),
                         if id.id() == 240401 { 5. } else { 6. }
                     );
                     run.grant_plane_items(2, &mut |_| 0);
-                    assert_eq!(run.trailblaze_shop().unwrap().power(), 2 * amount);
+                    assert_eq!(run.traits.trailblaze_shop().unwrap().power(), 2 * amount);
                     assert!(run.show_trailblaze_shop(&mut |_| 0));
                     let offers = |r: &RunState| {
-                        r.trailblaze_shop()
+                        r.traits
+                            .trailblaze_shop()
                             .unwrap()
                             .offers()
                             .map(|(i, _)| i)
@@ -1518,7 +1558,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                     let replenished = offers(&run);
                     assert_eq!(replenished.len(), 4);
                     assert_eq!(replenished[1..], indices[1..]);
-                    run.close_trailblaze_shop();
+                    run.traits.close_trailblaze_shop();
                     assert!(run.show_trailblaze_shop(&mut |_| panic!()));
                     assert_eq!(offers(&run), replenished);
                 }
@@ -1545,14 +1585,14 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 let mut expected = baseline.clone();
                 expected.add_shop_xp(30);
                 assert_eq!(
-                    (run.shop_level(), run.shop_experience()),
-                    (expected.shop_level(), expected.shop_experience())
+                    (run.economy.level(), run.economy.experience()),
+                    (expected.economy.level(), expected.economy.experience())
                 );
                 let before = (
-                    run.coins(),
+                    run.economy.coins(),
                     run.win_streak(),
-                    run.shop_level(),
-                    run.shop_experience(),
+                    run.economy.level(),
+                    run.economy.experience(),
                 );
                 for (idx, remaining) in [("2-2", 1), ("2-4", 0)] {
                     assert_eq!(route.current().id, idx);
@@ -1564,13 +1604,13 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                     assert_eq!(
                         before,
                         (
-                            run.coins(),
+                            run.economy.coins(),
                             run.win_streak(),
-                            run.shop_level(),
-                            run.shop_experience()
+                            run.economy.level(),
+                            run.economy.experience()
                         )
                     );
-                    assert_eq!(run.remaining_battle_skips(), remaining);
+                    assert_eq!(run.effects.remaining_battle_skips(), remaining);
                     if route.stage() == RouteStage::SupplyChoice {
                         route.complete_supply(&mut run, |_| 0).unwrap();
                     }
@@ -1580,9 +1620,10 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             }
             203601 => {
                 let mut recruited = run
+                    .board
                     .bench()
                     .iter()
-                    .chain(run.overflow())
+                    .chain(run.board.overflow())
                     .flatten()
                     .filter_map(|v| v.unit())
                     .map(|unit| run.unit(unit).character)
@@ -1594,31 +1635,32 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 assert!(recruited.is_empty());
             }
             231701 => {
-                assert_eq!(run.coins(), 115);
-                let card = crate::Consumable::PrivilegeCard;
+                assert_eq!(run.economy.coins(), 115);
+                let card = crate::items::Consumable::PrivilegeCard;
                 run.grant_consumable(card);
                 let trash = run.add_equipment(352101);
-                assert!(run.use_privilege_card(run.consumables()[0].id, trash));
-                assert_eq!(run.coins(), 130);
+                assert!(run.use_privilege_card(run.items.consumables()[0].id, trash));
+                assert_eq!(run.economy.coins(), 130);
                 run.remove_equipment(0);
                 run.grant_equipment(352201);
-                assert_eq!(run.coins(), 478);
+                assert_eq!(run.economy.coins(), 478);
                 run.grant_equipment(352201);
-                assert_eq!(run.coins(), 493);
+                assert_eq!(run.economy.coins(), 493);
             }
             260601 => {
-                assert_eq!(run.coins(), 108);
+                assert_eq!(run.economy.coins(), 108);
                 assert_eq!(
                     run.enemy_difficulty_delta(NodeKind::Battle),
-                    run.difficulty().investment_difficulty_rate() - 5
+                    run.shop.difficulty().investment_difficulty_rate() - 5
                 );
             }
             303501 => {
-                let boss = crate::CompletedNode::Boss(crate::NodeResult::Win);
+                let boss = crate::route::CompletedNode::Boss(crate::route::NodeResult::Win);
                 run.settle_node(boss, 0);
                 run.settle_node(boss, 0);
                 assert!(
-                    run.equipment()
+                    run.items
+                        .equipment()
                         .iter()
                         .map(|gear| gear.definition_id)
                         .eq(crate::generated_run_catalog::BASIC_EQUIPMENT)
@@ -1630,31 +1672,32 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                     character,
                     stars: 4,
                 });
-                let value = run.sale_price(run.field()[0].unwrap()) + run.sale_price(extra);
-                let boss = crate::CompletedNode::Boss(crate::NodeResult::Win);
+                let value = run.sale_price(run.board.field()[0].unwrap()) + run.sale_price(extra);
+                let boss = crate::route::CompletedNode::Boss(crate::route::NodeResult::Win);
                 assert_eq!(run.preview_node(boss, 0).gold.investment_gold, value);
                 assert_eq!(run.settle_node(boss, 0).gold.investment_gold, value);
                 assert_eq!(run.settle_node(boss, 0).gold.investment_gold, 0);
-                assert!(run.has_unit(extra));
+                assert!(run.units.contains(extra));
                 let before = run.free_shop_refreshes();
                 run.enter_investment_node(&mut |_| 0);
                 assert_eq!(run.free_shop_refreshes(), before + 1);
             }
             303801 => {
-                assert_eq!((run.coins(), run.health().current), (90, 100));
+                assert_eq!((run.economy.coins(), run.health().current), (90, 100));
                 for (balance, expected) in [(0, 1), (23, 23), (u32::MAX, 100)] {
                     let mut r = baseline.clone();
                     r.set_coins(balance);
                     pick(&mut r, 2, [303801, 100101, 100201]);
-                    assert_eq!((r.coins(), r.health().current), (90, expected));
+                    assert_eq!((r.economy.coins(), r.health().current), (90, expected));
                 }
             }
             332401 => {
-                assert_eq!(run.coins(), 568);
-                let npc = run.npcs().last().unwrap();
+                assert_eq!(run.economy.coins(), 568);
+                let npc = run.board.npcs().last().unwrap();
                 assert_eq!((npc.npc_id, npc.equipment), (903, [Some(352201); 3]));
                 assert!(
-                    run.equipment()
+                    run.items
+                        .equipment()
                         .iter()
                         .map(|e| e.definition_id)
                         .eq([352201; 6])
@@ -1668,9 +1711,9 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 assert!(!b.should_execute(max / 100 * 16, max));
                 assert!(b.should_execute(max / 100 * 16 - 1, max));
             }
-            331701 => assert_eq!(run.remaining_full_supplies(), 99),
+            331701 => assert_eq!(run.effects.remaining_full_supplies(), 99),
             351901 => {
-                use crate::session::WaveTarget;
+                use crate::route::session::WaveTarget;
                 let b = run.investment_bonuses();
                 let normal = WaveTarget {
                     current_hp: 30.,
@@ -1686,16 +1729,23 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 assert_eq!(b.hammer_strike(100., &[normal]), Some((0, 999999.)));
             }
             103701 => {
-                assert_eq!((run.shop_level(), run.shop_experience()), (7, 4));
+                assert_eq!((run.economy.level(), run.economy.experience()), (7, 4));
                 for (level, coins) in [(7, 4), (8, 3), (9, 3)] {
                     assert!(run.set_shop_progress(level, 0));
-                    assert_eq!(run.shop_xp_price(), crate::ShopXpPrice::Coins(coins));
+                    assert_eq!(
+                        run.shop_xp_price(),
+                        crate::transaction::ShopXpPrice::Coins(coins)
+                    );
                 }
             }
             103802 => {
-                use crate::session::EncounterPool::*;
+                use crate::route::session::EncounterPool::*;
                 assert_eq!(
-                    (run.health().current, run.health().maximum, run.coins()),
+                    (
+                        run.health().current,
+                        run.health().maximum,
+                        run.economy.coins()
+                    ),
                     (100, 110, 106)
                 );
                 for (pool, high) in [(Standard, 3), (RiskHedge, 4), (AllFour, 4)] {
@@ -1704,7 +1754,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 }
             }
             103901 => {
-                use crate::session::{Action, ActionResult, EncounterPool, MatchSession};
+                use crate::route::session::{Action, ActionResult, EncounterPool, MatchSession};
                 route.index = 6;
                 let mut game = MatchSession::new(run, route).unwrap().into_decisions(|_| 0);
                 game.step(
@@ -1734,34 +1784,35 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             }
             131201 => {
                 assert_eq!(
-                    (run.coins(), run.equipment()[0].definition_id),
+                    (run.economy.coins(), run.items.equipment()[0].definition_id),
                     (108, 352101)
                 );
-                let owner = run.field()[0].unwrap();
-                assert!(run.equip_from_bag(run.equipment()[0].instance_id, owner));
-                let mut game = crate::session::MatchSession::new(run, route).unwrap();
+                let owner = run.board.field()[0].unwrap();
+                assert!(run.equip_from_bag(run.items.equipment()[0].instance_id, owner));
+                let mut game = crate::route::session::MatchSession::new(run, route).unwrap();
                 let b = game.start_battle(|| 1).unwrap();
                 let gear = game.battle_roster(b.id).unwrap().members[0].trash_bonuses();
                 assert_eq!((gear.front_power, gear.speed, gear.lucky_damage), (3, 3, 3));
             }
             331501 => {
-                let unit = run.field()[0].unwrap();
-                let dice = run.equipment()[0];
+                let unit = run.board.field()[0].unwrap();
+                let dice = run.items.equipment()[0];
                 assert_eq!(dice.definition_id, 35040404);
                 assert!(run.equip_from_bag(dice.instance_id, unit));
-                run.roll_dice_gear(|n| n - 1);
+                run.items
+                    .roll_dice_gear(run.effects.modifiers().recommended_dice, |n| n - 1);
                 let gear = run.battle_equipment(unit);
                 assert_eq!((gear[1].definition_id, gear[2].definition_id), (24, 24));
                 assert!(run.use_wrench(unit));
-                assert_eq!(run.equipment().len(), 1);
+                assert_eq!(run.items.equipment().len(), 1);
             }
             303201 => {
-                let npc = run.npcs()[1];
+                let npc = run.board.npcs()[1];
                 assert_eq!((npc.npc_id, npc.equipment), (901, [None; 3]));
-                assert_eq!(npc.field, run.field().len() - 1);
-                assert_eq!(run.coins(), 300);
+                assert_eq!(npc.field, run.board.field().len() - 1);
+                assert_eq!(run.economy.coins(), 300);
                 run.enter_investment_node(&mut |_| panic!());
-                assert_eq!(run.coins(), 500);
+                assert_eq!(run.economy.coins(), 500);
             }
             130901 | 231501 | 331601 => {
                 for entry in 0..=8 {
@@ -1773,13 +1824,16 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                         231501 => 1,
                         _ => 1 + entry / 4,
                     };
-                    assert_eq!(run.lucky_tokens(), expected);
+                    assert_eq!(run.items.lucky_tokens(), expected);
                 }
-                assert_eq!(run.coins(), if id.id() == 231501 { 103 } else { 100 });
+                assert_eq!(
+                    run.economy.coins(),
+                    if id.id() == 231501 { 103 } else { 100 }
+                );
             }
             253101 => {
                 use crate::Position::Field;
-                let unit = run.field()[0].unwrap();
+                let unit = run.board.field()[0].unwrap();
                 let front = run.member_investment_bonuses(unit).unwrap();
                 assert_eq!(
                     (front.effective_eidolon(3), front.effective_eidolon(6)),
@@ -1794,16 +1848,19 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             }
             131001 | 203501 => {
                 assert_eq!(
-                    (run.supply_group_count(false), run.supply_group_count(true)),
+                    (
+                        run.effects.supply_group_count(false),
+                        run.effects.supply_group_count(true)
+                    ),
                     (2, 3)
                 );
                 let rounds = if id.id() == 131001 { 1 } else { 2 };
                 for remaining in (1..=rounds).rev() {
-                    assert_eq!(run.remaining_full_supplies(), remaining);
+                    assert_eq!(run.effects.remaining_full_supplies(), remaining);
                     run.finish_supply();
                 }
-                assert_eq!(run.remaining_full_supplies(), 0);
-                assert_eq!(run.supply_group_count(true), 3);
+                assert_eq!(run.effects.remaining_full_supplies(), 0);
+                assert_eq!(run.effects.supply_group_count(true), 3);
             }
             151201 => {
                 let b = run.investment_bonuses();
@@ -1847,29 +1904,32 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             }
             231201 | 231301 => {
                 let expected = if id.id() == 231201 { 350601 } else { 350602 };
-                assert_eq!(run.equipment()[0].definition_id, expected);
+                assert_eq!(run.items.equipment()[0].definition_id, expected);
                 for boxes in [0, 0, 1, 1] {
                     run.enter_investment_node(&mut |_| panic!());
-                    assert_eq!(run.bench().iter().flatten().count(), boxes);
+                    assert_eq!(run.board.bench().iter().flatten().count(), boxes);
                 }
             }
             130801 | 231401 => {
-                use crate::{Consumable, CrystalReward};
+                use crate::items::{Consumable, CrystalReward};
                 let gold = id.id() == 231401;
-                assert_eq!(run.furnace_uses(), u32::from(gold));
-                assert_eq!(run.equipment().len(), 1 + usize::from(gold));
-                let unit = run.field()[0].unwrap();
-                assert!(run.equip_from_bag(run.equipment()[0].instance_id, unit));
+                assert_eq!(run.items.furnace_uses(), u32::from(gold));
+                assert_eq!(run.items.equipment().len(), 1 + usize::from(gold));
+                let unit = run.board.field()[0].unwrap();
+                assert!(run.equip_from_bag(run.items.equipment()[0].instance_id, unit));
                 assert!(run.use_wrench(unit));
-                assert_eq!(run.consumables()[0].kind, Consumable::PrecisionWrench);
+                assert_eq!(run.items.consumables()[0].kind, Consumable::PrecisionWrench);
                 let rewards =
                     run.grant_bundle(Box::new([CrystalReward::Item(Consumable::RemovalWrench)]));
                 assert_eq!(&*rewards, &[CrystalReward::Coins(1)]);
-                assert_eq!((run.coins(), run.removal_wrench_uses()), (101, 0));
+                assert_eq!(
+                    (run.economy.coins(), run.items.removal_wrench_uses()),
+                    (101, 0)
+                );
             }
             350101 => {
                 let bonus = run.investment_bonuses();
-                let member = crate::session::MemberBonuses {
+                let member = crate::route::session::MemberBonuses {
                     lucky_chance: 5,
                     ..Default::default()
                 };
@@ -1879,16 +1939,21 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             }
             350401..=350403 => {
                 use crate::{
-                    BenchOccupant,
-                    EquipmentBoxKind::{Advanced, Basic},
+                    board::BenchOccupant,
+                    items::EquipmentBoxKind::{Advanced, Basic},
                 };
                 let bonus = run.investment_bonuses();
                 assert_eq!(bonus.energy_on_kill(120., false), 30.);
                 assert_eq!(bonus.energy_on_kill(120., true), 90.);
-                let boxes = run.bench().iter().flatten().filter_map(|slot| match slot {
-                    BenchOccupant::Box(b) => Some(b.kind),
-                    _ => None,
-                });
+                let boxes = run
+                    .board
+                    .bench()
+                    .iter()
+                    .flatten()
+                    .filter_map(|slot| match slot {
+                        BenchOccupant::Box(b) => Some(b.kind),
+                        _ => None,
+                    });
                 let expected = match id.id() {
                     350402 => Some(Basic),
                     350403 => Some(Advanced),
@@ -1904,20 +1969,20 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             }
             350601 => {
                 let pool = crate::generated_run_catalog::STAR_EMBLEMS;
-                let peppy = &run.npcs()[1];
+                let peppy = &run.board.npcs()[1];
                 assert_eq!(peppy.npc_id, 4);
                 assert_eq!(peppy.equipment, [0, 1, 2].map(|i| Some(pool[i])));
-                assert_eq!(run.coins(), 108);
+                assert_eq!(run.economy.coins(), 108);
             }
-            330301 => assert_eq!(run.equipment()[0].definition_id, 355100402),
+            330301 => assert_eq!(run.items.equipment()[0].definition_id, 355100402),
             330701 => {
-                let unit = run.field()[0].unwrap();
-                assert_eq!(run.equipment().len(), 5);
-                assert!(run.equip_from_bag(run.equipment()[0].instance_id, unit));
+                let unit = run.board.field()[0].unwrap();
+                assert_eq!(run.items.equipment().len(), 5);
+                assert!(run.equip_from_bag(run.items.equipment()[0].instance_id, unit));
                 assert_eq!(run.member_investment_bonuses(unit).unwrap().lucky_chance, 5);
             }
             302601 => {
-                let recruit = run.recurring_recruits()[0];
+                let recruit = run.effects.recurring_recruits()[0];
                 assert_eq!(run.character_cost(recruit), 2);
                 let copies = |run: &RunState| {
                     run.units()
@@ -1927,14 +1992,14 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 };
                 let before = copies(&baseline);
                 assert_eq!(copies(&run), before + 3);
-                let handle = run.effect_records().last().unwrap().handle;
+                let handle = run.effects.records().last().unwrap().handle;
                 assert!(run.set_effect_active(handle, false));
                 run.finish_supply();
                 run.grant_entry_recruits();
                 assert_eq!(copies(&run), before + 3);
-                assert!(run.recurring_recruits().is_empty());
+                assert!(run.effects.recurring_recruits().is_empty());
                 assert!(run.set_effect_active(handle, true));
-                assert_eq!(run.recurring_recruits(), &[recruit]);
+                assert_eq!(run.effects.recurring_recruits(), &[recruit]);
                 assert_eq!(copies(&run), before + 3);
                 run.finish_supply();
                 run.grant_entry_recruits();
@@ -1942,9 +2007,9 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
             }
             302701 => {
                 assert_eq!(
-                    run.next_investment_crystal(),
-                    Some(crate::InvestmentCrystal {
-                        quality: crate::CrystalQuality::Rainbow,
+                    run.crystals.next_investment(),
+                    Some(crate::items::InvestmentCrystal {
+                        quality: crate::items::CrystalQuality::Rainbow,
                         orb_id: Some(121011)
                     })
                 );
@@ -1956,41 +2021,44 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                     run.refresh_shop(|_| 0);
                 }
                 assert!(
-                    run.offers()
+                    run.shop
+                        .offers()
                         .iter()
                         .flatten()
                         .all(|&ch| run.character_cost(ch) == 1)
                 );
                 run.refresh_shop(|_| 0);
-                assert_eq!(run.offers().iter().flatten().count(), 5);
+                assert_eq!(run.shop.offers().iter().flatten().count(), 5);
                 assert!(
-                    run.offers()
+                    run.shop
+                        .offers()
                         .iter()
                         .flatten()
                         .all(|&ch| run.character_cost(ch) == 2)
                 );
             }
             305201 => {
-                let npc = run.npcs()[1];
-                assert_eq!((npc.npc_id, npc.field), (902, run.field().len() - 1));
+                let npc = run.board.npcs()[1];
+                assert_eq!((npc.npc_id, npc.field), (902, run.board.field().len() - 1));
                 assert_eq!(npc.equipment, [Some(350701); 3]);
                 assert_eq!(run.population_limit(), baseline.population_limit() + 4);
-                assert_eq!(run.equipment().len(), 9);
+                assert_eq!(run.items.equipment().len(), 9);
                 assert!(
-                    run.equipment()
+                    run.items
+                        .equipment()
                         .iter()
                         .all(|e| e.definition_id == crate::generated_run_catalog::STAR_EMBLEMS[0])
                 );
-                let coins = run.coins();
-                run.advance_diamonds();
-                assert_eq!(run.coins(), coins);
-                run.advance_diamonds();
-                assert_eq!(run.coins(), coins);
-                run.advance_diamonds();
-                assert_eq!(run.coins(), coins + 3);
+                let coins = run.economy.coins();
+                run.economy.credit(run.items.advance_diamonds());
+                assert_eq!(run.economy.coins(), coins);
+                run.economy.credit(run.items.advance_diamonds());
+                assert_eq!(run.economy.coins(), coins);
+                run.economy.credit(run.items.advance_diamonds());
+                assert_eq!(run.economy.coins(), coins + 3);
             }
             211501..=222201 | 311501..=322201 => {
-                let emblem = run.equipment()[0];
+                let emblem = run.items.equipment()[0];
                 let existing = baseline.units().next().unwrap().0;
                 let mut recruits = run.units().filter(|(unit, _)| *unit != existing);
                 let (_, recruit) = recruits.next().unwrap();
@@ -2002,11 +2070,15 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                     .members;
                 assert!(members.contains(&role));
                 if id.quality() == InvestmentQuality::Gold {
-                    assert_eq!(run.equipment().len(), 1);
+                    assert_eq!(run.items.equipment().len(), 1);
                     continue;
                 }
-                assert_eq!(run.equipment().len(), 2);
-                let rewards = (emblem.definition_id, role, run.equipment()[1].definition_id);
+                assert_eq!(run.items.equipment().len(), 2);
+                let rewards = (
+                    emblem.definition_id,
+                    role,
+                    run.items.equipment()[1].definition_id,
+                );
                 match id.id() {
                     311501 => assert_eq!(rewards, (355100102, 121002, 47030108)),
                     311601 => assert_eq!(rewards, (355100202, 140502, 35030204)),
@@ -2024,23 +2096,26 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 }
             }
             330101 => {
-                assert_eq!(run.consumables().len(), 1);
-                assert_eq!(run.consumables()[0].kind, crate::Consumable::PrivilegeCard);
-                let mut held = run.bench().iter().flatten();
+                assert_eq!(run.items.consumables().len(), 1);
+                assert_eq!(
+                    run.items.consumables()[0].kind,
+                    crate::items::Consumable::PrivilegeCard
+                );
+                let mut held = run.board.bench().iter().flatten();
                 assert!(
-                    matches!(held.next(), Some(crate::BenchOccupant::Box(b)) if b.kind == crate::EquipmentBoxKind::Basic)
+                    matches!(held.next(), Some(crate::board::BenchOccupant::Box(b)) if b.kind == crate::items::EquipmentBoxKind::Basic)
                 );
                 assert!(held.next().is_none());
             }
             330201 => {
-                let unit = run.field()[0].unwrap();
+                let unit = run.board.field()[0].unwrap();
                 let bonus = |state: &RunState| {
                     let b = state.member_investment_bonuses(unit).unwrap();
                     (b.power, b.speed)
                 };
                 assert_eq!(run.population_limit(), baseline.population_limit() + 1);
                 assert_eq!(bonus(&run), (0, 0));
-                let diamond = run.equipment()[0];
+                let diamond = run.items.equipment()[0];
                 assert_eq!(diamond.definition_id, 350701);
                 assert!(run.equip_from_bag(diamond.instance_id, unit));
                 assert_eq!(bonus(&run), (30, 20));
@@ -2050,12 +2125,12 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
                 assert_eq!(bonus(&run), (30, 20));
                 assert!(run.equip_from_bag(red, unit));
                 assert_eq!(bonus(&run), (60, 40));
-                let handle = run.effect_records().last().unwrap().handle;
+                let handle = run.effects.records().last().unwrap().handle;
                 assert!(run.set_effect_active(handle, false));
                 assert_eq!(bonus(&run), (0, 0));
                 assert!(run.set_effect_active(handle, true));
                 assert_eq!(bonus(&run), (60, 40));
-                assert_eq!(run.equipment().len(), 2);
+                assert_eq!(run.items.equipment().len(), 2);
                 run.items.return_to_bag(unit);
                 assert_eq!(bonus(&run), (0, 0));
             }
@@ -2066,7 +2141,7 @@ fn every_registered_strategy_can_be_selected_on_its_first_eligible_plane() {
 
 #[test]
 fn sale_recycles_upgraded_gear_and_preserves_non_sale_returns() {
-    use crate::{EquipmentCatalog, ReforgePool, ReforgeTarget};
+    use crate::items::{EquipmentCatalog, ReforgePool, ReforgeTarget};
     let mut run = state().with_equipment_catalog(
         EquipmentCatalog::new(
             [],
@@ -2082,7 +2157,7 @@ fn sale_recycles_upgraded_gear_and_preserves_non_sale_returns() {
         .into(),
     );
     crate::tests::place_front(&mut run);
-    let id = run.front()[0].unwrap();
+    let id = run.board.front()[0].unwrap();
     pick(&mut run, 2, [230701, 100101, 100201]);
     pick(&mut run, 10, [230801, 100102, 100301]);
     let piece = run.add_equipment(350202);
@@ -2090,10 +2165,11 @@ fn sale_recycles_upgraded_gear_and_preserves_non_sale_returns() {
     assert!(run.equip_from_bag(piece, id));
     let mut copy = run.clone();
     copy.withdraw_owned_unit(id, false);
-    assert_eq!(copy.equipment().len(), 2);
+    assert_eq!(copy.items.equipment().len(), 2);
     run.sell_unit(id);
     assert_eq!(
-        run.equipment()
+        run.items
+            .equipment()
             .iter()
             .map(|e| e.definition_id)
             .collect::<Vec<_>>(),
@@ -2103,7 +2179,7 @@ fn sale_recycles_upgraded_gear_and_preserves_non_sale_returns() {
 
 #[test]
 fn lineup_and_permanent_bonuses_use_separate_lifetimes() {
-    use crate::{EquipmentLocation, Position, Unit};
+    use crate::{Position, Unit, items::EquipmentLocation};
     let mut run = state();
     let id = run.insert_unit(Unit {
         character: run.catalog().character_id(3, 0),
@@ -2150,28 +2226,36 @@ fn lineup_and_permanent_bonuses_use_separate_lifetimes() {
 
 #[test]
 fn interest_caps_and_health_payments_follow_the_active_contracts() {
-    use crate::{BuyXpError, CompletedNode, Health, NodeResult, ShopXpPrice};
+    use crate::{
+        Health,
+        route::{CompletedNode, NodeResult},
+        shop::BuyXpError,
+        transaction::ShopXpPrice,
+    };
     let mut run = state();
     let win = CompletedNode::Battle(NodeResult::Win);
     run.set_coins(80);
     let mut route = pick(&mut run, 2, [300101, 100101, 100201]);
     assert_eq!(
-        (run.coins(), run.preview_node(win, 120).gold.interest),
+        (
+            run.economy.coins(),
+            run.preview_node(win, 120).gold.interest
+        ),
         (90, 9)
     );
     run.buy_shop_xp_at(1).unwrap();
     route.advance(&mut run, |_| 0);
-    assert_eq!(run.coins(), 89);
+    assert_eq!(run.economy.coins(), 89);
     run.enter_investment_node(&mut |_| panic!());
-    assert_eq!(run.coins(), 98);
+    assert_eq!(run.economy.coins(), 98);
     pick(&mut run, 2, [300801, 100101, 100201]);
-    assert_eq!(run.interest_for(120), 10);
+    assert_eq!(run.effects.interest_for(120), 10);
     pick(&mut run, 2, [300901, 100101, 100201]);
     assert_eq!(run.preview_node(win, 120).gold.interest, 0);
     pick(&mut run, 2, [301801, 100101, 100201]);
     run.set_health_bonuses(false, true);
     assert!(run.set_shop_progress(5, 0));
-    let coins = run.coins();
+    let coins = run.economy.coins();
     assert_eq!(run.shop_xp_price(), ShopXpPrice::Health(6));
     for current in [1, 5, 6] {
         run.set_health(Health {
@@ -2183,17 +2267,20 @@ fn interest_caps_and_health_payments_follow_the_active_contracts() {
             Err(BuyXpError::InsufficientHealth)
         );
         assert_eq!(run.buy_shop_xp_at(0), Err(BuyXpError::InsufficientHealth));
-        assert_eq!((run.coins(), run.health().current), (coins, current));
-        assert_eq!((run.shop_level(), run.shop_experience()), (5, 0));
+        assert_eq!(
+            (run.economy.coins(), run.health().current),
+            (coins, current)
+        );
+        assert_eq!((run.economy.level(), run.economy.experience()), (5, 0));
         assert!(run.insurance_available());
-        assert!(!run.has_pending_shop_rewards());
+        assert!(!run.effects.has_pending_shop_rewards());
     }
     run.set_health(Health {
         current: 7,
         maximum: 100,
     });
     assert_eq!(run.buy_shop_xp_with(|_| panic!()), Ok((5, 4)));
-    assert_eq!((run.coins(), run.health().current), (coins, 1));
+    assert_eq!((run.economy.coins(), run.health().current), (coins, 1));
     assert!(run.insurance_available());
     assert_eq!(run.buy_shop_xp(), Err(BuyXpError::InsufficientHealth));
     run.settle_node(CompletedNode::Boss(NodeResult::Win), coins);
@@ -2202,7 +2289,11 @@ fn interest_caps_and_health_payments_follow_the_active_contracts() {
 
 #[test]
 fn paid_refresh_levels_once_and_redeals_before_stealing_and_promoting() {
-    use crate::{CardPool, Layout, SHOP_REFRESH_PRICE, ShopXpPrice};
+    use crate::{
+        Layout,
+        shop::{CardPool, SHOP_REFRESH_PRICE},
+        transaction::ShopXpPrice,
+    };
     let pool = CardPool::new(crate::tests::catalog([3, 2, 1, 5, 1], 3));
     let mut run = RunState::with_card_pool(
         Layout {
@@ -2213,10 +2304,10 @@ fn paid_refresh_levels_once_and_redeals_before_stealing_and_promoting() {
         pool,
     );
     pick(&mut run, 2, [301401, 100101, 100201]);
-    assert_eq!(run.coins(), 3);
-    for (i, ch) in run.offers().iter().enumerate() {
+    assert_eq!(run.economy.coins(), 3);
+    for (i, ch) in run.shop.offers().iter().enumerate() {
         assert_eq!(run.character_cost(ch.unwrap()), 4);
-        assert!(!run.offers()[..i].contains(ch));
+        assert!(!run.shop.offers()[..i].contains(ch));
     }
     for id in [301101, 300201, 301601] {
         pick(&mut run, 2, [id, 100101, 100201]);
@@ -2234,10 +2325,14 @@ fn paid_refresh_levels_once_and_redeals_before_stealing_and_promoting() {
     }
     run.set_shop_progress(3, 2);
     run.set_coins(12);
-    run.grant_free_refreshes(1);
+    run.economy.grant_free_refreshes(1);
     run.buy_shop_refresh(|_| 0).unwrap();
     assert_eq!(
-        (run.shop_level(), run.shop_experience(), run.coins()),
+        (
+            run.economy.level(),
+            run.economy.experience(),
+            run.economy.coins()
+        ),
         (3, 2, 12)
     );
     let preview = run.preview_shop_refresh(SHOP_REFRESH_PRICE).unwrap();
@@ -2246,52 +2341,58 @@ fn paid_refresh_levels_once_and_redeals_before_stealing_and_promoting() {
         (11, 1, 2)
     );
     run.buy_shop_refresh(|_| 0).unwrap();
-    assert_eq!((run.coins(), run.shop_level()), (preview.balance, 4));
-    assert!(!run.has_pending_shop_rewards());
+    assert_eq!(
+        (run.economy.coins(), run.economy.level()),
+        (preview.balance, 4)
+    );
+    assert!(!run.effects.has_pending_shop_rewards());
     assert_eq!(run.units().map(|(_, unit)| unit.copies()).sum::<u32>(), 6);
-    assert_eq!(run.offers().iter().filter(|ch| ch.is_none()).count(), 3);
+    assert_eq!(
+        run.shop.offers().iter().filter(|ch| ch.is_none()).count(),
+        3
+    );
     let mut route = pick(&mut run, 10, [301301, 100301, 100102]);
     assert_eq!(run.shop_xp_price(), ShopXpPrice::Coins(3));
-    let one = run.shop_unit(0).unwrap().character;
+    let one = run.shop.unit(0).unwrap().character;
     let two = run.catalog().character_id(2, 0);
     let old = run.card_pool().unwrap().remaining(one);
     let next = run.card_pool().unwrap().remaining(two);
     run.buy_shop_xp_with(|_| 0).unwrap();
-    assert_eq!(run.offers()[0], Some(two));
+    assert_eq!(run.shop.offers()[0], Some(two));
     let pool = run.card_pool().unwrap();
     assert_eq!(
         (pool.remaining(one), pool.remaining(two)),
         (old + 1, next - 1)
     );
     crate::tests::place_front(&mut run);
-    let before = run.coins();
+    let before = run.economy.coins();
     run.add_shop_xp(u32::MAX);
-    assert_eq!(run.coins(), before + 6);
-    assert!(run.has_pending_shop_rewards());
+    assert_eq!(run.economy.coins(), before + 6);
+    assert!(run.effects.has_pending_shop_rewards());
     assert_eq!(
         route.start_battle(&run),
         Err(crate::route::StartBattleError::PendingShopRewards)
     );
-    let coins = run.coins();
-    let pending = Err(crate::PurchaseError::PendingShopRewards);
+    let coins = run.economy.coins();
+    let pending = Err(crate::shop::PurchaseError::PendingShopRewards);
     assert_eq!(run.buy_shop_offer_with(0, |_| unreachable!()), pending);
     assert_eq!(run.buy_shop_refresh(|_| unreachable!()), pending);
     assert_eq!(
         run.buy_aha_offer(|_| unreachable!()),
-        Err(crate::PurchaseError::PendingShopRewards)
+        Err(crate::shop::PurchaseError::PendingShopRewards)
     );
     assert_eq!(
         run.buy_shop_xp(),
-        Err(crate::BuyXpError::PendingShopRewards)
+        Err(crate::shop::BuyXpError::PendingShopRewards)
     );
-    assert_eq!(run.coins(), coins);
+    assert_eq!(run.economy.coins(), coins);
     run.resolve_shop_rewards(|_| 0);
-    assert!(!run.has_pending_shop_rewards());
+    assert!(!run.effects.has_pending_shop_rewards());
 }
 
 #[test]
 fn refresh_and_projector_expiry_use_separate_clocks() {
-    use crate::{CardPool, Layout, session::MatchSession};
+    use crate::{Layout, route::session::MatchSession, shop::CardPool};
     let mut run = RunState::with_card_pool(
         Layout {
             field: 1,
@@ -2304,21 +2405,37 @@ fn refresh_and_projector_expiry_use_separate_clocks() {
     assert_eq!(run.free_shop_refreshes(), 1);
     pick(&mut run, 10, [301701, 100301, 100102]);
     let mut route = pick(&mut run, 17, [301901, 100301, 100403]);
-    assert_eq!(run.employee_projector_uses(), 8);
+    assert_eq!(
+        run.items
+            .projector_uses(crate::items::ProjectorKind::Employee),
+        8
+    );
     assert_eq!(run.free_shop_refreshes(), 10002);
     route.advance(&mut run, |_| 0);
     assert_eq!(route.stage(), RouteStage::SupplyChoice);
-    assert_eq!(run.employee_projector_uses(), 8);
+    assert_eq!(
+        run.items
+            .projector_uses(crate::items::ProjectorKind::Employee),
+        8
+    );
     route.complete_supply(&mut run, |_| 0).unwrap();
-    assert_eq!(run.employee_projector_uses(), 0);
+    assert_eq!(
+        run.items
+            .projector_uses(crate::items::ProjectorKind::Employee),
+        0
+    );
     let mut session = MatchSession::new(run, route).unwrap();
     session
         .advance_preparation_time(49999, |_| panic!())
         .unwrap();
-    assert_eq!(session.run().refresh_time_left(), Some(1));
+    assert_eq!(session.run().effects.refresh_time_left(), Some(1));
     session.advance_preparation_time(1, |_| panic!()).unwrap();
     assert_eq!(session.run().free_shop_refreshes(), 0);
-    session.preparation().unwrap().grant_free_refreshes(1);
+    session
+        .preparation()
+        .unwrap()
+        .economy
+        .grant_free_refreshes(1);
     session
         .advance_preparation_time(50000, |_| panic!())
         .unwrap();
@@ -2327,7 +2444,11 @@ fn refresh_and_projector_expiry_use_separate_clocks() {
 
 #[test]
 fn mining_and_encounter_drops_keep_independent_quality_requests() {
-    use crate::{CrystalDrop, CrystalQuality::*, CrystalReward, Health, NodeResult};
+    use crate::{
+        Health,
+        items::{CrystalDrop, CrystalQuality::*, CrystalReward},
+        route::NodeResult,
+    };
     let mut run = state();
     run.set_health(Health {
         current: 90,
@@ -2347,7 +2468,7 @@ fn mining_and_encounter_drops_keep_independent_quality_requests() {
     let gold = run.resolve_investment_crystal(drop(Gold)).unwrap();
     run.open_crystal(gold).unwrap();
     assert!(run.open_crystal(gold).is_none());
-    assert_eq!(run.pending_mining().len(), 1);
+    assert_eq!(run.crystals.pending_mining().len(), 1);
     assert_eq!(run.resolve_mining(false, |_| 49), Some(Blue));
     let blue = run.resolve_investment_crystal(drop(Blue)).unwrap();
     run.open_crystal(blue).unwrap();
@@ -2355,20 +2476,23 @@ fn mining_and_encounter_drops_keep_independent_quality_requests() {
     pick(&mut run, 2, [301201, 100101, 100201]);
     let mut route = pick(&mut run, 2, [302001, 100101, 100201]);
     route.index = 6;
-    assert!(run.next_investment_crystal().is_none());
+    assert!(run.crystals.next_investment().is_none());
     let mut drops = vec![drop(White)];
     route.start_battle(&run).unwrap();
     let (payout, _) = route
         .finish_combat_node(&mut run, NodeResult::Win, 100., &mut drops, |_| 0)
         .unwrap();
-    assert_eq!((payout.shop_xp, run.pending_crystals().len()), (2, 2));
-    let request = run.next_investment_crystal().unwrap();
+    assert_eq!((payout.shop_xp, run.crystals.pending().len()), (2, 2));
+    let request = run.crystals.next_investment().unwrap();
     assert_eq!((request.quality, request.orb_id), (Rainbow, Some(121009)));
 }
 
 #[test]
 fn reward_route_starts_after_valid_battle_and_preserves_boss_and_supply() {
-    use crate::{Health, NodeResult, route::StartBattleError};
+    use crate::{
+        Health,
+        route::{NodeResult, StartBattleError},
+    };
     let mut run = state();
     run.set_health(Health {
         current: 100,
@@ -2407,7 +2531,7 @@ fn reward_route_starts_after_valid_battle_and_preserves_boss_and_supply() {
 
 #[test]
 fn high_level_and_lethal_settlements_apply_replacements_before_rewards() {
-    use crate::{BuyXpError, Health, Layout, NodeResult, Position, Unit};
+    use crate::{Health, Layout, Position, Unit, route::NodeResult, shop::BuyXpError};
     let mut run = RunState::empty(
         Layout {
             field: 10,
@@ -2424,21 +2548,21 @@ fn high_level_and_lethal_settlements_apply_replacements_before_rewards() {
         });
         run.set_position(Position::Field(slot), Some(id)).unwrap();
     }
-    let original = run.field().to_vec();
+    let original = run.board.field().to_vec();
     let mut route = pick(&mut run, 10, [302901, 100102, 100301]);
     assert_eq!(
         (
             run.shop_level_cap(),
-            run.shop_level(),
-            run.shop_experience(),
-            run.coins()
+            run.economy.level(),
+            run.economy.experience(),
+            run.economy.coins()
         ),
         (7, 7, 0, 32)
     );
     assert_eq!((run.population_limit(), run.units().count()), (8, 10));
-    assert_eq!(&run.field()[..10], original);
-    assert_eq!(run.bench(), &[None]);
-    assert!(run.overflow().is_empty());
+    assert_eq!(&run.board.field()[..10], original);
+    assert_eq!(run.board.bench(), &[None]);
+    assert!(run.board.overflow().is_empty());
     assert!(run.has_overflow_occupants());
     assert_eq!(
         route.start_battle(&run),
@@ -2457,7 +2581,7 @@ fn high_level_and_lethal_settlements_apply_replacements_before_rewards() {
     );
     run.sell_unit(original[6].unwrap());
     assert!(!run.has_overflow_occupants());
-    assert_eq!(run.field()[9], original[9]);
+    assert_eq!(run.board.field()[9], original[9]);
     route.start_battle(&run).unwrap();
 
     let mut run = state();
@@ -2469,8 +2593,11 @@ fn high_level_and_lethal_settlements_apply_replacements_before_rewards() {
     run.set_health_bonuses(false, true);
     pick(&mut run, 10, [302801, 100102, 100301]);
     let mut route = pick(&mut run, 17, [303001, 100301, 100403]);
-    assert_eq!(run.coins(), 99);
-    assert_eq!(run.defeat_protection().map(InvestmentId::id), Some(302801));
+    assert_eq!(run.economy.coins(), 99);
+    assert_eq!(
+        run.effects.defeat_protection().map(InvestmentId::id),
+        Some(302801)
+    );
     route.start_battle(&run).unwrap();
     let (paid, _) = route
         .finish_combat_node(&mut run, NodeResult::Loss, 0., &mut vec![], |_| 0)
@@ -2484,7 +2611,7 @@ fn high_level_and_lethal_settlements_apply_replacements_before_rewards() {
         (40, 80, 32)
     );
     assert!(run.insurance_available());
-    assert_eq!(run.defeat_protection(), None);
+    assert_eq!(run.effects.defeat_protection(), None);
     route.complete_supply(&mut run, |_| 0).unwrap();
     assert_eq!(run.health().current, 40);
     route.start_battle(&run).unwrap();
@@ -2509,8 +2636,12 @@ fn high_level_and_lethal_settlements_apply_replacements_before_rewards() {
 #[test]
 fn endorsement_finishes_the_choice_before_dealing_and_only_replaces_new_rewards() {
     use crate::{
-        EquipmentBoxKind, NodeResult, Position,
-        session::{Action, ActionError, Decision, MatchSession},
+        Position,
+        items::EquipmentBoxKind,
+        route::{
+            NodeResult,
+            session::{Action, ActionError, Decision, MatchSession},
+        },
     };
     let mut run = investment_run();
     let old = run.add_equipment(350202);
@@ -2542,7 +2673,14 @@ fn endorsement_finishes_the_choice_before_dealing_and_only_replaces_new_rewards(
     };
     assert_eq!(game.decision(), (step, view));
     assert_eq!(game.session().route().entered_nodes(), 3);
-    assert!(game.session().run().offers().iter().all(Option::is_none));
+    assert!(
+        game.session()
+            .run()
+            .shop
+            .offers()
+            .iter()
+            .all(Option::is_none)
+    );
     assert_eq!(
         game.step(step, Action::Choose(3), |_| panic!())
             .unwrap_err(),
@@ -2553,17 +2691,17 @@ fn endorsement_finishes_the_choice_before_dealing_and_only_replaces_new_rewards(
     assert_eq!(game.decision().1, Decision::Preparation);
     assert_eq!(game.session().route().entered_nodes(), 3);
     let mut run = game.session().run().clone();
-    assert!(run.offers().iter().all(Option::is_some));
-    assert_eq!(run.equipment()[0].instance_id, old);
-    assert_eq!(run.equipment()[0].definition_id, 350202);
+    assert!(run.shop.offers().iter().all(Option::is_some));
+    assert_eq!(run.items.equipment()[0].instance_id, old);
+    assert_eq!(run.items.equipment()[0].definition_id, 350202);
     run.grant_equipment(350202);
     run.grant_reward_box(EquipmentBoxKind::Basic);
     let pos = Position::Bench(0);
     assert_eq!(run.view_equipment_box(pos, |_| 0).unwrap()[2], 350203);
     run.open_equipment_box(pos, 2).unwrap();
-    assert_eq!(run.equipment().len(), 4);
+    assert_eq!(run.items.equipment().len(), 4);
     assert!(
-        run.equipment()[1..]
+        run.items.equipment()[1..]
             .iter()
             .all(|item| item.definition_id == 35030203)
     );
@@ -2571,7 +2709,7 @@ fn endorsement_finishes_the_choice_before_dealing_and_only_replaces_new_rewards(
 
 #[test]
 fn guest_and_supply_count_entries_once_and_return_all_peppies_gear() {
-    use crate::{FieldOccupant, NodeResult};
+    use crate::{board::FieldOccupant, route::NodeResult};
     let mut run = investment_run();
     let emblem = 355100402;
     let group = run.catalog().s2_trait(100402).unwrap();
@@ -2579,27 +2717,28 @@ fn guest_and_supply_count_entries_once_and_return_all_peppies_gear() {
         run.add_npc(4, [Some(emblem), None, None]);
     }
     let jimmy = run.add_npc(902, [Some(350701); 3]);
-    assert_eq!(run.trait_status(group).active_threshold, 5);
+    assert_eq!(run.traits.status(group).active_threshold, 5);
     pick(&mut run, 10, [330801, 100102, 100301]);
-    assert_eq!(run.trait_status(group).members, 5);
-    assert_eq!(run.trait_status(group).active_threshold, 4);
-    let handle = run.effect_records().last().unwrap().handle;
+    assert_eq!(run.traits.status(group).members, 5);
+    assert_eq!(run.traits.status(group).active_threshold, 4);
+    let handle = run.effects.records().last().unwrap().handle;
     assert!(run.set_effect_active(handle, false));
-    assert_eq!(run.trait_status(group).active_threshold, 5);
+    assert_eq!(run.traits.status(group).active_threshold, 5);
     assert!(run.set_effect_active(handle, true));
     pick(&mut run, 2, [103401, 100101, 100201]);
     assert_eq!(run.investment_bonuses().team_power, 1);
     pick(&mut run, 2, [330501, 100101, 100201]);
     let mut route = pick(&mut run, 2, [331001, 100101, 100201]);
     let boxes = |run: &RunState| {
-        run.bench()
+        run.board
+            .bench()
             .iter()
             .flatten()
-            .filter(|x| matches!(x, crate::BenchOccupant::Box(_)))
+            .filter(|x| matches!(x, crate::board::BenchOccupant::Box(_)))
             .count()
     };
     assert_eq!(boxes(&run), 1);
-    let size = run.field().len();
+    let size = run.board.field().len();
     for (i, progress) in [100., 80., 100., 100.].into_iter().enumerate() {
         route.start_battle(&run).unwrap();
         route
@@ -2611,29 +2750,31 @@ fn guest_and_supply_count_entries_once_and_return_all_peppies_gear() {
         }
         assert_eq!(boxes(&run), i + 2);
     }
-    assert_eq!(run.peppy_count(), 7);
+    assert_eq!(run.board.peppy_count(), 7);
     assert_eq!(
-        run.npcs()[0].equipment,
+        run.board.npcs()[0].equipment,
         [Some(emblem), Some(35030104), Some(35030104)]
     );
     route.claim_tea_break(&mut run, &mut vec![], |_| 0).unwrap();
-    assert_eq!(run.peppy_count(), 0);
-    assert_eq!(run.field().len(), size - 7);
+    assert_eq!(run.board.peppy_count(), 0);
+    assert_eq!(run.board.field().len(), size - 7);
     assert_eq!(run.investment_bonuses().team_power, 0);
-    assert_eq!(run.trait_status(group).members, 0);
+    assert_eq!(run.traits.status(group).members, 0);
     assert_eq!(
-        run.field_occupant(run.npcs()[0].field),
+        run.board.field_occupant(run.board.npcs()[0].field),
         Some(FieldOccupant::Npc(jimmy))
     );
     assert_eq!(
-        run.equipment()
+        run.items
+            .equipment()
             .iter()
             .filter(|e| e.definition_id == emblem)
             .count(),
         5
     );
     assert_eq!(
-        run.equipment()
+        run.items
+            .equipment()
             .iter()
             .filter(|e| e.definition_id == 35030104)
             .count(),
@@ -2646,10 +2787,14 @@ fn guest_and_supply_count_entries_once_and_return_all_peppies_gear() {
 
 #[test]
 fn recommended_gear_follows_position_and_the_final_battle_attempt() {
-    use crate::{NodeResult, Position::Field, Unit, session::MatchSession};
+    use crate::{
+        Position::Field,
+        Unit,
+        route::{NodeResult, session::MatchSession},
+    };
     let mut run = investment_run();
     run.set_shop_progress(8, 0);
-    let owner = run.field()[0].unwrap();
+    let owner = run.board.field()[0].unwrap();
     for i in 0..5 {
         let character = run.catalog().character_id(1, i);
         let unit = run.insert_unit(Unit {
@@ -2664,6 +2809,7 @@ fn recommended_gear_follows_position_and_the_final_battle_attempt() {
     }
     pick(&mut run, 2, [330401, 100101, 100201]);
     let [a, b, _] = run
+        .items
         .equipment()
         .last_chunk::<3>()
         .unwrap()
@@ -2682,7 +2828,7 @@ fn recommended_gear_follows_position_and_the_final_battle_attempt() {
         );
         run.swap_positions(Field(0), Field(9)).unwrap();
     }
-    let inventory = run.equipment().to_vec();
+    let inventory = run.items.equipment().to_vec();
     let mut game = MatchSession::new(run, route).unwrap();
     let first = game.start_battle(|| 17).unwrap();
     let roster = |game: &MatchSession, id| {
@@ -2712,12 +2858,12 @@ fn recommended_gear_follows_position_and_the_final_battle_attempt() {
     assert_eq!(initial, power(&game, retry.id));
     game.finish_battle(retry.id, NodeResult::Win, 100., &mut vec![], |_| 0)
         .unwrap();
-    assert_eq!(game.run().equipment(), inventory);
+    assert_eq!(game.run().items.equipment(), inventory);
 }
 
 #[test]
 fn promotions_and_team_bonuses_use_the_same_battle_roster() {
-    use crate::{Position::Field, Unit, session::MatchSession};
+    use crate::{Position::Field, Unit, route::session::MatchSession};
     for (count, stars, speed, power) in [(0, 0, 0, 0), (1, 4, 0, 0), (3, 8, 5, 15), (5, 10, 30, 65)]
     {
         let mut run = investment_run();
@@ -2789,14 +2935,15 @@ fn promotions_and_team_bonuses_use_the_same_battle_roster() {
 #[test]
 fn lucky_crafts_and_recommendations_resolve_once() {
     use crate::{
-        EquipmentLocation, Unit,
-        session::{Action, ActionError, Decision, MatchSession},
+        Unit,
+        items::EquipmentLocation,
+        route::session::{Action, ActionError, Decision, MatchSession},
     };
     let mut run = investment_run();
     pick(&mut run, 10, [101801, 100102, 100301]);
     let route = pick(&mut run, 10, [231601, 100102, 100301]);
-    assert_eq!((run.coins(), run.equipment().len()), (103, 1));
-    let owner = run.front()[0].unwrap();
+    assert_eq!((run.economy.coins(), run.items.equipment().len()), (103, 1));
+    let owner = run.board.front()[0].unwrap();
     let copy = *run.unit(owner);
     let second = run.grant_reward_unit(copy);
     for unit in [owner, second] {
@@ -2805,18 +2952,24 @@ fn lucky_crafts_and_recommendations_resolve_once() {
     }
     run.grant_reward_unit(copy);
     assert_eq!(run.unit(owner).stars, 2);
-    assert_eq!((run.lucky_tokens(), run.free_shop_refreshes()), (1, 2));
+    assert_eq!(
+        (run.items.lucky_tokens(), run.free_shop_refreshes()),
+        (1, 2)
+    );
     for material in [350201, 350204] {
         let id = run.add_equipment(material);
         assert!(run.equip_from_bag(id, owner));
     }
     assert!(run.battle_equipment(owner).is_empty());
-    assert_eq!((run.lucky_tokens(), run.free_shop_refreshes()), (2, 4));
+    assert_eq!(
+        (run.items.lucky_tokens(), run.free_shop_refreshes()),
+        (2, 4)
+    );
     let [diamond, basic] = [350601, 350202].map(|item| run.add_equipment(item));
     assert!(run.combine_in_bag(diamond, basic));
-    assert_eq!(run.equipment()[1].definition_id, 355100102);
+    assert_eq!(run.items.equipment()[1].definition_id, 355100102);
     run.grant_equipment(35030203);
-    assert_eq!(run.equipment()[2].definition_id, 35030203);
+    assert_eq!(run.items.equipment()[2].definition_id, 35030203);
     let [huohuo, both] = [121702, 100402].map(|role| {
         run.grant_reward_unit(Unit {
             character: run.catalog().s2_character(role).unwrap(),
@@ -2831,8 +2984,8 @@ fn lucky_crafts_and_recommendations_resolve_once() {
         .unwrap();
     assert_eq!(
         (
-            game.session().run().lucky_tokens(),
-            game.session().run().equipment().len()
+            game.session().run().items.lucky_tokens(),
+            game.session().run().items.equipment().len()
         ),
         (3, 3)
     );
@@ -2862,35 +3015,35 @@ fn lucky_crafts_and_recommendations_resolve_once() {
             (id, Decision::LuckyToken { unit, options })
         );
         game.step(id, Action::Choose(0), |_| panic!()).unwrap();
-        let item = game.session().run().equipment().last().unwrap();
+        let item = game.session().run().items.equipment().last().unwrap();
         assert_eq!(
             (item.definition_id, item.location),
             (expected, EquipmentLocation::Bag)
         );
     }
-    assert_eq!(game.session().run().lucky_tokens(), 1);
+    assert_eq!(game.session().run().items.lucky_tokens(), 1);
 }
 
 #[test]
 fn privilege_and_dissolution_follow_each_worn_instance() {
-    use crate::session::MatchSession;
+    use crate::route::session::MatchSession;
     let mut run = investment_run();
-    let unit = run.field()[0].unwrap();
+    let unit = run.board.field()[0].unwrap();
     let a = run.add_equipment(35030203);
     assert!(run.equip_from_bag(a, unit));
     pick(&mut run, 10, [331801, 100102, 100301]);
-    assert_eq!(run.equipment()[0].definition_id, 35030507);
-    assert!(run.equip_from_bag(run.equipment()[1].instance_id, unit));
+    assert_eq!(run.items.equipment()[0].definition_id, 35030507);
+    assert!(run.equip_from_bag(run.items.equipment()[1].instance_id, unit));
     assert_eq!(run.investment_bonuses().damage_reduction.percent(), 7.84);
     let id = run.add_equipment(35040203);
     assert!(run.equip_from_bag(id, unit));
     let bonus = run.investment_bonuses();
     assert_eq!(bonus.damage_reduction.percent(), 15.2128);
-    let rule = run.effects.dissolution().unwrap();
+    let rule = run.effects.modifiers().dissolution.unwrap();
     assert_eq!(rule.extra_damage(35030507, 100., false), Some((3, 2.)));
     assert_eq!(rule.extra_damage(35040507, 100., true), Some((3, 2.)));
     let route = pick(&mut run, 17, [332001, 100301, 100403]);
-    let inventory = run.equipment().to_vec();
+    let inventory = run.items.equipment().to_vec();
     let mut game = MatchSession::new(run, route).unwrap();
     let b = game.start_battle(|| 7).unwrap();
     let mut roster = game.battle_roster(b.id).unwrap();
@@ -2910,11 +3063,11 @@ fn privilege_and_dissolution_follow_each_worn_instance() {
         first,
         game.battle_roster(retry.id).unwrap().members[0].equipment
     );
-    assert_eq!(inventory, game.run().equipment());
+    assert_eq!(inventory, game.run().items.equipment());
 
     let mut run = investment_run();
     pick(&mut run, 10, [332301, 100102, 100301]);
-    let unit = run.field()[0].unwrap();
+    let unit = run.board.field()[0].unwrap();
     for (id, allowed) in [
         (35030308, true),
         (35030308, false),
@@ -2937,7 +3090,7 @@ fn privilege_and_dissolution_follow_each_worn_instance() {
 fn each_cost_promotes_and_excludes_only_the_first_successful_purchase() {
     let mut run = investment_run();
     pick(&mut run, 10, [303901, 100102, 100301]);
-    assert_eq!(run.coins(), 105);
+    assert_eq!(run.economy.coins(), 105);
     for cost in 1..=5 {
         let first = run.catalog().character_id(cost, 1);
         let second = run.catalog().character_id(cost, 2);

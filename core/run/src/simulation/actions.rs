@@ -1,19 +1,22 @@
 pub(crate) mod loot;
-
 use super::{ActionError, ActionResult, Decision, DecisionSession, Draws, Error, State, Stream};
 use crate::{
-    CrystalDrop, CrystalId, NodeResult, Position, SupplyOption, TraitId, UnitId,
+    Position, UnitId,
     environment::InvestmentQuality,
-    route::NodeKind,
-    session::{Action as A, AttemptId, BattleReport, EncounterPool},
+    items::{CrystalDrop, CrystalId},
+    route::{
+        NodeKind, NodeResult, SupplyOption,
+        session::{Action as A, AttemptId, BattleReport, EncounterPool},
+    },
     spotlight::SpotlightMode,
+    traits::TraitId,
 };
 
 /// 玩家指令及外部战斗结果。格位从零起算。Reveal 展示当前待选，Refresh 整组换，RefreshSlot 只换一格。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Operation {
     /// 在确认开局环境前选择难度，不重抽候选。
-    SetDifficulty(crate::DifficultyStage),
+    SetDifficulty(crate::shop::DifficultyStage),
     Reveal,
     Refresh,
     RefreshSlot(usize),
@@ -30,37 +33,37 @@ pub enum Operation {
     Buy(usize),
     /// 选中奇美拉并消耗匹配的奇美拉投影仪或零食。
     UseGardenItem {
-        item: crate::ConsumableId,
-        target: crate::Chimera,
+        item: crate::items::ConsumableId,
+        target: crate::traits::Chimera,
     },
     /// 本节点首次开店时揭示货位。
     OpenTrailblaze,
     BuyTrailblaze(usize),
     /// 购买当前黑市的一组招牌或轮换商品。
-    BuyJade(crate::JadeSku),
+    BuyJade(crate::traits::JadeSku),
     /// 解锁三星黑市后免费重抽轮换商品。
     RefreshJade,
     CloseTrailblaze,
     BuyAha,
     /// 将专属栏的一件装备穿给阿哈。
-    EquipAha(crate::AhaEquipmentId),
+    EquipAha(crate::items::AhaEquipmentId),
     /// 将专属栏的一件装备穿给普通角色，需持有独乐乐不如众乐乐。
     EquipAhaOnCharacter {
-        instance: crate::AhaEquipmentId,
+        instance: crate::items::AhaEquipmentId,
         unit: UnitId,
     },
-    UseAhaWrench(crate::ConsumableId),
+    UseAhaWrench(crate::items::ConsumableId),
     UseAhaPrivilege {
-        card: crate::ConsumableId,
-        target: crate::AhaEquipmentId,
+        card: crate::items::ConsumableId,
+        target: crate::items::AhaEquipmentId,
     },
     ViewAhaFurnace {
-        furnace: crate::ConsumableId,
-        target: crate::AhaEquipmentId,
+        furnace: crate::items::ConsumableId,
+        target: crate::items::AhaEquipmentId,
     },
     UseAhaFurnace {
-        furnace: crate::ConsumableId,
-        target: crate::AhaEquipmentId,
+        furnace: crate::items::ConsumableId,
+        target: crate::items::AhaEquipmentId,
         choice: usize,
     },
     BuyXp,
@@ -71,13 +74,13 @@ pub enum Operation {
     SellEquipment(u32),
     /// 消耗指定种类的投影仪复制目标角色。
     UseProjector {
-        kind: crate::ProjectorKind,
+        kind: crate::items::ProjectorKind,
         target: UnitId,
     },
     /// 优先用精密扳手卸下指定角色的装备。
     UseWrench(UnitId),
     /// 用普通冶金炉重铸部品栏装备或指定角色穿戴的装备。
-    UseFurnace(crate::ReforgeTarget),
+    UseFurnace(crate::items::ReforgeTarget),
     /// 从该角色的推荐装备中抽取四件，使用 Choose 选一件放入部品栏。
     UseLuckyToken(UnitId),
     /// 使用部品栏中两件装备的实例编号合成。
@@ -91,7 +94,7 @@ pub enum Operation {
     ChooseBox(Position, usize),
     /// 消耗指定普通特权卡升级装备，产物回到部品栏。
     UsePrivilege {
-        card: crate::ConsumableId,
+        card: crate::items::ConsumableId,
         instance: u32,
     },
     /// 将一张符合条件的卡转化为场上白厄的永久薪火。
@@ -116,7 +119,7 @@ pub enum Operation {
     },
     Wait(u32),
     Start,
-    /// 当 [crate::session::MatchSession::can_skip_battle] 为真时，用这个操作前进。
+    /// 当 [crate::route::session::MatchSession::can_skip_battle] 为真时，用这个操作前进。
     SkipBattle,
     Restart,
     Pause,
@@ -213,6 +216,7 @@ fn supply(
     let session = game.session();
     let size = session
         .run()
+        .effects
         .supply_group_count(session.run().account.extra_supply);
     let companion = &session.run().companion;
     let run = session.run();
@@ -292,7 +296,7 @@ pub(super) fn apply(
                 A::Drop(loot::crystal(game.session().run(), request.quality, rng))
             }
             Decision::Loot { .. } => {
-                use crate::CrystalQuality::*;
+                use crate::items::CrystalQuality::*;
                 let quality = rng.pick(&[White, Blue, Gold]);
                 A::Drop(loot::crystal(game.session().run(), quality, rng))
             }
@@ -367,7 +371,7 @@ pub(super) fn apply(
         },
         ClaimTreasury if matches!(view, Decision::Preparation) => {
             let run = game.session().run();
-            let vault = run.treasury().ok_or(Error::Unexpected)?;
+            let vault = run.companion.treasury().ok_or(Error::Unexpected)?;
             rewards = vault
                 .ores
                 .into_iter()
@@ -391,7 +395,7 @@ pub(super) fn apply(
         .map_err(Error::Action)
 }
 
-fn reveals_mimic(session: &crate::session::MatchSession, op: &Operation) -> bool {
+fn reveals_mimic(session: &crate::route::session::MatchSession, op: &Operation) -> bool {
     matches!(
         op,
         Operation::TeaBreak | Operation::TeaOption(crate::companion::TeaOption::Event)
@@ -474,9 +478,11 @@ pub(super) fn command<'a>(
         Reenter => A::Reenter { seed: seed() },
         RefreshTreasury => A::RefreshTreasury,
         ClaimTreasury if matches!(view, Decision::ChamberTreasury(_)) => A::ClaimChamber,
-        ClaimTreasury if game.session().run().treasury().is_some() => A::TeaBreak(rewards),
+        ClaimTreasury if game.session().run().companion.treasury().is_some() => {
+            A::TeaBreak(rewards)
+        }
         ClaimTreasury => return Err(Error::Unexpected),
-        TeaBreak | TeaOption(_) if game.session().run().treasury().is_some() => {
+        TeaBreak | TeaOption(_) if game.session().run().companion.treasury().is_some() => {
             return Err(Error::Unexpected);
         }
         TeaBreak | TeaOption(_) if reveals_mimic(game.session(), &op) => A::RevealMimic,

@@ -1,14 +1,9 @@
 use super::{CharacterCatalog, CharacterId};
-use crate::catalog::S2RoleId;
-use crate::generated_run_catalog::{ROLE_COUNT, role_info};
-use crate::{RunState, TraitId, TraitKind};
-
-impl RunState {
-    /// 幻乐之主升费沿用原卡牌，参战和薪火转化按当前形态结算。
-    pub(crate) fn battle_role(&self, character: CharacterId) -> Option<u32> {
-        self.character_form(character).role.map(S2RoleId::number)
-    }
-}
+use crate::{
+    catalog::S2RoleId,
+    generated_run_catalog::{ROLE_COUNT, role_info},
+    traits::{TraitId, TraitKind},
+};
 
 /// 本局目录可按费用重排或只取赛季子集，正反两向在绑定时一次建好。
 #[derive(Debug)]
@@ -105,5 +100,19 @@ impl CharacterCatalog {
         let bindings = self.s2_roles.as_ref()?;
         let (slot, _) = role_info(S2RoleId(role))?;
         bindings.by_role[slot]
+    }
+
+    // 4.8 GridFightRoleStar 仅有一、二费全员与白厄有四星。常规合成上限单独处理。
+    pub(crate) fn special_star_cap(&self, id: CharacterId) -> u8 {
+        let spec = self.get(id);
+        if spec.max_stars == 3
+            && self
+                .s2_role(id)
+                .is_some_and(|n| spec.base_cost <= 2 || n == 140802)
+        {
+            4
+        } else {
+            spec.max_stars
+        }
     }
 }

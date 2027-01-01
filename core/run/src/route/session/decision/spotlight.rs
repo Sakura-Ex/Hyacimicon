@@ -5,7 +5,7 @@ use crate::{choice::CandidatePool, spotlight::lights};
 // 4.8 11100101 的唯一参数为 200，暂按强力光环变为两倍权重处理。
 // 同一份规则用于首屏、单格刷新、重选和必须能选中一项的兜底。
 fn candidates(run: &crate::RunState) -> impl Iterator<Item = (SpotlightOption, usize)> {
-    let hacked = run.hacked_spotlights();
+    let hacked = run.companion.hacked_spotlights();
     lights().map(move |(mut option, weight)| {
         if hacked && option.difficulty > 0 {
             option.difficulty = 0;
@@ -34,16 +34,17 @@ impl DecisionSession {
         let run = self.session().run();
         let mut pair = self.draw_spotlights(mode, candidates(run), &mut below)?;
         if !mode.is_voluntary()
-            && run.coins()
+            && run.economy.coins()
                 < run
                     .spotlight_price()
-                    .with_credits(0, run.free_spotlight_refreshes())
+                    .with_credits(0, run.spotlights.free_refreshes())
             && pair
                 .iter()
-                .all(|&o| !run.can_pick_spotlight(o, run.coins()))
+                .all(|&o| !run.can_pick_spotlight(o, run.economy.coins()))
         {
-            let feasible = candidates(run)
-                .filter(|(o, _)| o.id != pair[0].id && run.can_pick_spotlight(*o, run.coins()));
+            let feasible = candidates(run).filter(|(o, _)| {
+                o.id != pair[0].id && run.can_pick_spotlight(*o, run.economy.coins())
+            });
             let mut pool =
                 CandidatePool::by_key(feasible, |item| item.id).map_err(SpotlightError::Pool)?;
             pair[1] = pool.draw(below).map_err(SpotlightError::Pool)?;
@@ -71,7 +72,7 @@ impl DecisionSession {
             return Err(SpotlightError::Unavailable);
         };
         // 本次刷新已通过余额检查。下一次可能刚好结束免费或折扣阶段。
-        let coins = run.coins() - price;
+        let coins = run.economy.coins() - price;
         if !mode.is_voluntary()
             && coins < round.price_after_refresh()
             && !run.can_pick_spotlight(options[1 - index], coins)

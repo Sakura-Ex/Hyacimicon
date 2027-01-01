@@ -1,5 +1,5 @@
 use super::*;
-use run_core::{Consumable, Difficulty, route::NodeId, simulation::observation::Menu};
+use run_core::{Difficulty, items::Consumable, route::NodeId, simulation::observation::Menu};
 
 fn open(level: u8) -> RunSession {
     let mut g = RunSession::with_account(485, RunAccount::default());

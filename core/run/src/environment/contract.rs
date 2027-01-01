@@ -1,5 +1,5 @@
-use super::{Effect, EnvironmentError};
-use crate::{CharacterCatalog, CharacterId, RunState};
+use super::{Effect, EnvironmentError, ReplayError, RequiredInput};
+use crate::{CharacterId, board::CharacterCatalog};
 
 /// 118 已揭晓的星徽物品编号和按位面顺序排列的三个局内角色编号。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,19 +21,19 @@ impl ContractDraws {
     pub(super) fn check_members(self, catalog: &CharacterCatalog) -> Result<(), EnvironmentError> {
         use EnvironmentError::*;
         let members = crate::generated_run_catalog::star_emblem(self.emblem)
-            .ok_or(InvalidContractEmblem(self.emblem))?
+            .ok_or(Replay(ReplayError::ContractEmblem(self.emblem)))?
             .members;
         for (index, character) in self.boss_recruits.into_iter().enumerate() {
             match catalog.s2_role(character) {
                 Some(role) if members.contains(&role) => {}
                 None if character.index() < catalog.tier_range(4).end => {
-                    return Err(MissingS2Roles);
+                    return Err(Missing(RequiredInput::S2Roles));
                 }
                 _ => {
-                    return Err(InvalidContractMember {
+                    return Err(Replay(ReplayError::ContractMember {
                         plane: index as u8 + 1,
                         character,
-                    });
+                    }));
                 }
             }
         }
@@ -41,20 +41,11 @@ impl ContractDraws {
     }
 }
 
-impl RunState {
+impl super::ActiveEnvironment {
     pub(crate) fn boss_recruit(&self, plane: usize) -> Option<CharacterId> {
-        if let Some(Effect::Contract(draws)) =
-            self.environment.as_ref().map(|active| &active.effect)
-        {
-            Some(draws.boss_recruits[plane])
-        } else {
-            None
-        }
-    }
-
-    pub(crate) fn enter_environment_boss(&mut self, plane: usize) {
-        if let Some(id) = self.boss_recruit(plane) {
-            self.grant_reward_character(id);
-        }
+        let Effect::Contract(draws) = &self.effect else {
+            return None;
+        };
+        draws.boss_recruits.get(plane).copied()
     }
 }

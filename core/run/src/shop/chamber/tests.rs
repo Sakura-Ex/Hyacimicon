@@ -1,7 +1,10 @@
 use crate::{
-    Consumable, Position, RunState, Unit,
-    route::RouteProgress,
-    session::{Action, Decision, MatchSession},
+    Position, RunState, Unit,
+    items::Consumable,
+    route::{
+        RouteProgress,
+        session::{Action, Decision, MatchSession},
+    },
     simulation::s2_fixture,
 };
 
@@ -34,19 +37,19 @@ fn ranks_separate_bodies_from_stars_and_manual_from_automatic() {
             let p = run.preview_shop_refresh(2).unwrap();
             assert_eq!(p.shop_xp, 0);
             run.buy_shop_refresh(|n| n - 1).unwrap();
-            assert_eq!(run.shop_experience(), 0);
+            assert_eq!(run.economy.experience(), 0);
         }
         assert_eq!(
             run.preview_shop_refresh(2).unwrap().shop_xp,
             u32::from(rank >= 1)
         );
         run.buy_shop_refresh(|n| n - 1).unwrap();
-        assert_eq!(run.shop_experience(), u32::from(rank >= 1));
+        assert_eq!(run.economy.experience(), u32::from(rank >= 1));
         let manual = run.chamber().manual_refreshes;
         run.automatic_deal(true, |n| n - 1);
         assert_eq!(run.chamber().manual_refreshes, manual);
         if rank >= 3 {
-            assert!(run.offers().iter().flatten().any(|&ch| {
+            assert!(run.shop.offers().iter().flatten().any(|&ch| {
                 run.catalog()
                     .get(ch)
                     .innate_traits
@@ -74,21 +77,21 @@ fn two_and_three_star_contributions_apply_to_chamber_members_once() {
 fn twelve_special_refreshes_are_once_per_run_and_only_manual() {
     let mut run = setup(6);
     run.set_coins(0);
-    run.grant_free_refreshes(1);
+    run.economy.grant_free_refreshes(1);
     assert_eq!(run.chamber().boosted_refreshes, 12);
     for remaining in (0..12).rev() {
         let preview = run.preview_shop_refresh(2).unwrap();
-        assert_eq!(preview.payment, crate::RefreshPayment::ChamberCredit);
+        assert_eq!(preview.payment, crate::shop::RefreshPayment::ChamberCredit);
         assert_eq!(preview.shop_xp, 0);
         run.buy_shop_refresh(|_| 0).unwrap();
         assert_eq!(run.chamber().boosted_refreshes, remaining);
-        assert!(run.shop_unit(0).unwrap().stars > 1);
+        assert!(run.shop.unit(0).unwrap().stars > 1);
         assert_eq!(run.free_shop_refreshes(), 1);
         run.set_shop_locked(true);
         run.automatic_deal(true, |_| panic!());
         assert_eq!(run.chamber().boosted_refreshes, remaining);
         run.automatic_deal(true, |_| 0);
-        assert_eq!(run.shop_unit(0).unwrap().stars, 1);
+        assert_eq!(run.shop.unit(0).unwrap().stars, 1);
         run.swap_positions(Position::Field(5), Position::Bench(0))
             .unwrap();
         assert_eq!(run.chamber().boosted_refreshes, 0);
@@ -98,10 +101,10 @@ fn twelve_special_refreshes_are_once_per_run_and_only_manual() {
     }
     assert_eq!(
         run.preview_shop_refresh(2).unwrap().payment,
-        crate::RefreshPayment::ShopCredit
+        crate::shop::RefreshPayment::ShopCredit
     );
     run.buy_shop_refresh(|_| 0).unwrap();
-    assert_eq!(run.shop_unit(0).unwrap().stars, 1);
+    assert_eq!(run.shop.unit(0).unwrap().stars, 1);
     assert!(run.buy_shop_refresh(|_| panic!()).is_err());
     assert_eq!(run.chamber().manual_refreshes, 13);
 }
@@ -113,9 +116,10 @@ fn four_stars_roll_at_single_price_and_return_the_full_reservation() {
     let other = run.catalog().s2_character(150202).unwrap();
     run.set_offer(0, Some(two));
     run.set_offer(1, Some(other));
-    run.roll_chamber_stars(&mut |_| 0);
-    assert_eq!(run.shop_unit(0).unwrap().stars, 4);
-    assert_eq!(run.shop_unit(1).unwrap().stars, 3);
+    run.shop
+        .roll_chamber_stars(run.pool.as_mut().unwrap(), &run.traits, &mut |_| 0);
+    assert_eq!(run.shop.unit(0).unwrap().stars, 4);
+    assert_eq!(run.shop.unit(1).unwrap().stars, 3);
     assert_eq!(run.shop_unit_price(0), Some(2));
     assert_eq!(run.shop_unit_price(1), Some(3));
     assert_eq!(run.card_pool().unwrap().remaining(two), 0);
@@ -124,7 +128,7 @@ fn four_stars_roll_at_single_price_and_return_the_full_reservation() {
     assert_eq!(run.chamber_rank(), 5);
     assert_eq!(run.shop_unit_price(0), Some(2));
     let unit = run.buy_shop_offer(0).unwrap();
-    assert_eq!(run.coins(), 998);
+    assert_eq!(run.economy.coins(), 998);
     assert_eq!(run.unit(unit).stars, 4);
     run.sell_unit(unit);
     run.set_offer(1, None);
@@ -137,7 +141,7 @@ fn four_stars_roll_at_single_price_and_return_the_full_reservation() {
 #[test]
 fn protected_odds_use_only_unlocked_costs_and_return_unsold_high_stars() {
     let mut run = setup(6);
-    let floor = run.chamber_floor(6).unwrap();
+    let floor = super::Floor::at(&run, 6).unwrap();
     assert_eq!(floor.peaks, [100, 40, 25, 5, 0]);
     run.set_shop_progress(6, 0);
     let id = run.catalog().s2_character(111202).unwrap();
@@ -145,14 +149,14 @@ fn protected_odds_use_only_unlocked_costs_and_return_unsold_high_stars() {
     for game in [&mut run, &mut clone] {
         game.buy_shop_refresh(|_| 0).unwrap();
         assert_eq!(
-            game.shop_unit(0).unwrap(),
+            game.shop.unit(0).unwrap(),
             Unit {
                 character: id,
                 stars: 4
             }
         );
         assert_eq!(game.shop_unit_price(0), Some(1));
-        for i in 0..game.offers().len() {
+        for i in 0..game.shop.offers().len() {
             game.set_offer(i, None);
         }
         assert_eq!(
@@ -165,13 +169,14 @@ fn protected_odds_use_only_unlocked_costs_and_return_unsold_high_stars() {
 #[test]
 fn charged_card_uses_previous_rolls_once_and_survives_a_tier_loss() {
     let mut run = setup(5);
-    run.grant_free_refreshes(15);
+    run.economy.grant_free_refreshes(15);
     for _ in 0..15 {
         run.buy_shop_refresh(|_| 0).unwrap();
     }
     run.sync_chamber(&mut |_| 0);
     assert_eq!(run.chamber().charges, 2);
     let card = run
+        .items
         .consumables()
         .iter()
         .find(|c| c.kind == Consumable::ChamberCard)
@@ -193,7 +198,8 @@ fn charged_card_uses_previous_rolls_once_and_survives_a_tier_loss() {
     }
     assert_eq!(run.chamber().charges, 0);
     assert_eq!(
-        run.consumables()
+        run.items
+            .consumables()
             .iter()
             .filter(|c| c.kind == Consumable::ChamberCard)
             .count(),
@@ -215,7 +221,7 @@ fn chamber_previews_four_rewards_even_without_money_and_claims_no_random_draws()
     let (id, Decision::ChamberTreasury(vault)) = game.decision() else {
         panic!()
     };
-    use crate::VaultReward::*;
+    use crate::traits::VaultReward::*;
     assert_eq!(vault.offers, [Coins(30), Coins(8), Coins(8), Refreshes(4)]);
     let free = game.session().run().free_shop_refreshes();
     assert!(
@@ -224,7 +230,7 @@ fn chamber_previews_four_rewards_even_without_money_and_claims_no_random_draws()
     );
     assert_eq!(game.session().run().chamber().vault, Some(vault));
     game.step(id, Action::ClaimChamber, |_| panic!()).unwrap();
-    assert_eq!(game.session().run().coins(), 46);
+    assert_eq!(game.session().run().economy.coins(), 46);
     assert_eq!(game.session().run().free_shop_refreshes(), free + 4);
     assert_eq!(game.session().run().chamber().manual_refreshes, 0);
 }
@@ -240,10 +246,10 @@ fn chamber_treasury_refreshes_once_and_is_not_a_tea_break() {
         panic!()
     };
     assert_eq!(first.id.0, 1001);
-    let coins = game.session().run().coins();
+    let coins = game.session().run().economy.coins();
     game.step(game.decision().0, Action::RefreshTreasury, |n| n - 1)
         .unwrap();
-    assert_eq!(game.session().run().coins(), coins - 1);
+    assert_eq!(game.session().run().economy.coins(), coins - 1);
     let (id, Decision::ChamberTreasury(second)) = game.decision() else {
         panic!()
     };
@@ -257,24 +263,25 @@ fn chamber_treasury_refreshes_once_and_is_not_a_tea_break() {
     assert_eq!(
         second.offers,
         [
-            crate::VaultReward::Boxes(crate::EquipmentBoxKind::StarEmblem, 2),
-            crate::VaultReward::Equipment(350208),
-            crate::VaultReward::Equipment(350208),
-            crate::VaultReward::Equipment(350208)
+            crate::traits::VaultReward::Boxes(crate::items::EquipmentBoxKind::StarEmblem, 2),
+            crate::traits::VaultReward::Equipment(350208),
+            crate::traits::VaultReward::Equipment(350208),
+            crate::traits::VaultReward::Equipment(350208)
         ]
     );
-    let before = run.equipment().len();
+    let before = run.items.equipment().len();
     game.step(id, Action::ClaimChamber, |_| panic!()).unwrap();
     assert_eq!(game.session().route().current().key, node);
-    assert_eq!(game.session().run().pending_crystals().len(), 0);
-    assert_eq!(game.session().run().equipment().len(), before + 3);
+    assert_eq!(game.session().run().crystals.pending().len(), 0);
+    assert_eq!(game.session().run().items.equipment().len(), before + 3);
     assert_eq!(
         game.session()
             .run()
+            .board
             .bench()
             .iter()
             .flatten()
-            .filter(|x| matches!(x, crate::BenchOccupant::Box(_)))
+            .filter(|x| matches!(x, crate::board::BenchOccupant::Box(_)))
             .count(),
         2
     );
@@ -290,6 +297,6 @@ fn chamber_treasury_refreshes_once_and_is_not_a_tea_break() {
             |_| 0,
         )
         .unwrap();
-        assert!(game.session().run().chamber_vault().is_none());
+        assert!(game.session().run().traits.chamber_vault().is_none());
     }
 }

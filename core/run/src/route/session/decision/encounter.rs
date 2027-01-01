@@ -11,7 +11,7 @@ use crate::{
 /// 第一、第二位面各组合的实际出现率及刷新范围仍待核实。
 ///
 /// ```
-/// use run_core::session::EncounterPool;
+/// use run_core::route::session::EncounterPool;
 /// use run_core::choice::CandidatePool;
 /// let allowed = EncounterPool::AllFour.pairs(3, Some([1, 4]));
 /// let mut pool = CandidatePool::new(allowed.map(|pair| (pair, 1)))?;

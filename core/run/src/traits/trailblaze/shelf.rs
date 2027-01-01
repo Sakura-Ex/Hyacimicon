@@ -1,7 +1,7 @@
 //! 4.8 GridFightTrailblazeGoods 与 GridFightRoleGlobalModifier 604202。
 //! 商品价和列车前置由配置提供，补货顺序、权重与限购口径见运营备战文档。
 use super::{TrailblazeOffer, TrailblazeProduct::*, TrailblazeShop, data};
-use crate::{CardPool, CharacterCatalog, CharacterId};
+use crate::{CharacterId, board::CharacterCatalog, shop::CardPool};
 
 pub(super) const PAM_COST: u32 = 500;
 const IMPLANT_INCREASE: u32 = 60;
@@ -97,7 +97,7 @@ impl TrailblazeShop {
             StatBonus(408..=412 | 417 | 421) => evolved,
             StatBonus(_) => !evolved && (self.tier < 6 || offer.required_tier >= 4),
             Character(_) if evolved => offer.required_tier >= 4,
-            Power(30) | Item(crate::Consumable::TrailblazeProjector) => !evolved,
+            Power(30) | Item(crate::items::Consumable::TrailblazeProjector) => !evolved,
             _ => true,
         }
     }

@@ -6,9 +6,15 @@ mod green;
 mod node_rewards;
 mod opening;
 mod transform;
+
 use super::super::tests::setup;
 use super::*;
-use crate::{AhaProduct, BenchOccupant, EquipmentBox, Health, ProjectorKind, ShopOffer};
+use crate::{
+    Health,
+    board::BenchOccupant,
+    items::{EquipmentBox, ProjectorKind},
+    shop::{AhaProduct, ShopOffer},
+};
 
 fn offer(run: &mut RunState, id: u16) -> AhaProduct {
     let miracle = Miracle::draw(id >= 401, &mut |_| {
@@ -23,7 +29,7 @@ fn offer(run: &mut RunState, id: u16) -> AhaProduct {
 fn buy(run: &mut RunState, id: u16) {
     let product = offer(run, id);
     assert_eq!(run.buy_aha_offer(|_| unreachable!()), Ok(product));
-    assert_eq!(run.shop_offer(4), None);
+    assert_eq!(run.shop.offer(4), None);
 }
 
 #[test]
@@ -35,25 +41,25 @@ fn coins_and_flip_apply_once_after_affordability_check() {
         run.buy_aha_offer(|_| unreachable!()),
         Err(PurchaseError::InsufficientCoins)
     );
-    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
+    assert_eq!(run.shop.offer(4), Some(ShopOffer::Aha(product)));
     run.set_coins(1);
     run.buy_aha_offer(|n| {
         assert_eq!(n, 2);
         1
     })
     .unwrap();
-    assert_eq!(run.coins(), 5);
+    assert_eq!(run.economy.coins(), 5);
     assert_eq!(
         run.buy_aha_offer(|_| unreachable!()),
         Err(PurchaseError::EmptyOffer)
     );
     offer(&mut run, 425);
     run.buy_aha_offer(|_| 0).unwrap();
-    assert_eq!(run.coins(), 7);
+    assert_eq!(run.economy.coins(), 7);
     for id in [301, 401, 458] {
         buy(&mut run, id);
     }
-    assert_eq!(run.coins(), 17);
+    assert_eq!(run.economy.coins(), 17);
 }
 
 #[test]
@@ -63,7 +69,7 @@ fn free_refreshes_stack_and_only_replace_paid_rolls() {
     for id in [302, 402, 340, 440] {
         buy(&mut run, id);
     }
-    assert_eq!(run.coins(), 0);
+    assert_eq!(run.economy.coins(), 0);
     run.auto_refresh_shop(|_| 0);
     run.buy_shop_refresh_at(0, |_| 0).unwrap();
     assert_eq!(run.free_shop_refreshes(), 21);
@@ -91,7 +97,7 @@ fn rest_respects_cap_and_sleep_keeps_missing_health() {
     assert_eq!((run.health().current, run.health().maximum), (42, 45));
     buy(&mut run, 432);
     assert_eq!(run.health().current, 45);
-    assert_eq!(run.coins(), 6);
+    assert_eq!(run.economy.coins(), 6);
 }
 
 #[test]
@@ -102,12 +108,16 @@ fn tools_keep_their_own_stacks_and_aha_variants() {
     for id in [306, 406, 339, 439, 312, 318, 350, 450, 351, 451, 352] {
         buy(&mut run, id);
     }
-    assert_eq!(run.projector_uses(ProjectorKind::Employee), 2);
-    assert_eq!(run.projector_uses(ProjectorKind::Perfect), 2);
-    assert_eq!(run.removal_wrench_uses(), 1);
-    assert_eq!(run.furnace_uses(), 3);
+    assert_eq!(run.items.projector_uses(ProjectorKind::Employee), 2);
+    assert_eq!(run.items.projector_uses(ProjectorKind::Perfect), 2);
+    assert_eq!(run.items.removal_wrench_uses(), 1);
+    assert_eq!(run.items.furnace_uses(), 3);
     assert_eq!(
-        run.consumables().iter().map(|c| c.kind).collect::<Vec<_>>(),
+        run.items
+            .consumables()
+            .iter()
+            .map(|c| c.kind)
+            .collect::<Vec<_>>(),
         [
             AhaRemovalWrench,
             AhaRemovalWrench,
@@ -117,7 +127,7 @@ fn tools_keep_their_own_stacks_and_aha_variants() {
             AhaPrivilegeCard
         ]
     );
-    assert_eq!(run.bench(), &[None]);
+    assert_eq!(run.board.bench(), &[None]);
 }
 
 #[test]
@@ -127,10 +137,16 @@ fn reward_boxes_overflow_and_paid_card_includes_aha_box() {
     buy(&mut run, 317);
     buy(&mut run, 452);
     let boxed = |kind| Some(BenchOccupant::Box(EquipmentBox::new(kind)));
-    assert_eq!(run.bench(), &[boxed(EquipmentBoxKind::Basic)]);
-    assert_eq!(run.overflow(), &[boxed(EquipmentBoxKind::AhaBasic); 2]);
-    assert_eq!(run.coins(), 0);
-    assert_eq!(run.consumables()[0].kind, Consumable::AhaPrivilegeCard);
+    assert_eq!(run.board.bench(), &[boxed(EquipmentBoxKind::Basic)]);
+    assert_eq!(
+        run.board.overflow(),
+        &[boxed(EquipmentBoxKind::AhaBasic); 2]
+    );
+    assert_eq!(run.economy.coins(), 0);
+    assert_eq!(
+        run.items.consumables()[0].kind,
+        Consumable::AhaPrivilegeCard
+    );
 }
 
 #[test]
@@ -141,13 +157,17 @@ fn pending_effects_leave_coins_and_offer_intact() {
         run.buy_aha_offer(|_| unreachable!()),
         Err(PurchaseError::UnsupportedMiracle)
     );
-    assert_eq!(run.coins(), 10);
-    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
+    assert_eq!(run.economy.coins(), 10);
+    assert_eq!(run.shop.offer(4), Some(ShopOffer::Aha(product)));
 }
 
 #[test]
 fn gold_reuses_unsold_copies_before_falling_back_to_other_tiers() {
-    use crate::{CardPool, CharacterCatalog, CharacterSpec, Layout, Unit};
+    use crate::{
+        Layout, Unit,
+        board::{CharacterCatalog, CharacterSpec},
+        shop::CardPool,
+    };
     let catalog =
         CharacterCatalog::new([1, 0, 0, 0, 1].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
     let five = catalog.character_id(5, 0);
@@ -176,21 +196,28 @@ fn gold_reuses_unsold_copies_before_falling_back_to_other_tiers() {
     offer(&mut run, 341);
     run.buy_aha_offer(|_| 0).unwrap();
     assert_eq!(
-        run.offers(),
+        run.shop.offers(),
         &[Some(five), Some(five), Some(five), Some(one), Some(one)]
     );
     assert_eq!(run.card_pool().unwrap().remaining(five), 0);
     assert_eq!(run.card_pool().unwrap().remaining(one), 28);
 }
 
-fn reward_run() -> (RunState, crate::MoonLordRules) {
+fn reward_run() -> (RunState, crate::traits::MoonLordRules) {
     let (run, rules, _) = reward_run_with_rail();
     (run, rules)
 }
 
-fn reward_run_with_rail() -> (RunState, crate::MoonLordRules, crate::TraitId) {
+fn reward_run_with_rail() -> (
+    RunState,
+    crate::traits::MoonLordRules,
+    crate::traits::TraitId,
+) {
     use crate::{
-        CardPool, CharacterCatalog, CharacterSpec, Layout, MoonLordRules, Position, TraitKind,
+        Layout, Position,
+        board::{CharacterCatalog, CharacterSpec},
+        shop::CardPool,
+        traits::{MoonLordRules, TraitKind},
     };
     let mut catalog =
         CharacterCatalog::new([3, 0, 0, 6, 2].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
@@ -229,7 +256,7 @@ fn new_recruits_exclude_field_bench_and_overflow_but_not_shop() {
     run.set_offer(0, Some(c));
     offer(&mut run, 311);
     run.buy_aha_offer(|n| n - 1).unwrap();
-    assert_eq!(run.coins(), 93);
+    assert_eq!(run.economy.coins(), 93);
     assert_eq!(run.units().count(), 5);
     for ch in [a, b, d, e] {
         assert_eq!(run.card_pool().unwrap().remaining(ch), 9);
@@ -239,15 +266,15 @@ fn new_recruits_exclude_field_bench_and_overflow_but_not_shop() {
         run.buy_aha_offer(|_| unreachable!()),
         Err(PurchaseError::InsufficientCandidates)
     );
-    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(product)));
-    assert_eq!(run.coins(), 93);
+    assert_eq!(run.shop.offer(4), Some(ShopOffer::Aha(product)));
+    assert_eq!(run.economy.coins(), 93);
     assert_eq!(run.card_pool().unwrap().remaining(c), 9);
     assert_eq!(run.units().count(), 5);
     let id = run.units().find(|(_, u)| u.character == e).unwrap().0;
     run.sell_unit(id);
     run.buy_aha_offer(|_| 0).unwrap();
     assert_eq!(run.card_pool().unwrap().remaining(c), 8);
-    assert_eq!(run.offers()[0], Some(c));
+    assert_eq!(run.shop.offers()[0], Some(c));
 }
 
 #[test]
@@ -259,7 +286,7 @@ fn singles_use_actual_cost_and_can_promote_from_an_empty_pool() {
         0
     })
     .unwrap();
-    assert_eq!(run.moon_lord_progress().unwrap().power, 2);
+    assert_eq!(run.traits.moon_lord_progress().unwrap().power, 2);
     for _ in 0..3 {
         run.grant_reward_character(rules.aha);
     }
@@ -269,7 +296,7 @@ fn singles_use_actual_cost_and_can_promote_from_an_empty_pool() {
         0
     })
     .unwrap();
-    assert_eq!(run.coins(), 96);
+    assert_eq!(run.economy.coins(), 96);
     offer(&mut run, 408);
     run.buy_aha_offer(|n| {
         assert_eq!(n, 5);
@@ -284,7 +311,7 @@ fn singles_use_actual_cost_and_can_promote_from_an_empty_pool() {
     run.buy_aha_offer(|n| n - 1).unwrap();
     let (id, unit) = run.units().find(|(_, u)| u.character == five).unwrap();
     assert_eq!(unit.stars, 2);
-    assert_eq!(run.coins(), 89);
+    assert_eq!(run.economy.coins(), 89);
     run.sell_unit(id);
     assert_eq!(run.card_pool().unwrap().remaining(five), 2);
 }
@@ -297,7 +324,7 @@ fn showcase_uses_fives_and_herald_samples_the_trait_union_once() {
         run.grant_reward_character(rules.aha);
     }
     buy(&mut run, 337);
-    assert_eq!(run.coins(), 60);
+    assert_eq!(run.economy.coins(), 60);
     assert_eq!(run.units().count(), 3);
     assert!(run.has_overflow_occupants());
     for i in 0..3 {
@@ -309,7 +336,7 @@ fn showcase_uses_fives_and_herald_samples_the_trait_union_once() {
     }
     assert_eq!(run.character_cost(rules.aha), 7);
     buy(&mut run, 437);
-    assert_eq!(run.coins(), 15);
+    assert_eq!(run.economy.coins(), 15);
     assert_eq!(run.card_pool().unwrap().remaining(rules.aha), 9);
     for i in 0..2 {
         assert_eq!(
@@ -332,5 +359,5 @@ fn showcase_uses_fives_and_herald_samples_the_trait_union_once() {
     }
     assert_eq!(run.card_pool().unwrap().remaining(dual), 9);
     assert_eq!(run.card_pool().unwrap().remaining(rules.aha), 8);
-    assert_eq!(run.coins(), 9);
+    assert_eq!(run.economy.coins(), 9);
 }

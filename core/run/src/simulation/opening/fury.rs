@@ -1,9 +1,9 @@
 //! 4.8 S2 开局编排、地图替换和词缀失效顺序。
 use super::*;
 use crate::{
-    Difficulty, InvestmentId, NodeResult, SupplyOption,
+    Difficulty,
     opponents::Plan,
-    route::{NodeFury, NodeId, NodeKind, RouteStage},
+    route::{InvestmentId, NodeFury, NodeId, NodeKind, NodeResult, RouteStage, SupplyOption},
     simulation::RunAccount,
 };
 
@@ -18,7 +18,7 @@ fn game(portal: u32, affixes: &[u32], disabled: Option<u32>, high_roll: bool) ->
     let opening = lineup(
         [100402, 111202, 110502, 121102],
         RunAccount::STANDARD,
-        crate::MoonRoute::Experience,
+        crate::traits::MoonRoute::Experience,
     );
     let (mut run, mut route) = selection
         .choose_inner(

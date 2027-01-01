@@ -1,11 +1,11 @@
 use super::*;
 use run_core::{
-    EquipmentKind, EquipmentLocation,
     environment::{
         Peppy,
         PeppyEmblem::{Transferred, Worn},
         PeppyReplay,
     },
+    items::{EquipmentKind, EquipmentLocation},
 };
 
 const A: u32 = 355201102;
@@ -48,33 +48,33 @@ fn validate_all_slots_before_dealing_and_retry_the_same_selection() {
         assert_eq!(selection.revision(), 0);
         assert_eq!(selection.options(), Some(&before));
     };
-    reject(0, &Default::default(), MissingPeppyReplay);
+    reject(0, &Default::default(), Missing(RequiredInput::PeppyReplay));
     let mut input = records([None, None, Some(20)]);
-    reject(0, &input, InvalidPeppyTransfer(2));
+    reject(0, &input, Replay(ReplayError::PeppyTransfer(2)));
     input.blue_ocean_result = Some(115);
-    reject(2, &input, InvalidPeppyTransfer(2));
+    reject(2, &input, Replay(ReplayError::PeppyTransfer(2)));
     for entry in [0, 21, usize::MAX] {
         reject(
             1,
             &records([None, Some(entry), None]),
-            InvalidPeppyTransfer(1),
+            Replay(ReplayError::PeppyTransfer(1)),
         );
     }
     for (definition, error) in [
-        (355101220, InvalidPeppyEmblem(355101220)),
+        (355101220, Replay(ReplayError::PeppyEmblem(355101220))),
         (
             355100102,
-            MissingEquipment {
+            Missing(RequiredInput::Equipment {
                 definition: 355100102,
                 expected: EquipmentKind::StarEmblem,
-            },
+            }),
         ),
         (
             355100602,
-            MissingEquipment {
+            Missing(RequiredInput::Equipment {
                 definition: 355100602,
                 expected: EquipmentKind::StarEmblem,
-            },
+            }),
         ),
     ] {
         let mut bad = records([None; 3]);
@@ -85,8 +85,8 @@ fn validate_all_slots_before_dealing_and_retry_the_same_selection() {
     let (run, _) = selection
         .choose(action(0, 2), &opening(), &input, |_| 0)
         .unwrap();
-    assert_eq!(run.selected_environment(), Some(id(113)));
-    assert_eq!(run.environment(), Some(id(116)));
+    assert_eq!(run.environment().map(|env| env.selected), Some(id(113)));
+    assert_eq!(run.environment().map(|env| env.id), Some(id(116)));
     assert_eq!(run.peppy().unwrap().npc_id, 7);
 }
 
@@ -106,38 +106,41 @@ fn peppy_extends_the_back_row_without_drawing_from_stock() {
                 slots: [Worn(A), Worn(B), Worn(A)]
             })
         );
-        let last = plain.run().field().len();
-        assert_eq!(&run.field()[..last], plain.run().field());
-        assert_eq!(run.field().len(), last + 1);
+        let last = plain.run().board().field().len();
+        assert_eq!(&run.board().field()[..last], plain.run().board().field());
+        assert_eq!(run.board().field().len(), last + 1);
         assert_eq!(run.population_limit(), plain.run().population_limit() + 1);
-        let npc = run.npcs()[0];
+        let npc = run.board().npcs()[0];
         assert_eq!(
-            run.field_occupant(last),
-            Some(run_core::FieldOccupant::Npc(npc.id))
+            run.board().field_occupant(last),
+            Some(run_core::board::FieldOccupant::Npc(npc.id))
         );
         assert_eq!(npc.equipment, [Some(A), Some(B), Some(A)]);
-        assert_eq!(run.bench(), plain.run().bench());
-        assert_eq!(run.offers(), plain.run().offers());
+        assert_eq!(run.board().bench(), plain.run().board().bench());
+        assert_eq!(run.shop().offers(), plain.run().shop().offers());
         assert_eq!(run.units().count(), 4);
         for (_, unit) in run.units() {
             let remaining = |r: &RunState| r.card_pool().unwrap().remaining(unit.character);
             assert_eq!(remaining(run), remaining(plain.run()));
         }
-        let role = run.field()[2];
+        let role = run.board().field()[2];
         let front = Position::Field(2);
-        let back = Position::Field(run_core::FRONT_SLOTS);
+        let back = Position::Field(run_core::board::FRONT_SLOTS);
         let end = Position::Field(last);
         assert!(game.reposition(end, front).is_err());
         assert!(game.reposition(end, Position::Bench(1)).is_err());
         game.reposition(front, back).unwrap();
         game.reposition(back, end).unwrap();
-        assert_eq!(game.run().npcs()[0].field, run_core::FRONT_SLOTS);
-        assert_eq!(game.run().field()[last], role);
-        assert_eq!(game.run().npcs()[0].equipment, npc.equipment);
+        assert_eq!(
+            game.run().board().npcs()[0].field,
+            run_core::board::FRONT_SLOTS
+        );
+        assert_eq!(game.run().board().field()[last], role);
+        assert_eq!(game.run().board().npcs()[0].equipment, npc.equipment);
         while game.route().entered_nodes() < 20 {
             advance(&mut game);
         }
-        assert!(game.run().equipment().is_empty());
+        assert!(game.run().items().equipment().is_empty());
         assert_eq!(
             game.run().peppy().unwrap().slots,
             [Worn(A), Worn(B), Worn(A)]
@@ -161,8 +164,8 @@ fn formal_entry_orders_equal_deadlines_and_hides_future_drops() {
         advance(&mut game);
         advance(&mut other);
         if game.route().stage() == RouteStage::InvestmentChoice {
-            assert_eq!(game.run().equipment().len(), 1);
-            assert_eq!(game.run().equipment()[0].definition_id, A);
+            assert_eq!(game.run().items().equipment().len(), 1);
+            assert_eq!(game.run().items().equipment()[0].definition_id, A);
         }
     }
     assert_eq!(game.route().stage(), RouteStage::SupplyChoice);
@@ -215,7 +218,7 @@ fn formal_entry_orders_equal_deadlines_and_hides_future_drops() {
 fn a_real_bag_item_tracks_the_wearing_copy_through_moves_sale_and_retry() {
     let mut game = start(116, &records([Some(1), None, Some(2)]));
     let run = game.preparation().unwrap();
-    let original = run.field()[0].unwrap();
+    let original = run.board().field()[0].unwrap();
     let copy = run.buy_shop_offer(0).unwrap();
     let character = run.unit(original).character;
     assert_eq!(run.unit(copy).character, character);
@@ -231,17 +234,17 @@ fn a_real_bag_item_tracks_the_wearing_copy_through_moves_sale_and_retry() {
     game.leave_battle().unwrap();
     assert_eq!(
         game.reposition(Position::Bench(1), Position::Field(0)),
-        Err(run_core::PositionError::MovementLocked)
+        Err(run_core::board::PositionError::MovementLocked)
     );
-    assert_eq!(game.run().field()[0], Some(copy));
+    assert_eq!(game.run().board().field()[0], Some(copy));
     assert_eq!(
-        game.run().equipment()[0].location,
+        game.run().items().equipment()[0].location,
         EquipmentLocation::Equipped {
             unit: copy,
             slot: 0
         }
     );
-    assert!(game.run().extra_traits(character).is_empty());
+    assert!(game.run().traits().extra_traits(character).is_empty());
     let last = game.reenter_battle(|| 8).unwrap();
     assert_eq!(
         game.finish_battle(
@@ -253,7 +256,7 @@ fn a_real_bag_item_tracks_the_wearing_copy_through_moves_sale_and_retry() {
         ),
         Err(FinishNodeError::StaleAttempt)
     );
-    assert_eq!(game.run().equipment().len(), 1);
+    assert_eq!(game.run().items().equipment().len(), 1);
     game.finish_battle(
         last.id,
         NodeResult::Win,
@@ -282,17 +285,18 @@ fn a_real_bag_item_tracks_the_wearing_copy_through_moves_sale_and_retry() {
     );
     run.sell_unit(original);
     assert_eq!(
-        run.equipment()[0].location,
+        run.items().equipment()[0].location,
         EquipmentLocation::Equipped {
             unit: copy,
             slot: 0
         }
     );
     run.sell_unit(copy);
-    assert_eq!(run.equipment().len(), 2);
+    assert_eq!(run.items().equipment().len(), 2);
     for instance_id in [1, 2] {
         assert!(
-            run.equipment()
+            run.items()
+                .equipment()
                 .iter()
                 .any(|item| item.instance_id == instance_id
                     && item.definition_id == A
@@ -303,14 +307,14 @@ fn a_real_bag_item_tracks_the_wearing_copy_through_moves_sale_and_retry() {
     while game.route().entered_nodes() < 20 {
         advance(&mut game);
     }
-    assert_eq!(game.run().equipment().len(), 2);
+    assert_eq!(game.run().items().equipment().len(), 2);
     assert_eq!(game.run().peppy(), Some(state));
 }
 
 /// 先换位再选择。副本只接收选择时还穿戴的星徽，原件的转移日程由环境持有。
 #[test]
 fn twin_copies_the_first_peppy_on_the_board_without_future_transfers() {
-    use run_core::{InvestmentId, environment::InvestmentQuality};
+    use run_core::{environment::InvestmentQuality, route::InvestmentId};
     let options = |ids: [u32; 3]| ids.map(|id| InvestmentId::from_id(id).unwrap());
     let offers_twin = |game: &MatchSession| {
         game.run()
@@ -320,10 +324,10 @@ fn twin_copies_the_first_peppy_on_the_board_without_future_transfers() {
     let mut start_config = opening();
     let catalog = std::sync::Arc::get_mut(&mut start_config.catalog).unwrap();
     let guard = catalog
-        .define_s2_trait(201102, run_core::TraitKind::Style, [1, 2])
+        .define_s2_trait(201102, run_core::traits::TraitKind::Style, [1, 2])
         .unwrap();
     let hotel = catalog
-        .define_s2_trait(101202, run_core::TraitKind::Faction, [1])
+        .define_s2_trait(101202, run_core::traits::TraitKind::Faction, [1])
         .unwrap();
     let mut selection = EnvironmentSelection::new(91, 2, [116, 101, 102]).unwrap();
     let (run, route) = selection
@@ -335,8 +339,8 @@ fn twin_copies_the_first_peppy_on_the_board_without_future_transfers() {
         )
         .unwrap();
     let mut game = MatchSession::new(run, route).unwrap();
-    assert_eq!(game.run().trait_status(guard).members, 1);
-    assert_eq!(game.run().trait_status(hotel).members, 1);
+    assert_eq!(game.run().traits().status(guard).members, 1);
+    assert_eq!(game.run().traits().status(hotel).members, 1);
     assert!(!offers_twin(&start(120, &Default::default())));
     assert!(offers_twin(&game));
     while game.route().stage() != RouteStage::InvestmentChoice {
@@ -344,32 +348,36 @@ fn twin_copies_the_first_peppy_on_the_board_without_future_transfers() {
     }
     game.take_investment(options([103501, 100101, 100201]), 0, |_| 0)
         .unwrap();
-    assert_eq!(game.run().peppy_count(), 2);
+    assert_eq!(game.run().board().peppy_count(), 2);
     while game.route().current().id != "2-1" {
         advance(&mut game);
     }
-    assert_eq!(game.run().trait_status(hotel).members, 0);
+    assert_eq!(game.run().traits().status(hotel).members, 0);
     let mut moved = game.clone();
-    let [first, second] = std::array::from_fn(|i| Position::Field(game.run().npcs()[i].field));
+    let [first, second] =
+        std::array::from_fn(|i| Position::Field(game.run().board().npcs()[i].field));
     moved.reposition(first, second).unwrap();
     for (session, equipment) in [(&mut game, [None, None, Some(A)]), (&mut moved, [None; 3])] {
         advance(session);
         session
             .take_investment(options([302501, 100102, 100301]), 0, |_| 0)
             .unwrap();
-        assert_eq!(session.run().peppy_count(), 3);
-        assert_eq!(session.run().npcs()[0].equipment, [None, None, Some(A)]);
-        assert_eq!(session.run().npcs()[2].equipment, equipment);
+        assert_eq!(session.run().board().peppy_count(), 3);
+        assert_eq!(
+            session.run().board().npcs()[0].equipment,
+            [None, None, Some(A)]
+        );
+        assert_eq!(session.run().board().npcs()[2].equipment, equipment);
         assert!(!offers_twin(session));
         let copied = usize::from(equipment.contains(&Some(A)));
         assert_eq!(
-            session.run().trait_status(guard).active_threshold,
+            session.run().traits().status(guard).active_threshold,
             1 + copied
         );
         while session.route().entered_nodes() < 12 {
             advance(session);
         }
-        assert_eq!(session.run().trait_status(guard).members, copied);
-        assert_eq!(session.run().npcs()[2].equipment, equipment);
+        assert_eq!(session.run().traits().status(guard).members, copied);
+        assert_eq!(session.run().board().npcs()[2].equipment, equipment);
     }
 }

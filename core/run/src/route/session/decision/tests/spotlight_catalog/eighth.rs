@@ -1,6 +1,6 @@
 //! 110801 至 120202。战果通过真实操作提交，覆盖重复签发、结算校验和持有者离场。
 use super::*;
-use crate::{BenchOccupant, EquipmentBoxKind, spotlight::BattleSpotlight};
+use crate::{board::BenchOccupant, items::EquipmentBoxKind, spotlight::BattleSpotlight};
 
 #[test]
 fn four_dimensional_bond_requires_cost_four_and_only_pays_once_per_entry() {
@@ -19,14 +19,14 @@ fn four_dimensional_bond_requires_cost_four_and_only_pays_once_per_entry() {
     assert_eq!(bonus(&g, one), MemberBonuses::ZERO);
     let r = &mut g.session.run;
     let bond = r.catalog.s2_trait(400202).unwrap();
-    assert_eq!(r.trait_status(bond).active_threshold, 1);
+    assert_eq!(r.traits.status(bond).active_threshold, 1);
     r.enter_member_node();
-    assert!(r.bench().iter().all(Option::is_none));
+    assert!(r.board.bench().iter().all(Option::is_none));
     r.add_extra_trait(r.unit(one).character, bond);
-    assert_eq!(r.trait_status(bond).active_threshold, 2);
+    assert_eq!(r.traits.status(bond).active_threshold, 2);
     r.enter_member_node();
     let books = |r: &crate::RunState| {
-        r.bench().iter().flatten().filter(|slot|
+        r.board.bench().iter().flatten().filter(|slot|
         matches!(slot,BenchOccupant::Box(item) if item.kind==EquipmentBoxKind::Hiring(4))).count()
     };
     assert_eq!(books(r), 1);
@@ -93,7 +93,7 @@ fn blue_star_spreads_from_pre_entry_snapshot_and_keeps_marks_on_repurchase() {
         Action::Swap(Position::Field(0), Position::Bench(0)),
     );
     assert_eq!(bonus(&fork, other).power, 15);
-    let h = fork.session.run.spotlight_history()[0].handle;
+    let h = fork.session.run.spotlights.history()[0].handle;
     choose(&mut fork, SpotlightMode::Reselect(h), 110901, three);
     assert_eq!(bonus(&fork, other).power, 0);
     assert_eq!(bonus(&fork, three).power, 30);
@@ -107,7 +107,7 @@ fn blue_star_also_marks_the_second_current_protagonist() {
     choose(&mut g, SpotlightMode::Boss, 100900, two);
     assert_eq!(bonus(&g, one).power, 45);
     assert_eq!(bonus(&g, two).power, 15);
-    let h = g.session.run.spotlight_history()[1].handle;
+    let h = g.session.run.spotlights.history()[1].handle;
     choose(&mut g, SpotlightMode::Reselect(h), 100900, three);
     assert_eq!(bonus(&g, two).power, 0);
     assert_eq!(bonus(&g, three).power, 15);
@@ -137,7 +137,7 @@ fn scapegoat_only_sells_on_valid_final_defeat_and_reselects_for_free() {
         current: 1,
         maximum: 100,
     });
-    let before = r.coins();
+    let before = r.economy.coins();
     let sale = r.sale_price(two);
     let b = start(&mut g);
     let ActionResult::Battle(retry) = submit(&mut g, Action::Restart) else {
@@ -154,32 +154,33 @@ fn scapegoat_only_sells_on_valid_final_defeat_and_reselects_for_free() {
             ActionError::Finish(expected)
         );
         assert_eq!(g.decision().0, rev);
-        assert!(g.session.run.has_unit(two));
-        assert_eq!(g.session.run.coins(), before);
+        assert!(g.session.run.units.contains(two));
+        assert_eq!(g.session.run.economy.coins(), before);
         assert!(g.session.run.pending_spotlight_reselection().is_none());
     }
     let mut won = g.clone();
     submit(&mut won, win(retry.id, &mut vec![]));
-    assert!(won.session.run.has_unit(two));
+    assert!(won.session.run.units.contains(two));
     let ActionResult::Settlement(paid) = submit(&mut g, loss(retry.id, 0., &mut vec![])) else {
         panic!()
     };
     let r = &g.session.run;
     assert_eq!(paid.gold.streak_after, 1);
     assert_eq!(r.health().current, 1);
-    assert_eq!(r.coins(), before + sale + paid.gold.total());
-    assert!(!r.has_unit(two));
+    assert_eq!(r.economy.coins(), before + sale + paid.gold.total());
+    assert!(!r.units.contains(two));
     assert!(
-        r.equipment()
+        r.items
+            .equipment()
             .iter()
-            .any(|e| e.instance_id == gear && e.location == crate::EquipmentLocation::Bag)
+            .any(|e| e.instance_id == gear && e.location == crate::items::EquipmentLocation::Bag)
     );
     let Decision::NeedSpotlightReselection(h) = g.decision().1 else {
         panic!("{:?}", g.decision().1)
     };
     assert!(!g.can_offer_spotlights(SpotlightMode::Promotion(h)));
     choose(&mut g, SpotlightMode::Defeat(h), 100900, one);
-    let next = g.session.run.owned_spotlights().next().unwrap().handle;
+    let next = g.session.run.spotlights.owned().next().unwrap().handle;
     assert!(g.can_offer_spotlights(SpotlightMode::Reselect(next)));
     assert_eq!(g.session.run.spotlight_difficulty(), 0);
 }
@@ -199,7 +200,7 @@ fn scapegoat_waits_for_an_eligible_replacement_when_alone() {
     // 空场时可以整理阵容，但不能以免战、茶歇或直接领奖绕过这次重选。
     let mut pending = g.session.clone();
     pending.run.bind_effects(
-        crate::EffectSource::Equipment(42),
+        crate::effect::EffectSource::Equipment(42),
         &[crate::effect::Effect::Replace(
             crate::effect::Replacement::SkipBattles(1),
         )],
@@ -210,7 +211,7 @@ fn scapegoat_waits_for_an_eligible_replacement_when_alone() {
         pending.skip_battle(|_| panic!()).unwrap_err(),
         MissingSpotlight
     );
-    assert_eq!(pending.run.remaining_battle_skips(), 1);
+    assert_eq!(pending.run.effects.remaining_battle_skips(), 1);
     pending.route.index = 14; // 2-6
     let mut drops = vec![CrystalDrop {
         quality: CrystalQuality::Blue,
@@ -246,7 +247,7 @@ fn rescue_is_not_a_perfect_victory_and_requires_participation() {
     let mut locked = g.clone();
     let r = &mut locked.session.run;
     r.bind_effects(
-        crate::InvestmentId::from_id(253901).unwrap().into(),
+        crate::route::InvestmentId::from_id(253901).unwrap().into(),
         &[crate::effect::Effect::On(
             crate::effect::Trigger::RetainParticipants,
         )],
@@ -259,7 +260,7 @@ fn rescue_is_not_a_perfect_victory_and_requires_participation() {
     let battle = start(&mut locked);
     submit(&mut locked, loss(battle.id, 0., &mut vec![]));
     let r = &locked.session.run;
-    assert!(r.is_retained(one) && r.has_unit(one));
+    assert!(r.effects.is_retained(one) && r.units.contains(one));
     assert!(r.health().current < 100);
     assert!(r.pending_spotlight_reselection().is_none());
     let mut benched = g.clone();
@@ -269,7 +270,7 @@ fn rescue_is_not_a_perfect_victory_and_requires_participation() {
     );
     let b = start(&mut benched);
     submit(&mut benched, loss(b.id, 0., &mut vec![]));
-    assert!(benched.session.run.has_unit(one));
+    assert!(benched.session.run.units.contains(one));
     assert!(benched.session.run.health().current < 100);
     assert!(
         benched
@@ -280,8 +281,8 @@ fn rescue_is_not_a_perfect_victory_and_requires_participation() {
     );
     let b = start(&mut g);
     submit(&mut g, loss(b.id, 100., &mut vec![]));
-    assert_eq!(g.session.run.spotlight_history()[1].progress, 0);
-    assert!(!g.session.run.has_unit(one));
+    assert_eq!(g.session.run.spotlights.history()[1].progress, 0);
+    assert!(!g.session.run.units.contains(one));
 }
 
 #[test]
@@ -293,9 +294,9 @@ fn overload_checks_real_acquisitions_once_even_on_bench_and_in_forks() {
     let ch = r.unit(two).character;
     let stock = r.card_pool().unwrap().remaining(ch);
     r.enter_member_node();
-    assert!(!r.has_pending_shop_rewards());
+    assert!(!r.effects.has_pending_shop_rewards());
     r.enter_member_node();
-    assert!(r.has_pending_shop_rewards());
+    assert!(r.effects.has_pending_shop_rewards());
     let mut fork = r.clone();
     let mut rolls = 0;
     r.resolve_shop_rewards(|n| {
@@ -309,7 +310,7 @@ fn overload_checks_real_acquisitions_once_even_on_bench_and_in_forks() {
     assert_eq!(fork.positioned_copies(ch, 1).count(), 1);
     assert_eq!(r.card_pool().unwrap().remaining(ch), stock - 2);
     assert_eq!(fork.card_pool().unwrap().remaining(ch), stock - 1);
-    let h = r.spotlight_history()[0].handle;
+    let h = r.spotlights.history()[0].handle;
     assert!(r.set_effect_active(h, false));
     r.grant_reward_character(ch);
     assert_eq!(r.positioned_copies(ch, 2).count(), 2);
@@ -329,13 +330,13 @@ fn overload_and_projector_merge_and_account_for_the_full_bench() {
         });
         r.set_position(Position::Bench(i), Some(other)).unwrap();
     }
-    r.grant_consumable(crate::Consumable::EmployeeProjector);
+    r.grant_consumable(crate::items::Consumable::EmployeeProjector);
     r.set_offer(0, Some(ch));
     choose(&mut g, SpotlightMode::Boss, 120101, first);
     for action in [
         Action::Buy(0),
         Action::UseProjector {
-            kind: crate::ProjectorKind::Employee,
+            kind: crate::items::ProjectorKind::Employee,
             target: first,
         },
     ] {
@@ -352,7 +353,7 @@ fn overload_and_projector_merge_and_account_for_the_full_bench() {
         assert_eq!(draws, 1);
         assert_eq!(r.unit(first).stars, 2);
         assert_eq!(r.positioned_copies(ch, 1).count(), 1);
-        assert!(!r.has_pending_shop_rewards());
+        assert!(!r.effects.has_pending_shop_rewards());
         assert!(!r.has_overflow_occupants());
     }
 }
@@ -366,13 +367,13 @@ fn social_master_shares_manual_guarantee_and_only_counts_each_unit_once() {
     submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
     assert_eq!(bonus(&g, one).damage, 28);
     let r = &mut g.session.run;
-    r.grant_free_refreshes(1);
+    r.economy.grant_free_refreshes(1);
     r.buy_shop_refresh(|_| 0).unwrap();
     r.auto_refresh_shop(|_| 0);
-    assert_eq!(r.spotlight_history()[0].progress, 1);
+    assert_eq!(r.spotlights.history()[0].progress, 1);
     r.buy_shop_refresh(|_| 0).unwrap();
-    assert_eq!(r.offers(), &[Some(r.unit(two).character)]);
-    assert_eq!(r.spotlight_history()[0].progress, 0);
+    assert_eq!(r.shop.offers(), &[Some(r.unit(two).character)]);
+    assert_eq!(r.spotlights.history()[0].progress, 0);
 }
 
 #[test]
@@ -400,7 +401,7 @@ fn armed_entry_and_treasure_copy_nested_drops_with_independent_ids() {
         .route
         .grant_investment(
             &mut g.session.run,
-            crate::InvestmentId::from_id(302001).unwrap(),
+            crate::route::InvestmentId::from_id(302001).unwrap(),
             |_| 0,
         )
         .unwrap();
@@ -419,8 +420,8 @@ fn armed_entry_and_treasure_copy_nested_drops_with_independent_ids() {
     submit(&mut g, win(start.id, &mut drops));
     assert!(drops.is_empty());
     let r = &mut g.session.run;
-    let coins = r.coins();
-    let parents = r.pending_crystals().collect::<Vec<_>>();
+    let coins = r.economy.coins();
+    let parents = r.crystals.pending().collect::<Vec<_>>();
     assert_eq!(parents.len(), 4);
     let mut children = Vec::new();
     for (i, &(parent, color)) in parents.iter().enumerate() {
@@ -433,18 +434,19 @@ fn armed_entry_and_treasure_copy_nested_drops_with_independent_ids() {
         assert!(r.open_crystal(parent).is_none());
         children.push(child);
         assert!(
-            r.pending_crystals()
+            r.crystals
+                .pending()
                 .take(3 - i)
                 .eq(parents[i + 1..].iter().copied())
         );
-        assert_eq!(r.pending_crystals().len(), 4);
+        assert_eq!(r.crystals.pending().len(), 4);
     }
-    assert_eq!(r.coins(), coins + 8);
+    assert_eq!(r.economy.coins(), coins + 8);
     for child in children {
         assert_eq!(&*r.open_crystal(child).unwrap(), &[CrystalReward::Coins(7)]);
     }
-    assert_eq!(r.coins(), coins + 36);
-    assert_eq!(r.pending_crystals().len(), 0);
+    assert_eq!(r.economy.coins(), coins + 36);
+    assert_eq!(r.crystals.pending().len(), 0);
 }
 
 #[test]
@@ -467,7 +469,7 @@ fn treasure_multiplies_each_original_encounter_drop_with_investment() {
         }
         if investment {
             g.session.run.bind_effects(
-                crate::EffectSource::Equipment(42),
+                crate::effect::EffectSource::Equipment(42),
                 &[Effect::Modify(Modifier::EncounterRewards(2))],
             );
         }
@@ -479,7 +481,7 @@ fn treasure_multiplies_each_original_encounter_drop_with_investment() {
         let ActionResult::Battle(b) = submit(&mut g, Action::Restart) else {
             panic!()
         };
-        let before = g.session.run.pending_crystals().len();
+        let before = g.session.run.crystals.pending().len();
         let mut drops = vec![
             CrystalDrop {
                 quality: CrystalQuality::White,
@@ -499,7 +501,7 @@ fn treasure_multiplies_each_original_encounter_drop_with_investment() {
         submit(&mut g, win(b.id, &mut drops));
         assert!(drops.is_empty());
         let run = &mut g.session.run;
-        let awarded: Vec<_> = run.pending_crystals().skip(before).collect();
+        let awarded: Vec<_> = run.crystals.pending().skip(before).collect();
         assert_eq!(awarded.len(), 2 * expected);
         for (i, (id, quality)) in awarded.into_iter().enumerate() {
             let (color, gold) = if i < expected {

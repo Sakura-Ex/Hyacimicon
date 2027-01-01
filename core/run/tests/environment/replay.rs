@@ -1,6 +1,7 @@
 use super::*;
 use run_core::{
-    CharacterId, CrystalDrop, CrystalReward, Equipment, Unit, UnitId,
+    CharacterId, Unit, UnitId,
+    items::{CrystalDrop, CrystalReward, Equipment},
     route::{RouteChange, RouteNode},
 };
 
@@ -31,14 +32,16 @@ fn frame(game: &MatchSession) -> Frame {
         }
     }
     let units = run
+        .board()
         .field()
         .iter()
         .flatten()
         .copied()
         .chain(
-            run.bench()
+            run.board()
+                .bench()
                 .iter()
-                .chain(run.overflow())
+                .chain(run.board().overflow())
                 .flatten()
                 .filter_map(|b| b.unit()),
         )
@@ -47,21 +50,25 @@ fn frame(game: &MatchSession) -> Frame {
     Frame {
         node: game.route().current(),
         stage: game.route().stage(),
-        coins: run.coins(),
+        coins: run.economy().coins(),
         shop: (
-            run.shop_level(),
-            run.shop_experience(),
-            run.shop_locked(),
+            run.economy().level(),
+            run.economy().experience(),
+            run.shop().locked(),
             run.free_shop_refreshes(),
         ),
-        offers: run.offers().to_vec(),
+        offers: run.shop().offers().to_vec(),
         stock,
-        field: run.field().to_vec(),
-        bench: run.bench().to_vec(),
-        overflow: run.overflow().to_vec(),
+        field: run.board().field().to_vec(),
+        bench: run.board().bench().to_vec(),
+        overflow: run.board().overflow().to_vec(),
         units,
-        equipment: run.equipment().to_vec(),
-        crystals: run.pending_crystals().map(|(_, quality)| quality).collect(),
+        equipment: run.items().equipment().to_vec(),
+        crystals: run
+            .crystals()
+            .pending()
+            .map(|(_, quality)| quality)
+            .collect(),
     }
 }
 
@@ -107,6 +114,7 @@ fn play(slot: u8, mut seed: u32) -> Replay {
                 let node = game.route().current().id;
                 let run = game.preparation().unwrap();
                 while let Some(i) = run
+                    .board()
                     .bench()
                     .iter()
                     .position(|b| matches!(b, Some(BenchOccupant::Box(_))))
@@ -123,7 +131,7 @@ fn play(slot: u8, mut seed: u32) -> Replay {
                 if node == "1-2" {
                     run.set_shop_locked(true);
                 }
-                let next = run.pending_crystals().next();
+                let next = run.crystals().pending().next();
                 if let Some((id, _)) = next {
                     run.open_crystal(id).unwrap();
                 }

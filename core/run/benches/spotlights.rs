@@ -1,14 +1,16 @@
 use run_core::{
-    NodeResult,
-    route::{NodeKind, ROUTE},
-    session::{ActionResult, BattleReport, Decision},
+    route::{
+        NodeKind, NodeResult, ROUTE,
+        session::{ActionResult, BattleReport, Decision},
+    },
     simulation::{Operation as Op, RunSession, View},
     spotlight::SpotlightMode,
 };
-
 use std::{hint::black_box, time::Instant};
+
 fn step(game: &mut RunSession, op: Op) -> ActionResult {
-    game.submit(game.decision().0, op).unwrap()
+    game.submit(game.decision().0, op)
+        .expect("光环基准的准备步骤应可执行")
 }
 fn opening(id: u32) -> RunSession {
     for seed in 0..10000 {
@@ -49,11 +51,28 @@ fn fixture() -> RunSession {
             step(&mut game, Op::Reveal);
             step(&mut game, Op::Choose(0));
         }
+        // 伙伴会把路线上的战斗替换成茶歇，按当前会话结算再进入下一节点。
+        if game.game().unwrap().route().tea_due() {
+            step(&mut game, Op::TeaBreak);
+            continue;
+        }
         if node.kind == NodeKind::Supply {
             step(&mut game, Op::Reveal);
             step(&mut game, Op::Refresh);
             step(&mut game, Op::Choose(0));
             continue;
+        }
+        // 领取茶歇与补给后先腾出溢出位，避免带着额外角色开战。
+        while game.game().unwrap().run().has_overflow_occupants() {
+            let board = game.game().unwrap().run().board();
+            let id = board
+                .overflow()
+                .iter()
+                .chain(board.bench())
+                .flatten()
+                .find_map(|v| v.unit())
+                .expect("溢出时应有可出售的备战角色");
+            step(&mut game, Op::Sell(id));
         }
         if game
             .game()
@@ -64,6 +83,7 @@ fn fixture() -> RunSession {
                 .game()
                 .unwrap()
                 .run()
+                .board()
                 .field()
                 .iter()
                 .flatten()
@@ -73,7 +93,7 @@ fn fixture() -> RunSession {
             step(&mut game, Op::OpenSpotlight(SpotlightMode::Boss));
             step(&mut game, Op::RefreshSlot(0));
             step(&mut game, Op::ChooseSpotlight { index: 1, unit });
-            if game.game().unwrap().run().owned_spotlights().count() == 2 {
+            if game.game().unwrap().run().spotlights().owned().count() == 2 {
                 return game;
             }
         }
@@ -105,14 +125,16 @@ fn main() {
     let run = g.game().unwrap().run();
     println!(
         "lights {:?}",
-        run.owned_spotlights()
+        run.spotlights()
+            .owned()
             .map(|r| r.selected.id)
             .collect::<Vec<_>>()
     );
     measure("owned", 200000, || {
         black_box(
             black_box(run)
-                .owned_spotlights()
+                .spotlights()
+                .owned()
                 .map(|r| r.selected.id)
                 .sum::<u32>(),
         );

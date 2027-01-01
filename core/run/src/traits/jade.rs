@@ -1,5 +1,10 @@
 //! 4.8 GridFightJadeUniqueTrait 与 GridFightBasicBonusPoolV2。招牌和轮换分别抽取。
-use crate::{Consumable, EquipmentBoxKind, EquipmentKind, ResolvedReward, RunState, effect::Draw};
+use crate::{
+    RunState,
+    effect::Draw,
+    items::{Consumable, EquipmentBoxKind, EquipmentKind},
+    reward::ResolvedReward,
+};
 
 /// 黑市商品编号。购买时取自当前的 [JadeMarket]。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,6 +74,14 @@ pub(super) struct Ledger {
     due: bool,
 }
 
+impl super::Traits {
+    pub(crate) fn enter_jade_node(&mut self) {
+        if let Some(entry) = &mut self.jade {
+            entry.due = true;
+        }
+    }
+}
+
 impl RunState {
     fn jade_stars(&self) -> Option<u8> {
         if self.s2_tier(300402) == 0 {
@@ -79,12 +92,6 @@ impl RunState {
             .map(|unit| self.unit(unit))
             .find(|unit| self.catalog().s2_role(unit.character) == Some(131402))
             .map(|unit| unit.stars.clamp(1, 3))
-    }
-
-    pub(crate) fn enter_jade_node(&mut self) {
-        if let Some(entry) = &mut self.traits.jade {
-            entry.due = true;
-        }
     }
 
     pub(super) fn sync_jade(&mut self, draw: Draw<'_>) {
@@ -136,7 +143,7 @@ impl RunState {
             return false;
         };
         match offer.price {
-            JadePrice::Coins(n) if self.coins() >= n => self.pay_checked(n),
+            JadePrice::Coins(n) if self.economy.coins() >= n => self.pay_checked(n),
             JadePrice::Health(n) if self.health.current > n => self.spend_health(n),
             _ => return false,
         }
@@ -154,7 +161,7 @@ impl RunState {
         let amount = u32::from(count);
         use JadeProduct::*;
         match offer.product {
-            Coins => self.credit(amount),
+            Coins => self.economy.credit(amount),
             Health => {
                 self.health.current = self
                     .health
@@ -163,7 +170,7 @@ impl RunState {
                     .min(self.health.maximum)
             }
             Experience => self.grant_income(0, amount),
-            ShopRefreshes => self.grant_free_refreshes(amount),
+            ShopRefreshes => self.economy.grant_free_refreshes(amount),
             Equipment(id) => self.grant_copies(ResolvedReward::Equipment(id), count),
             Item(kind) => self.grant_copies(ResolvedReward::Item(kind), count),
             Box(kind) => self.grant_copies(ResolvedReward::Box(kind), count),

@@ -1,6 +1,4 @@
 //! 投资策略静态注册、可见候选选择和本局事件监听。
-use super::{InvestmentQuality, RouteChange, RouteProgress, RouteStage};
-use crate::RunState;
 mod generated_investment;
 mod gold;
 mod prismatic;
@@ -9,8 +7,13 @@ mod shared;
 mod silver;
 #[cfg(test)]
 mod tests;
-use generated_investment::CATALOG;
+
 pub(crate) use generated_investment::GOLD_TRASH_COINS;
+
+use super::{InvestmentQuality, RouteChange, RouteProgress, RouteStage};
+use crate::RunState;
+use generated_investment::CATALOG;
+
 /// 静态目录按 S2 配置顺序排列，每项直接引用对应的效果。
 pub(super) struct InvestmentRegistration {
     pub id: u32,
@@ -38,7 +41,7 @@ impl InvestmentRegistration {
 /// S2 投资策略在静态目录中的下标。
 ///
 /// ```
-/// use run_core::InvestmentId;
+/// use run_core::route::InvestmentId;
 /// let id = InvestmentId::from_id(100101).ok_or("unknown")?;
 /// assert_eq!(id.id(),100101);
 /// # Ok::<(), &'static str>(())

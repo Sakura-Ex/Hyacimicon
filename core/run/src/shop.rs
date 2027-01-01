@@ -1,21 +1,25 @@
-use crate::event::RunEvent;
-use crate::generated_run_catalog::economy::{
-    AFFIX_COUNTS, DIFFICULTY_STAGES, INVESTMENT_THRESHOLDS,
-};
-use crate::generated_run_catalog::economy::{HIGHER_XP_DIFFICULTY, XP_TO_NEXT};
+//! 货架、发牌与刷新。买牌和合成共用同一份牌库预留。
+mod aha;
+mod chamber;
+mod difficulty;
 mod division;
 mod effects;
+mod investment;
+mod odds;
+mod pool;
+mod purchase;
+
+pub use aha::{AhaProduct, AhaShopWeights, Miracle, ShopOffer};
+pub use difficulty::{Difficulty, DifficultyStage};
 pub use division::LevelRatios;
 pub use effects::ShopEffects;
-mod aha;
-pub use aha::{AhaProduct, AhaShopWeights, Miracle, ShopOffer};
-mod chamber;
-mod investment;
-mod pool;
-use crate::{CharacterId, Position, RunState, Unit, UnitId};
 pub use pool::CardPool;
 
-use crate::{CharacterCost, ShopTier};
+use crate::{
+    CharacterId, Position, RunState, Unit, UnitId,
+    board::{CharacterCost, ShopTier},
+    event::RunEvent,
+};
 
 pub(crate) enum DealTarget {
     // 采购专员使用普通商店概率档，最高档包含七费阿哈。
@@ -39,264 +43,7 @@ impl DrawGroup {
         }
     }
 }
-impl RunState {
-    fn draw_group(&self, target: DealTarget) -> DrawGroup {
-        let ascended = || {
-            self.moon_lord_progress()
-                .is_some_and(|p| p.cost == CharacterCost::SEVEN.number())
-        };
-        match target {
-            DealTarget::ShopTier(tier) => DrawGroup::Tier(tier),
-            DealTarget::ExactCost(CharacterCost::FIVE) if ascended() => DrawGroup::OriginalFive,
-            DealTarget::ExactCost(CharacterCost::SEVEN) => {
-                if ascended() {
-                    DrawGroup::OnlySeven
-                } else {
-                    DrawGroup::Empty
-                }
-            }
-            DealTarget::ExactCost(cost) => DrawGroup::Tier(cost.shop_tier()),
-        }
-    }
-}
-
-use crate::generated_run_catalog::economy::COST_ODDS;
 pub use crate::generated_run_catalog::economy::{SHOP_REFRESH_PRICE, SHOP_XP_PRICE};
-
-// 调高目标费用，其余费用按原比例重新分配，累计取整后作差确保总和为 100。
-fn boost_cost(base: [u8; 5], target: usize, by: u8) -> [u8; 5] {
-    let selected = base[target];
-    if selected == 100 || by == 0 {
-        return base;
-    }
-    let increased = selected.saturating_add(by).min(100);
-    let mut seen = 0_u16;
-    let mut assigned = 0_u16;
-    std::array::from_fn(|tier| {
-        if tier == target {
-            return increased;
-        }
-        seen += u16::from(base[tier]);
-        let share = seen * u16::from(100 - increased) / u16::from(100 - selected);
-        let points = share - assigned;
-        assigned = share;
-        points as u8
-    })
-}
-
-// 费用轮换先翻倍，再加花园提供的五费百分点。相同组合跨局共用，首次出现时计算。
-type LevelOdds = [[u8; 5]; COST_ODDS.len()];
-static MODIFIED_ODDS: [[std::sync::OnceLock<LevelOdds>; 101]; 6] =
-    [const { [const { std::sync::OnceLock::new() }; 101] }; 6];
-
-/// S2 货币战争难度。已知难度直接使用关联常量，外部编号通过 [TryFrom] 转换。
-///
-/// ```
-/// use run_core::Difficulty;
-/// assert_eq!(Difficulty::A4.xp_to_next(5), Some(16));
-/// assert_eq!(Difficulty::A5.xp_to_next(5), Some(20));
-/// assert_eq!(Difficulty::try_from(5), Ok(Difficulty::A5));
-/// assert!(Difficulty::try_from(10).is_err());
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Difficulty(u8);
-
-impl TryFrom<u8> for Difficulty {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0..=8 => Ok(Self(value)),
-            _ => Err("difficulty must be between A0 and A8"),
-        }
-    }
-}
-
-impl Difficulty {
-    pub const A0: Self = Self(0);
-    pub const A1: Self = Self(1);
-    pub const A2: Self = Self(2);
-    pub const A3: Self = Self(3);
-    pub const A4: Self = Self(4);
-    pub const A5: Self = Self(5);
-    pub const A6: Self = Self(6);
-    pub const A7: Self = Self(7);
-    pub const A8: Self = Self(8);
-
-    // 20601 的脚本缺失。增量按原高难度曲线与 4.8 基础表之差暂定。
-    const HIGHER_XP_TO_NEXT: [u32; 9] = {
-        let mut xp = XP_TO_NEXT;
-        let extra = [0, 0, 0, 0, 4, 4, 4, 12, 12];
-        let mut i = 0;
-        while i < xp.len() {
-            xp[i] += extra[i];
-            i += 1;
-        }
-        xp
-    };
-
-    pub(crate) fn xp_curve(self) -> &'static [u32; 9] {
-        if self.0 >= HIGHER_XP_DIFFICULTY {
-            &Self::HIGHER_XP_TO_NEXT
-        } else {
-            &XP_TO_NEXT
-        }
-    }
-
-    /// 从指定商店等级升到下一级所需的总经验。封顶或无效等级返回 None。
-    pub fn xp_to_next(self, shop_level: u8) -> Option<u32> {
-        self.xp_curve()
-            .get(usize::from(shop_level.checked_sub(1)?))
-            .copied()
-    }
-}
-
-/// 一局实际使用的 S2 大难度和小难度。小难度从 1 起算。
-///
-/// ```
-/// use run_core::{Difficulty, DifficultyStage};
-/// let stage = Difficulty::A5.stage(10).ok_or("invalid stage")?;
-/// assert_eq!(stage.id(), Some(20610));
-/// assert_eq!(DifficultyStage::try_from(20610)?, stage);
-/// assert!(Difficulty::A4.stage(8).is_none());
-/// let extended = Difficulty::A8.stage(21).ok_or("invalid stage")?;
-/// assert_eq!(extended.enemy_difficulty(), 93);
-/// assert_eq!(extended.id(), None);
-/// # Ok::<(), &'static str>(())
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DifficultyStage {
-    difficulty: Difficulty,
-    progress: u32,
-}
-
-impl Difficulty {
-    fn stages(self) -> &'static [(u32, u32)] {
-        DIFFICULTY_STAGES[usize::from(self.0)]
-    }
-
-    /// 已有配置记录的小难度数量。A8 还可继续向上扩展。
-    pub fn configured_stage_count(self) -> u32 {
-        self.stages().len() as u32
-    }
-
-    /// 小难度序号从 1 起算。A0 至 A7 按配置限制，A8 接受任意正 u32。
-    pub fn stage(self, progress: u32) -> Option<DifficultyStage> {
-        (progress != 0 && (self == Self::A8 || progress <= self.configured_stage_count()))
-            .then_some(DifficultyStage {
-                difficulty: self,
-                progress,
-            })
-    }
-
-    pub(crate) fn at_least(self, other: Self) -> bool {
-        self.0 >= other.0
-    }
-
-    /// 本场最低进度百分比。零表示没有额外失血和遭遇奖励门槛。
-    pub fn minimum_progress(self, kind: crate::route::NodeKind) -> u8 {
-        use crate::route::NodeKind::*;
-        match kind {
-            Boss if self.at_least(Self::A3) => 33,
-            Encounter if self.at_least(Self::A4) => 25,
-            _ => 0,
-        }
-    }
-
-    /// 一次致命攻击的基础行动值惩罚。守阵者等免除效果由战斗侧逐个判定。
-    pub fn revival_penalty(self) -> u8 {
-        if self.at_least(Self::A3) { 35 } else { 15 }
-    }
-
-    // GridFightDivisionStage 20801 起启用狂化，同时开放恶意狂化词缀。
-    pub(crate) fn has_fury(self) -> bool {
-        self.at_least(Self::A7)
-    }
-
-    pub(crate) fn affix_count(self) -> usize {
-        usize::from(AFFIX_COUNTS[usize::from(self.0)])
-    }
-
-    // 4.8 GridFightDivisionStage.BinaryNodeDiffAddRule → GridFightBinaryDiffAddRule。
-    pub(crate) fn encounter_bonus(self, grade: u8) -> i16 {
-        let row = match self {
-            Self::A0 | Self::A1 => return 0,
-            Self::A2 | Self::A3 => [0, 5, 10, 20],
-            _ => [0, 10, 20, 30],
-        };
-        row[usize::from(grade - 1)]
-    }
-
-    pub(crate) fn investment_difficulty_rate(self) -> i16 {
-        let [first, second] = INVESTMENT_THRESHOLDS;
-        if self.0 >= second {
-            3
-        } else if self.0 >= first {
-            1
-        } else {
-            0
-        }
-    }
-    #[cfg(feature = "diagnostics")]
-    pub(crate) fn level(self) -> u8 {
-        self.0
-    }
-    pub(crate) fn first_stage(self) -> DifficultyStage {
-        DifficultyStage {
-            difficulty: self,
-            progress: 1,
-        }
-    }
-}
-
-impl DifficultyStage {
-    /// 所属大难度，决定升级经验。
-    pub fn difficulty(self) -> Difficulty {
-        self.difficulty
-    }
-
-    /// 当前大难度内的小难度序号。
-    pub fn progress(self) -> u32 {
-        self.progress
-    }
-
-    /// GridFightDivisionInfo.ID。表外的 A8 小难度没有配置编号。
-    pub fn id(self) -> Option<u32> {
-        self.difficulty
-            .stages()
-            .get((self.progress - 1) as usize)
-            .map(|&(id, _)| id)
-    }
-
-    /// 敌人基础难度，不含当局临时修正。A8 每进入新一组十级时增加 4，其余每级增加 1。
-    pub fn enemy_difficulty(self) -> u64 {
-        let rows = self.difficulty.stages();
-        let offset = self.progress - 1;
-        if self.difficulty == Difficulty::A8 {
-            let offset = u64::from(offset);
-            u64::from(rows[0].1) + offset + 3 * (offset / 10)
-        } else {
-            u64::from(rows[offset as usize].1)
-        }
-    }
-}
-
-impl TryFrom<u32> for DifficultyStage {
-    type Error = &'static str;
-
-    fn try_from(id: u32) -> Result<Self, Self::Error> {
-        for (index, rows) in DIFFICULTY_STAGES.iter().enumerate() {
-            if let Some(offset) = rows.iter().position(|&(v, _)| v == id) {
-                return Ok(Self {
-                    difficulty: Difficulty(index as u8),
-                    progress: offset as u32 + 1,
-                });
-            }
-        }
-        Err("unknown S2 difficulty stage")
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuyXpError {
     PendingShopRewards,
@@ -351,7 +98,7 @@ impl RefreshPayment {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Shop {
+pub struct Shop {
     stage: DifficultyStage,
     offers: Box<[Option<CharacterId>]>,
     // 供不应求占据的原始货位。普通空格和已买走的商品都不在其中。
@@ -419,231 +166,59 @@ impl Shop {
             offers: vec![None; size].into(),
         }
     }
-}
 
-impl RunState {
-    /// 返回角色商品的定义和星级。空位、阿哈道具和神迹均返回 None。
-    pub fn shop_unit(&self, index: usize) -> Option<Unit> {
-        let character = self.shop.offers.get(index).copied().flatten()?;
-        Some(self.shop.offered_unit(index, character))
-    }
-
-    /// 单个角色货位的价格。满席合成可能还需购买另一个同名同星货位。
-    pub fn shop_unit_price(&self, index: usize) -> Option<u32> {
-        let mut unit = self.shop_unit(index)?;
-        if self.shop.discounted.contains(&index) {
+    fn price(&self, index: usize, mut unit: Unit, cost: CharacterCost) -> u32 {
+        if self.discounted.contains(&index) {
             unit.stars = 1;
         }
-        Some(unit.purchase_price(self.actual_cost(unit.character)))
+        unit.purchase_price(cost)
     }
 
-    pub(crate) fn require_shop_ready(&self) -> Result<(), PurchaseError> {
-        if self.has_pending_shop_rewards() {
-            return Err(PurchaseError::PendingShopRewards);
-        }
-        Ok(())
-    }
-
-    /// 购买指定货位的角色，返回合成后存活的实例。
-    /// 需要同时结算升级发牌时用 [Self::buy_shop_offer_with]，后续合成可能改变存活实例。
-    pub fn buy_shop_offer(&mut self, index: usize) -> Result<UnitId, PurchaseError> {
-        self.require_shop_ready()?;
-        if self.shop_actions_blocked() {
-            return Err(PurchaseError::ShopBlocked);
-        }
-        let offer = self.shop_unit(index).ok_or(PurchaseError::EmptyOffer)?;
-        let character = offer.character;
-        let cost = self.actual_cost(character);
-        let promote = self
-            .effects
-            .purchase_stars(cost.number())
-            .filter(|_| Some(character) != self.traits.single_star_aha());
-        let mut actual = offer;
-        if let Some(stars) = promote {
-            actual.stars = actual
-                .stars
-                .max(stars.min(self.catalog.get(character).max_stars));
-        }
-        let (unit, count) =
-            self.purchase_character(index, actual, self.shop_unit_price(index).unwrap())?;
-        if promote.is_some() {
-            if let Some(pool) = &mut self.pool {
-                pool.claim_reward_copies(character, actual.copies().saturating_sub(offer.copies()));
-            }
-            if self.effects.finish_purchase_promotion(cost.number())
-                && let Some(pool) = &mut self.pool
-            {
-                pool.exclude_from_shop(character);
-            }
-        }
-
-        if cost == CharacterCost::FIVE {
-            return Ok(self.apply_five_cost_purchase(character, unit, count));
-        }
-        Ok(unit)
-    }
-
-    /// 成交后返回存活实例，以及这次实际买下的张数。
-    fn purchase_character(
-        &mut self,
-        index: usize,
-        offer: Unit,
-        price: u32,
-    ) -> Result<(UnitId, u32), PurchaseError> {
-        let Unit { character, stars } = offer;
-        let max_stars = self.catalog.get(character).max_stars;
-        let cost = self.character_cost(character);
-        if self.coins() < price {
-            return Err(PurchaseError::InsufficientCoins);
-        }
-        if let Some(body) = self.moon_lord_body(character) {
-            self.pay_for_units(cost, 1, price)?;
-            self.shop.offers[index] = None;
-            if let Some(pool) = &mut self.pool {
-                pool.return_copies(character, offer.copies());
-            }
-            self.dispatch(RunEvent::CardAcquired {
-                character,
-                count: 1,
-            });
-            self.absorb_moon_lord();
-            return Ok((body, 1));
-        }
-        let empty = self.bench().iter().position(Option::is_none);
-        let (first, second) = if stars >= max_stars {
-            (None, None)
-        } else {
-            let mut copies = self.positioned_copies(character, stars);
-            (copies.next(), copies.next())
-        };
-        if let Some(slot) = empty {
-            self.pay_for_units(cost, 1, price)?;
-            let bought = self.insert_reserved_unit(offer);
-            self.write_position(Position::Bench(slot), Some(bought));
-
-            self.shop.offers[index] = None;
-            let (Some(first), Some(second)) = (first, second) else {
-                return Ok((bought, 1));
-            };
-            // 新买的角色进入备战席后，三个位置共同决定保留实例。
-            let promoted = self.merge_three([first, second, (Position::Bench(slot), bought)]);
-            return Ok((self.finish_promotion(promoted, character), 1));
-        }
-
-        // 满席的商店材料直接参与升星，没有临时站位或实例。
-        let promoted = first.ok_or(PurchaseError::BenchFull)?;
-        let (_, keep) = promoted;
-        if let Some((position, consumed)) = second {
-            self.pay_for_units(cost, 1, price)?;
-            self.consume_promotion_material(keep, position, consumed);
-        } else {
-            let other = self
-                .offers()
-                .iter()
-                .enumerate()
-                .find(|(i, other)| {
-                    *i != index && **other == Some(character) && self.shop.stars(*i) == stars
-                })
-                .map(|(i, _)| i)
-                .ok_or(PurchaseError::BenchFull)?;
-            let extra = self.shop_unit_price(other).unwrap();
-            self.pay_for_units(cost, 2, price.saturating_add(extra))?;
-            self.shop.offers[other] = None;
-        }
-
-        self.shop.offers[index] = None;
-        let count: u32 = if second.is_some() { 1 } else { 2 };
-        if let Some(pool) = &mut self.pool {
-            pool.acquire_reserved(character, count.saturating_mul(offer.copies()));
-        }
-        self.dispatch(RunEvent::CardAcquired { character, count });
-        self.promote_unit(promoted);
-        Ok((self.finish_promotion(promoted, character), count))
-    }
-
-    pub(crate) fn positioned_copies(
-        &self,
-        character: CharacterId,
-        stars: u8,
-    ) -> impl Iterator<Item = (Position, UnitId)> + '_ {
-        self.field()
-            .iter()
-            .enumerate()
-            .map(|(i, id)| (Position::Field(i), *id))
-            .chain(
-                self.board
-                    .reserve_positions()
-                    .map(|pos| (pos, self.available_reserve(pos))),
-            )
-            .filter_map(move |(pos, slot)| {
-                let id = slot?;
-                let unit = self.unit(id);
-                (unit.character == character && unit.stars == stars && !self.is_summoned(id))
-                    .then_some((pos, id))
-            })
-    }
-
-    pub(crate) fn consume_promotion_material(
-        &mut self,
-        keep: UnitId,
-        position: Position,
-        consumed: UnitId,
-    ) {
-        self.merge_equipment(keep, &[consumed]);
-        self.write_position(position, None);
-        self.remove_reserved_unit(consumed);
-    }
-
-    pub(crate) fn promote_unit(&mut self, (position, unit): (Position, UnitId)) {
-        self.unit_mut(unit).stars += 1;
-        self.dispatch(RunEvent::Promoted { unit, position });
-    }
-
-    fn merge_three(&mut self, mut copies: [(Position, UnitId); 3]) -> (Position, UnitId) {
-        copies.sort_unstable_by_key(|(position, _)| *position);
-        let [survivor, (pos_b, b), (pos_c, c)] = copies;
-        let (_, keep) = survivor;
-        self.merge_equipment(keep, &[b, c]);
-        for (position, id) in [(pos_b, b), (pos_c, c)] {
-            self.write_position(position, None);
-            self.remove_reserved_unit(id);
-        }
-        self.promote_unit(survivor);
-        survivor
-    }
-
-    pub(crate) fn finish_promotion(
-        &mut self,
-        mut promoted: (Position, UnitId),
-        character: CharacterId,
-    ) -> UnitId {
-        loop {
-            let unit = self.unit(promoted.1);
-            if unit.stars >= self.catalog.get(character).max_stars {
-                break;
-            }
-            let pair = {
-                let mut others = self
-                    .positioned_copies(character, unit.stars)
-                    .filter(|&(_, id)| id != promoted.1);
-                others.next().zip(others.next())
-            };
-            let Some((a, b)) = pair else { break };
-            promoted = self.merge_three([promoted, a, b]);
-        }
-        // 一次连升可能经过三星直达四星，只检查最后保留的实例。
-        self.dispatch(RunEvent::MergesFinished(promoted.1));
-        promoted.1
+    /// 返回角色商品的定义和星级。空位、阿哈道具和神迹均返回 None。
+    pub fn unit(&self, index: usize) -> Option<Unit> {
+        let character = self.offers.get(index).copied().flatten()?;
+        Some(self.offered_unit(index, character))
     }
 
     /// 当前局面的商店经验档。未指定时沿用 A5 曲线。
     pub fn difficulty(&self) -> Difficulty {
-        self.shop.stage.difficulty
+        self.stage.difficulty()
     }
 
     /// 当前局面的完整难度，默认 A5 的第 1 级。
-    pub fn difficulty_stage(&self) -> DifficultyStage {
-        self.shop.stage
+    pub fn stage(&self) -> DifficultyStage {
+        self.stage
+    }
+
+    pub fn locked(&self) -> bool {
+        self.locked
+    }
+
+    /// 角色货架视图。阿哈商品、卖掉了和空位均为 None。完整货位见 [crate::shop::Shop::offer]。
+    pub fn offers(&self) -> &[Option<CharacterId>] {
+        &self.offers
+    }
+}
+
+impl RunState {
+    fn draw_group(&self, target: DealTarget) -> DrawGroup {
+        let ascended = || {
+            self.traits
+                .moon_lord_progress()
+                .is_some_and(|p| p.cost == CharacterCost::SEVEN.number())
+        };
+        match target {
+            DealTarget::ShopTier(tier) => DrawGroup::Tier(tier),
+            DealTarget::ExactCost(CharacterCost::FIVE) if ascended() => DrawGroup::OriginalFive,
+            DealTarget::ExactCost(CharacterCost::SEVEN) => {
+                if ascended() {
+                    DrawGroup::OnlySeven
+                } else {
+                    DrawGroup::Empty
+                }
+            }
+            DealTarget::ExactCost(cost) => DrawGroup::Tier(cost.shop_tier()),
+        }
     }
 
     /// 选择大难度的第 1 级。恢复具体进度时使用 [Self::set_difficulty_stage]。
@@ -654,9 +229,9 @@ impl RunState {
     /// 指定完整难度。若当前经验已达到新门槛，保留原有难度和进度并返回 false。
     pub fn set_difficulty_stage(&mut self, stage: DifficultyStage) -> bool {
         if stage
-            .difficulty
-            .xp_to_next(self.shop_level())
-            .is_some_and(|xp| self.shop_experience() >= xp)
+            .difficulty()
+            .xp_to_next(self.economy.level())
+            .is_some_and(|xp| self.economy.experience() >= xp)
         {
             return false;
         }
@@ -666,29 +241,15 @@ impl RunState {
 
     /// 当前等级的一至五费百分比。
     pub fn shop_cost_odds(&self) -> &[u8; 5] {
-        self.odds_at_level(self.shop_level())
+        self.odds_at_level(self.economy.level())
     }
     pub(crate) fn odds_at_level(&self, level: u8) -> &[u8; 5] {
-        let level = usize::from(level - 1);
-        let rotation = self.rotation_cost();
-        let five = self.garden_five_cost();
-        if rotation.is_none() && five == 0 {
-            return &COST_ODDS[level];
-        }
-        let index = rotation.map_or(0, usize::from);
-        &MODIFIED_ODDS[index][usize::from(five)].get_or_init(|| {
-            COST_ODDS.map(|base| {
-                let odds = if let Some(cost) = rotation {
-                    let target = usize::from(cost - 1);
-                    boost_cost(base, target, base[target])
-                } else {
-                    base
-                };
-                boost_cost(odds, 4, five)
-            })
-        })[level]
+        odds::for_level(
+            level,
+            self.environment().and_then(|env| env.rotation_cost()),
+            self.traits.garden_five_cost(),
+        )
     }
-
     /// 根据 0..100 的均匀抽样返回费用 1..=5，可独立用于仅模拟费用的场景。
     pub fn roll_shop_cost(&self, roll: u8) -> u8 {
         debug_assert!(roll < 100);
@@ -697,10 +258,6 @@ impl RunState {
             usize::from(roll),
         ))
         .number()
-    }
-
-    pub fn shop_locked(&self) -> bool {
-        self.shop.locked
     }
 
     pub fn set_shop_locked(&mut self, locked: bool) {
@@ -718,7 +275,7 @@ impl RunState {
             return;
         }
         if self.pool.is_some()
-            && let Some(protected) = self.deal(self.shop_level(), entry, &mut below)
+            && let Some(protected) = self.deal(self.economy.level(), entry, &mut below)
         {
             self.upgrade_moon_lord_offers(protected, below);
         }
@@ -742,9 +299,13 @@ impl RunState {
         let boosted = purchase.preview.payment == RefreshPayment::ChamberCredit;
         purchase.apply(self);
         self.companion.refresh();
-        self.deal_shop(self.shop_level(), &mut below);
-        if boosted {
-            self.roll_chamber_stars(&mut below);
+        self.deal_shop(self.economy.level(), &mut below);
+        if boosted && self.chamber_rank() >= 6 {
+            self.shop.roll_chamber_stars(
+                self.pool.as_mut().expect("刷新通过牌库检查"),
+                &self.traits,
+                &mut below,
+            );
         }
         self.resolve_shop_rewards(below);
         Ok(())
@@ -752,8 +313,8 @@ impl RunState {
 
     /// 先退回所有未购买的货位，再从本局牌库发牌。
     pub fn refresh_shop(&mut self, below: impl FnMut(usize) -> usize) {
-        if !self.shop_actions_blocked() && !self.has_pending_shop_rewards() {
-            self.deal_shop(self.shop_level(), below);
+        if !self.effects.shop_actions_blocked() && !self.effects.has_pending_shop_rewards() {
+            self.deal_shop(self.economy.level(), below);
         }
     }
 
@@ -761,9 +322,10 @@ impl RunState {
     pub(crate) fn roll_hole(&mut self, draw: crate::effect::Draw<'_>) {
         self.companion.hole = None;
         if matches!(self.companion.effect(), 105003 | 105004) && draw(100) < 10 {
-            let n = self.offers().iter().flatten().count();
+            let n = self.shop.offers().iter().flatten().count();
             if n > 0 {
                 self.companion.hole = self
+                    .shop
                     .offers()
                     .iter()
                     .enumerate()
@@ -772,33 +334,6 @@ impl RunState {
                     .map(|(i, _)| i);
             }
         }
-    }
-    pub(crate) fn buy_with_companion(
-        &mut self,
-        i: usize,
-        draw: crate::effect::Draw<'_>,
-    ) -> Result<(), PurchaseError> {
-        let cost = self.shop_unit(i).map(|u| self.actual_cost(u.character));
-        self.buy_shop_offer(i)?;
-        if self.companion.hole == Some(i) {
-            self.companion.hole = None;
-            let tier = if self.companion.effect() == 105004 {
-                CharacterCost::new(self.companion.plane + 2)
-            } else {
-                cost
-            };
-            let group = self.draw_group(DealTarget::ExactCost(tier.expect("purchased cost")));
-            if let Some(pool) = &mut self.pool
-                && pool.available(group) > 0
-                && self.shop.offers[i].is_none()
-            {
-                self.shop.offers[i] = Some(pool.draw_group(group, draw));
-                if let Some(stars) = self.shop.offer_stars.get_mut(i) {
-                    *stars = 1;
-                }
-            }
-        }
-        Ok(())
     }
     fn deal_shop(&mut self, level: u8, below: impl FnMut(usize) -> usize) -> Option<usize> {
         self.deal(level, false, below)
@@ -820,9 +355,9 @@ impl RunState {
         mut below: impl FnMut(usize) -> usize,
     ) -> usize {
         let odds = *self.odds_at_level(level);
-        let floor = self.chamber_floor(level);
+        let floor = chamber::Floor::at(self, level);
         let chamber = entry && self.chamber_rank() >= 3;
-        let stars = self.aha_stars();
+        let stars = self.traits.aha_stars();
         let lord = self.traits.active_moon_lord();
         let single = self.traits.single_star_aha();
         let shortage = self.has_affix(crate::affix::SHORTAGE);
@@ -891,7 +426,7 @@ impl RunState {
     pub(crate) fn refresh_two_star_shop(&mut self, below: impl FnMut(usize) -> usize) {
         self.shop.miracle_ready = false;
         // 奇迹已经成交，触发的发牌与手动刷新限制分开处理。
-        self.deal_shop(self.shop_level(), below);
+        self.deal_shop(self.economy.level(), below);
         let single = self.traits.single_star_aha();
         let pool = self.pool.as_mut().unwrap();
         self.shop.offer_stars.resize(self.shop.offers.len(), 1);
@@ -913,7 +448,7 @@ impl RunState {
         cost: CharacterCost,
         below: impl FnMut(usize) -> usize,
     ) {
-        self.deal_targeted(self.shop_level(), DealTarget::ExactCost(cost), below)
+        self.deal_targeted(self.economy.level(), DealTarget::ExactCost(cost), below)
     }
     fn deal_targeted(
         &mut self,
@@ -996,10 +531,6 @@ impl RunState {
         }
     }
 
-    /// 角色货架视图。阿哈商品、卖掉了和空位均为 None。完整货位见 [Self::shop_offer]。
-    pub fn offers(&self) -> &[Option<CharacterId>] {
-        &self.shop.offers
-    }
     /// 改写成一星角色或清空货位，退回原商品占用的全部份数。
     pub fn set_offer(&mut self, index: usize, offer: Option<CharacterId>) {
         let old = self.shop.offers[index];
@@ -1036,7 +567,7 @@ mod tests {
     use crate::tests::character as fixture_character;
     #[test]
     fn lock_preserves_a_partly_bought_shelf_for_one_auto_refresh() {
-        let pool = crate::CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
+        let pool = crate::shop::CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
         let first = pool.character_id(1, 0);
         let last = pool.character_id(1, 1);
         let mut run = RunState::with_card_pool(
@@ -1047,31 +578,31 @@ mod tests {
             },
             pool,
         );
-        assert!(!run.shop_locked());
+        assert!(!run.shop.locked());
         run.set_offer(0, Some(first));
         run.set_offer(1, Some(last));
         run.set_coins(1);
         run.set_shop_locked(true);
         run.buy_shop_offer(0).unwrap();
-        assert!(run.shop_locked());
+        assert!(run.shop.locked());
         assert_eq!(
             run.buy_shop_refresh(|_| panic!("insufficient coins")),
             Err(PurchaseError::InsufficientCoins)
         );
-        assert!(run.shop_locked());
+        assert!(run.shop.locked());
         run.auto_refresh_shop(|_| panic!("locked shelf should not draw"));
-        assert!(!run.shop_locked());
-        assert_eq!(run.offers(), &[None, Some(last)]);
+        assert!(!run.shop.locked());
+        assert_eq!(run.shop.offers(), &[None, Some(last)]);
         assert_eq!(run.card_pool().unwrap().remaining(first), 29);
         assert_eq!(run.card_pool().unwrap().remaining(last), 29);
         run.auto_refresh_shop(|_| 0);
-        assert_eq!(run.offers(), &[Some(first); 2]);
-        assert_eq!(run.coins(), 0);
+        assert_eq!(run.shop.offers(), &[Some(first); 2]);
+        assert_eq!(run.economy.coins(), 0);
 
         run.set_shop_locked(true);
         run.buy_shop_refresh_at(0, |n| n - 1).unwrap();
-        assert!(!run.shop_locked());
-        assert_eq!(run.offers(), &[Some(last); 2]);
+        assert!(!run.shop.locked());
+        assert_eq!(run.shop.offers(), &[Some(last); 2]);
     }
 
     #[test]
@@ -1088,23 +619,23 @@ mod tests {
             run.buy_shop_refresh(|_| unreachable!()),
             Err(PurchaseError::MissingCardPool)
         );
-        assert_eq!(run.coins(), 20);
-        let mut run = RunState::with_card_pool(layout, crate::CardPool::new(catalog));
+        assert_eq!(run.economy.coins(), 20);
+        let mut run = RunState::with_card_pool(layout, crate::shop::CardPool::new(catalog));
         run.set_coins(20);
         run.set_shop_locked(true);
         let preview = run.preview_shop_refresh(2).unwrap();
-        assert_eq!(preview.payment, crate::RefreshPayment::Coins(2));
+        assert_eq!(preview.payment, crate::shop::RefreshPayment::Coins(2));
         assert_eq!((preview.balance, preview.interest), (18, 1));
-        assert!(run.shop_locked());
-        assert_eq!(run.coins(), 20);
+        assert!(run.shop.locked());
+        assert_eq!(run.economy.coins(), 20);
         run.buy_shop_refresh(|_| 0).unwrap();
-        assert_eq!(run.coins(), preview.balance);
-        assert!(!run.shop_locked());
+        assert_eq!(run.economy.coins(), preview.balance);
+        assert!(!run.shop.locked());
     }
 
     #[test]
     fn manual_refresh_charges_once_and_preserves_stock_on_rejection() {
-        let pool = crate::CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
+        let pool = crate::shop::CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
         let first = pool.character_id(1, 0);
         let last = pool.character_id(1, 1);
         let mut run = RunState::with_card_pool(
@@ -1121,32 +652,32 @@ mod tests {
             run.buy_shop_refresh(|_| panic!("rejected refresh drew a random number")),
             Err(PurchaseError::InsufficientCoins)
         );
-        assert_eq!(run.coins(), 1);
-        assert_eq!(run.offers(), &[Some(first)]);
+        assert_eq!(run.economy.coins(), 1);
+        assert_eq!(run.shop.offers(), &[Some(first)]);
         assert_eq!(run.card_pool().unwrap().remaining(first), 29);
         assert_eq!(run.card_pool().unwrap().remaining(last), 30);
 
         run.buy_shop_refresh_at(1, |n| n - 1).unwrap();
-        assert_eq!(run.coins(), 0);
-        assert_eq!(run.offers(), &[Some(last)]);
+        assert_eq!(run.economy.coins(), 0);
+        assert_eq!(run.shop.offers(), &[Some(last)]);
         assert_eq!(run.card_pool().unwrap().remaining(first), 30);
         assert_eq!(run.card_pool().unwrap().remaining(last), 29);
 
         run.buy_shop_refresh_at(0, |_| 0).unwrap();
-        assert_eq!(run.coins(), 0);
-        assert_eq!(run.offers(), &[Some(first)]);
+        assert_eq!(run.economy.coins(), 0);
+        assert_eq!(run.shop.offers(), &[Some(first)]);
 
         run.set_coins(2);
         run.buy_shop_refresh(|n| n - 1).unwrap();
-        assert_eq!(run.coins(), 0);
-        assert_eq!(run.offers(), &[Some(last)]);
+        assert_eq!(run.economy.coins(), 0);
+        assert_eq!(run.shop.offers(), &[Some(last)]);
         assert_eq!(run.card_pool().unwrap().remaining(first), 30);
         assert_eq!(run.card_pool().unwrap().remaining(last), 29);
     }
 
     #[test]
     fn buying_xp_carries_excess_and_only_changes_future_draws() {
-        let pool = crate::CardPool::new(crate::tests::catalog([1, 1, 1, 1, 1], 3));
+        let pool = crate::shop::CardPool::new(crate::tests::catalog([1, 1, 1, 1, 1], 3));
         let current = pool.character_id(1, 0);
         let next = pool.character_id(4, 0);
         let mut run = RunState::with_card_pool(
@@ -1162,10 +693,10 @@ mod tests {
         run.set_coins(6);
         assert_eq!(run.roll_shop_cost(99), 3);
         assert_eq!(run.buy_shop_xp(), Ok((5, 3)));
-        assert_eq!(run.coins(), 2);
-        assert_eq!(run.offers(), &[Some(current)]);
+        assert_eq!(run.economy.coins(), 2);
+        assert_eq!(run.shop.offers(), &[Some(current)]);
         run.refresh_shop(|bound| bound - 1);
-        assert_eq!(run.offers(), &[Some(next)]);
+        assert_eq!(run.shop.offers(), &[Some(next)]);
     }
 
     #[test]
@@ -1175,14 +706,18 @@ mod tests {
         run.set_coins(3);
         assert_eq!(run.buy_shop_xp(), Err(BuyXpError::InsufficientCoins));
         assert_eq!(
-            (run.coins(), run.shop_level(), run.shop_experience()),
+            (
+                run.economy.coins(),
+                run.economy.level(),
+                run.economy.experience()
+            ),
             (3, 5, 0)
         );
         assert_eq!(run.buy_shop_xp_at(2), Ok((5, 4)));
         assert_eq!(run.buy_shop_xp_at(0), Ok((5, 8)));
-        assert_eq!(run.coins(), 1);
+        assert_eq!(run.economy.coins(), 1);
         assert_eq!(run.buy_shop_xp(), Err(BuyXpError::InsufficientCoins));
-        assert_eq!(run.shop_experience(), 8);
+        assert_eq!(run.economy.experience(), 8);
     }
 
     #[test]
@@ -1196,7 +731,7 @@ mod tests {
         run.set_coins(10);
         assert_eq!(run.buy_shop_xp(), Ok((10, 0)));
         assert_eq!(run.buy_shop_xp(), Err(BuyXpError::AtLevelCap));
-        assert_eq!(run.coins(), 6);
+        assert_eq!(run.economy.coins(), 6);
         run.set_shop_progress(11, 0);
         assert_eq!(run.buy_shop_xp_at(0), Err(BuyXpError::AtLevelCap));
         assert_eq!(run.add_shop_xp(u32::MAX), (11, 0));
@@ -1204,9 +739,9 @@ mod tests {
 
     #[test]
     fn s2_difficulty_stages_round_trip_and_preserve_boundary() -> Result<(), &'static str> {
-        use crate::{Difficulty, DifficultyStage};
+        use crate::{Difficulty, shop::DifficultyStage};
         let mut run = crate::tests::state();
-        assert_eq!(run.difficulty_stage().id(), Some(20601));
+        assert_eq!(run.shop.stage().id(), Some(20601));
         for (level, count) in (0..=8).zip([3, 3, 3, 5, 7, 10, 10, 10, 20]) {
             let difficulty = Difficulty::try_from(level)?;
             assert_eq!(difficulty.configured_stage_count(), count);
@@ -1225,9 +760,9 @@ mod tests {
                 );
                 assert_eq!(DifficultyStage::try_from(id)?, stage);
                 assert!(run.set_difficulty_stage(stage));
-                assert_eq!(run.difficulty_stage(), stage);
+                assert_eq!(run.shop.stage(), stage);
                 assert_eq!(
-                    run.difficulty().xp_to_next(5),
+                    run.shop.difficulty().xp_to_next(5),
                     Some(if level < 5 { 16 } else { 20 })
                 );
             }
@@ -1237,7 +772,7 @@ mod tests {
         }
         run.set_shop_progress(5, 16);
         assert!(!run.set_difficulty_stage(DifficultyStage::try_from(20507)?));
-        assert_eq!(run.difficulty_stage().id(), Some(20920));
+        assert_eq!(run.shop.stage().id(), Some(20920));
         Ok(())
     }
 
@@ -1316,14 +851,14 @@ mod tests {
             );
         }
         assert!(!run.set_difficulty(D::A4));
-        assert_eq!(run.shop_experience(), 16);
-        assert_eq!(run.difficulty(), D::A8);
+        assert_eq!(run.economy.experience(), 16);
+        assert_eq!(run.shop.difficulty(), D::A8);
     }
 
     #[test]
     fn every_level_allocates_exactly_its_percentages() {
         let mut run = crate::tests::state();
-        assert_eq!(run.shop_level(), 1);
+        assert_eq!(run.economy.level(), 1);
         for level in 1..=11 {
             run.set_shop_progress(level, 0);
             let mut counts = [0; 5];
@@ -1342,7 +877,7 @@ mod tests {
     #[test]
     fn partial_pool_preserves_relative_odds() {
         let mut three_cost = 0;
-        let pool = crate::CardPool::new(crate::tests::catalog([0, 0, 1, 1, 0], 3));
+        let pool = crate::shop::CardPool::new(crate::tests::catalog([0, 0, 1, 1, 0], 3));
         let three = pool.character_id(3, 0);
         let four = pool.character_id(4, 0);
         let mut run = RunState::with_card_pool(
@@ -1360,10 +895,10 @@ mod tests {
                 18 | 10 => 0,
                 _ => panic!("unexpected draw range"),
             });
-            if run.offers()[0] == Some(three) {
+            if run.shop.offers()[0] == Some(three) {
                 three_cost += 1;
             } else {
-                assert_eq!(run.offers()[0], Some(four));
+                assert_eq!(run.shop.offers()[0], Some(four));
             }
         }
         assert_eq!(three_cost, 40);
@@ -1371,7 +906,7 @@ mod tests {
 
     #[test]
     fn refresh_draws_cost_then_one_remaining_copy() {
-        let mut pool = crate::CardPool::new(crate::tests::catalog([2, 1, 1, 1, 1], 3));
+        let mut pool = crate::shop::CardPool::new(crate::tests::catalog([2, 1, 1, 1, 1], 3));
         let ids = [(1, 0), (1, 1), (2, 0), (3, 0), (4, 0), (5, 0)]
             .map(|(cost, i)| pool.character_id(cost, i));
         // 将库存缩到可在一次刷新内依次抽尽各档。
@@ -1412,7 +947,7 @@ mod tests {
         });
         assert!(draws.next().is_none());
         assert_eq!(
-            run.offers(),
+            run.shop.offers(),
             &[
                 Some(ids[1]),
                 Some(ids[2]),
@@ -1441,15 +976,15 @@ mod tests {
         run.set_coins(1);
 
         assert_eq!(
-            run.buy_shop_offer(run.offers().len()),
+            run.buy_shop_offer(run.shop.offers().len()),
             Err(PurchaseError::EmptyOffer)
         );
         assert_eq!(run.buy_shop_offer(1), Err(PurchaseError::InsufficientCoins));
-        assert_eq!(run.coins(), 1);
-        assert_eq!(run.offers(), &[Some(held.character), Some(card), None]);
+        assert_eq!(run.economy.coins(), 1);
+        assert_eq!(run.shop.offers(), &[Some(held.character), Some(card), None]);
         assert_eq!(
-            run.bench(),
-            &[Some(crate::BenchOccupant::Unit(first)), None]
+            run.board.bench(),
+            &[Some(crate::board::BenchOccupant::Unit(first)), None]
         );
         assert_eq!(run.unit_slots(), &[Some(held)]);
 
@@ -1465,13 +1000,13 @@ mod tests {
         assert_eq!(run.buy_shop_offer(1), Err(PurchaseError::EmptyOffer));
         run.set_coins(1);
         assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::BenchFull));
-        assert_eq!(run.coins(), 1);
-        assert_eq!(run.offers(), &[Some(held.character), None, None]);
+        assert_eq!(run.economy.coins(), 1);
+        assert_eq!(run.shop.offers(), &[Some(held.character), None, None]);
         assert_eq!(
-            run.bench(),
+            run.board.bench(),
             &[
-                Some(crate::BenchOccupant::Unit(first)),
-                Some(crate::BenchOccupant::Unit(bought))
+                Some(crate::board::BenchOccupant::Unit(first)),
+                Some(crate::board::BenchOccupant::Unit(bought))
             ]
         );
         assert_eq!(
@@ -1489,13 +1024,13 @@ mod tests {
     #[test]
     fn clearing_offer_keeps_neighboring_positions() {
         let mut run = crate::tests::state();
-        assert_eq!(run.offers(), &[None; 3]);
+        assert_eq!(run.shop.offers(), &[None; 3]);
         for (index, id) in [4, 4, 8].into_iter().enumerate() {
             run.set_offer(index, Some(fixture_character(id)));
         }
         run.set_offer(1, None);
         assert_eq!(
-            run.offers(),
+            run.shop.offers(),
             &[Some(fixture_character(4)), None, Some(fixture_character(8))]
         );
     }
@@ -1523,8 +1058,8 @@ mod tests {
         }
         run.set_coins(3);
         assert_eq!(run.buy_shop_offer(2), Err(PurchaseError::InsufficientCoins));
-        assert_eq!(run.coins(), 3);
-        assert_eq!(run.offers(), &[Some(target); 3]);
+        assert_eq!(run.economy.coins(), 3);
+        assert_eq!(run.shop.offers(), &[Some(target); 3]);
         assert_eq!(run.unit(survivor).stars, 1);
         run.set_coins(4);
         let promoted = run.buy_shop_offer(2).unwrap();
@@ -1535,18 +1070,22 @@ mod tests {
                 stars: 2,
             }
         );
-        assert_eq!(run.field(), &[Some(promoted)]);
-        assert_eq!(run.coins(), 0);
-        assert_eq!(run.offers()[2], None);
-        assert_eq!(run.offers().iter().flatten().count(), 1);
+        assert_eq!(run.board.field(), &[Some(promoted)]);
+        assert_eq!(run.economy.coins(), 0);
+        assert_eq!(run.shop.offers()[2], None);
+        assert_eq!(run.shop.offers().iter().flatten().count(), 1);
     }
 
     #[test]
     fn full_bench_buys_one_and_merges_equipment_across_advanced_items() {
-        use crate::EquipmentLocation;
+        use crate::items::EquipmentLocation;
         let mut run = crate::tests::state().with_equipment_catalog(
-            crate::EquipmentCatalog::new([(1, 2, 12)], Default::default(), Default::default())
-                .into(),
+            crate::items::EquipmentCatalog::new(
+                [(1, 2, 12)],
+                Default::default(),
+                Default::default(),
+            )
+            .into(),
         );
         let character = run.catalog().character_id(3, 0);
         let copy = Unit {
@@ -1584,14 +1123,14 @@ mod tests {
         let keep = run.buy_shop_offer(2).unwrap();
         assert_eq!(keep, field);
         assert_eq!(run.unit(keep).stars, 2);
-        assert_eq!(run.field(), &[Some(field)]);
+        assert_eq!(run.board.field(), &[Some(field)]);
         assert_eq!(
-            run.bench(),
-            &[None, Some(crate::BenchOccupant::Unit(filler))]
+            run.board.bench(),
+            &[None, Some(crate::board::BenchOccupant::Unit(filler))]
         );
-        assert_eq!(run.coins(), 0);
-        assert_eq!(run.offers(), &[Some(character), None, None]);
-        let gear = run.equipment();
+        assert_eq!(run.economy.coins(), 0);
+        assert_eq!(run.shop.offers(), &[Some(character), None, None]);
+        let gear = run.items.equipment();
         assert_eq!(gear.len(), 5);
         for (id, definition, location) in [
             (
@@ -1658,8 +1197,8 @@ mod tests {
             run.set_coins(1);
             let keep = run.buy_shop_offer(1).unwrap();
             assert_eq!(
-                run.bench()[usize::from(full)],
-                Some(crate::BenchOccupant::Unit(keep))
+                run.board.bench()[usize::from(full)],
+                Some(crate::board::BenchOccupant::Unit(keep))
             );
             assert_eq!(run.unit(keep).stars, 2);
             assert_eq!(
@@ -1668,13 +1207,16 @@ mod tests {
                     .count(),
                 1
             );
-            assert_eq!(run.offers(), &[Some(character), None]);
+            assert_eq!(run.shop.offers(), &[Some(character), None]);
         }
     }
 
     #[test]
     fn overflow_equipment_from_first_merge_cannot_combine_in_second_merge() {
-        use crate::{EquipmentCatalog, EquipmentLocation, Layout};
+        use crate::{
+            Layout,
+            items::{EquipmentCatalog, EquipmentLocation},
+        };
         let mut run = RunState::empty(
             Layout {
                 offers: 3,
@@ -1709,7 +1251,7 @@ mod tests {
         assert_eq!(run.unit(keep).stars, 3);
         let mut equipped = [0; 3];
         let mut bag = vec![];
-        for item in run.equipment() {
+        for item in run.items.equipment() {
             match item.location {
                 EquipmentLocation::Equipped { unit, slot } => {
                     assert_eq!(unit, keep);
@@ -1726,7 +1268,10 @@ mod tests {
 
     #[test]
     fn purchase_chains_to_three_stars_with_equipment_in_position_order() {
-        use crate::{Equipment, EquipmentLocation, Layout};
+        use crate::{
+            Layout,
+            items::{Equipment, EquipmentLocation},
+        };
         // 有空格买一张、满席买一张、满席补买两张均走同一段二星升三星逻辑。
         for (bench_size, singles, cost) in [(3, 2, 1), (2, 2, 1), (1, 1, 2)] {
             let run = RunState::empty(
@@ -1738,7 +1283,7 @@ mod tests {
                 crate::tests::fixtures(),
             );
             let mut run = run.with_equipment_catalog(
-                crate::EquipmentCatalog::new(
+                crate::items::EquipmentCatalog::new(
                     [(10, 20, 30)],
                     Default::default(),
                     Default::default(),
@@ -1784,12 +1329,15 @@ mod tests {
             assert_eq!(result, front);
             assert_eq!(run.unit(result).stars, 3);
             assert_eq!(run.units().count(), 1);
-            assert_eq!(run.field(), &[Some(front), None]);
-            assert!(run.bench().iter().all(Option::is_none));
-            assert_eq!(run.coins(), 5 - cost);
-            assert_eq!(run.offers().iter().flatten().count(), 3 - cost as usize);
+            assert_eq!(run.board.field(), &[Some(front), None]);
+            assert!(run.board.bench().iter().all(Option::is_none));
+            assert_eq!(run.economy.coins(), 5 - cost);
             assert_eq!(
-                run.equipment(),
+                run.shop.offers().iter().flatten().count(),
+                3 - cost as usize
+            );
+            assert_eq!(
+                run.items.equipment(),
                 &[
                     Equipment {
                         instance_id: 1,

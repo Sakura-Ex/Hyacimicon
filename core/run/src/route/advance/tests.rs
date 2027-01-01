@@ -1,9 +1,11 @@
 use super::*;
 use crate::{
-    InvestmentId, Position, Unit,
+    Position, Unit,
     companion::TeaOption,
-    route::{EnvironmentRoute, NodeFury, RouteStage, TrotterTheme, companion_tests::tea},
-    session::MatchSession,
+    route::{
+        EnvironmentRoute, InvestmentId, NodeFury, RouteStage, TrotterTheme, companion_tests::tea,
+        session::MatchSession,
+    },
 };
 
 #[test]
@@ -137,9 +139,9 @@ fn early_supply_pays_once_and_preserves_one_plane_entry_and_first_shop() {
         .unwrap();
     route.coin_blessing = true;
     let before = (
-        run.coins(),
+        run.economy.coins(),
         route.entered_nodes,
-        run.pending_crystals().len(),
+        run.crystals.pending().len(),
     );
     let mut extra = route.clone();
     extra.environment = EnvironmentRoute::SupplyBeforeBoss;
@@ -147,19 +149,19 @@ fn early_supply_pays_once_and_preserves_one_plane_entry_and_first_shop() {
     extra.index = 21;
     assert_eq!(extra.entry_gold(&run), 30);
     route.advance(&mut run, |_| 0);
-    assert_eq!(run.coins(), before.0 + 30);
+    assert_eq!(run.economy.coins(), before.0 + 30);
     assert_eq!(route.stage(), RouteStage::SupplyChoice);
     assert_eq!(route.entered_nodes, before.1);
-    assert_eq!(run.pending_crystals().len(), before.2 + 1);
+    assert_eq!(run.crystals.pending().len(), before.2 + 1);
     assert!(!route.first_shop());
     route.complete_supply(&mut run, |_| 0).unwrap();
     assert!(route.first_shop());
     assert_eq!(route.stage(), RouteStage::InvestmentChoice);
     assert_eq!(route.entered_nodes, before.1 + 1);
-    assert_eq!(run.pending_crystals().len(), before.2 + 1);
+    assert_eq!(run.crystals.pending().len(), before.2 + 1);
     route.complete_investment(&mut run, |_| 0).unwrap();
     route.advance(&mut run, |_| 0);
-    assert_eq!(run.coins(), before.0 + 30);
+    assert_eq!(run.economy.coins(), before.0 + 30);
     assert_eq!(route.current().kind, NodeKind::Battle);
     assert!(!route.first_shop());
     assert!(

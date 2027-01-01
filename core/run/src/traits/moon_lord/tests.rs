@@ -1,7 +1,12 @@
 use super::*;
 use crate::{
-    AhaProduct, CardPool, CharacterCatalog, CharacterSpec, Consumable, EquipmentCatalog, Layout,
-    Position::*, ProjectorKind, PurchaseError, ReforgePool, ShopOffer, TraitKind, Unit,
+    Layout,
+    Position::*,
+    Unit,
+    board::{CharacterCatalog, CharacterSpec},
+    items::{Consumable, EquipmentCatalog, ProjectorKind, ReforgePool},
+    shop::{AhaProduct, CardPool, PurchaseError, ShopOffer},
+    traits::TraitKind,
 };
 
 fn setup() -> (RunState, MoonLordRules) {
@@ -65,19 +70,19 @@ fn purchases_and_projectors_fill_power_without_extra_slots_or_hidden_copies() {
     let aha = rules.aha;
     run.set_offer(0, Some(aha));
     let body = run.buy_shop_offer(0).unwrap();
-    assert!(!run.moon_lord_progress().unwrap().active);
+    assert!(!run.traits.moon_lord_progress().unwrap().active);
     for power in 2..=4 {
         run.set_offer(0, Some(aha));
         assert_eq!(run.buy_shop_offer(0), Ok(body));
-        assert_eq!(run.moon_lord_progress().unwrap().power, power);
+        assert_eq!(run.traits.moon_lord_progress().unwrap().power, power);
         assert_eq!(run.unit(body).stars, 1);
         assert_eq!(run.card_pool().unwrap().remaining(aha), 9);
     }
-    assert_eq!(run.coins(), 84);
+    assert_eq!(run.economy.coins(), 84);
     run.set_offer(0, Some(aha));
     run.set_coins(3);
     assert_eq!(run.buy_shop_offer(0), Err(PurchaseError::InsufficientCoins));
-    assert_eq!(run.moon_lord_progress().unwrap().power, 4);
+    assert_eq!(run.traits.moon_lord_progress().unwrap().power, 4);
     for _ in 0..2 {
         run.grant_consumable(Consumable::PerfectProjector);
     }
@@ -85,10 +90,10 @@ fn purchases_and_projectors_fill_power_without_extra_slots_or_hidden_copies() {
     assert_eq!(run.character_cost(aha), 5);
     assert_eq!(run.sale_price(body), 5);
     assert!(run.use_projector(ProjectorKind::Perfect, body));
-    assert_eq!(run.coins(), 8);
-    assert_eq!(run.projector_uses(ProjectorKind::Perfect), 0);
+    assert_eq!(run.economy.coins(), 8);
+    assert_eq!(run.items.projector_uses(ProjectorKind::Perfect), 0);
     assert_eq!(run.buy_shop_offer(0), Ok(body));
-    assert_eq!(run.coins(), 8);
+    assert_eq!(run.economy.coins(), 8);
     assert_eq!(run.units().count(), 1);
     assert_eq!(run.card_pool().unwrap().remaining(aha), 9);
     assert_eq!(run.sell_unit(body), 5);
@@ -96,7 +101,7 @@ fn purchases_and_projectors_fill_power_without_extra_slots_or_hidden_copies() {
     run.set_offer(0, Some(aha));
     let next = run.buy_shop_offer(0).unwrap();
     assert_ne!(next, body);
-    assert_eq!(run.coins(), 8);
+    assert_eq!(run.economy.coins(), 8);
 }
 
 #[test]
@@ -106,7 +111,7 @@ fn single_body_rejects_high_star_rerolls_and_defers_purchase_promotions() {
     let aha = rules.aha;
     let four = run.catalog().character_id(4, 1);
     run.bind_effects(
-        crate::InvestmentId::from_id(303901).unwrap().into(),
+        crate::route::InvestmentId::from_id(303901).unwrap().into(),
         &[Effect::Replace(Replacement::PromoteEachCost(2))],
     );
     run.set_offer(0, Some(aha));
@@ -123,7 +128,7 @@ fn single_body_rejects_high_star_rerolls_and_defers_purchase_promotions() {
     run.sell_unit(other);
 
     let body = reach_five(&mut run, aha);
-    let before = run.coins();
+    let before = run.economy.coins();
     assert_eq!(
         run.grant_reward_unit(Unit {
             character: aha,
@@ -131,7 +136,7 @@ fn single_body_rejects_high_star_rerolls_and_defers_purchase_promotions() {
         }),
         body
     );
-    assert_eq!(run.coins(), before + 5);
+    assert_eq!(run.economy.coins(), before + 5);
     assert_eq!(run.units().count(), 1);
 }
 
@@ -141,16 +146,16 @@ fn exact_seven_never_takes_a_five_cost_card_before_ascension() {
     let aha = rules.aha;
     let entry = aha.pool_entry();
     reach_five(&mut run, aha);
-    assert_eq!(run.actual_cost(aha), crate::CharacterCost::FIVE);
+    assert_eq!(run.actual_cost(aha), crate::board::CharacterCost::FIVE);
     let available = run.card_pool().unwrap().drawable(aha);
-    run.refresh_shop_at_cost(crate::CharacterCost::SEVEN, |n| n - 1);
-    assert!(!run.offers().contains(&Some(aha)));
+    run.refresh_shop_at_cost(crate::board::CharacterCost::SEVEN, |n| n - 1);
+    assert!(!run.shop.offers().contains(&Some(aha)));
     assert_eq!(
         run.card_pool().unwrap().drawable(entry.character()),
         available
     );
-    run.refresh_shop_at_cost(crate::CharacterCost::FIVE, |n| n - 1);
-    assert_eq!(run.offers(), &[Some(aha); 5]);
+    run.refresh_shop_at_cost(crate::board::CharacterCost::FIVE, |n| n - 1);
+    assert_eq!(run.shop.offers(), &[Some(aha); 5]);
     assert_eq!(
         run.card_pool().unwrap().drawable(entry.character()),
         available - 5
@@ -169,7 +174,7 @@ fn elation_promotion_unlocks_seven_and_regular_three_copy_merges() {
         let ch = run.catalog().character_id(1, i);
         field(&mut run, ch, i + 1, stars);
     }
-    assert_eq!(run.moon_lord_progress().unwrap().elation_stars, 9);
+    assert_eq!(run.traits.moon_lord_progress().unwrap().elation_stars, 9);
     let material = run.catalog().character_id(1, 3);
     field(&mut run, material, 4, 1);
     assert_eq!(run.character_cost(aha), 7);
@@ -180,12 +185,12 @@ fn elation_promotion_unlocks_seven_and_regular_three_copy_merges() {
     run.set_offer(0, Some(aha));
     run.set_offer(1, Some(aha));
     assert_eq!(run.buy_shop_offer(0), Ok(body));
-    assert_eq!(run.coins(), 86);
+    assert_eq!(run.economy.coins(), 86);
     assert_eq!(run.unit(body).stars, 2);
     assert_eq!(run.card_pool().unwrap().remaining(aha), 7);
     assert_eq!(run.sell_unit(body), 20);
     assert_eq!(run.card_pool().unwrap().remaining(aha), 10);
-    assert!(!run.moon_lord_progress().unwrap().active);
+    assert!(!run.traits.moon_lord_progress().unwrap().active);
 }
 
 #[test]
@@ -197,7 +202,7 @@ fn moon_stars_count_only_on_field_and_independently_of_elation() {
         field(&mut run, ch, slot + 1, if i == 7 { 2 } else { 3 });
         run.add_extra_trait(ch, rules.moon_game);
     }
-    let status = run.moon_lord_progress().unwrap();
+    let status = run.traits.moon_lord_progress().unwrap();
     assert_eq!(
         (status.elation_stars, status.moon_stars, status.cost),
         (1, 11, 5)
@@ -235,7 +240,7 @@ fn only_unlocked_node_entries_upgrade_distinct_character_slots() {
     let two = run.catalog().character_id(2, 0);
     run.auto_refresh_shop(|_| 0);
     assert_eq!(
-        run.offers(),
+        run.shop.offers(),
         &[Some(two), Some(one), Some(one), Some(one), Some(one)]
     );
     assert_eq!(run.card_pool().unwrap().remaining(one), 26);
@@ -245,19 +250,19 @@ fn only_unlocked_node_entries_upgrade_distinct_character_slots() {
     }
     run.set_shop_locked(true);
     run.auto_refresh_shop(|_| unreachable!());
-    assert_eq!(run.offers()[1], Some(one));
+    assert_eq!(run.shop.offers()[1], Some(one));
     run.auto_refresh_shop(|_| 0);
     assert_eq!(
-        run.offers(),
+        run.shop.offers(),
         &[Some(two), Some(two), Some(one), Some(one), Some(one)]
     );
     assert_eq!(run.card_pool().unwrap().remaining(one), 27);
     assert_eq!(run.card_pool().unwrap().remaining(two), 23);
     run.buy_shop_refresh(|_| 0).unwrap();
-    assert_eq!(run.offers(), &[Some(one); 5]);
+    assert_eq!(run.shop.offers(), &[Some(one); 5]);
     run.swap_positions(Field(0), Bench(0)).unwrap();
     run.auto_refresh_shop(|_| 0);
-    assert_eq!(run.offers(), &[Some(one); 5]);
+    assert_eq!(run.shop.offers(), &[Some(one); 5]);
     assert_eq!(run.sale_price(body), 5);
 }
 
@@ -284,22 +289,22 @@ fn enhanced_props_keep_the_fifth_slot_and_lose_the_boost_when_benched() {
         Default::default(),
     );
     run.auto_refresh_shop(|_| 0);
-    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(AhaProduct::Furnace)));
+    assert_eq!(run.shop.offer(4), Some(ShopOffer::Aha(AhaProduct::Furnace)));
     fight(&mut run);
     run.refresh_shop(|n| n - 1);
     assert_eq!(
         run.buy_aha_offer(|_| unreachable!()),
         Ok(AhaProduct::Furnace)
     );
-    assert!(run.miracle_ready());
+    assert!(run.shop.miracle_ready());
     run.refresh_shop(|_| 0);
     assert_eq!(miracle(&run).id(), 301);
     run.buy_aha_offer(|_| unreachable!()).unwrap();
     run.refresh_shop(|_| 0);
-    assert_eq!(run.shop_offer(4), Some(ShopOffer::Aha(AhaProduct::Furnace)));
+    assert_eq!(run.shop.offer(4), Some(ShopOffer::Aha(AhaProduct::Furnace)));
     run.swap_positions(Field(0), Bench(0)).unwrap();
     run.refresh_shop(|_| 0);
-    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+    assert!(matches!(run.shop.offer(4), Some(ShopOffer::Character(_))));
 }
 
 #[test]
@@ -318,7 +323,7 @@ fn ascended_aha_moves_tiers_but_is_never_a_four_to_five_upgrade() {
     let four_roll = |bound: usize| if bound == 100 { 35 } else { 0 };
     run.auto_refresh_shop(four_roll);
     assert_eq!(
-        run.offers(),
+        run.shop.offers(),
         &[Some(aha), Some(aha), Some(four), Some(four), Some(four)]
     );
     assert_eq!(run.card_pool().unwrap().remaining(aha), 7);
@@ -328,10 +333,10 @@ fn ascended_aha_moves_tiers_but_is_never_a_four_to_five_upgrade() {
     }
     assert_eq!(run.character_cost(aha), 7);
     run.auto_refresh_shop(four_roll);
-    assert_eq!(run.offers(), &[Some(four); 5]);
+    assert_eq!(run.shop.offers(), &[Some(four); 5]);
     assert_eq!(run.card_pool().unwrap().remaining(aha), 9);
     run.refresh_shop(|n| n - 1);
-    assert_eq!(run.offers(), &[Some(aha); 5]);
+    assert_eq!(run.shop.offers(), &[Some(aha); 5]);
     assert_eq!(run.card_pool().unwrap().remaining(aha), 4);
 }
 
@@ -350,19 +355,21 @@ fn full_power_can_ascend_immediately_and_projectors_resume_normal_merging() {
     }
     assert_eq!(run.character_cost(rules.aha), 7);
     assert_eq!(run.unit(body).stars, 2);
-    assert_eq!(run.coins(), 100);
+    assert_eq!(run.economy.coins(), 100);
     assert_eq!(run.card_pool().unwrap().remaining(rules.aha), 7);
 }
 
-fn miracle(run: &RunState) -> crate::Miracle {
-    let Some(ShopOffer::Aha(AhaProduct::Miracle(m))) = run.shop_offer(4) else {
+fn miracle(run: &RunState) -> crate::shop::Miracle {
+    let Some(ShopOffer::Aha(AhaProduct::Miracle(m))) = run.shop.offer(4) else {
         panic!("expected a miracle");
     };
     m
 }
 
 fn fight(run: &mut RunState) {
-    run.settle_shop_effects(crate::CompletedNode::Battle(crate::NodeResult::Win));
+    run.settle_shop_effects(crate::route::CompletedNode::Battle(
+        crate::route::NodeResult::Win,
+    ));
 }
 
 #[test]
@@ -377,7 +384,7 @@ fn miracle_requires_fielded_aha_but_no_elation_tier() {
     let m = miracle(&run);
     assert_eq!((m.id(), m.price(), m.ascended()), (312, 0, false));
     assert_eq!(
-        run.offers(),
+        run.shop.offers(),
         &[Some(one), Some(one), Some(one), Some(one), None]
     );
     assert_eq!(run.card_pool().unwrap().remaining(one), before + 1);
@@ -391,9 +398,12 @@ fn miracle_requires_fielded_aha_but_no_elation_tier() {
         Err(PurchaseError::EmptyOffer)
     );
     run.swap_positions(Field(0), Bench(0)).unwrap();
-    assert_eq!(run.bench()[0], Some(crate::BenchOccupant::Unit(body)));
+    assert_eq!(
+        run.board.bench()[0],
+        Some(crate::board::BenchOccupant::Unit(body))
+    );
     run.refresh_shop(|_| 0);
-    assert_eq!(run.offers()[4], Some(one));
+    assert_eq!(run.shop.offers()[4], Some(one));
     assert_eq!(run.card_pool().unwrap().remaining(one), before);
 }
 
@@ -417,7 +427,7 @@ fn locked_miracle_keeps_its_price_until_the_next_draw() {
         run.buy_aha_offer(|_| unreachable!()),
         Err(PurchaseError::InsufficientCoins)
     );
-    assert_eq!(run.coins(), 1);
+    assert_eq!(run.economy.coins(), 1);
     assert_eq!(miracle(&run), m);
     run.refresh_shop(|n| if n == 65 { 1 } else { 0 });
     let upgraded = miracle(&run);
@@ -429,8 +439,8 @@ fn locked_miracle_keeps_its_price_until_the_next_draw() {
         run.buy_aha_offer(|_| unreachable!()),
         Ok(AhaProduct::Miracle(upgraded))
     );
-    assert_eq!(run.coins(), 0);
-    assert_eq!(run.shop_offer(4), None);
+    assert_eq!(run.economy.coins(), 0);
+    assert_eq!(run.shop.offer(4), None);
 }
 
 #[test]
@@ -457,7 +467,7 @@ fn miracle_chance_falls_back_to_the_fifth_character_on_a_miss() {
     run.refresh_shop(|n| if n == 100 { 19 } else { 0 });
     assert_eq!(miracle(&run).id(), 301);
     run.refresh_shop(|n| if n == 100 { 20 } else { 0 });
-    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+    assert!(matches!(run.shop.offer(4), Some(ShopOffer::Character(_))));
 }
 
 #[test]
@@ -471,18 +481,18 @@ fn aha_rewards_gain_power_then_refund_and_moon_membership_can_ascend() {
         run.buy_aha_offer(|_| unreachable!()).unwrap();
     }
     assert_eq!(run.character_cost(rules.aha), 5);
-    assert_eq!(run.coins(), 80);
+    assert_eq!(run.economy.coins(), 80);
     for (slot, i) in (4..8).enumerate() {
         let ch = run.catalog().character_id(1, i);
         field(&mut run, ch, slot + 1, if i == 7 { 2 } else { 3 });
     }
-    assert_eq!(run.moon_lord_progress().unwrap().moon_stars, 11);
+    assert_eq!(run.traits.moon_lord_progress().unwrap().moon_stars, 11);
     fight(&mut run);
     run.refresh_shop(|n| if n == 57 { 34 } else { 0 });
     run.buy_aha_offer(|_| unreachable!()).unwrap();
-    assert_eq!(run.extra_traits(rules.aha), &[rules.moon_game]);
+    assert_eq!(run.traits.extra_traits(rules.aha), &[rules.moon_game]);
     assert_eq!(run.character_cost(rules.aha), 7);
-    assert_eq!(run.coins(), 68);
+    assert_eq!(run.economy.coins(), 68);
 }
 
 #[test]
@@ -517,12 +527,12 @@ fn color_miracles_replace_all_slots_and_charge_only_the_listed_price() {
         assert_eq!(run.card_pool().unwrap().remaining(old), before - 4);
         run.set_shop_locked(true);
         run.buy_aha_offer(|n| n - 1).unwrap();
-        assert_eq!(run.coins(), balance);
-        assert!(!run.shop_locked());
+        assert_eq!(run.economy.coins(), balance);
+        assert!(!run.shop.locked());
         assert_eq!(run.card_pool().unwrap().remaining(old), before);
         let target = run.catalog().character_id(cost, usize::from(cost == 4));
-        assert_eq!(run.offers(), &[Some(target); 5]);
-        assert_eq!(run.shop_offer(4), Some(ShopOffer::Character(target)));
+        assert_eq!(run.shop.offers(), &[Some(target); 5]);
+        assert_eq!(run.shop.offer(4), Some(ShopOffer::Character(target)));
         assert_eq!(
             run.card_pool().unwrap().remaining(target),
             run.card_pool().unwrap().capacity(target) - 5
@@ -545,42 +555,42 @@ fn gold_miracle_draws_five_cost_aha_and_keeps_free_rolls() {
     fight(&mut run);
     run.refresh_shop(|n| if n == 57 { 40 } else { 0 });
     run.set_coins(2);
-    let old = run.offers().to_vec();
+    let old = run.shop.offers().to_vec();
     assert_eq!(
         run.buy_aha_offer(|_| unreachable!()),
         Err(PurchaseError::InsufficientCoins)
     );
-    assert_eq!(run.offers(), old);
+    assert_eq!(run.shop.offers(), old);
     assert_eq!(miracle(&run).id(), 341);
     run.set_coins(3);
     run.buy_aha_offer(|n| n - 1).unwrap();
-    assert_eq!(run.offers(), &[Some(rules.aha); 5]);
+    assert_eq!(run.shop.offers(), &[Some(rules.aha); 5]);
     assert_eq!(run.card_pool().unwrap().remaining(rules.aha), 4);
     assert_eq!(run.free_shop_refreshes(), 2);
-    assert_eq!(run.coins(), 0);
+    assert_eq!(run.economy.coins(), 0);
 }
 
 #[test]
 fn leaving_the_field_requires_another_battle_even_if_aha_returns_immediately() {
-    use crate::{CompletedNode, NodeResult};
+    use crate::route::{CompletedNode, NodeResult};
     let (mut run, rules) = setup_with_miracles(100);
     field(&mut run, rules.aha, 0, 1);
     run.refresh_shop(|_| 0);
-    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+    assert!(matches!(run.shop.offer(4), Some(ShopOffer::Character(_))));
     run.settle_node(CompletedNode::TeaBreak, 0);
-    assert!(!run.miracle_ready());
+    assert!(!run.shop.miracle_ready());
     run.settle_node(CompletedNode::Battle(NodeResult::Loss), 0);
     run.swap_positions(Field(0), Field(4)).unwrap();
-    assert!(run.miracle_ready());
+    assert!(run.shop.miracle_ready());
     run.refresh_shop(|_| 0);
     assert_eq!(miracle(&run).id(), 301);
     run.swap_positions(Field(4), Bench(0)).unwrap();
-    assert!(!run.miracle_ready());
+    assert!(!run.shop.miracle_ready());
     run.swap_positions(Bench(0), Field(0)).unwrap();
     run.refresh_shop(|_| 0);
-    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+    assert!(matches!(run.shop.offer(4), Some(ShopOffer::Character(_))));
     run.settle_node(CompletedNode::Supply, 0);
-    assert!(!run.miracle_ready());
+    assert!(!run.shop.miracle_ready());
     run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
     run.refresh_shop(|_| 0);
     assert_eq!(miracle(&run).id(), 301);
@@ -588,7 +598,7 @@ fn leaving_the_field_requires_another_battle_even_if_aha_returns_immediately() {
 
 #[test]
 fn only_a_successful_miracle_purchase_spends_the_node_limit() {
-    use crate::{CompletedNode, NodeResult};
+    use crate::route::{CompletedNode, NodeResult};
     let (mut run, rules) = setup_with_miracles(100);
     field(&mut run, rules.aha, 0, 1);
     let mut route = crate::route::RouteProgress::default();
@@ -602,15 +612,15 @@ fn only_a_successful_miracle_purchase_spends_the_node_limit() {
         run.buy_aha_offer(|_| unreachable!()),
         Err(PurchaseError::InsufficientCoins)
     );
-    assert!(run.miracle_ready());
+    assert!(run.shop.miracle_ready());
     run.refresh_shop(|_| 0);
     assert_eq!(miracle(&run).id(), 301);
     run.buy_aha_offer(|_| unreachable!()).unwrap();
-    assert!(!run.miracle_ready());
+    assert!(!run.shop.miracle_ready());
     run.buy_shop_refresh_at(0, |_| 0).unwrap();
-    assert!(matches!(run.shop_offer(4), Some(ShopOffer::Character(_))));
+    assert!(matches!(run.shop.offer(4), Some(ShopOffer::Character(_))));
     run.settle_node(CompletedNode::Supply, 0);
-    assert!(!run.miracle_ready());
+    assert!(!run.shop.miracle_ready());
     run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
     run.refresh_shop(|_| 0);
     assert_eq!(miracle(&run).id(), 301);
@@ -618,7 +628,7 @@ fn only_a_successful_miracle_purchase_spends_the_node_limit() {
 
 #[test]
 fn crystal_pays_refunds_and_other_rewards_at_the_coin_limit() {
-    use crate::{CrystalQuality, CrystalReward};
+    use crate::items::{CrystalQuality, CrystalReward};
     let (mut run, rules) = setup();
     reach_five(&mut run, rules.aha);
     let id = run.add_crystal(
@@ -627,17 +637,17 @@ fn crystal_pays_refunds_and_other_rewards_at_the_coin_limit() {
     );
     run.set_coins(u32::MAX - 6);
     run.open_crystal(id).unwrap();
-    assert_eq!(run.coins(), u32::MAX);
+    assert_eq!(run.economy.coins(), u32::MAX);
 }
 
 #[test]
 fn gift_restores_sold_aha_before_recurring_boss_recruitment() {
-    use crate::CrystalReward;
+    use crate::items::CrystalReward;
     let (mut run, rules) = setup();
     let body = reach_five(&mut run, rules.aha);
     run.sell_unit(body);
     run.bind_effects(
-        crate::EffectSource::Trait(rules.elation),
+        crate::effect::EffectSource::Trait(rules.elation),
         &[crate::effect::Effect::On(
             crate::effect::Trigger::RecurringRecruit {
                 character: rules.aha,
@@ -649,14 +659,14 @@ fn gift_restores_sold_aha_before_recurring_boss_recruitment() {
     run.set_coins(0);
     run.grant_bundle(gift.into());
     run.grant_entry_recruits();
-    assert_eq!(run.coins(), 5);
+    assert_eq!(run.economy.coins(), 5);
 }
 
 #[test]
 fn entry_refunds_before_investment_and_lethal_defeat_skips_the_next_entry() {
     use crate::{
-        CompletedNode, Health, NodeResult,
-        route::{NodeOutcome, RouteChange, RouteProgress, RouteStage},
+        Health,
+        route::{CompletedNode, NodeOutcome, NodeResult, RouteChange, RouteProgress, RouteStage},
     };
     let (mut run, rules) = setup();
     reach_five(&mut run, rules.aha);
@@ -667,7 +677,7 @@ fn entry_refunds_before_investment_and_lethal_defeat_skips_the_next_entry() {
     let mut route = RouteProgress::default();
     route.complete_node(&mut run, |_| 0).unwrap();
     run.bind_effects(
-        crate::EffectSource::Trait(rules.elation),
+        crate::effect::EffectSource::Trait(rules.elation),
         &[crate::effect::Effect::On(
             crate::effect::Trigger::RecurringRecruit {
                 character: rules.aha,
@@ -678,10 +688,10 @@ fn entry_refunds_before_investment_and_lethal_defeat_skips_the_next_entry() {
     run.set_coins(u32::MAX - 4);
     route.complete_node(&mut run, |_| 0).unwrap();
     assert_eq!(route.stage(), RouteStage::InvestmentChoice);
-    assert_eq!(run.coins(), u32::MAX);
+    assert_eq!(run.economy.coins(), u32::MAX);
     run.set_coins(0);
     route.complete_investment(&mut run, |_| 0).unwrap();
-    assert_eq!(run.coins(), 0);
+    assert_eq!(run.economy.coins(), 0);
     let income = run
         .preview_node(CompletedNode::Battle(NodeResult::Loss), u32::MAX)
         .gold
@@ -699,12 +709,12 @@ fn entry_refunds_before_investment_and_lethal_defeat_skips_the_next_entry() {
         )
         .unwrap();
     assert_eq!(next, RouteChange::Finished);
-    assert_eq!(run.coins(), u32::MAX);
+    assert_eq!(run.economy.coins(), u32::MAX);
 }
 
 #[test]
 fn crystal_can_promote_aha_straight_to_seven_without_a_refund() {
-    use crate::{CrystalQuality, CrystalReward};
+    use crate::items::{CrystalQuality, CrystalReward};
     let (mut run, rules) = setup();
     let aha = rules.aha;
     field(&mut run, aha, 0, 1);
@@ -715,7 +725,7 @@ fn crystal_can_promote_aha_straight_to_seven_without_a_refund() {
         let ch = run.catalog().character_id(1, i);
         field(&mut run, ch, i + 1, 3);
     }
-    assert_eq!(run.moon_lord_progress().unwrap().power, 4);
+    assert_eq!(run.traits.moon_lord_progress().unwrap().power, 4);
     assert_eq!(run.character_cost(aha), 4);
     let id = run.add_crystal(
         CrystalQuality::Gold,
@@ -724,6 +734,6 @@ fn crystal_can_promote_aha_straight_to_seven_without_a_refund() {
     run.set_coins(u32::MAX);
     run.open_crystal(id).unwrap();
     assert_eq!(run.character_cost(aha), 7);
-    assert_eq!(run.coins(), u32::MAX);
+    assert_eq!(run.economy.coins(), u32::MAX);
     assert_eq!(run.units().filter(|(_, u)| u.character == aha).count(), 2);
 }

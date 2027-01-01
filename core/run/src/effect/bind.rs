@@ -134,7 +134,7 @@ impl Bindings {
                 counter(0),
                 every,
                 first,
-                cost.map(|n| crate::CharacterCost::new(n).expect("registered refresh cost")),
+                cost.map(|n| crate::board::CharacterCost::new(n).expect("registered refresh cost")),
             )),
             TimedRefresh { interval, count } => t.timer = Some((interval, count, counter(0))),
             PayCompanions => m.pay_companions = true,

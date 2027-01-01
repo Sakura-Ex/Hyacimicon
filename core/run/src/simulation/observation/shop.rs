@@ -1,6 +1,8 @@
 use crate::{
-    AhaProduct, RunState, ShopEffects, ShopOffer, ShopXpPrice, TrailblazeOffer, TrailblazeProduct,
-    Unit,
+    RunState, Unit,
+    shop::{AhaProduct, ShopEffects, ShopOffer},
+    traits::{TrailblazeOffer, TrailblazeProduct},
+    transaction::ShopXpPrice,
 };
 
 /// 已显示的商品，价格计入当前折扣和星级。
@@ -42,7 +44,7 @@ pub struct Shop {
     pub effects: ShopEffects,
     pub miracle_ready: bool,
     pub train: Option<TrainShop>,
-    pub jade: Option<crate::JadeMarket>,
+    pub jade: Option<crate::traits::JadeMarket>,
 }
 
 /// 开拓商店。商品下标可能不连续，沿用购买操作所需的原始编号。
@@ -63,12 +65,12 @@ pub struct TrainShop {
 
 impl From<&RunState> for Shop {
     fn from(run: &RunState) -> Self {
-        let offers = (0..run.offers().len())
+        let offers = (0..run.shop.offers().len())
             .map(|i| {
-                Some(match run.shop_offer(i)? {
+                Some(match run.shop.offer(i)? {
                     ShopOffer::SoldOut => Goods::SoldOut,
                     ShopOffer::Character(_) => Goods::Character {
-                        unit: run.shop_unit(i)?,
+                        unit: run.shop.unit(i)?,
                         price: run.shop_unit_price(i)?,
                     },
                     ShopOffer::Aha(product) => Goods::Aha {
@@ -80,24 +82,24 @@ impl From<&RunState> for Shop {
             .collect();
         Self {
             offers,
-            level: run.shop_level(),
+            level: run.economy.level(),
             level_cap: run.shop_level_cap(),
-            xp: run.shop_experience(),
+            xp: run.economy.experience(),
             xp_to_next: run.shop_xp_to_next(),
             xp_price: run.shop_xp_price(),
             xp_coin_loss: run.shop_xp_coin_loss(),
             cost_odds: *run.shop_cost_odds(),
-            locked: run.shop_locked(),
-            blocked: run.shop_actions_blocked(),
+            locked: run.shop.locked(),
+            blocked: run.effects.shop_actions_blocked(),
             refresh_price: run.shop_refresh_price(),
             financing_refreshes_left: run.financing_refreshes_left(),
             free_refreshes: run.free_shop_refreshes(),
-            market: run.market_refreshes(),
-            refresh_time_left: run.refresh_time_left(),
-            effects: run.shop_effects(),
-            miracle_ready: run.miracle_ready(),
+            market: run.companion.market_refreshes(),
+            refresh_time_left: run.effects.refresh_time_left(),
+            effects: run.shop.effects(),
+            miracle_ready: run.shop.miracle_ready(),
             jade: run.jade_market().copied(),
-            train: run.trailblaze_shop().map(|shop| TrainShop {
+            train: run.traits.trailblaze_shop().map(|shop| TrainShop {
                 open: shop.is_open(),
                 power: shop.power(),
                 spent: shop.spent(),

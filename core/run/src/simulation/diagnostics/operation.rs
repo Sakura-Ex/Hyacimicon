@@ -1,8 +1,11 @@
 //! 存档只保留局内编号。还原时到当前局面查找实例，拒绝已失效或越界的引用。
 use super::{Decision, State};
 use crate::{
-    CrystalDrop, CrystalQuality, CrystalReward, NodeResult, Position, ReforgeTarget, RunState,
-    session::BattleReport, simulation::Operation as Op, spotlight::SpotlightMode,
+    Position, RunState,
+    items::{CrystalDrop, CrystalQuality, CrystalReward, ReforgeTarget},
+    route::{NodeResult, session::BattleReport},
+    simulation::Operation as Op,
+    spotlight::SpotlightMode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +34,8 @@ pub enum RecordedSpotlight {
 impl RecordedSpotlight {
     pub(super) fn capture(mode: SpotlightMode, run: &RunState) -> Option<Self> {
         let index = |handle| {
-            run.spotlight_history()
+            run.spotlights
+                .history()
                 .iter()
                 .position(|r| r.handle == handle)
         };
@@ -46,7 +50,7 @@ impl RecordedSpotlight {
     }
 
     fn bind(self, run: &RunState) -> Option<SpotlightMode> {
-        let history = run.spotlight_history();
+        let history = run.spotlights.history();
         Some(match self {
             Self::Boss => SpotlightMode::Boss,
             Self::Moon => SpotlightMode::Moon,
@@ -85,8 +89,8 @@ pub enum RecordedReward {
     SpotlightCredits { changes: u8, refreshes: u8 },
     Character(u32),
     Equipment(u32),
-    Item(crate::Consumable),
-    Box(crate::EquipmentBoxKind),
+    Item(crate::items::Consumable),
+    Box(crate::items::EquipmentBoxKind),
 }
 
 impl RecordedDrop {
@@ -177,7 +181,7 @@ pub enum OperationKind {
     },
     OpenTrailblaze,
     BuyTrailblaze(usize),
-    BuyJade(crate::JadeSku),
+    BuyJade(crate::traits::JadeSku),
     RefreshJade,
     CloseTrailblaze,
     BuyAha,
@@ -206,7 +210,7 @@ pub enum OperationKind {
     Sell(UnitNumber),
     SellEquipment(u32),
     UseProjector {
-        kind: crate::ProjectorKind,
+        kind: crate::items::ProjectorKind,
         target: UnitNumber,
     },
     UseWrench(UnitNumber),
@@ -394,15 +398,17 @@ impl OperationKind {
                 .map(|(id, _)| id)
         };
         let find_item = |n: ItemNumber| {
-            run?.consumables()
+            run?.items
+                .consumables()
                 .iter()
                 .find(|item| item.id.number() == n.0)
                 .map(|item| item.id)
         };
         let find_aha = |n: AhaNumber| {
-            run?.aha_bag()
+            run?.items
+                .aha_bag()
                 .iter()
-                .chain(run?.aha_slots().iter().flatten())
+                .chain(run?.traits.aha_slots().iter().flatten())
                 .find(|e| e.instance_id.number() == n.0)
                 .map(|e| e.instance_id)
         };
@@ -424,7 +430,8 @@ impl OperationKind {
             Self::ReturnToPreparation => Op::ReturnToPreparation,
             Self::ReturnToSelection => Op::ReturnToSelection,
             Self::OpenCrystal(id) => Op::OpenCrystal(
-                run?.pending_crystals()
+                run?.crystals
+                    .pending()
                     .find(|(current, _)| current.number() == id.0)?
                     .0,
             ),
@@ -432,6 +439,7 @@ impl OperationKind {
             Self::UseGardenItem { item, target } => Op::UseGardenItem {
                 item: find_item(*item)?,
                 target: *run?
+                    .traits
                     .garden()?
                     .residents()
                     .iter()
@@ -505,7 +513,8 @@ impl OperationKind {
                 target: find_unit(*target)?,
             },
             Self::ChooseImbibitorTrait(i) => Op::ChooseImbibitorTrait(
-                (*i < run?.catalog().trait_count()).then(|| crate::TraitId::from_index(*i))?,
+                (*i < run?.catalog().trait_count())
+                    .then(|| crate::traits::TraitId::from_index(*i))?,
             ),
             Self::ChooseMentor { student, mentor } => Op::ChooseMentor {
                 student: find_unit(*student)?,

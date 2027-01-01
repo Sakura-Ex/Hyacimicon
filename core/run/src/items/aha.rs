@@ -1,19 +1,17 @@
-use super::{Consumable, ConsumableId, Equipment, EquipmentKind, EquipmentLocation, Items};
-use crate::RunState;
+use super::{Consumable, ConsumableId, Equipment, EquipmentKind, Items};
 
 /// 阿哈专属实例。普通装备的实例编号不能直接传给 equip_aha。
 /// ```compile_fail
 /// fn equip(run: &mut run_core::RunState, normal: u32) { run.equip_aha(normal); }
 /// ```
 /// ```compile_fail
-/// fn equip(run: &mut run_core::RunState, aha: run_core::AhaEquipmentId, unit: run_core::UnitId) {
+/// fn equip(run: &mut run_core::RunState, aha: run_core::items::AhaEquipmentId, unit: run_core::UnitId) {
 ///     run.equip_from_bag(aha, unit);
 /// }
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AhaEquipmentId(u32);
 
-#[cfg(feature = "diagnostics")]
 impl AhaEquipmentId {
     pub(crate) fn number(self) -> u32 {
         self.0
@@ -162,7 +160,7 @@ impl Items {
         true
     }
 
-    fn new_aha_piece(&mut self, definition_id: u32) -> AhaEquipment {
+    pub(super) fn new_aha_piece(&mut self, definition_id: u32) -> AhaEquipment {
         AhaEquipment {
             instance_id: AhaEquipmentId(self.next_equipment_id()),
             definition_id,
@@ -255,59 +253,18 @@ impl Items {
         self.consumables.remove(index);
         true
     }
-}
-
-impl RunState {
-    /// 独乐乐不如众乐乐。角色沿用普通穿戴限制和合装顺序，卸下未加工的原件时退回阿哈栏。
-    pub fn equip_aha_on_character(&mut self, id: AhaEquipmentId, unit: crate::UnitId) -> bool {
-        if self.effects.shop().shared_aha.is_none()
-            || !self.has_unit(unit)
-            || self.is_summoned(unit)
-        {
-            return false;
-        }
-        let Some(index) = self.items.aha_bag.iter().position(|x| x.instance_id == id) else {
-            return false;
-        };
-        let piece = self.items.aha_bag[index];
-        // 两个栏共用装备实例编号。穿戴失败时仅清除本次临时放入的原件。
-        let definition_id = self.convert_equipment(piece.definition_id);
-        self.items.equipment.push(Equipment {
-            instance_id: id.0,
-            definition_id,
-            location: EquipmentLocation::Bag,
-        });
-        if !self.equip_from_bag(id.0, unit) {
-            self.items.equipment.pop();
-            return false;
-        }
-        self.items.aha_bag.remove(index);
-        self.items.aha_reforges.retain(|r| r.target != id);
-        if self.equipment().last().is_some_and(|item| {
-            item.instance_id == id.0 && item.definition_id == piece.definition_id
-        }) {
-            self.items.shared_aha.push(piece);
-        }
-        true
-    }
 
     pub fn aha_bag(&self) -> &[AhaEquipment] {
-        &self.items.aha_bag
+        &self.aha_bag
     }
 
-    /// 以对应简易或进阶定义创建阿哈版装备，放入专属部品栏。
-    pub fn add_aha_equipment(&mut self, definition_id: u32) -> Option<AhaEquipmentId> {
-        if super::implant::is_implant(definition_id) {
-            return None;
+    pub(super) fn finish_aha_transfer(&mut self, index: usize) {
+        let piece = self.aha_bag.remove(index);
+        self.aha_reforges.retain(|r| r.target != piece.instance_id);
+        if self.equipment().last().is_some_and(|item| {
+            item.instance_id == piece.instance_id.0 && item.definition_id == piece.definition_id
+        }) {
+            self.shared_aha.push(piece);
         }
-        if !matches!(
-            self.items.catalog.kind(definition_id),
-            Some(EquipmentKind::Basic | EquipmentKind::Advanced)
-        ) {
-            return None;
-        }
-        let piece = self.items.new_aha_piece(definition_id);
-        self.items.aha_bag.push(piece);
-        Some(piece.instance_id)
     }
 }

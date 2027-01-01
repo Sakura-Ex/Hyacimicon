@@ -1,6 +1,8 @@
 //! 开战时签发临时装备。实例留在本次战斗，重开沿用，结算后撤销。
 use super::{EQUIPMENT_SLOTS, Equipment, EquipmentLocation, wear::conflict};
-use crate::{RunState, UnitId, sampling};
+use crate::{
+    RunState, UnitId, catalog::S2RoleId, generated_run_catalog::recommended_equipment, sampling,
+};
 
 impl RunState {
     pub(crate) fn prepare_battle_gear(
@@ -10,12 +12,13 @@ impl RunState {
     ) {
         temporary.clear();
         // 本节点内新合成或获得的骰子尚未掷过。
-        self.roll_new_dice(&mut *below);
-        if let Some((worn, limit)) = self.effects.welcome_package() {
+        self.items
+            .roll_new_dice(self.effects.modifiers().recommended_dice, &mut *below);
+        if let Some((worn, limit)) = self.effects.modifiers().welcome_package {
             self.issue_welcome_gear(worn, limit, below, temporary);
         }
         self.refit_fleet(below, temporary);
-        if let Some(worn) = self.effects.temporary_privilege() {
+        if let Some(worn) = self.effects.modifiers().temporary_privilege {
             self.upgrade_worn_gear(Some(usize::from(worn)), below, temporary);
         }
     }
@@ -34,13 +37,13 @@ impl RunState {
         let Some(fleet) = self.catalog.s2_trait(100102) else {
             return;
         };
-        let tier = self.trait_status(fleet).active_threshold;
+        let tier = self.traits.status(fleet).active_threshold;
         let limit = crate::generated_run_catalog::fleet_upgrades(tier);
         if limit == 0 {
             return;
         }
         let mut candidates = Vec::new();
-        for (index, &unit) in self.field().iter().enumerate() {
+        for (index, &unit) in self.board.field().iter().enumerate() {
             let Some(unit) = unit else {
                 continue;
             };
@@ -50,9 +53,10 @@ impl RunState {
             {
                 continue;
             }
-            let back = index >= self.front().len();
+            let back = index >= self.board.front().len();
             candidates.extend(
-                self.equipment()
+                self.items
+                    .equipment()
                     .iter()
                     .filter(|piece| {
                         piece.worn_by(unit)
@@ -61,7 +65,7 @@ impl RunState {
                     .map(|piece| (*piece, unit, back)),
             );
         }
-        let chance = self.effects.fleet_privilege();
+        let chance = self.effects.modifiers().fleet_privilege;
         let pool = self.items.catalog.reforge_pool.definitions(Advanced);
         for _ in 0..limit.min(candidates.len()) {
             let (piece, unit, back) = candidates.swap_remove(below(candidates.len()));
@@ -78,7 +82,7 @@ impl RunState {
                     return None;
                 }
                 let product = if privilege {
-                    self.privilege_upgrade(id)?
+                    self.items.privilege_upgrade(id)?
                 } else {
                     id
                 };
@@ -107,15 +111,15 @@ impl RunState {
         temporary: &mut Vec<Equipment>,
     ) {
         let mut eligible = Vec::new();
-        for (index, &unit) in self.field().iter().enumerate() {
+        for (index, &unit) in self.board.field().iter().enumerate() {
             let Some(unit) = unit else { continue };
             if self.is_summoned(unit) || self.suit_instances(unit).is_some() {
                 continue;
             }
-            let Some(list) = self.recommendations(unit, index >= self.front().len()) else {
+            let Some(list) = self.recommendations(unit, index >= self.board.front().len()) else {
                 continue;
             };
-            if let Some((slot, held)) = self.welcome_slot(unit, usize::from(worn)) {
+            if let Some((slot, held)) = self.items.welcome_slot(unit, usize::from(worn)) {
                 eligible.push((unit, slot, held, list));
             }
         }
@@ -143,7 +147,7 @@ impl RunState {
         below: crate::effect::Draw<'_>,
         temporary: &mut Vec<Equipment>,
     ) {
-        for &unit in self.field().iter().flatten() {
+        for unit in self.board.fielded_units() {
             if self.is_summoned(unit) || (required.is_none() && !self.has_nano_gear(unit)) {
                 continue;
             }
@@ -152,6 +156,7 @@ impl RunState {
                 if let EquipmentLocation::Equipped { unit: owner, slot } = piece.location
                     && owner == unit
                     && self
+                        .items
                         .equipment()
                         .iter()
                         .chain(temporary.iter())
@@ -164,7 +169,7 @@ impl RunState {
                 continue;
             }
             let candidates = slots.iter().flatten().filter_map(|piece| {
-                let upgrade = self.privilege_upgrade(piece.definition_id)?;
+                let upgrade = self.items.privilege_upgrade(piece.definition_id)?;
                 if slots.iter().flatten().any(|other| {
                     other.instance_id != piece.instance_id && conflict(upgrade, other.definition_id)
                 }) {
@@ -188,19 +193,21 @@ impl RunState {
         }
     }
 
+    pub(crate) fn recommendations(&self, unit: UnitId, back: bool) -> Option<&'static [u32; 6]> {
+        let role = self.catalog.s2_role(self.unit(unit).character)?;
+        recommended_equipment(S2RoleId(role), back)
+    }
+}
+
+impl super::Items {
     fn welcome_slot(
         &self,
         unit: UnitId,
         worn: usize,
     ) -> Option<(usize, [Option<u32>; EQUIPMENT_SLOTS])> {
-        let mut slots = [None; EQUIPMENT_SLOTS];
-        for item in self.equipment() {
-            if let EquipmentLocation::Equipped { unit: owner, slot } = item.location
-                && owner == unit
-            {
-                slots[slot] = Some(item.definition_id);
-            }
-        }
+        let slots = self
+            .worn_slots(unit)
+            .map(|piece| piece.map(|index| self.equipment[index].definition_id));
         if slots.iter().flatten().count() != worn {
             return None;
         }

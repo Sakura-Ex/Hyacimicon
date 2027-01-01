@@ -15,7 +15,6 @@
 //! assert_eq!(menu.remaining(0)?, Some(1));
 //! # Ok::<_, run_core::choice::ChoiceError>(())
 //! ```
-
 use crate::RunState;
 pub use crate::choice_pool::{CandidatePool, PoolError};
 
@@ -319,7 +318,7 @@ impl<C> ChoiceState<C> {
         }
         if quote.price > 0 {
             let run = run.ok_or(ChoiceError::MissingRun)?;
-            quote.check_balance(run.coins())?;
+            quote.check_balance(run.economy.coins())?;
             run.pay_checked(quote.price);
         }
         match (&mut self.budgets, target) {

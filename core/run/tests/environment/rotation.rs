@@ -17,11 +17,11 @@ fn validates_the_whole_selected_replay_before_dealing_and_preserves_the_choice()
         ..Default::default()
     };
     for (slot, expected) in [
-        (0, MissingRotationCosts),
-        (1, InvalidRotationCost { entry: 1, cost: 0 }),
-        (0, InvalidRotationCost { entry: 20, cost: 6 }),
+        (0, Missing(RequiredInput::RotationCosts)),
+        (1, Replay(ReplayError::RotationCost { entry: 1, cost: 0 })),
+        (0, Replay(ReplayError::RotationCost { entry: 20, cost: 6 })),
     ] {
-        if let InvalidRotationCost { entry, cost } = expected {
+        if let Replay(ReplayError::RotationCost { entry, cost }) = expected {
             let mut costs = [2; 20];
             costs[entry - 1] = cost;
             input.rotation_trial_costs = Some(costs);
@@ -36,13 +36,22 @@ fn validates_the_whole_selected_replay_before_dealing_and_preserves_the_choice()
         assert_eq!(choice.revision(), 0);
     }
     let control = start(120, &input);
-    assert_eq!(control.run().rotation_cost(), None);
+    assert_eq!(
+        control
+            .run()
+            .environment()
+            .and_then(|env| env.rotation_cost()),
+        None
+    );
     input.rotation_trial_costs = Some([2; 20]);
     let (run, _) = choice
         .choose(action(0, 0), &opening(), &input, |_| 0)
         .unwrap();
-    assert_eq!(run.rotation_cost(), Some(2));
-    assert_eq!(run.offers(), control.run().offers());
+    assert_eq!(
+        run.environment().and_then(|env| env.rotation_cost()),
+        Some(2)
+    );
+    assert_eq!(run.shop().offers(), control.run().shop().offers());
 }
 
 #[test]
@@ -106,20 +115,23 @@ fn manual_rolls_and_level_changes_keep_the_target_and_a_lock_keeps_the_shelf_onl
     let two = run.catalog().character_id(2, 0);
     for _ in 0..2 {
         run.buy_shop_refresh(roll_25).unwrap();
-        assert_eq!(run.offers(), &[Some(two); 5]);
-        assert_eq!(run.rotation_cost(), Some(2));
+        assert_eq!(run.shop().offers(), &[Some(two); 5]);
+        assert_eq!(
+            run.environment().and_then(|env| env.rotation_cost()),
+            Some(2)
+        );
     }
     let bought = run.buy_shop_offer(0).unwrap();
     assert_eq!(run.unit(bought).character, two);
-    assert_eq!(run.coins(), 10);
-    let locked = run.offers().to_vec();
+    assert_eq!(run.economy().coins(), 10);
+    let locked = run.shop().offers().to_vec();
     run.set_shop_locked(true);
     run.set_coins(0);
     assert_eq!(
         run.buy_shop_refresh(|_| unreachable!()),
         Err(PurchaseError::InsufficientCoins)
     );
-    assert!(run.shop_locked());
+    assert!(run.shop().locked());
     let first = game.start_battle(|| 1).unwrap();
     game.restart_battle().unwrap();
     assert_eq!(
@@ -134,7 +146,10 @@ fn manual_rolls_and_level_changes_keep_the_target_and_a_lock_keeps_the_shelf_onl
     );
     game.leave_battle().unwrap();
     let last = game.reenter_battle(|| 2).unwrap();
-    assert_eq!(game.run().rotation_cost(), Some(2));
+    assert_eq!(
+        game.run().environment().and_then(|env| env.rotation_cost()),
+        Some(2)
+    );
     game.finish_battle(
         last.id,
         NodeResult::Win,
@@ -144,12 +159,18 @@ fn manual_rolls_and_level_changes_keep_the_target_and_a_lock_keeps_the_shelf_onl
     )
     .unwrap();
     let run = game.preparation().unwrap();
-    assert_eq!(run.rotation_cost(), Some(1));
+    assert_eq!(
+        run.environment().and_then(|env| env.rotation_cost()),
+        Some(1)
+    );
     assert_eq!(run.shop_cost_odds(), &[90, 6, 3, 1, 0]);
-    assert!(!run.shop_locked());
-    assert_eq!(run.offers(), locked);
+    assert!(!run.shop().locked());
+    assert_eq!(run.shop().offers(), locked);
     run.buy_shop_refresh_at(0, roll_25).unwrap();
-    assert_eq!(run.offers(), &[Some(run.catalog().character_id(1, 0)); 5]);
+    assert_eq!(
+        run.shop().offers(),
+        &[Some(run.catalog().character_id(1, 0)); 5]
+    );
 }
 
 #[test]
@@ -158,20 +179,26 @@ fn blue_ocean_changes_target_before_dealing_only_on_the_twenty_formal_entries() 
     let mut input = rotation(costs);
     input.blue_ocean_result = Some(114);
     let mut game = start(113, &input);
-    assert_eq!(game.run().selected_environment(), Some(id(113)));
-    assert_eq!(game.run().environment(), Some(id(114)));
-    assert_eq!(game.run().coins(), 9);
+    assert_eq!(
+        game.run().environment().map(|env| env.selected),
+        Some(id(113))
+    );
+    assert_eq!(game.run().environment().map(|env| env.id), Some(id(114)));
+    assert_eq!(game.run().economy().coins(), 9);
     assert!(game.preparation().unwrap().set_shop_progress(5, 0));
     let first = game.start_battle(|| 42).unwrap();
     game.finish_battle(first.id, NodeResult::Win, 100., &mut vec![], roll_25)
         .unwrap();
     let two = game.run().catalog().character_id(2, 0);
-    assert_eq!(game.run().offers(), &[Some(two); 5]);
+    assert_eq!(game.run().shop().offers(), &[Some(two); 5]);
     let mut game = MatchSession::new(game.run().clone(), game.route().clone()).unwrap();
     let mut prompts = 0;
     while game.route().stage() != RouteStage::Finished {
         let entry = game.route().entered_nodes();
-        assert_eq!(game.run().rotation_cost(), Some(costs[entry - 1]));
+        assert_eq!(
+            game.run().environment().and_then(|env| env.rotation_cost()),
+            Some(costs[entry - 1])
+        );
         if matches!(
             game.route().stage(),
             RouteStage::InvestmentChoice | RouteStage::SupplyChoice
@@ -199,9 +226,9 @@ fn capped_tier_without_drawable_stock_never_deals_zero_weight_cards() {
     let remaining = run.card_pool().unwrap().remaining(other);
     assert!(remaining > 0);
     run.buy_shop_refresh_at(0, |_| unreachable!()).unwrap();
-    assert_eq!(run.offers(), &[None; 5]);
+    assert_eq!(run.shop().offers(), &[None; 5]);
     assert_eq!(run.card_pool().unwrap().remaining(other), remaining);
     let released = run.remove_unit(held[2]).character;
     run.buy_shop_refresh_at(0, |_| 0).unwrap();
-    assert_eq!(run.offers(), &[Some(released); 5]);
+    assert_eq!(run.shop().offers(), &[Some(released); 5]);
 }

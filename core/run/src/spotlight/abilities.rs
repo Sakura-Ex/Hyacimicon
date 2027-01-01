@@ -3,7 +3,7 @@ use super::catalog::Rule;
 use crate::{
     RunState, UnitId,
     effect::BasisPoints,
-    session::{BattlePromotion, MemberBonuses},
+    route::session::{BattlePromotion, MemberBonuses},
 };
 impl RunState {
     /// 备战只预览已生效的光环。开战时在随机投资选好目标后合并，避免光环改变抽取范围。
@@ -12,7 +12,7 @@ impl RunState {
             .active_lights()
             .filter(|r| matches!(r.rule(), Rule::Promote | Rule::Leap))
         {
-            for &id in self.field().iter().flatten() {
+            for id in self.board.fielded_units() {
                 let unit = self.unit(id);
                 if !record.target.matches(id, self) {
                     continue;
@@ -42,8 +42,8 @@ impl RunState {
 
     pub(crate) fn add_spotlight_team_bonuses(
         &self,
-        bonuses: &mut crate::session::InvestmentBonuses,
-        temporary: &[crate::Equipment],
+        bonuses: &mut crate::route::session::InvestmentBonuses,
+        temporary: &[crate::items::Equipment],
     ) {
         for record in self
             .active_lights()
@@ -56,7 +56,7 @@ impl RunState {
                 bonuses.hp = bonuses.hp.saturating_add(20);
             } else {
                 let gear = self.battle_equipment_with(id, temporary);
-                let count = self.worn_material_count(id, &gear, 350206);
+                let count = self.items.worn_material_count(id, &gear, 350206);
                 bonuses.damage_reduction.add_source(15 + 6 * count);
             }
         }
@@ -66,9 +66,9 @@ impl RunState {
         &self,
         id: UnitId,
         stars: u8,
-        gear: &[crate::Equipment],
+        gear: &[crate::items::Equipment],
         temporary: &[BattlePromotion],
-        temporary_gear: &[crate::Equipment],
+        temporary_gear: &[crate::items::Equipment],
     ) -> MemberBonuses {
         let mut total = MemberBonuses::ZERO;
         let ch = self.unit(id).character;
@@ -96,17 +96,11 @@ impl RunState {
                 continue;
             };
             let mut b = MemberBonuses::ZERO;
-            let units = || {
-                self.field()
-                    .iter()
-                    .flatten()
-                    .copied()
-                    .filter(|&u| !self.is_summoned(u))
-            };
+            let units = || self.board.fielded_units().filter(|&u| !self.is_summoned(u));
             match key {
                 Rule::Torch => {
-                    if self.front().first() == Some(&Some(id))
-                        || self.back().first() == Some(&Some(id))
+                    if self.board.front().first() == Some(&Some(id))
+                        || self.board.back().first() == Some(&Some(id))
                     {
                         let Some(source) = self.field_holder(record.target) else {
                             continue;
@@ -118,10 +112,10 @@ impl RunState {
                 }
                 Rule::StarOath => {
                     let both = self.spotlight_tier(Rule::StarOath) >= 2;
-                    let front = self.front().contains(&Some(id));
+                    let front = self.board.front().contains(&Some(id));
                     let mut strength = 0u16;
                     for other in units().filter(|&other| {
-                        other != id && (both || self.front().contains(&Some(other)) == front)
+                        other != id && (both || self.board.front().contains(&Some(other)) == front)
                     }) {
                         let stars = self.combat_stars(temporary, other).clamp(1, 4);
                         strength = strength.saturating_add(5u16 << (stars - 1));
@@ -158,7 +152,7 @@ impl RunState {
                     b.power = 20 * stars;
                 }
                 Rule::Boots => b.speed = 25 + 5 * self.field_material_count(350201, temporary_gear),
-                Rule::Dream => b.power = self.coins().min(u32::from(u16::MAX)) as u16,
+                Rule::Dream => b.power = self.economy.coins().min(u32::from(u16::MAX)) as u16,
                 Rule::Swarm => {
                     let mut count = 0;
                     for u in units().filter(|&u| self.character_cost(self.unit(u).character) == 1) {
@@ -218,9 +212,9 @@ impl RunState {
                 }
                 Rule::Refresh => b = BasisPoints(100).power(record.refresh_stacks),
                 Rule::Advanced => b = BasisPoints(150).power(record.refresh_stacks),
-                Rule::Scholar | Rule::Elite => b.power = u16::from(self.shop_level()) * 6,
+                Rule::Scholar | Rule::Elite => b.power = u16::from(self.economy.level()) * 6,
                 Rule::Hoard => {
-                    b.power = self.coins().min(60) as u16 * 2;
+                    b.power = self.economy.coins().min(60) as u16 * 2;
                     b.damage = 20;
                 }
                 Rule::Race => {
@@ -232,8 +226,10 @@ impl RunState {
                     b.damage = u32::from(n) * 4;
                 }
                 Rule::Fast => b.damage = 15,
-                Rule::Flower => b.hp = 40 + 15 * self.worn_material_count(id, gear, 350205),
-                Rule::Skates => b.speed = 30 + 10 * self.worn_material_count(id, gear, 350201),
+                Rule::Flower => b.hp = 40 + 15 * self.items.worn_material_count(id, gear, 350205),
+                Rule::Skates => {
+                    b.speed = 30 + 10 * self.items.worn_material_count(id, gear, 350201)
+                }
                 Rule::Knife | Rule::Pistol => {
                     let material = if key == Rule::Knife { 350202 } else { 350203 };
                     let power = 60 + 10 * self.field_material_count(material, temporary_gear);

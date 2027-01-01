@@ -1,11 +1,15 @@
 //! 4.8 全部八十二项，覆盖正式选取、阵容变化、重选与开战签发。
-use super::*;
 mod eighth;
 mod ninth;
 mod seventh;
+
+use super::*;
 use crate::{
-    CharacterCatalog, CharacterSpec, Layout, TraitKind, Unit, UnitId, session::MemberBonuses,
+    Layout, Unit, UnitId,
+    board::{CharacterCatalog, CharacterSpec},
+    route::session::MemberBonuses,
     spotlight::SpotlightRules,
+    traits::TraitKind,
 };
 
 #[test]
@@ -20,26 +24,27 @@ fn ordinary_implant_uses_field_slot_and_returns_on_exit() {
     let b = r.add_equipment(352602);
     assert!(r.equip_from_bag(a, one));
     assert!(r.equip_from_bag(b, one));
-    assert_eq!(r.equipped_implant(one).unwrap().instance_id, b);
+    assert_eq!(r.items.equipped_implant(one).unwrap().instance_id, b);
     assert_eq!(r.battle_equipment(one).len(), 3);
     assert!(
-        r.equipment()
+        r.items
+            .equipment()
             .iter()
-            .any(|e| e.instance_id == a && e.location == crate::EquipmentLocation::Bag)
+            .any(|e| e.instance_id == a && e.location == crate::items::EquipmentLocation::Bag)
     );
     r.swap_positions(Position::Field(0), Position::Field(1))
         .unwrap();
-    assert!(r.equipped_implant(one).is_some());
+    assert!(r.items.equipped_implant(one).is_some());
     r.swap_positions(Position::Field(1), Position::Bench(0))
         .unwrap();
-    assert!(r.equipped_implant(one).is_none());
+    assert!(r.items.equipped_implant(one).is_none());
     assert!(!r.equip_from_bag(b, one));
     r.swap_positions(Position::Bench(0), Position::Field(1))
         .unwrap();
     assert!(r.equip_from_bag(b, one));
     let invalid = r.add_equipment(353201);
     assert!(!r.equip_from_bag(invalid, one));
-    assert_eq!(r.equipped_implant(one).unwrap().instance_id, b);
+    assert_eq!(r.items.equipped_implant(one).unwrap().instance_id, b);
 }
 
 #[test]
@@ -48,7 +53,7 @@ fn restored_locked_implant_ejects_ordinary_exactly_once() {
     let ordinary = g.session.run.add_equipment(352601);
     assert!(g.session.run.equip_from_bag(ordinary, one));
     choose(&mut g, SpotlightMode::Boss, 100208, one);
-    assert!(g.session.run.equipped_implant(one).is_none());
+    assert!(g.session.run.items.equipped_implant(one).is_none());
     assert!(!g.session.run.equip_from_bag(ordinary, one));
     submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
     assert!(g.session.run.spotlight_implant(one).is_none());
@@ -57,16 +62,19 @@ fn restored_locked_implant_ejects_ordinary_exactly_once() {
     g.session.route.index = 15;
     choose(&mut g, SpotlightMode::Boss, 100400, one);
     assert!(g.session.run.equip_from_bag(ordinary, one));
-    let old = g.session.run.spotlight_history()[1].handle;
+    let old = g.session.run.spotlights.history()[1].handle;
     choose(&mut g, SpotlightMode::Reselect(old), 100200, two);
     assert!(g.session.run.spotlight_implant(one).is_some());
-    assert!(g.session.run.equipped_implant(one).is_none());
+    assert!(g.session.run.items.equipped_implant(one).is_none());
     assert_eq!(
         g.session
             .run
+            .items
             .equipment()
             .iter()
-            .filter(|e| e.instance_id == ordinary && e.location == crate::EquipmentLocation::Bag)
+            .filter(
+                |e| e.instance_id == ordinary && e.location == crate::items::EquipmentLocation::Bag
+            )
             .count(),
         1
     );
@@ -76,26 +84,26 @@ fn participation_is_source_independent_and_copied_by_fork() {
     use crate::effect::{Effect, Participation, Trigger};
     let (mut g, [one, ..]) = setup();
     let r = &mut g.session.run;
-    let source = crate::EffectSource::Equipment(123);
+    let source = crate::effect::EffectSource::Equipment(123);
     let h = r.bind_effects(
         source,
         &[Effect::On(Trigger::Participated(
-            crate::MemberTarget::Unit(one),
+            crate::effect::MemberTarget::Unit(one),
             Participation::Gold(3),
         ))],
     );
-    let start = r.coins();
+    let start = r.economy.coins();
     r.finish_member_battle(true, false, &mut |_| 0);
     let mut fork = r.clone();
     assert!(fork.set_effect_active(h, false));
     fork.enter_member_node();
-    assert_eq!(fork.coins(), start + 3);
+    assert_eq!(fork.economy.coins(), start + 3);
     fork.finish_member_battle(true, false, &mut |_| 0);
     fork.enter_member_node();
-    assert_eq!(fork.coins(), start + 3);
-    assert_eq!(r.coins(), start);
+    assert_eq!(fork.economy.coins(), start + 3);
+    assert_eq!(r.economy.coins(), start);
     r.enter_member_node();
-    assert_eq!(r.coins(), start + 3);
+    assert_eq!(r.economy.coins(), start + 3);
 }
 #[test]
 fn implant_returns_on_sale_and_same_name_replacement() {
@@ -106,16 +114,17 @@ fn implant_returns_on_sale_and_same_name_replacement() {
     assert!(r.equip_from_bag(item, one));
     r.sell_unit(one);
     assert!(
-        r.equipment()
+        r.items
+            .equipment()
             .iter()
-            .any(|e| e.instance_id == item && e.location == crate::EquipmentLocation::Bag)
+            .any(|e| e.instance_id == item && e.location == crate::items::EquipmentLocation::Bag)
     );
     let other = r.insert_unit(Unit {
         character,
         stars: 1,
     });
     r.set_position(Position::Field(0), Some(other)).unwrap();
-    assert!(r.equipped_implant(other).is_none());
+    assert!(r.items.equipped_implant(other).is_none());
     assert!(r.equip_from_bag(item, other));
 }
 #[test]
@@ -149,7 +158,7 @@ fn elite_damage_types_stack_with_general_damage_and_retire_cleanly() {
             (twice.damage, twice.basic_damage, twice.skill_damage),
             (60, basic * 2, skill * 2)
         );
-        let h = g.session.run.spotlight_history()[0].handle;
+        let h = g.session.run.spotlights.history()[0].handle;
         assert!(g.session.run.set_effect_active(h, false));
         assert_eq!(bonus(&g, one), MemberBonuses::ZERO);
         assert!(g.session.run.set_effect_active(h, true));
@@ -209,14 +218,14 @@ fn star_oath_uses_other_units_stars_and_tracks_sources() {
     assert_eq!((b.speed, b.damage), (35, 35));
     let ch = g.session.run.unit(one).character;
     let oath = g.session.run.catalog.s2_trait(400302).unwrap();
-    let h = g.session.run.spotlight_history()[0].handle;
+    let h = g.session.run.spotlights.history()[0].handle;
     g.session.run.add_extra_trait(ch, oath);
-    assert_eq!(g.session.run.trait_status(oath).members, 1);
+    assert_eq!(g.session.run.traits.status(oath).members, 1);
     assert!(g.session.run.set_effect_active(h, false));
     assert_eq!(bonus(&g, one).speed, 0);
-    assert_eq!(g.session.run.trait_status(oath).members, 1);
+    assert_eq!(g.session.run.traits.status(oath).members, 1);
     g.session.run.remove_extra_trait(ch, oath);
-    assert_eq!(g.session.run.trait_status(oath).members, 0);
+    assert_eq!(g.session.run.traits.status(oath).members, 0);
     assert!(g.session.run.set_effect_active(h, true));
     let second = g.session.run.unit(five).character;
     g.session.run.add_extra_trait(second, oath);
@@ -227,10 +236,10 @@ fn star_oath_uses_other_units_stars_and_tracks_sources() {
     assert_eq!(bonus(&g, two).speed, 0);
     g.session.route.index = 15;
     choose(&mut g, SpotlightMode::Boss, 100400, one);
-    assert_eq!(g.session.run.trait_status(oath).members, 0);
-    let cover = g.session.run.spotlight_history()[1].handle;
+    assert_eq!(g.session.run.traits.status(oath).members, 0);
+    let cover = g.session.run.spotlights.history()[1].handle;
     choose(&mut g, SpotlightMode::Reselect(cover), 100400, two);
-    assert_eq!(g.session.run.trait_status(oath).members, 1);
+    assert_eq!(g.session.run.traits.status(oath).members, 1);
 }
 #[test]
 fn sixth_batch_combat_rules_follow_signed_holder() {
@@ -293,7 +302,7 @@ fn sixth_batch_combat_rules_follow_signed_holder() {
 fn torch_reads_actual_copies_and_fixed_first_slots() {
     let (mut g, [one, two, three, _, five]) = setup();
     // 二星三费按九枚金币价值计算。
-    g.session.run.unit_mut(three).stars = 2;
+    g.session.run.units.get_mut(three).stars = 2;
     choose(&mut g, SpotlightMode::Boss, 100412, three);
     assert_eq!(bonus(&g, one).power, 90);
     assert_eq!(bonus(&g, five).power, 90);
@@ -335,11 +344,11 @@ fn joint_follow_up_requires_trait_before_spending_and_at_battle() {
             },
             |_| 0
         ),
-        Err(crate::session::ActionError::Spotlight(
+        Err(crate::route::session::ActionError::Spotlight(
             crate::spotlight::SpotlightError::InvalidTarget
         ))
     ));
-    assert!(g.session.run.spotlight_history().is_empty());
+    assert!(g.session.run.spotlights.history().is_empty());
     let ch = g.session.run.unit(one).character;
     let follow = g.session.run.catalog.s2_trait(200102).unwrap();
     g.session.run.add_extra_trait(ch, follow);
@@ -419,7 +428,7 @@ fn setup_with_first(first_stars: u8) -> (DecisionSession, [UnitId; 5]) {
             field: 9,
             bench: 9,
         },
-        crate::CardPool::new(catalog.into()),
+        crate::shop::CardPool::new(catalog.into()),
     );
     run.set_health(Health {
         current: 100,
@@ -515,14 +524,17 @@ fn real_time_power_uses_current_speed_and_unamplified_row_bonuses() {
 
 #[test]
 fn battle_input_separates_fixed_slot_bonuses_from_dynamic_rules() {
-    use crate::effect::{Buff, Effect, Modifier};
-    use crate::session::DamageReduction;
+    use crate::{
+        effect::{Buff, Effect, Modifier},
+        route::session::DamageReduction,
+    };
+
     let (mut g, [one, two, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 100401, one);
     let run = &mut g.session.run;
     let buff = |b| Effect::Modify(Modifier::Buff(b));
     run.bind_effects(
-        crate::EffectSource::Advantage(1),
+        crate::effect::EffectSource::Advantage(1),
         &[
             Effect::Modify(Modifier::SlotBonus { damage: 45, hp: 35 }),
             buff(Buff::TeamPower(5)),
@@ -772,7 +784,7 @@ fn doctor_and_armor_team_bonuses_follow_suppression_and_restore() {
     choose(&mut g, SpotlightMode::Boss, 100409, one);
     let team = g.session.run.investment_bonuses();
     assert_eq!((team.hp, team.damage_reduction.percent()), (20, 0.));
-    let handle = g.session.run.spotlight_history()[1].handle;
+    let handle = g.session.run.spotlights.history()[1].handle;
     choose(&mut g, SpotlightMode::Reselect(handle), 100409, two);
     let b = start(&mut g);
     assert_eq!(
@@ -815,7 +827,7 @@ fn collectors_count_deployed_materials_without_consuming_a_gear_slot() {
     );
     submit(&mut g, Action::Swap(Position::Field(4), Position::Bench(0)));
     assert_eq!(bonus(&g, one).back_power, 90);
-    let h = g.session.run.spotlight_history()[1].handle;
+    let h = g.session.run.spotlights.history()[1].handle;
     choose(&mut g, SpotlightMode::Reselect(h), 100300, two);
     assert_eq!(g.session.run.spotlight_implant(one), Some(StarBlade));
     assert_eq!(g.session.run.spotlight_implant(two), Some(SkillTicket));
@@ -862,7 +874,7 @@ fn ticket_prizes_and_gold_follow_only_the_final_attempt() {
                 result: NodeResult::Win,
                 progress: 100.0,
                 report: BattleReport {
-                    stats: Some(crate::session::BattleStats {
+                    stats: Some(crate::route::session::BattleStats {
                         ticket_gold,
                         ..Default::default()
                     }),
@@ -883,7 +895,10 @@ fn ticket_prizes_and_gold_follow_only_the_final_attempt() {
     };
     assert_eq!(payout.gold.ticket_gold, 3);
     finish(&mut fork, retry.id, 0).unwrap();
-    assert_eq!(g.session.run.coins(), fork.session.run.coins() + 3);
+    assert_eq!(
+        g.session.run.economy.coins(),
+        fork.session.run.economy.coins() + 3
+    );
     assert!(finish(&mut g, retry.id, 3).is_err());
 }
 
@@ -900,7 +915,7 @@ fn unrelated_battles_cannot_claim_ticket_gold() {
             result: NodeResult::Win,
             progress: 100.0,
             report: BattleReport {
-                stats: Some(crate::session::BattleStats {
+                stats: Some(crate::route::session::BattleStats {
                     ticket_gold: 12,
                     ..Default::default()
                 }),
@@ -1018,10 +1033,10 @@ fn battle_only_lights_are_attached_to_the_holder() {
 fn invitation_grants_one_matching_emblem() {
     let (mut g, [one, ..]) = setup();
     choose(&mut g, SpotlightMode::Boss, 100202, one);
-    let gear = g.session.run.equipment();
+    let gear = g.session.run.items.equipment();
     assert_eq!(gear.len(), 1);
     assert_eq!(gear[0].definition_id, 355100502);
-    assert_eq!(gear[0].location, crate::EquipmentLocation::Bag);
+    assert_eq!(gear[0].location, crate::items::EquipmentLocation::Bag);
 }
 #[test]
 fn nano_reuses_one_upgrade_on_restart_without_changing_inventory() {
@@ -1066,7 +1081,7 @@ fn nano_reuses_one_upgrade_on_restart_without_changing_inventory() {
         2
     );
 
-    let original = g.session.run.equipment().to_vec();
+    let original = g.session.run.items.equipment().to_vec();
     let battle = start(&mut g);
     let roster = g.session().battle_roster(battle.id).unwrap();
     let gear = &roster.members[0].equipment;
@@ -1085,7 +1100,7 @@ fn nano_reuses_one_upgrade_on_restart_without_changing_inventory() {
         g.session().battle_roster(retry.id).unwrap().members[0].equipment,
         *gear
     );
-    assert_eq!(g.session.run.equipment(), original);
+    assert_eq!(g.session.run.items.equipment(), original);
 }
 
 #[test]
@@ -1096,12 +1111,12 @@ fn salary_pays_once_per_participation() {
     r.finish_member_battle(false, true, &mut |_| 0);
     r.swap_positions(Position::Field(0), Position::Bench(0))
         .unwrap();
-    let balance = r.coins();
+    let balance = r.economy.coins();
     r.enter_member_node();
-    assert_eq!(r.coins(), balance + 2);
+    assert_eq!(r.economy.coins(), balance + 2);
     r.finish_member_battle(true, false, &mut |_| 0);
     r.enter_member_node();
-    assert_eq!(r.coins(), balance + 2);
+    assert_eq!(r.economy.coins(), balance + 2);
 }
 
 #[test]
@@ -1125,13 +1140,13 @@ fn alchemy_rejects_unaffordable_choice_then_pays_once_unless_replaced() {
             },
             |_| 0
         ),
-        Err(crate::session::ActionError::Spotlight(
+        Err(crate::route::session::ActionError::Spotlight(
             crate::spotlight::SpotlightError::InsufficientCoins
         ))
     ));
     assert_eq!(g.decision().0, revision);
-    assert_eq!(g.session.run.coins(), 19);
-    assert!(g.session.run.spotlight_history().is_empty());
+    assert_eq!(g.session.run.economy.coins(), 19);
+    assert!(g.session.run.spotlights.history().is_empty());
     g.session.run.set_coins(20);
     submit(
         &mut g,
@@ -1140,24 +1155,24 @@ fn alchemy_rejects_unaffordable_choice_then_pays_once_unless_replaced() {
             unit: one,
         },
     );
-    assert_eq!(g.session.run.coins(), 0);
+    assert_eq!(g.session.run.economy.coins(), 0);
     for _ in 0..2 {
         g.session.run.enter_member_node();
     }
-    assert_eq!(g.session.run.coins(), 0);
+    assert_eq!(g.session.run.economy.coins(), 0);
     assert_eq!(bonus(&g, one).power, 0);
     let mut fork = g.clone();
     fork.session.route.index = 12;
-    let handle = fork.session.run.spotlight_history()[0].handle;
+    let handle = fork.session.run.spotlights.history()[0].handle;
     choose(&mut fork, SpotlightMode::Reselect(handle), 100004, one);
     fork.session.run.enter_member_node();
-    assert_eq!(fork.session.run.coins(), 0);
+    assert_eq!(fork.session.run.economy.coins(), 0);
     assert_eq!(bonus(&fork, one).power, 0);
     g.session.run.enter_member_node();
     assert_eq!(bonus(&g, one).power, 80);
-    assert_eq!(g.session.run.coins(), 40);
+    assert_eq!(g.session.run.economy.coins(), 40);
     g.session.run.enter_member_node();
-    assert_eq!(g.session.run.coins(), 40);
+    assert_eq!(g.session.run.economy.coins(), 40);
 }
 
 #[test]
@@ -1198,22 +1213,23 @@ fn suit_replaces_worn_gear_follows_character_and_vanishes_on_reselection() {
         r.battle_equipment(two)
     );
     assert!(!r.equip_from_bag(gear, two));
-    assert_eq!(r.equipment().len(), 2);
+    assert_eq!(r.items.equipment().len(), 2);
     r.swap_positions(Position::Field(1), Position::Bench(0))
         .unwrap();
     assert!(r.suit_equipment(two).is_none());
     assert_eq!(r.battle_equipment(other).len(), 3);
     assert!(
-        r.equipment()
+        r.items
+            .equipment()
             .iter()
-            .all(|e| e.location == crate::EquipmentLocation::Bag)
+            .all(|e| e.location == crate::items::EquipmentLocation::Bag)
     );
-    let handle = r.spotlight_history()[0].handle;
+    let handle = r.spotlights.history()[0].handle;
     g.session.route.index = 12;
     choose(&mut g, SpotlightMode::Reselect(handle), 100004, other);
     let r = &mut g.session.run;
     assert!(r.battle_equipment(other).is_empty());
-    assert_eq!(r.equipment().len(), 2);
+    assert_eq!(r.items.equipment().len(), 2);
     assert!(r.equip_from_bag(spare, other));
 }
 
@@ -1245,16 +1261,17 @@ fn earned_reward_and_suppressed_stacks_survive_reselection_in_one_fork() {
     g.session.run.finish_member_battle(true, false, &mut |_| 0);
     g.session.route.index = 15;
     choose(&mut g, SpotlightMode::Boss, 100407, one);
-    let old = g.session.run.spotlight_history()[1].handle;
+    let old = g.session.run.spotlights.history()[1].handle;
     let mut fork = g.clone();
     submit(&mut fork, Action::RefreshShop);
     choose(&mut fork, SpotlightMode::Reselect(old), 100200, two);
     let r = &mut fork.session.run;
     r.enter_member_node();
     assert_eq!(r.free_shop_refreshes(), 1);
-    assert_eq!(r.spotlight_history().len(), 3);
+    assert_eq!(r.spotlights.history().len(), 3);
     assert_eq!(
-        r.owned_spotlights()
+        r.spotlights
+            .owned()
             .map(|r| r.selected.id)
             .collect::<Vec<_>>(),
         [100106, 100200]
@@ -1262,7 +1279,7 @@ fn earned_reward_and_suppressed_stacks_survive_reselection_in_one_fork() {
     assert!(!r.set_effect_active(old, true));
     assert_eq!(bonus(&fork, two).power_basis_points, 50);
     assert_eq!(bonus(&g, two).power_basis_points, 0);
-    assert_eq!(g.session.run.spotlight_history().len(), 2);
+    assert_eq!(g.session.run.spotlights.history().len(), 2);
     assert_eq!(g.session.run.free_shop_refreshes(), 0);
 }
 #[test]
@@ -1280,7 +1297,7 @@ fn investment_promotion_stacks_with_spotlight_and_forked_disable() {
             .unwrap();
     }
     let mut fork = g.clone();
-    let handle = fork.session.run.spotlight_history()[0].handle;
+    let handle = fork.session.run.spotlights.history()[0].handle;
     assert!(fork.session.run.set_effect_active(handle, false));
     let a = start(&mut g);
     let b = start(&mut fork);
@@ -1438,14 +1455,24 @@ fn temporary_stars_do_not_promote_cards_and_real_merge_earns_an_extra_choice() {
     let implant = run.add_equipment(352601);
     assert!(run.equip_from_bag(implant, two));
     run.finish_promotion((Position::Field(1), two), character);
-    assert_eq!(run.equipped_implant(two).unwrap().instance_id, implant);
+    assert_eq!(
+        run.items.equipped_implant(two).unwrap().instance_id,
+        implant
+    );
     let Decision::NeedSpotlightReselection(h) = g.decision().1 else {
         panic!()
     };
     let mut fork = g.clone();
     choose(&mut g, SpotlightMode::Promotion(h), 100004, one);
     assert_eq!(bonus(&g, one).lucky_damage, 30);
-    let active = g.session().run().spotlight_history().last().unwrap().handle;
+    let active = g
+        .session()
+        .run()
+        .spotlights
+        .history()
+        .last()
+        .unwrap()
+        .handle;
     assert!(g.can_offer_spotlights(SpotlightMode::Reselect(active)));
     choose(&mut g, SpotlightMode::Reselect(active), 100003, two);
     assert_eq!(
@@ -1454,7 +1481,7 @@ fn temporary_stars_do_not_promote_cards_and_real_merge_earns_an_extra_choice() {
             .combat_stars(&g.session().run().spotlight_promotions(), one),
         4
     );
-    assert_eq!(g.session().run().owned_spotlights().count(), 2);
+    assert_eq!(g.session().run().spotlights.owned().count(), 2);
     assert_eq!(fork.decision().1, Decision::NeedSpotlightReselection(h));
     choose(&mut fork, SpotlightMode::Promotion(h), 100008, two);
     assert_eq!(bonus(&fork, two).power, 70);
@@ -1462,9 +1489,9 @@ fn temporary_stars_do_not_promote_cards_and_real_merge_earns_an_extra_choice() {
 #[test]
 fn one_manual_refresh_advances_environment_investment_and_spotlight_once() {
     use crate::{
-        EffectSource, InvestmentId,
-        effect::{Effect, RefreshGoal, Trigger},
+        effect::{Effect, EffectSource, RefreshGoal, Trigger},
         environment::{CountedRefreshes, EnvironmentId},
+        route::InvestmentId,
     };
     let (mut game, [one, ..]) = setup();
     choose(&mut game, SpotlightMode::Boss, 100100, one);
@@ -1496,19 +1523,20 @@ fn one_manual_refresh_advances_environment_investment_and_spotlight_once() {
     run.set_coins(0);
     let state = |run: &crate::RunState| {
         (
-            run.refreshes_until_reward(),
-            run.shop_experience(),
-            run.spotlight_history()[0].refresh_stacks,
-            run.employee_projector_uses(),
+            run.effects.refreshes_until_reward(),
+            run.economy.experience(),
+            run.spotlights.history()[0].refresh_stacks,
+            run.items
+                .projector_uses(crate::items::ProjectorKind::Employee),
         )
     };
     run.auto_refresh_shop(|_| 0);
     assert_eq!(
         run.buy_shop_refresh(|_| panic!()),
-        Err(crate::PurchaseError::InsufficientCoins)
+        Err(crate::shop::PurchaseError::InsufficientCoins)
     );
     assert_eq!(state(run), (Some(2), 0, 0, 0));
-    run.grant_free_refreshes(1);
+    run.economy.grant_free_refreshes(1);
     run.preview_shop_refresh(2).unwrap();
     assert_eq!(state(run), (Some(2), 0, 0, 0));
     run.buy_shop_refresh(|_| 0).unwrap();
@@ -1533,9 +1561,9 @@ fn refresh_stacks_and_next_entry_credit_are_independent_of_retries() {
     submit(&mut g, win(retry.id, &mut vec![]));
     assert_eq!(g.session().run().free_shop_refreshes(), 1);
     assert_eq!(bonus(&g, two).power, 1);
-    let coins = g.session().run().coins();
+    let coins = g.session().run().economy.coins();
     submit(&mut g, Action::RefreshShop);
-    assert_eq!(g.session().run().coins(), coins);
+    assert_eq!(g.session().run().economy.coins(), coins);
     assert_eq!(bonus(&g, two).power, 2);
     submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
     assert_eq!(bonus(&g, two).power, 0);
@@ -1550,20 +1578,20 @@ fn social_counts_only_manual_rolls_and_keeps_natural_matches() {
     let r = &mut g.session.run;
     let first = r.unit(one).character;
     let second = r.unit(two).character;
-    r.grant_free_refreshes(1);
+    r.economy.grant_free_refreshes(1);
     r.buy_shop_refresh(|_| 0).unwrap();
-    assert_eq!(r.spotlight_history()[0].progress, 1);
+    assert_eq!(r.spotlights.history()[0].progress, 1);
     r.auto_refresh_shop(|_| 0);
-    assert_eq!(r.spotlight_history()[0].progress, 1);
+    assert_eq!(r.spotlights.history()[0].progress, 1);
     r.buy_shop_refresh(|_| 0).unwrap();
-    assert_eq!(r.offers(), &[Some(second)]);
-    assert_eq!(r.spotlight_history()[0].progress, 0);
+    assert_eq!(r.shop.offers(), &[Some(second)]);
+    assert_eq!(r.spotlights.history()[0].progress, 0);
     r.buy_shop_refresh(|_| 0).unwrap();
-    assert_eq!(r.offers(), &[Some(first)]);
+    assert_eq!(r.shop.offers(), &[Some(first)]);
     let mut baseline = r.clone();
     baseline.refresh_shop(|n| n - 1);
     r.buy_shop_refresh(|n| n - 1).unwrap();
-    assert_eq!(r.offers(), baseline.offers());
+    assert_eq!(r.shop.offers(), baseline.shop.offers());
 }
 #[test]
 fn scholar_credits_participation_once_and_scales_with_level() {
@@ -1576,10 +1604,10 @@ fn scholar_credits_participation_once_and_scales_with_level() {
         r.swap_positions(Position::Field(0), Position::Bench(0))
             .unwrap();
         r.enter_member_node();
-        assert_eq!(r.shop_experience(), amount);
+        assert_eq!(r.economy.experience(), amount);
         r.finish_member_battle(false, false, &mut |_| 0);
         r.enter_member_node();
-        assert_eq!(r.shop_experience(), amount);
+        assert_eq!(r.economy.experience(), amount);
         assert_eq!(bonus(&g, two).power, 0);
         assert!(g.session.run.set_shop_progress(7, 0));
         submit(&mut g, Action::Swap(Position::Field(0), Position::Bench(0)));
@@ -1593,11 +1621,11 @@ fn copy_ticks_on_bench_and_restarts_after_grant() {
     submit(&mut g, Action::Swap(Position::Field(1), Position::Bench(0)));
     let r = &mut g.session.run;
     r.enter_member_node();
-    assert_eq!(r.spotlight_history()[0].progress, 1);
+    assert_eq!(r.spotlights.history()[0].progress, 1);
     r.enter_member_node();
-    assert_eq!(r.spotlight_history()[0].progress, 0);
+    assert_eq!(r.spotlights.history()[0].progress, 0);
     assert_eq!(
-        *r.unit(r.bench()[1].unwrap().unit().unwrap()),
+        *r.unit(r.board.bench()[1].unwrap().unit().unwrap()),
         Unit {
             character: r.unit(two).character,
             stars: 1
@@ -1612,7 +1640,7 @@ fn hunter_grants_two_same_cost_units_or_a_free_reselection() {
     let mut fork = g.clone();
     submit(&mut g, win(b.id, &mut vec![]));
     let r = g.session().run();
-    for slot in &r.bench()[..2] {
+    for slot in &r.board.bench()[..2] {
         assert_eq!(
             *r.unit(slot.unwrap().unit().unwrap()),
             Unit {
@@ -1639,7 +1667,8 @@ fn hunter_grants_two_same_cost_units_or_a_free_reselection() {
     let new = fork
         .session()
         .run()
-        .owned_spotlights()
+        .spotlights
+        .owned()
         .next()
         .unwrap()
         .handle;
@@ -1667,11 +1696,11 @@ fn advanced_refresh_preserves_half_points_and_one_credit() {
 fn race_remembers_loss_before_pick_and_before_healing() {
     let (mut g, [one, two, ..]) = setup();
     let r = &mut g.session.run;
-    r.preview_combat_health(19, 19, 0).commit(r);
+    crate::effect::CombatHealth::preview(r, 19, 19, 0).commit(r);
     choose(&mut g, SpotlightMode::Boss, 100107, one);
     assert_eq!(bonus(&g, one).speed, 8);
     let r = &mut g.session.run;
-    r.preview_combat_health(1, 1, 0).commit(r);
+    crate::effect::CombatHealth::preview(r, 1, 1, 0).commit(r);
     assert_eq!(r.health().current, 100);
     assert_eq!(bonus(&g, one).speed, 16);
     let b = bonus(&g, two);
@@ -1716,7 +1745,7 @@ fn future_reserves_two_extra_copies_only_below_33_percent() {
     for (roll, stars, copies) in [(32, 2, 3), (33, 1, 1)] {
         let mut sample = [0, 0, roll].into_iter();
         r.refresh_shop(|_| sample.next().unwrap());
-        assert_eq!(r.shop_unit(0).unwrap().stars, stars);
+        assert_eq!(r.shop.unit(0).unwrap().stars, stars);
         assert_eq!(r.card_pool().unwrap().remaining(ch), before - copies);
     }
 }

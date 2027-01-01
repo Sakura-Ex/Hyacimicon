@@ -73,7 +73,7 @@ struct GrantPlan {
     exchange_health: bool,
     spend: u32,
     deposit: Option<(u8, u32)>,
-    copy_npc: Option<crate::Npc>,
+    copy_npc: Option<crate::board::Npc>,
     choice: Option<ExtraChoice>,
 }
 pub(crate) enum ExtraChoice {
@@ -86,9 +86,12 @@ pub(crate) enum ExtraChoice {
     },
     Endorsement,
 }
-fn check_pool(run: &RunState, kind: crate::EquipmentKind) -> Result<(), InvestmentChoiceError> {
+fn check_pool(
+    run: &RunState,
+    kind: crate::items::EquipmentKind,
+) -> Result<(), InvestmentChoiceError> {
     if run.items.aha_definitions(kind).is_empty() {
-        return Err(if kind == crate::EquipmentKind::Basic {
+        return Err(if kind == crate::items::EquipmentKind::Basic {
             NoBasicEquipment
         } else {
             NoEquipment(kind)
@@ -106,7 +109,7 @@ impl GrantPlan {
         for &effect in effects {
             match effect {
                 Effect::DismissSpotlights => {
-                    if run.owned_spotlights().next().is_none() {
+                    if run.spotlights.owned().next().is_none() {
                         return Err(MissingSpotlight);
                     }
                 }
@@ -157,13 +160,14 @@ impl GrantPlan {
                 }
                 Effect::ChooseEndorsement => {
                     if run.items.endorsement_pool().len() < 3 {
-                        return Err(NoEquipment(crate::EquipmentKind::Advanced));
+                        return Err(NoEquipment(crate::items::EquipmentKind::Advanced));
                     }
                     p.choice = Some(ExtraChoice::Endorsement);
                 }
                 Effect::CopyPeppy => {
                     p.copy_npc = Some(
-                        *run.npcs()
+                        *run.board
+                            .npcs()
                             .iter()
                             .filter(|npc| npc.is_peppy())
                             .min_by_key(|npc| npc.field)
@@ -206,14 +210,14 @@ impl GrantPlan {
                     Some(after_supply),
                 )?,
                 Effect::RecruitWithGold { cap, price, cost } => {
-                    p.spend = run.coins().min(u32::from(cap));
+                    p.spend = run.economy.coins().min(u32::from(cap));
                     let n = p.spend / u32::from(price);
                     if n > 0 {
                         RecruitPlan::random(run, recruits.as_deref_mut(), cost, 1, n as u8, None)?;
                     }
                 }
                 Effect::Deposit { nodes, bonus } => {
-                    p.spend = run.coins();
+                    p.spend = run.economy.coins();
                     p.deposit = Some((nodes, p.spend.saturating_add(u32::from(bonus))));
                 }
                 Effect::Choice {
@@ -230,18 +234,18 @@ impl GrantPlan {
                     })
                 }
                 Effect::On(Trigger::GuestPeppy(_)) => {
-                    check_pool(run, crate::EquipmentKind::Advanced)?
+                    check_pool(run, crate::items::EquipmentKind::Advanced)?
                 }
                 Effect::Grant(Reward::OwnedEmblem) if run.owned_emblems().next().is_none() => {
-                    return Err(NoEquipment(crate::EquipmentKind::StarEmblem));
+                    return Err(NoEquipment(crate::items::EquipmentKind::StarEmblem));
                 }
                 Effect::Grant(Reward::Random(kind, n)) if n > 0 => check_pool(run, kind)?,
-                Effect::On(Trigger::LevelGold { level, gold }) if run.shop_level() >= level => {
+                Effect::On(Trigger::LevelGold { level, gold }) if run.economy.level() >= level => {
                     p.gold = p.gold.saturating_add(u32::from(gold))
                 }
                 Effect::On(Trigger::HealthLoss { .. })
                 | Effect::Replace(Replacement::BenchLimit { .. }) => {
-                    check_pool(run, crate::EquipmentKind::Basic)?
+                    check_pool(run, crate::items::EquipmentKind::Basic)?
                 }
                 Effect::On(
                     Trigger::TraitGoal {
@@ -268,11 +272,9 @@ impl GrantPlan {
 }
 impl RunState {
     pub(crate) fn sellable_units(&self) -> impl Iterator<Item = crate::UnitId> + '_ {
-        self.field()
-            .iter()
-            .flatten()
-            .copied()
-            .chain(self.bench().iter().flatten().filter_map(|e| e.unit()))
+        self.board
+            .fielded_units()
+            .chain(self.board.bench().iter().flatten().filter_map(|e| e.unit()))
             .filter(|&unit| self.can_sell_unit(unit))
     }
 
@@ -282,19 +284,19 @@ impl RunState {
 
     pub(crate) fn apply_effects(
         &mut self,
-        source: impl Into<crate::EffectSource>,
+        source: impl Into<crate::effect::EffectSource>,
         effects: &[Effect],
         below: Draw<'_>,
     ) -> Result<Option<ExtraChoice>, InvestmentChoiceError> {
         let run = self;
         let mut recruits = Vec::new();
         let setup = GrantPlan::prepare(run, effects, Some(&mut recruits))?;
-        let mut health = run.health_after_gain(setup.health);
+        let mut health = run.health.after_gain(setup.health);
         let previous = health.current;
         let balance = if setup.exchange_health {
             run.exchange_balance(&mut health)
         } else {
-            run.coins()
+            run.economy.coins()
         };
         health.lose_outside_battle(setup.health_loss.into());
         let loss = previous.saturating_sub(health.current);
@@ -334,7 +336,7 @@ impl RunState {
         }
 
         let claim = run.record_health_loss(loss, health.current);
-        run.credit(claim);
+        run.economy.credit(claim);
         run.health = health;
         run.apply_loss_rewards(loss, &mut *below);
 

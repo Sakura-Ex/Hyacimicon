@@ -1,6 +1,6 @@
 //! 闭关锁定原实例。计时只在正式入场推进，换位、重开与临时升星不推进。
 use super::catalog::Rule;
-use crate::{CharacterId, MemberTarget, Position, RunState, UnitId};
+use crate::{CharacterId, Position, RunState, UnitId, effect::MemberTarget};
 
 impl RunState {
     /// 查询闭关剩余正式入场次数。只有入选的实例受保护，同名角色都暂停上场。
@@ -23,20 +23,20 @@ impl RunState {
     }
 
     fn retreat_bench_slot(&self) -> Option<Position> {
-        let mut slots = 0..self.bench().len();
+        let mut slots = 0..self.board.bench().len();
         slots
             .clone()
-            .find(|&i| self.bench()[i].is_none())
+            .find(|&i| self.board.bench()[i].is_none())
             .or_else(|| slots.find(|&i| self.available_reserve(Position::Bench(i)).is_some()))
             .map(Position::Bench)
     }
 
     pub(super) fn can_retreat(&self, id: UnitId) -> bool {
         let unit = self.unit(id);
-        !self.is_retained(id)
+        !self.effects.is_retained(id)
             && unit.stars < 3
             && self.catalog.get(unit.character).max_stars == 3
-            && self.moon_lord_body(unit.character).is_none()
+            && self.traits.moon_lord_body(unit.character).is_none()
             && self.retreat_bench_slot().is_some()
     }
 
@@ -53,13 +53,7 @@ impl RunState {
             self.write_position(overflow, Some(displaced));
         }
         self.write_position(slot, Some(id));
-        let record = self
-            .spotlights
-            .as_mut()
-            .unwrap()
-            .history
-            .last_mut()
-            .unwrap();
+        let record = self.spotlights.history.last_mut().unwrap();
         debug_assert_eq!(record.rule(), Rule::Retreat);
         record.retreat = Some(id);
         record.progress = wait;
@@ -69,7 +63,7 @@ impl RunState {
     }
 
     pub(super) fn advance_retreat(&mut self, i: usize) {
-        let r = &mut self.spotlights.as_mut().unwrap().history[i];
+        let r = &mut self.spotlights.history[i];
         let Some(id) = r.retreat else { return };
         r.progress -= 1;
         if r.progress != 0 {
@@ -79,15 +73,15 @@ impl RunState {
         let handle = r.handle;
         // 撤销时仍保留原实例，统一释放该角色的商店锁定。
         self.expire_effect(handle);
-        self.spotlights.as_mut().unwrap().history[i].retreat = None;
-        if !self.has_unit(id) {
+        self.spotlights.history[i].retreat = None;
+        if !self.units.contains(id) {
             return;
         }
         let unit = *self.unit(id);
         if !target.matches(id, self) || unit.stars >= 3 {
             return;
         }
-        self.unit_mut(id).stars = 3;
+        self.units.get_mut(id).stars = 3;
         let copies = self.unit(id).copies() - unit.copies();
         if let Some(pool) = &mut self.pool {
             pool.claim_reward_copies(unit.character, copies);

@@ -1,4 +1,4 @@
-use super::{EnvironmentError, EnvironmentId, StandardOpening};
+use super::{EnvironmentError, EnvironmentId, ReplayError, RequiredInput, StandardOpening};
 
 /// 固定模拟采用 AddToStandard，保留两种旧记录的余额口径。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,14 +45,17 @@ impl ConceptPack {
     ) -> Result<(), EnvironmentError> {
         use EnvironmentError::*;
         for (expected, (character, _)) in self.roles.into_iter().zip(opening.lineup) {
-            let actual = opening.catalog.s2_role(character).ok_or(MissingS2Roles)?;
+            let actual = opening
+                .catalog
+                .s2_role(character)
+                .ok_or(Missing(RequiredInput::S2Roles))?;
             if actual != expected {
-                return Err(WrongConceptRole { expected, actual });
+                return Err(Replay(ReplayError::WrongConceptRole { expected, actual }));
             }
         }
         for &(character, _) in &opening.lineup[2..] {
             if opening.catalog.get(character).base_cost != 1 {
-                return Err(InvalidConceptDraw(character));
+                return Err(Replay(ReplayError::ConceptDraw(character)));
             }
         }
         Ok(())

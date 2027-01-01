@@ -37,6 +37,12 @@ fn draw_console(star: u8, below: crate::effect::Draw<'_>) -> [ConsoleId; 2] {
     pair
 }
 
+impl super::Traits {
+    pub fn silver_wolf_console(&self) -> &[u32] {
+        &self.console.choices
+    }
+}
+
 impl RunState {
     pub(crate) fn open_console_offer(&mut self, below: crate::effect::Draw<'_>) {
         if let Some(star) = self.pending_silver_wolf_star()
@@ -59,26 +65,10 @@ impl RunState {
         };
         self.choose_silver_wolf_console(id.number()).is_ok()
     }
-}
-
-#[derive(Clone, Debug, Default)]
-pub(super) struct Console {
-    choices: Vec<u32>,
-    offer: Option<[ConsoleId; 2]>,
-    battles: [usize; 3],
-    bonus: Option<TraitId>,
-    rolls: Vec<u8>,
-    weakened: Vec<(crate::route::NodeId, u8)>,
-}
-
-impl RunState {
-    pub fn silver_wolf_console(&self) -> &[u32] {
-        &self.traits.console.choices
-    }
 
     pub(crate) fn console_for(&self, unit: UnitId) -> &[u32] {
         if self.catalog.s2_role(self.unit(unit).character) == Some(ROLE) {
-            let choices = self.silver_wolf_console();
+            let choices = self.traits.silver_wolf_console();
             &choices[..choices.len().min(usize::from(self.unit(unit).stars))]
         } else {
             &[]
@@ -86,10 +76,8 @@ impl RunState {
     }
 
     fn console_owner(&self) -> Option<UnitId> {
-        self.field()
-            .iter()
-            .flatten()
-            .copied()
+        self.board
+            .fielded_units()
             .find(|&id| self.catalog.s2_role(self.unit(id).character) == Some(ROLE))
     }
 
@@ -99,7 +87,7 @@ impl RunState {
 
     pub fn pending_silver_wolf_star(&self) -> Option<u8> {
         let unit = self.console_owner()?;
-        let next = self.silver_wolf_console().len() as u8 + 1;
+        let next = self.traits.silver_wolf_console().len() as u8 + 1;
         (next <= self.unit(unit).stars && next <= 3).then_some(next)
     }
 
@@ -108,7 +96,7 @@ impl RunState {
         let unit = self
             .console_owner()
             .ok_or("Silver Wolf LV.999 is off field")?;
-        let star = self.silver_wolf_console().len() + 1;
+        let star = self.traits.silver_wolf_console().len() + 1;
         if star > usize::from(self.unit(unit).stars)
             || currency_wars_rules::silver_wolf_console_star(id) != Some(star as u8)
         {
@@ -164,7 +152,9 @@ impl RunState {
     }
 
     pub(crate) fn record_console_acquisition(&mut self, character: CharacterId, count: u32) {
-        if self.silver_wolf_console().is_empty() || self.catalog.s2_role(character) != Some(ROLE) {
+        if self.traits.silver_wolf_console().is_empty()
+            || self.catalog.s2_role(character) != Some(ROLE)
+        {
             return;
         }
         for (id, chance) in [(353301, 30), (353401, 45)] {
@@ -228,7 +218,7 @@ impl RunState {
         remaining: impl Iterator<Item = RouteNode> + Clone,
         below: &mut impl FnMut(usize) -> usize,
     ) {
-        if self.silver_wolf_console().is_empty() {
+        if self.traits.silver_wolf_console().is_empty() {
             return;
         }
         let Some(owner) = self.console_owner() else {
@@ -262,10 +252,8 @@ impl RunState {
                 }
                 353501 => {
                     let allies: Vec<_> = self
-                        .field()
-                        .iter()
-                        .flatten()
-                        .copied()
+                        .board
+                        .fielded_units()
                         .filter(|&unit| unit != owner && !self.is_summoned(unit))
                         .map(|unit| self.unit(unit).character)
                         .filter(|&c| self.character_cost(c) <= 4)
@@ -298,6 +286,16 @@ impl RunState {
         }
         self.resolve_silver_wolf_copies(below);
     }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Console {
+    choices: Vec<u32>,
+    offer: Option<[ConsoleId; 2]>,
+    battles: [usize; 3],
+    bonus: Option<TraitId>,
+    rolls: Vec<u8>,
+    weakened: Vec<(crate::route::NodeId, u8)>,
 }
 
 #[cfg(test)]

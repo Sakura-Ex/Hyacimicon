@@ -83,12 +83,12 @@ fn legacy_validates_first_and_binds_the_result_without_selling_the_original() {
     let new = r.unit(three).character;
     let item = r.add_equipment(350202);
     assert!(r.equip_from_bag(item, two));
-    let before = r.coins();
+    let before = r.economy.coins();
     let count = |run: &crate::RunState, ch| run.card_pool().unwrap().remaining(ch);
     let (a, b) = (count(r, old), count(r, new));
     choose(&mut g, SpotlightMode::Boss, 110002, two);
     let r = &g.session.run;
-    assert_eq!(r.field()[1], Some(two));
+    assert_eq!(r.board.field()[1], Some(two));
     assert_eq!(
         *r.unit(two),
         Unit {
@@ -97,11 +97,11 @@ fn legacy_validates_first_and_binds_the_result_without_selling_the_original() {
         }
     );
     assert_eq!(
-        r.owned_spotlights().next().unwrap().target,
-        crate::MemberTarget::Character(new)
+        r.spotlights.owned().next().unwrap().target,
+        crate::effect::MemberTarget::Character(new)
     );
     assert_eq!((count(r, old), count(r, new)), (a + 3, b.saturating_sub(3)));
-    assert_eq!(r.coins(), before);
+    assert_eq!(r.economy.coins(), before);
     assert_eq!(r.battle_equipment(two)[0].instance_id, item);
     assert_eq!(r.spotlight_difficulty(), 3);
 }
@@ -115,10 +115,10 @@ fn dream_counts_settled_interest_only_and_combines_with_other_sources() {
     g.session.run.set_coins(17);
     assert_eq!(bonus(&g, one).power, 17);
     let r = &mut g.session.run;
-    let node = crate::CompletedNode::TeaBreak;
-    assert_eq!(r.interest_cap(), 8);
+    let node = crate::route::CompletedNode::TeaBreak;
+    assert_eq!(r.effects.interest_cap(), 8);
     assert_eq!(r.preview_node(node, 120).gold.interest, 8);
-    assert!(!r.has_pending_shop_rewards());
+    assert!(!r.effects.has_pending_shop_rewards());
     assert_eq!(r.settle_node(node, 120).gold.interest, 8);
     let mut fork = r.clone();
     let mut rolls = [14, 15, 99, 0, 13, 16, 85, 30].into_iter();
@@ -132,22 +132,22 @@ fn dream_counts_settled_interest_only_and_combines_with_other_sources() {
     fork.resolve_shop_rewards(|_| 99);
     assert_eq!(fork.free_shop_refreshes(), 0);
     let high = r.bind_effects(
-        crate::EffectSource::Equipment(2),
+        crate::effect::EffectSource::Equipment(2),
         &[Effect::Modify(Modifier::InterestCap(10))],
     );
-    assert_eq!(r.interest_cap(), 10);
+    assert_eq!(r.effects.interest_cap(), 10);
     let no = r.bind_effects(
-        crate::EffectSource::Equipment(3),
+        crate::effect::EffectSource::Equipment(3),
         &[Effect::Replace(crate::effect::Replacement::DisableInterest)],
     );
-    assert_eq!(r.interest_cap(), 0);
+    assert_eq!(r.effects.interest_cap(), 0);
     r.settle_node(node, 120);
     r.resolve_shop_rewards(|_| panic!("disabled interest"));
     assert!(r.set_effect_active(no, false) && r.set_effect_active(high, false));
-    assert_eq!(r.interest_cap(), 8);
-    let h = r.spotlight_history()[0].handle;
+    assert_eq!(r.effects.interest_cap(), 8);
+    let h = r.spotlights.history()[0].handle;
     assert!(r.set_effect_active(h, false));
-    assert_eq!(r.interest_cap(), 5);
+    assert_eq!(r.effects.interest_cap(), 5);
     r.settle_node(node, 100);
     r.resolve_shop_rewards(|_| panic!("inactive spotlight"));
 }
@@ -167,20 +167,20 @@ fn retreat_locks_one_card_and_the_field_name_until_real_entries() {
     let rev = g.decision().0;
     assert!(matches!(
         g.step(rev, Action::Sell(two), |_| 0),
-        Err(crate::session::ActionError::InvalidUnit)
+        Err(crate::route::session::ActionError::InvalidUnit)
     ));
     assert_eq!(g.decision().0, rev);
     let mut fork = g.clone();
     let r = &mut g.session.run;
-    assert_eq!(r.field()[1], None);
-    assert_eq!(r.bench()[0].unwrap().unit(), Some(two));
+    assert_eq!(r.board.field()[1], None);
+    assert_eq!(r.board.bench()[0].unwrap().unit(), Some(two));
     let mut turbulent = r.clone();
     turbulent
         .companion
         .init(crate::companion::CompanionRoll::fixture(105002).select(false));
     turbulent.start_welt(&mut |_| 0);
     turbulent.enter_companion(crate::route::ROUTE[1], &mut |_| 0);
-    assert_eq!(turbulent.bench()[0].unwrap().unit(), Some(two));
+    assert_eq!(turbulent.board.bench()[0].unwrap().unit(), Some(two));
     assert_eq!(turbulent.retreat_remaining(two), Some(5));
     assert_eq!(turbulent.unit(two).character, ch);
     assert_eq!(r.sell_unit(two), 0);
@@ -192,7 +192,7 @@ fn retreat_locks_one_card_and_the_field_name_until_real_entries() {
     for slot in 0..2 {
         assert_eq!(
             r.swap_positions(Position::Bench(slot), Position::Field(1)),
-            Err(crate::PositionError::WaitingForDebut)
+            Err(crate::board::PositionError::WaitingForDebut)
         );
     }
     assert!(r.can_sell_unit(other));
@@ -205,9 +205,12 @@ fn retreat_locks_one_card_and_the_field_name_until_real_entries() {
     }
     r.enter_member_node();
     assert_eq!(r.retreat_remaining(two), None);
-    let handle = r.spotlight_history()[0].handle;
-    assert_eq!(r.effect_status(handle), Some(crate::EffectStatus::Expired));
-    assert_eq!(r.owned_spotlights().count(), 1);
+    let handle = r.spotlights.history()[0].handle;
+    assert_eq!(
+        r.effects.status(handle),
+        Some(crate::effect::EffectStatus::Expired)
+    );
+    assert_eq!(r.spotlights.owned().count(), 1);
     assert!(!r.set_effect_active(handle, true));
     assert_eq!(r.unit(two).stars, 3);
     assert_eq!(
@@ -227,24 +230,24 @@ fn retreat_locks_one_card_and_the_field_name_until_real_entries() {
     assert!(g.can_offer_spotlights(mode));
     choose(&mut g, mode, 100400, one);
     assert_eq!(
-        g.session.run.effect_status(handle),
-        Some(crate::EffectStatus::Retired)
+        g.session.run.effects.status(handle),
+        Some(crate::effect::EffectStatus::Retired)
     );
     assert_eq!(g.session.run.unit(two).stars, 3);
 
     fork.session.route.index = 15;
-    let h = fork.session.run.spotlight_history()[0].handle;
+    let h = fork.session.run.spotlights.history()[0].handle;
     choose(&mut fork, SpotlightMode::Reselect(h), 100400, one);
     assert_eq!(
-        fork.session.run.effect_status(h),
-        Some(crate::EffectStatus::Retired)
+        fork.session.run.effects.status(h),
+        Some(crate::effect::EffectStatus::Retired)
     );
     assert!(fork.session.run.can_sell_unit(two));
     assert!(fork.session.run.card_pool().unwrap().drawable(ch) > 0);
     fork.session
         .run
-        .refresh_shop_at_cost(crate::CharacterCost::TWO, |_| 0);
-    assert_eq!(fork.session.run.offers()[0], Some(ch));
+        .refresh_shop_at_cost(crate::board::CharacterCost::TWO, |_| 0);
+    assert_eq!(fork.session.run.shop.offers()[0], Some(ch));
     for _ in 0..6 {
         fork.session.run.enter_member_node();
     }
@@ -259,10 +262,10 @@ fn retreat_blocks_new_shop_draws_without_consuming_stock() {
     choose(&mut g, SpotlightMode::Boss, 110102, two);
     let r = &mut g.session.run;
     assert_eq!(r.card_pool().unwrap().drawable(ch), 0);
-    r.refresh_shop_at_cost(crate::CharacterCost::TWO, |_| 0);
-    assert!(!r.offers().contains(&Some(ch)));
+    r.refresh_shop_at_cost(crate::board::CharacterCost::TWO, |_| 0);
+    assert!(!r.shop.offers().contains(&Some(ch)));
     r.refresh_shop(|_| 0);
-    assert!(!r.offers().contains(&Some(ch)));
+    assert!(!r.shop.offers().contains(&Some(ch)));
     assert_eq!(r.card_pool().unwrap().remaining(ch), before);
     for _ in 0..5 {
         r.enter_member_node();
@@ -278,7 +281,7 @@ fn seven_cost_aha_uses_twenty_entries_but_procures_five_cost_offers() {
     let (mut g, [_, _, _, hero, _]) = setup();
     let r = &mut g.session.run;
     let aha = r.unit(hero).character;
-    let mut rules = crate::MoonLordRules::new(
+    let mut rules = crate::traits::MoonLordRules::new(
         aha,
         r.catalog.s2_trait(200202).unwrap(),
         r.catalog.s2_trait(100502).unwrap(),
@@ -291,11 +294,11 @@ fn seven_cost_aha_uses_twenty_entries_but_procures_five_cost_offers() {
     assert_eq!(r.character_cost(aha), 7);
     let form = r.character_form(aha);
     assert_eq!(form.character.pool_entry(), aha.pool_entry());
-    assert_eq!(form.cost, crate::CharacterCost::SEVEN);
-    assert_eq!(form.cost.shop_tier(), crate::ShopTier::FIVE);
+    assert_eq!(form.cost, crate::board::CharacterCost::SEVEN);
+    assert_eq!(form.cost.shop_tier(), crate::board::ShopTier::FIVE);
     let mut exact = r.clone();
-    exact.refresh_shop_at_cost(crate::CharacterCost::SEVEN, |_| 0);
-    assert_eq!(exact.offers()[0], Some(aha));
+    exact.refresh_shop_at_cost(crate::board::CharacterCost::SEVEN, |_| 0);
+    assert_eq!(exact.shop.offers()[0], Some(aha));
     assert_eq!(exact.shop_unit_price(0), Some(7));
     assert!(!r.characters_at_cost(4).any(|ch| ch == aha));
     assert!(!r.characters_at_cost(5).any(|ch| ch == aha));
@@ -305,7 +308,7 @@ fn seven_cost_aha_uses_twenty_entries_but_procures_five_cost_offers() {
         .swap_positions(Position::Field(3), Position::Bench(0))
         .unwrap();
     shopper.bind_effects(
-        crate::EffectSource::Equipment(42),
+        crate::effect::EffectSource::Equipment(42),
         &[Effect::On(Trigger::RefreshTier {
             every: 5,
             first: false,
@@ -315,7 +318,7 @@ fn seven_cost_aha_uses_twenty_entries_but_procures_five_cost_offers() {
     for _ in 0..4 {
         shopper.refresh_shop(|_| 0);
         assert_ne!(
-            shopper.offers()[0],
+            shopper.shop.offers()[0],
             Some(shopper.catalog.character_id(5, 0))
         );
     }
@@ -326,7 +329,7 @@ fn seven_cost_aha_uses_twenty_entries_but_procures_five_cost_offers() {
         .init(crate::companion::CompanionRoll::fixture(105002).select(false));
     turbulent.start_welt(&mut |_| 0);
     turbulent.enter_companion(crate::route::ROUTE[1], &mut |_| 0);
-    assert_eq!(turbulent.bench()[0].unwrap().unit(), Some(hero));
+    assert_eq!(turbulent.board.bench()[0].unwrap().unit(), Some(hero));
     assert_eq!(turbulent.unit(hero).character, aha);
     assert_eq!(turbulent.character_cost(aha), 7);
     // 相同的第五次刷新，区间首张是普通五费，末张是七费阿哈。
@@ -335,20 +338,20 @@ fn seven_cost_aha_uses_twenty_entries_but_procures_five_cost_offers() {
         .swap_positions(Position::Field(4), Position::Bench(0))
         .unwrap();
     five_first.refresh_shop(|n| n - 1);
-    assert_eq!(five_first.offers()[0], Some(aha));
+    assert_eq!(five_first.shop.offers()[0], Some(aha));
 
     let mut last = shopper.clone();
     let before = last.card_pool().unwrap().remaining(aha);
     last.refresh_shop(|n| n - 1);
-    assert_eq!(last.offers()[0], Some(aha));
+    assert_eq!(last.shop.offers()[0], Some(aha));
     assert_eq!(last.shop_unit_price(0), Some(7));
     assert_eq!(last.card_pool().unwrap().remaining(aha), before - 1);
-    last.refresh_shop_at_cost(crate::CharacterCost::FIVE, |n| n - 1);
-    assert_eq!(last.offers()[0], Some(last.catalog.character_id(5, 0)));
+    last.refresh_shop_at_cost(crate::board::CharacterCost::FIVE, |n| n - 1);
+    assert_eq!(last.shop.offers()[0], Some(last.catalog.character_id(5, 0)));
     assert_eq!(last.card_pool().unwrap().remaining(aha), before);
     shopper.refresh_shop(|_| 0);
     assert_eq!(
-        shopper.offers()[0],
+        shopper.shop.offers()[0],
         Some(shopper.catalog.character_id(5, 0))
     );
     assert_eq!(shopper.character_cost(aha), 7);
@@ -371,7 +374,7 @@ fn retreat_uses_formal_entries_from_first_to_last_boss() {
         let (mut g, ids) = setup_with_first(1);
         let hero = ids[i];
         if i == 2 {
-            g.session.run.unit_mut(hero).stars = 2;
+            g.session.run.units.get_mut(hero).stars = 2;
         }
         choose(&mut g, SpotlightMode::Boss, 110102, hero);
         let r = &mut g.session.run;
@@ -391,7 +394,7 @@ fn retreat_uses_formal_entries_from_first_to_last_boss() {
 fn retreat_makes_room_on_a_full_bench_and_survives_rotations() {
     let (mut g, [one, _, _, four, ..]) = setup();
     let r = &mut g.session.run;
-    for i in 0..r.bench().len() {
+    for i in 0..r.board.bench().len() {
         let id = r.insert_unit(Unit {
             character: r.unit(one).character,
             stars: 1,
@@ -401,8 +404,8 @@ fn retreat_makes_room_on_a_full_bench_and_survives_rotations() {
     choose(&mut g, SpotlightMode::Boss, 110102, four);
     let r = &mut g.session.run;
     assert_eq!(r.retreat_remaining(four), Some(11));
-    assert_eq!(r.bench()[0].unwrap().unit(), Some(four));
-    let displaced = r.overflow()[0].unwrap().unit().unwrap();
+    assert_eq!(r.board.bench()[0].unwrap().unit(), Some(four));
+    let displaced = r.board.overflow()[0].unwrap().unit().unwrap();
     assert!(r.sell_unit(displaced) > 0);
     r.swap_positions(Position::Bench(0), Position::Bench(8))
         .unwrap();
@@ -444,7 +447,7 @@ fn boots_replace_ordinary_implant_and_count_owned_materials_on_field() {
     }
     choose(&mut g, SpotlightMode::Boss, 110202, one);
     assert_eq!(bonus(&g, one).speed, 45);
-    assert!(g.session.run.equipped_implant(one).is_none());
+    assert!(g.session.run.items.equipped_implant(one).is_none());
     assert!(!g.session.run.equip_from_bag(plain, one));
     assert_eq!(
         g.session.run.spotlight_implant(one),

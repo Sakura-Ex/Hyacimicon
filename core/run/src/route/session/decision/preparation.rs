@@ -20,7 +20,10 @@ impl MatchSession {
                 }
             }
             OpenTrailblaze => {
-                if run.trailblaze_shop().is_some_and(|shop| shop.is_open())
+                if run
+                    .traits
+                    .trailblaze_shop()
+                    .is_some_and(|shop| shop.is_open())
                     || !run.show_trailblaze_shop(below)
                 {
                     return Err(E::CannotTradeTrailblaze);
@@ -32,10 +35,14 @@ impl MatchSession {
                 }
             }
             CloseTrailblaze => {
-                if !run.trailblaze_shop().is_some_and(|shop| shop.is_open()) {
+                if !run
+                    .traits
+                    .trailblaze_shop()
+                    .is_some_and(|shop| shop.is_open())
+                {
                     return Err(E::CannotTradeTrailblaze);
                 }
-                run.close_trailblaze_shop();
+                run.traits.close_trailblaze_shop();
             }
             BuyJade(sku) => {
                 if !run.buy_jade(sku, below) {

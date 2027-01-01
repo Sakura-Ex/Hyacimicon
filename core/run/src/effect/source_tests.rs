@@ -28,21 +28,21 @@ fn plane_and_level_rewards_share_progress_across_source_changes() {
         ],
     );
     run.grant_plane_items(0, &mut |_| panic!());
-    assert!(run.equipment().is_empty());
+    assert!(run.items.equipment().is_empty());
     run.grant_level_entry_xp();
     assert!(run.set_shop_progress(8, 0));
     run.grant_level_entry_xp();
-    assert_eq!(run.shop_experience(), 14);
+    assert_eq!(run.economy.experience(), 14);
     run.set_effect_active(env, false);
     run.grant_plane_items(1, &mut |_| panic!());
-    assert_eq!(run.equipment()[0].definition_id, 444);
+    assert_eq!(run.items.equipment()[0].definition_id, 444);
     run.grant_level_entry_xp();
-    assert_eq!(run.shop_experience(), 14);
+    assert_eq!(run.economy.experience(), 14);
     run.set_effect_active(env, true);
     run.grant_level_entry_xp();
     run.grant_level_entry_xp();
     run.grant_level_entry_xp();
-    assert_eq!(run.shop_experience(), 38);
+    assert_eq!(run.economy.experience(), 38);
 }
 
 #[test]
@@ -53,27 +53,27 @@ fn removing_cover_preserves_an_independent_pause() {
         &[Effect::Modify(Modifier::InterestCap(9))],
     );
     assert!(run.set_effect_active(h, false));
-    assert_eq!(run.effect_status(h), Some(EffectStatus::Suspended));
+    assert_eq!(run.effects.status(h), Some(EffectStatus::Suspended));
     run.suppress_effect(h, true);
-    assert_eq!(run.effect_status(h), Some(EffectStatus::Suppressed));
+    assert_eq!(run.effects.status(h), Some(EffectStatus::Suppressed));
     assert!(!run.set_effect_active(h, true));
     run.suppress_effect(h, false);
-    assert!(!run.effect_active(h));
+    assert!(!run.effects.active(h));
     assert!(run.set_effect_active(h, true));
-    assert_eq!(run.interest_cap(), 9);
-    assert_eq!(run.effect_status(h), Some(EffectStatus::Active));
+    assert_eq!(run.effects.interest_cap(), 9);
+    assert_eq!(run.effects.status(h), Some(EffectStatus::Active));
     let mut fork = run.clone();
     run.expire_effect(h);
-    assert_eq!(run.effect_status(h), Some(EffectStatus::Expired));
+    assert_eq!(run.effects.status(h), Some(EffectStatus::Expired));
     assert!(!run.set_effect_active(h, true));
     run.suppress_effect(h, true);
     run.suppress_effect(h, false);
-    assert_eq!(run.effect_status(h), Some(EffectStatus::Expired));
-    assert!(fork.effect_active(h));
+    assert_eq!(run.effects.status(h), Some(EffectStatus::Expired));
+    assert!(fork.effects.active(h));
     fork.suppress_effect(h, true);
     fork.retire_effect(h);
     fork.suppress_effect(h, false);
-    assert_eq!(fork.effect_status(h), Some(EffectStatus::Retired));
+    assert_eq!(fork.effects.status(h), Some(EffectStatus::Retired));
     assert!(!fork.set_effect_active(h, true));
 }
 
@@ -88,7 +88,7 @@ fn highest_cap_returns_and_one_shot_grants_stay_spent() {
         EffectSource::Equipment(2),
         &[Effect::Modify(Modifier::InterestCap(10))],
     );
-    let initial = run.coins();
+    let initial = run.economy.coins();
     run.apply_effects(
         EffectSource::Advantage(42),
         &[
@@ -100,36 +100,37 @@ fn highest_cap_returns_and_one_shot_grants_stay_spent() {
         &mut |_| panic!(),
     )
     .unwrap();
-    let third = run.effect_records().last().unwrap().handle;
-    assert_eq!(run.interest_cap(), 0);
-    assert_eq!(run.equipment().len(), 1);
+    let third = run.effects.records().last().unwrap().handle;
+    assert_eq!(run.effects.interest_cap(), 0);
+    assert_eq!(run.items.equipment().len(), 1);
     run.finish_investment_node(NodeKind::Battle, &mut |_| panic!());
     let fork = run.clone();
     assert!(run.set_effect_active(third, false));
-    assert_eq!(run.interest_cap(), 10);
+    assert_eq!(run.effects.interest_cap(), 10);
     assert!(run.set_effect_active(higher, false));
-    assert_eq!(run.interest_cap(), 7);
+    assert_eq!(run.effects.interest_cap(), 7);
     assert!(run.set_effect_active(lower, false));
     assert!(run.set_effect_active(lower, true));
     assert!(run.set_effect_active(third, true));
     assert!(run.set_effect_active(third, true));
-    assert_eq!(run.interest_cap(), 0);
-    assert_eq!(run.coins(), initial + 7);
+    assert_eq!(run.effects.interest_cap(), 0);
+    assert_eq!(run.economy.coins(), initial + 7);
     assert!(run.set_effect_active(third, false));
     run.finish_investment_node(NodeKind::Battle, &mut |_| panic!());
     run.finish_investment_node(NodeKind::Battle, &mut |_| panic!());
     assert_eq!(
-        run.equipment()
+        run.items
+            .equipment()
             .iter()
             .map(|e| e.definition_id)
             .collect::<Vec<_>>(),
         vec![999, 888]
     );
-    assert_eq!(fork.equipment().len(), 1);
-    assert_eq!(fork.interest_cap(), 0);
-    assert!(fork.effect_records().all(|record| record.active));
+    assert_eq!(fork.items.equipment().len(), 1);
+    assert_eq!(fork.effects.interest_cap(), 0);
+    assert!(fork.effects.records().all(|record| record.active));
     assert_eq!(
-        run.effect_records().map(|r| r.active).collect::<Vec<_>>(),
+        run.effects.records().map(|r| r.active).collect::<Vec<_>>(),
         [true, false, false]
     );
 }
@@ -146,29 +147,29 @@ fn counters_freeze_independently_and_resume_at_the_original_value() {
     let second = run.bind_effects(EffectSource::Spotlight(3), &effect);
     let on_fork = fork.bind_effects(EffectSource::Spotlight(3), &effect);
     fork.retire_effect(second);
-    assert!(!fork.effect_active(second));
-    assert!(fork.effect_active(on_fork));
+    assert!(!fork.effects.active(second));
+    assert!(fork.effects.active(on_fork));
     assert!(!fork.set_effect_active(second, false));
     assert!(!run.set_effect_active(on_fork, false));
     assert!(fork.set_effect_active(first, false));
     assert_eq!(
-        fork.effect_records().map(|r| r.active).collect::<Vec<_>>(),
+        fork.effects.records().map(|r| r.active).collect::<Vec<_>>(),
         [false, true]
     );
     assert_ne!(first, second);
-    let gold = run.coins();
+    let gold = run.economy.coins();
     run.enter_investment_node(&mut |_| panic!());
-    assert_eq!(run.coins(), gold + 6);
+    assert_eq!(run.economy.coins(), gold + 6);
     assert!(run.set_effect_active(first, false));
     run.enter_investment_node(&mut |_| panic!());
     run.enter_investment_node(&mut |_| panic!());
-    assert_eq!(run.coins(), gold + 9);
+    assert_eq!(run.economy.coins(), gold + 9);
     run.set_effect_active(first, true);
     run.set_effect_active(second, false);
     run.set_effect_active(second, true);
     run.enter_investment_node(&mut |_| panic!());
     run.enter_investment_node(&mut |_| panic!());
-    assert_eq!(run.coins(), gold + 12);
+    assert_eq!(run.economy.coins(), gold + 12);
 }
 
 #[test]
@@ -190,15 +191,18 @@ fn rebuilding_does_not_restore_consumed_protection_or_duplicate_reports() {
             Effect::On(Trigger::KillDrop(10)),
         ],
     );
-    assert_eq!(run.defeat_protection_source(), Some(origin));
-    assert_eq!(run.defeat_protection(), None);
-    run.preview_combat_health(30, 0, 0).commit(&mut run);
+    assert_eq!(run.effects.defeat_protection_source(), Some(origin));
+    assert_eq!(run.effects.defeat_protection(), None);
+    crate::effect::CombatHealth::preview(&run, 30, 0, 0).commit(&mut run);
     assert_eq!(run.health().current, 1);
     assert!(run.required_battle_stats().kills);
     run.set_effect_active(protection, false);
     assert!(!run.required_battle_stats().kills);
     run.set_effect_active(protection, true);
     assert!(run.required_battle_stats().kills);
-    assert_eq!(run.defeat_protection_source(), None);
-    assert_eq!(run.preview_combat_health(30, 0, 0).remaining, 0);
+    assert_eq!(run.effects.defeat_protection_source(), None);
+    assert_eq!(
+        crate::effect::CombatHealth::preview(&run, 30, 0, 0).remaining,
+        0
+    );
 }

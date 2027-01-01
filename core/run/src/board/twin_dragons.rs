@@ -42,7 +42,7 @@ impl RunState {
             if self.catalog.s2_role(self.unit(incoming).character) == Some(PERMANSOR)
                 && self
                     .fielded_imbibitor()
-                    .is_some_and(|id| self.field()[slot] != Some(id))
+                    .is_some_and(|id| self.board.field()[slot] != Some(id))
             {
                 return Err(PositionError::CharacterAlreadyFielded);
             }
@@ -53,7 +53,7 @@ impl RunState {
             .s2_character(PERMANSOR)
             .ok_or(PositionError::MissingTwinDragon)?;
         if self.board.fielded_units().any(|id| {
-            self.field()[slot] != Some(id)
+            self.board.field()[slot] != Some(id)
                 && self.unit(id).character == back
                 && !self.is_summoned(id)
         }) {
@@ -70,7 +70,7 @@ impl RunState {
             }
             if let Some(replacement) = next {
                 self.twin_dragons = Some((replacement, back));
-                self.unit_mut(back).stars = self.unit(replacement).stars;
+                self.units.get_mut(back).stars = self.unit(replacement).stars;
                 let slots = self.equipment_slot_count(back);
                 if !self.items.return_slots_to_bag(back, slots).is_empty() {
                     self.sync_equipped_emblems(back);
@@ -98,7 +98,10 @@ impl RunState {
 
     pub(crate) fn refresh_companion(&mut self) {
         if self.twin_dragons.is_none()
-            && self.board.free_back_slot(self.field().len()).is_some()
+            && self
+                .board
+                .free_back_slot(self.board.field().len())
+                .is_some()
             && self.fielded_imbibitor().is_some()
         {
             self.dispatch(RunEvent::FormationChanged {
@@ -108,11 +111,11 @@ impl RunState {
         }
     }
     fn try_summon_companion(&mut self, source: UnitId) {
-        let bonus = self.slot_bonus(self.shop_level(), self.extra_population, true);
+        let bonus = self.slot_bonus(self.economy.level(), self.extra_population, true);
         let Some(slot) = self.board.open_back_slot(bonus) else {
             return;
         };
-        let back = self.allocate_unit(Unit {
+        let back = self.units.allocate(Unit {
             character: self
                 .catalog
                 .s2_character(PERMANSOR)

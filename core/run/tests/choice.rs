@@ -1,6 +1,7 @@
 use RefreshTarget::{All, Slot};
 use run_core::{
-    CharacterCatalog, CharacterSpec, Layout, RunState,
+    Layout, RunState,
+    board::{CharacterCatalog, CharacterSpec},
     choice::{ChoiceError, ChoiceState, RefreshLimit, RefreshPrice, RefreshRule, RefreshTarget},
 };
 
@@ -37,12 +38,12 @@ fn spotlight_charges_by_round_across_slots_and_starts_over() {
             let target = Slot(slot);
             let mut next = *menu.options();
             next[slot] = 20 + i;
-            let before = run.coins();
+            let before = run.economy().coins();
             let quote = menu.preview(target).unwrap();
             assert_eq!(quote.price, price);
             assert_eq!(quote.remaining_after, None);
             assert_eq!(menu.refresh(target, next, Some(&mut run)), Ok(quote));
-            assert_eq!(run.coins(), before - price);
+            assert_eq!(run.economy().coins(), before - price);
         }
         assert_eq!(menu.used(), 9);
         let another = ChoiceState::new([4, 5], rule).unwrap();
@@ -81,10 +82,13 @@ fn rejected_actions_keep_gold_options_and_progress_for_retry() {
             balance: 2
         })
     );
-    assert_eq!((run.coins(), menu.used(), *menu.options()), (2, 0, [4, 5]));
+    assert_eq!(
+        (run.economy().coins(), menu.used(), *menu.options()),
+        (2, 0, [4, 5])
+    );
     run.set_coins(3);
     menu.refresh(Slot(1), [4, 7], Some(&mut run)).unwrap();
-    assert_eq!(run.coins(), 0);
+    assert_eq!(run.economy().coins(), 0);
     assert_eq!(menu.preview(Slot(0)), Err(ChoiceError::Spent));
 }
 

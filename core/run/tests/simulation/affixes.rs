@@ -1,6 +1,9 @@
 //! 4.8 S2 运营词缀。复用公开操作，先确认抽到的生效编号，再核对扣款和进度。
 use super::*;
-use run_core::{CrystalDrop, CrystalQuality, CrystalReward, ShopXpPrice};
+use run_core::{
+    items::{CrystalDrop, CrystalQuality, CrystalReward},
+    transaction::ShopXpPrice,
+};
 
 fn audited(seed: u64, affix: u32) -> RunSession {
     #[cfg(feature = "diagnostics")]
@@ -66,7 +69,7 @@ fn squad_assassin_reports_only_count_the_current_attempt_in_normal_battles() {
         let op = if let Menu::Battle(id) = view.menu {
             let input = g.battle_input(id).unwrap();
             let report = BattleReport {
-                stats: Some(run_core::session::BattleStats {
+                stats: Some(run_core::route::session::BattleStats {
                     assassin_attacks: 3,
                     ..Default::default()
                 }),
@@ -214,7 +217,10 @@ fn financing_crisis_charges_the_displayed_price_for_thirty_manual_refreshes() {
         assert_eq!(before.shop.refresh_price, 3);
         assert_eq!(before.shop.financing_refreshes_left, Some(left));
         step(&mut game, Op::RefreshShop);
-        assert_eq!(game.game().unwrap().run().coins(), before.coins - 3);
+        assert_eq!(
+            game.game().unwrap().run().economy().coins(),
+            before.coins - 3
+        );
     }
     assert_eq!(game.observe().run.unwrap().shop.refresh_price, 2);
 }
@@ -223,17 +229,23 @@ fn financing_crisis_charges_the_displayed_price_for_thirty_manual_refreshes() {
 fn growing_pains_uses_the_level_before_the_purchase() {
     let mut game = audited(246, 4018);
     first_reward(&mut game, vec![CrystalReward::Coins(250)]);
-    while game.game().unwrap().run().shop_level() < 8 {
+    while game.game().unwrap().run().economy().level() < 8 {
         let before = game.observe().run.unwrap();
         assert_eq!(before.shop.xp_price, ShopXpPrice::Coins(4));
         step(&mut game, Op::BuyXp);
-        assert_eq!(game.game().unwrap().run().coins(), before.coins - 4);
+        assert_eq!(
+            game.game().unwrap().run().economy().coins(),
+            before.coins - 4
+        );
     }
     let before = game.observe().run.unwrap();
     assert_eq!(before.shop.xp_price, ShopXpPrice::Coins(4));
     assert_eq!(before.shop.xp_coin_loss, 1);
     step(&mut game, Op::BuyXp);
-    assert_eq!(game.game().unwrap().run().coins(), before.coins - 5);
+    assert_eq!(
+        game.game().unwrap().run().economy().coins(),
+        before.coins - 5
+    );
 }
 
 #[test]

@@ -1,5 +1,5 @@
 //! 4.8 GridFightTraitAstropolis、1006021、350110。人数由场上真实角色决定。
-use crate::{RunState, TraitId, companion::Treasury, session::BattleMember};
+use crate::{RunState, companion::Treasury, route::session::BattleMember, traits::TraitId};
 
 mod vault;
 pub use vault::{ChamberVault, VaultReward};
@@ -33,19 +33,36 @@ pub struct Chamber {
     pub refresh_available: bool,
     pub vault: Option<ChamberVault>,
 }
+impl super::Traits {
+    pub(crate) fn charge_chamber_card(&mut self, payment: crate::shop::RefreshPayment) {
+        let p = &mut self.chamber;
+        p.manual = p.manual.saturating_add(1);
+        if payment == crate::shop::RefreshPayment::ChamberCredit {
+            p.boosted += 1;
+        }
+    }
+
+    pub(crate) fn consume_chamber_charge(&mut self) {
+        self.chamber.used += 1;
+    }
+
+    pub(crate) fn chamber_vault(&self) -> Option<ChamberVault> {
+        self.chamber.vault
+    }
+}
+
 impl RunState {
     pub(crate) fn chamber_trait(&self) -> Option<TraitId> {
         let id = self.catalog.s2_trait(CHAMBER)?;
-        (self.trait_status(id).active_threshold >= 2).then_some(id)
+        (self.traits.status(id).active_threshold >= 2).then_some(id)
     }
     pub(crate) fn chamber_rank(&self) -> u8 {
         let Some(id) = self.chamber_trait() else {
             return 0;
         };
-        self.field()
-            .iter()
-            .flatten()
-            .map(|&u| self.unit(u))
+        self.board
+            .fielded_units()
+            .map(|u| self.unit(u))
             .filter(|u| u.stars >= 3 && self.belongs_to(u.character, id))
             .count()
             .min(6) as u8
@@ -77,19 +94,10 @@ impl RunState {
             0
         }
     }
-    pub(crate) fn charge_chamber_card(&mut self, payment: crate::RefreshPayment) {
-        let p = &mut self.traits.chamber;
-        p.manual = p.manual.saturating_add(1);
-        if payment == crate::RefreshPayment::ChamberCredit {
-            p.boosted += 1;
-        }
-    }
-    pub(crate) fn consume_chamber_charge(&mut self) {
-        self.traits.chamber.used += 1;
-    }
+
     pub(crate) fn enter_chamber(&mut self) {
         if self.chamber_rank() >= 2 {
-            self.grant_free_refreshes(1);
+            self.economy.grant_free_refreshes(1);
         }
     }
     pub(crate) fn sync_chamber(&mut self, draw: crate::effect::Draw<'_>) {
@@ -101,16 +109,14 @@ impl RunState {
         }
         if rank >= 5 && !p.issued {
             p.issued = true;
-            self.grant_consumable(crate::Consumable::ChamberCard);
+            self.grant_consumable(crate::items::Consumable::ChamberCard);
         }
     }
-    pub(crate) fn chamber_vault(&self) -> Option<ChamberVault> {
-        self.traits.chamber.vault
-    }
+
     pub(crate) fn can_refresh_chamber(&self) -> bool {
-        self.chamber_vault().is_some()
+        self.traits.chamber_vault().is_some()
             && !self.traits.chamber.refreshed
-            && self.coins() >= Treasury::PRICE
+            && self.economy.coins() >= Treasury::PRICE
     }
     pub(crate) fn refresh_chamber(&mut self, draw: crate::effect::Draw<'_>) -> bool {
         if !self.can_refresh_chamber() {
@@ -128,10 +134,9 @@ impl RunState {
         };
         let scale = if self.chamber_rank() >= 3 { 4 } else { 2 };
         let percent: u16 = self
-            .field()
-            .iter()
-            .flatten()
-            .map(|&u| self.unit(u))
+            .board
+            .fielded_units()
+            .map(|u| self.unit(u))
             .filter(|u| self.belongs_to(u.character, id))
             .map(|u| scale << (u.stars.clamp(1, 4) - 1))
             .sum();
@@ -139,5 +144,15 @@ impl RunState {
             m.trait_bonuses.lucky_chance = m.trait_bonuses.lucky_chance.saturating_add(percent);
             m.trait_bonuses.lucky_damage = m.trait_bonuses.lucky_damage.saturating_add(percent);
         }
+    }
+
+    pub(crate) fn claim_chamber(&mut self) -> bool {
+        let Some(vault) = self.traits.chamber.vault.take() else {
+            return false;
+        };
+        for reward in vault.offers {
+            reward.grant(self);
+        }
+        true
     }
 }

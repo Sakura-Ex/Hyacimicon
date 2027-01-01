@@ -6,9 +6,12 @@ fn blue_ocean_replays_one_resolved_environment_without_redrawing_or_double_grant
     let mut selection = EnvironmentSelection::new(91, 2, [113, 150, 101]).unwrap();
     let mut inputs = box_inputs();
     for (resolved, error) in [
-        (None, MissingBlueOceanResult),
-        (Some(113), RecursiveBlueOcean),
-        (Some(2106), OutsideSeason(id(2106))),
+        (None, Missing(RequiredInput::BlueOceanResult)),
+        (Some(113), Replay(ReplayError::RecursiveBlueOcean)),
+        (
+            Some(2106),
+            Selection(SelectionError::OutsideSeason(id(2106))),
+        ),
         (Some(1015), Unsupported(id(1015))),
     ] {
         let before = *selection.options().unwrap();
@@ -31,28 +34,34 @@ fn blue_ocean_replays_one_resolved_environment_without_redrawing_or_double_grant
         })
         .unwrap();
     assert_eq!(draws, [100, 88, 100, 87, 100, 86, 100, 85, 100, 84]);
-    assert_eq!(run.selected_environment(), Some(id(113)));
-    assert_eq!(run.environment(), Some(id(150)));
-    assert_eq!((run.coins(), run.free_shop_refreshes()), (9, 2));
+    assert_eq!(run.environment().map(|env| env.selected), Some(id(113)));
+    assert_eq!(run.environment().map(|env| env.id), Some(id(150)));
+    assert_eq!((run.economy().coins(), run.free_shop_refreshes()), (9, 2));
     assert_eq!(
         selection
             .choose(action(0, 0), &opening(), &inputs, |_| unreachable!())
             .unwrap_err(),
-        AlreadyConfirmed
+        Selection(SelectionError::AlreadyConfirmed)
     );
     let mut game = MatchSession::new(run, route).unwrap();
     advance(&mut game);
     assert_eq!(
-        (game.run().coins(), game.run().free_shop_refreshes()),
+        (
+            game.run().economy().coins(),
+            game.run().free_shop_refreshes()
+        ),
         (12, 2)
     );
     inputs.blue_ocean_result = Some(101);
     let boxes_game = start(113, &inputs);
     assert_eq!(boxes(boxes_game.run()), [EquipmentBoxKind::Basic; 2]);
-    assert_eq!(boxes_game.run().coins(), 9);
+    assert_eq!(boxes_game.run().economy().coins(), 9);
     let direct = start(150, &inputs);
-    assert_eq!(direct.run().selected_environment(), Some(id(150)));
-    assert_eq!(direct.run().coins(), 3);
+    assert_eq!(
+        direct.run().environment().map(|env| env.selected),
+        Some(id(150))
+    );
+    assert_eq!(direct.run().economy().coins(), 3);
 }
 
 #[test]

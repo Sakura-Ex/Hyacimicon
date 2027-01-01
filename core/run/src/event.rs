@@ -1,11 +1,14 @@
 //! 已通过条件检查的运营事件，同步按固定顺序结清。监听器产生的奖励沿用触发操作的随机源。
 //! 预览不发事件。重开复用战前抽取，暂离重进重新签发，最终战果只结算一次。
 use crate::{
-    CharacterId, Consumable, Equipment, EquipmentLocation, Position, RefreshPayment, RunState,
-    UnitId,
+    CharacterId, Position, RunState, UnitId,
     effect::Draw,
-    route::{NodeId, NodeKind, RouteNode},
-    session::{BattlePromotion, BattleStats},
+    items::{Consumable, Equipment, EquipmentLocation},
+    route::{
+        NodeId, NodeKind, RouteNode,
+        session::{BattlePromotion, BattleStats},
+    },
+    shop::RefreshPayment,
 };
 use std::sync::Arc;
 
@@ -22,7 +25,7 @@ pub(crate) struct BattleRolls {
 #[derive(Debug)]
 pub(crate) struct KillLoot {
     pub enemies: u16,
-    pub crystals: Vec<(u16, crate::CrystalDrop)>,
+    pub crystals: Vec<(u16, crate::items::CrystalDrop)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,8 +114,8 @@ impl RunState {
                 payment,
                 projectors,
             } => {
-                self.count_manual_refresh();
-                self.charge_chamber_card(payment);
+                self.economy.count_manual_refresh();
+                self.traits.charge_chamber_card(payment);
                 self.effects.commit_manual_refresh(payment);
                 self.spotlight_shop_refresh();
                 for _ in 0..projectors {
@@ -138,7 +141,7 @@ impl RunState {
             }
             MergesFinished(unit) => self.reward_promotion_pair(unit),
             CharacterSold(id) => {
-                if self.effects.disassemble_on_sale() {
+                if self.effects.modifiers().disassemble {
                     self.items.recycle_sale(id);
                 } else {
                     self.items.return_to_bag(id);
@@ -146,7 +149,7 @@ impl RunState {
             }
             FormationChanged { outgoing, incoming } => {
                 if let Some(id) = outgoing {
-                    self.return_implant(id);
+                    self.items.return_implant(id);
                 }
                 if let Some(id) = incoming {
                     self.sync_suit(id);
@@ -178,7 +181,7 @@ impl RunState {
                 self.settle_console(route.future_nodes(), &mut draw);
                 if let Some(stats) = stats {
                     self.effects.commit_stats(stats);
-                    self.settle_meatball(stats.meatball_hits);
+                    self.items.settle_meatball(stats.meatball_hits);
                     if let Some(plan) = kill_loot {
                         // 与敌方预定的掉落分开发放，遭遇奖励倍率只影响原奖励。
                         for (_, drop) in plan.crystals.iter().take_while(|(n, _)| *n <= stats.kills)
@@ -200,13 +203,13 @@ impl RunState {
         let plane = usize::from(plane - 1);
         if coin_blessing {
             self.add_crystal(
-                crate::CrystalQuality::White,
-                [crate::CrystalReward::Coins(2)],
+                crate::items::CrystalQuality::White,
+                [crate::items::CrystalReward::Coins(2)],
             );
         }
         if plane == 1 && self.account.alloy_master {
-            self.grant_consumable(crate::Consumable::Furnace);
-            self.grant_consumable(crate::Consumable::RemovalWrench);
+            self.grant_consumable(crate::items::Consumable::Furnace);
+            self.grant_consumable(crate::items::Consumable::RemovalWrench);
         }
         self.grant_plane_items(plane, draw);
         self.effects.grant_plane_credits(plane);
@@ -222,8 +225,8 @@ impl RunState {
     ) {
         // 开局已经初始化史瓦罗和白厄。额外补给不推进正式节点。
         if number > 1 {
-            self.enter_svarog_node();
-            self.enter_phainon_node();
+            self.traits.enter_svarog_node();
+            self.traits.enter_phainon_node();
         }
         if let NodeId(plane, 1) = node.key {
             self.enter_plane(plane, coin_blessing, draw);
@@ -231,21 +234,34 @@ impl RunState {
         self.enter_member_node();
         self.spread_blue_stars(&mut draw);
         self.effects.reset_preparation();
-        self.advance_diamonds();
-        self.enter_contracts(node.kind == NodeKind::Reward);
+        self.economy.credit(self.items.advance_diamonds());
+        self.effects.enter_contracts(
+            node.kind == NodeKind::Reward,
+            &mut self.items,
+            &mut self.crystals,
+        );
         self.enter_investment_node(draw);
         self.enter_moon_node();
         self.enter_chamber();
         self.enter_trailblaze_node();
-        self.enter_jade_node();
+        self.traits.enter_jade_node();
         self.enter_hotel(node.kind == NodeKind::Reward, draw);
         self.enter_garden_node();
         self.grant_entry_recruits();
         self.grant_node_items(node.kind, draw);
-        if node.kind == NodeKind::Boss {
-            self.enter_environment_boss(usize::from(node.plane() - 1));
+        if node.kind == NodeKind::Boss
+            && let Some(id) = self
+                .environment
+                .as_ref()
+                .and_then(|env| env.boss_recruit(usize::from(node.plane() - 1)))
+        {
+            self.grant_reward_character(id);
         }
-        self.apply_environment_entry(number, &mut draw);
+        if let Some(env) = &mut self.environment
+            && let Some(id) = env.enter(number, &mut self.board, &mut self.items, &mut draw)
+        {
+            self.sync_emblems(crate::board::FieldOccupant::Npc(id));
+        }
         self.grant_level_entry_xp();
         self.resolve_shop_rewards(draw);
     }

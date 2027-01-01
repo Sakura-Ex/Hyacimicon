@@ -1,11 +1,13 @@
-use super::*;
 mod encounter;
 mod refresh;
 mod spotlight;
 mod spotlight_catalog;
 mod tea;
+
+use super::*;
 use crate::{
-    CrystalReward, Health,
+    Health,
+    items::CrystalReward,
     route::RouteProgress,
     tests::{place_front, state},
 };
@@ -121,7 +123,7 @@ fn replay_third_plane_with_reroll_gift_and_supply() {
             orb_id: Some(121011)
         })
     );
-    let coins = game.session().run().coins();
+    let coins = game.session().run().economy.coins();
     let reward = |quality| {
         Action::Drop(CrystalDrop {
             quality,
@@ -141,9 +143,9 @@ fn replay_third_plane_with_reroll_gift_and_supply() {
     let ActionResult::Crystal(crystal) = submit(&mut game, reward(CrystalQuality::Rainbow)) else {
         panic!()
     };
-    assert_eq!(game.session().run().coins(), coins);
+    assert_eq!(game.session().run().economy.coins(), coins);
     submit(&mut game, Action::OpenCrystal(crystal));
-    assert_eq!(game.session().run().coins(), coins + 12);
+    assert_eq!(game.session().run().economy.coins(), coins + 12);
     let ActionResult::Battle(next) = submit(&mut game, Action::Start { seed: 9 }) else {
         panic!()
     };
@@ -187,7 +189,7 @@ fn strategy_master_grant_resumes_after_nested_gold_choice() {
             ..
         }
     ));
-    let gold = game.session().run().coins();
+    let gold = game.session().run().economy.coins();
     let id = InvestmentId::from_id(302201).unwrap();
     let offers = [
         id,
@@ -208,7 +210,7 @@ fn strategy_master_grant_resumes_after_nested_gold_choice() {
             .unwrap_err(),
         ActionError::StaleDecision
     );
-    assert_eq!(game.session().run().coins(), gold + 2);
+    assert_eq!(game.session().run().economy.coins(), gold + 2);
     assert!(matches!(
         game.decision().1,
         Decision::NeedInvestments {
@@ -313,5 +315,5 @@ fn strategy_master_grant_resumes_after_nested_gold_choice() {
     assert_eq!(game.session().run().investments(), &[id, next[2]]);
     assert_eq!(game.session().route().current().id, "1-3");
     assert_eq!(game.decision().1, Decision::Preparation);
-    assert_eq!(game.session().run().coins(), gold + 6);
+    assert_eq!(game.session().run().economy.coins(), gold + 6);
 }

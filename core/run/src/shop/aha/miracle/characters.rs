@@ -1,4 +1,4 @@
-use crate::{CharacterId, PurchaseError, RunState, sampling::distinct_indices};
+use crate::{CharacterId, RunState, sampling::distinct_indices, shop::PurchaseError};
 
 impl RunState {
     /// 四费及以上角色按 ID 等概率抽取，发放时再扣牌库份数。
@@ -35,7 +35,7 @@ impl RunState {
 
     pub(super) fn start_recurring_recruit(
         &mut self,
-        miracle: crate::Miracle,
+        miracle: crate::shop::Miracle,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(), PurchaseError> {
         let [ch] = self.pick_recruits(|run, ch| run.character_cost(ch) == 5, below)?;

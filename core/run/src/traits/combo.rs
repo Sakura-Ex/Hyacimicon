@@ -1,7 +1,8 @@
 //! 4.8 GridFightTraitSPBattleArea 200402、TraitRemark 及 TraitMazebuff 120040201–4。
 use crate::{
-    FRONT_SLOTS, RunState,
-    session::{BattleMember, MemberBonuses},
+    RunState,
+    board::FRONT_SLOTS,
+    route::session::{BattleMember, MemberBonuses},
 };
 
 const COMBO: u32 = 200402;
@@ -21,29 +22,6 @@ pub struct ComboTiles {
     pub true_damage: u16,
 }
 
-impl RunState {
-    /// 查询当前激活的连击地格和战斗参数。空格保留位置，羁绊降档后立即更新。
-    pub fn combo_tiles(&self) -> Option<ComboTiles> {
-        const FIELDS: [usize; 2] = [0, FRONT_SLOTS];
-        let (count, damage, rate_gain, true_damage) = match self.s2_tier(COMBO) {
-            2 => (1, 15, 10, 0),
-            4 => (2, 30, 20, 30),
-            6 => (2, 45, 30, 60),
-            8 => (2, 60, 40, 90),
-            _ => return None,
-        };
-        let fields = &FIELDS[..count];
-        let len = fields.partition_point(|&i| i < self.field().len());
-        Some(ComboTiles {
-            fields: &fields[..len],
-            damage,
-            rate_gain,
-            true_damage,
-            guaranteed_first: count == 2,
-        })
-    }
-}
-
 impl ComboTiles {
     pub(crate) fn apply(self, members: &mut [BattleMember]) {
         for member in members
@@ -58,6 +36,27 @@ impl ComboTiles {
             });
         }
     }
+
+    /// 查询当前激活的连击地格和战斗参数。空格保留位置，羁绊降档后立即更新。
+    pub fn for_lineup(run: &RunState) -> Option<ComboTiles> {
+        const FIELDS: [usize; 2] = [0, FRONT_SLOTS];
+        let (count, damage, rate_gain, true_damage) = match run.s2_tier(COMBO) {
+            2 => (1, 15, 10, 0),
+            4 => (2, 30, 20, 30),
+            6 => (2, 45, 30, 60),
+            8 => (2, 60, 40, 90),
+            _ => return None,
+        };
+        let fields = &FIELDS[..count];
+        let len = fields.partition_point(|&i| i < run.board.field().len());
+        Some(ComboTiles {
+            fields: &fields[..len],
+            damage,
+            rate_gain,
+            true_damage,
+            guaranteed_first: count == 2,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -66,8 +65,7 @@ mod tests {
     use crate::{
         Position::{Bench, Field},
         Unit,
-        route::RouteProgress,
-        session::MatchSession,
+        route::{RouteProgress, session::MatchSession},
         simulation::{observation::Board, s2_fixture},
     };
 
@@ -85,7 +83,7 @@ mod tests {
     fn fixed_tiles_follow_tier_even_when_empty_or_enabled_by_an_emblem() {
         let mut r = s2_fixture();
         let spare = place(&mut r, 9, 120302);
-        assert_eq!(r.combo_tiles(), None);
+        assert_eq!(ComboTiles::for_lineup(&r), None);
         for (i, role) in [121102, 121202, 121502, 131302, 140202, 140502, 141202]
             .into_iter()
             .enumerate()
@@ -93,10 +91,10 @@ mod tests {
             let slot = [1, 2, 3, 5, 6, 7, 8][i];
             place(&mut r, slot, role);
             if i == 0 {
-                assert_eq!(r.combo_tiles(), None);
+                assert_eq!(ComboTiles::for_lineup(&r), None);
                 continue;
             }
-            let tiles = r.combo_tiles().unwrap();
+            let tiles = ComboTiles::for_lineup(&r).unwrap();
             let (a, b, c, guarantee) = match i {
                 1 | 2 => (15, 10, 0, false),
                 3 | 4 => (30, 20, 30, true),
@@ -114,14 +112,14 @@ mod tests {
             let expected: &[usize] = if i < 3 { &[0] } else { &[0, 4] };
             assert_eq!(tiles.fields, expected);
             assert_eq!(Board::from(&r).combo_tiles, Some(tiles));
-            assert!(tiles.fields.iter().all(|&p| r.field()[p].is_none()));
+            assert!(tiles.fields.iter().all(|&p| r.board.field()[p].is_none()));
         }
         let emblem = r.add_equipment(355200402);
         assert!(r.equip_from_bag(emblem, spare));
-        let top = r.combo_tiles().unwrap();
+        let top = ComboTiles::for_lineup(&r).unwrap();
         assert_eq!((top.damage, top.rate_gain, top.true_damage), (60, 40, 90));
         r.swap_positions(Field(9), Bench(0)).unwrap();
-        assert_eq!(r.combo_tiles().unwrap().damage, 45);
+        assert_eq!(ComboTiles::for_lineup(&r).unwrap().damage, 45);
     }
 
     #[test]

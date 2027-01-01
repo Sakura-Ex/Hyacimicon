@@ -66,6 +66,7 @@ impl DecisionSession {
             options.map(|id| {
                 self.session()
                     .run()
+                    .companion
                     .investment_refresh_quality(id.quality())
             }),
             |id| if options.contains(&id) { 0 } else { weight(id) },
@@ -122,6 +123,7 @@ impl DecisionSession {
         let quality = self
             .session()
             .run()
+            .companion
             .investment_refresh_quality(options[index].quality());
         let mut pool = self.investment_pool(self.session().route().plane(), quality, |id| {
             if options.contains(&id) || removed.contains(&id) {

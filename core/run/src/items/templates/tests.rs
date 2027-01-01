@@ -1,10 +1,13 @@
 use super::*;
 use crate::{
-    Consumable, NodeResult,
     Position::*,
-    ReforgeTarget, Unit,
+    Unit,
+    items::{Consumable, ReforgeTarget},
     route::RouteProgress,
-    session::{BattleReport, BattleStats, MatchSession},
+    route::{
+        NodeResult,
+        session::{BattleReport, BattleStats, MatchSession},
+    },
 };
 
 fn lineup(trait_number: u32, count: usize, dish_roll: usize) -> RunState {
@@ -59,22 +62,24 @@ fn script_items_follow_the_threshold_and_owned_copies_are_independent() {
     let id = first.issued[0].unwrap();
     let third = first.issued[2].unwrap();
     let definition = |r: &RunState, id| {
-        r.equipment()
+        r.items
+            .equipment()
             .iter()
             .find(|e| e.instance_id == id)
             .map(|e| e.definition_id)
     };
     assert_eq!(definition(&r, id), Some(35040203));
     let original = r.add_equipment(35030203);
-    assert!(r.equip_from_bag(id, r.field()[0].unwrap()));
-    let last = r.field()[7].unwrap();
+    assert!(r.equip_from_bag(id, r.board.field()[0].unwrap()));
+    let last = r.board.field()[7].unwrap();
     r.set_position(Field(7), None).unwrap();
     r.sync_templates();
     assert_eq!(definition(&r, id), Some(35030203));
     assert!(
-        r.equipment()
+        r.items
+            .equipment()
             .iter()
-            .any(|e| e.instance_id == id && e.worn_by(r.field()[0].unwrap()))
+            .any(|e| e.instance_id == id && e.worn_by(r.board.field()[0].unwrap()))
     );
     for slot in [6, 5] {
         r.set_position(Field(slot), None).unwrap();
@@ -92,27 +97,27 @@ fn script_items_follow_the_threshold_and_owned_copies_are_independent() {
     assert_eq!(after.hunter_tier, 5);
     assert!(after.is_script(47030108));
     assert_ne!(after.issued[2], Some(third));
-    assert_eq!(r.equipment().len(), 4);
+    assert_eq!(r.items.equipment().len(), 4);
     r.set_position(Field(7), None).unwrap();
     r.sync_templates();
     assert_eq!(r.trait_equipment().unwrap().issued, v.issued);
     r.grant_consumable(Consumable::Furnace);
     r.grant_consumable(Consumable::PrivilegeCard);
-    let card = r.consumables()[0].id;
+    let card = r.items.consumables()[0].id;
     assert!(!r.use_privilege_card(card, id));
     assert!(!r.use_furnace(
-        ReforgeTarget::Character(r.field()[0].unwrap()),
+        ReforgeTarget::Character(r.board.field()[0].unwrap()),
         |_| panic!()
     ));
     assert!(r.use_privilege_card(card, original));
     assert_eq!(definition(&r, original), Some(35040203));
-    assert_eq!(r.equipment().len(), 3);
+    assert_eq!(r.items.equipment().len(), 3);
 }
 
 #[test]
 fn attack_and_support_scripts_count_each_matching_piece_for_its_actual_wearer() {
     let mut r = lineup(HUNTERS, 3, 0);
-    let actor = r.field()[0].unwrap();
+    let actor = r.board.field()[0].unwrap();
     let attack = r.trait_equipment().unwrap().issued[1].unwrap();
     let support = r.add_equipment(35040203);
     assert!(r.equip_from_bag(attack, actor));
@@ -138,12 +143,12 @@ fn sweet_potato_bites_follow_the_menu_and_reset_on_rewards() {
     });
     let first = r.trait_equipment().unwrap();
     assert_eq!((first.menu, first.hotel_stars), ([353103, 353106], 4));
-    let holder = r.field()[0].unwrap();
+    let holder = r.board.field()[0].unwrap();
     assert!(r.equip_from_bag(first.issued[3].unwrap(), holder));
     for _ in 0..4 {
         r.enter_hotel(false, &mut |_| panic!())
     }
-    assert_eq!((r.health().current, r.shop_experience()), (46, 6));
+    assert_eq!((r.health().current, r.economy.experience()), (46, 6));
     assert_eq!(r.trait_equipment().unwrap().bites_left, 0);
     r.enter_hotel(true, &mut |_| panic!());
     assert_eq!(r.trait_equipment().unwrap().bites_left, 2);
@@ -157,7 +162,7 @@ fn sweet_potato_bites_follow_the_menu_and_reset_on_rewards() {
     for _ in 0..4 {
         r.enter_hotel(false, &mut |_| panic!())
     }
-    assert_eq!((r.health().current, r.shop_experience()), (64, 24));
+    assert_eq!((r.health().current, r.economy.experience()), (64, 24));
     assert_eq!(r.trait_equipment().unwrap().bites_left, 2);
     r.swap_positions(Field(0), Bench(0)).unwrap();
     r.enter_hotel(false, &mut |_| panic!());
@@ -170,7 +175,7 @@ fn soulglad_copies_only_on_the_selected_half_of_rolls() {
     let mut r = lineup(HOTEL, 3, 350);
     let v = r.trait_equipment().unwrap();
     assert_eq!(v.menu, [353101, 353105]);
-    let holder = r.field()[1].unwrap();
+    let holder = r.board.field()[1].unwrap();
     let ch = r.unit(holder).character;
     assert!(r.equip_from_bag(v.issued[4].unwrap(), holder));
     let count = |r: &RunState| r.units().filter(|(_, u)| u.character == ch).count();
@@ -187,7 +192,7 @@ fn soulglad_copies_only_on_the_selected_half_of_rolls() {
 fn only_valid_final_meatball_growth_persists_and_four_members_double_it() {
     let mut r = lineup(HOTEL, 4, 0);
     let item = r.trait_equipment().unwrap().issued[3].unwrap();
-    assert!(r.equip_from_bag(item, r.field()[0].unwrap()));
+    assert!(r.equip_from_bag(item, r.board.field()[0].unwrap()));
     let mut g = MatchSession::new(r, RouteProgress::default()).unwrap();
     let old = g.start_battle(|| 10).unwrap();
     assert!(old.required_stats.meatball_hits);

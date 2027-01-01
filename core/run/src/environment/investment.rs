@@ -32,9 +32,9 @@ pub struct InvestmentRequirements {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InvestmentChoiceError {
-    WrongPlane(crate::InvestmentId),
-    AlreadyOwned(crate::InvestmentId),
-    Duplicate(crate::InvestmentId),
+    WrongPlane(crate::route::InvestmentId),
+    AlreadyOwned(crate::route::InvestmentId),
+    Duplicate(crate::route::InvestmentId),
     NoRecruit(u8),
     NoTalentPack,
     /// 本局角色目录缺少套组要求的 S2 角色。
@@ -43,7 +43,7 @@ pub enum InvestmentChoiceError {
     MissingPeppy,
     MissingSpotlight,
     NoBasicEquipment,
-    NoEquipment(crate::EquipmentKind),
+    NoEquipment(crate::items::EquipmentKind),
     WrongStage(WrongRouteStage),
     InvalidChoice,
     WrongQuality {

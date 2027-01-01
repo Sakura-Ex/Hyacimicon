@@ -1,9 +1,11 @@
 use super::{DecisionSession, Draws, Error, MatchSession, PortalId};
 use crate::{
-    CharacterCatalog, CharacterSpec, CrystalQuality, CrystalReward, EquipmentCatalog, Layout,
-    Position, ReforgePool, StandardOpening,
+    Layout, Position,
+    board::{CharacterCatalog, CharacterSpec},
     environment::*,
     generated_run_catalog::{self as data, STAR_EMBLEMS},
+    items::{CrystalQuality, CrystalReward, EquipmentCatalog, ReforgePool},
+    route::StandardOpening,
     spotlight::SpotlightRules,
 };
 use std::sync::{Arc, LazyLock};
@@ -90,7 +92,6 @@ pub(super) fn offer(exclude: &[PortalId], rng: &mut Draws) -> [PortalId; 3] {
         .collect();
     rng.distinct(&pool)
 }
-
 use crate::generated_run_catalog::ROLES_BY_COST as TIERS;
 pub(super) static ROLES: LazyLock<Vec<u32>> = LazyLock::new(|| TIERS.concat());
 static CATALOG: LazyLock<Arc<CharacterCatalog>> = LazyLock::new(|| catalog(false));
@@ -104,7 +105,6 @@ fn catalog(wish: bool) -> Arc<CharacterCatalog> {
     super::traits::register(&mut catalog, wish);
     Arc::new(catalog)
 }
-
 pub(super) use crate::generated_run_catalog::BASIC_EQUIPMENT as BASIC;
 pub(super) struct Gear {
     pub advanced: Vec<u32>,
@@ -211,10 +211,8 @@ fn inputs(selected: PortalId, id: PortalId, rng: &mut Draws) -> EnvironmentInput
         133 => input.hero = Some(character(rng.pick(TIERS[4]))),
         134 => {
             // 4.8 玩家见过的两份完整礼物，暂按等权抽取。
-            use crate::{
-                Consumable::PerfectProjector,
-                EquipmentBoxKind::Hiring,
-                items::{DICE, WEALTH_DIAMOND},
+            use crate::items::{
+                Consumable::PerfectProjector, DICE, EquipmentBoxKind::Hiring, WEALTH_DIAMOND,
             };
             use CrystalReward::{Coins, Equipment, Item};
             input.gift_contents = Some(if rng.below(2) == 0 {
@@ -254,13 +252,13 @@ fn inputs(selected: PortalId, id: PortalId, rng: &mut Draws) -> EnvironmentInput
 fn lineup<const N: usize>(
     roles: [u32; N],
     account: super::RunAccount,
-    moon: crate::MoonRoute,
+    moon: crate::traits::MoonRoute,
 ) -> StandardOpening<N> {
     let mut front = 0;
-    let mut back = crate::FRONT_SLOTS;
+    let mut back = crate::board::FRONT_SLOTS;
     let mut index = 0;
     StandardOpening {
-        catalog: if moon == crate::MoonRoute::Wish {
+        catalog: if moon == crate::traits::MoonRoute::Wish {
             WISH_CATALOG.clone()
         } else {
             CATALOG.clone()
@@ -271,7 +269,7 @@ fn lineup<const N: usize>(
             bench: 9,
         },
         starting_hp: 100,
-        bonuses: crate::OpeningBonuses {
+        bonuses: crate::route::OpeningBonuses {
             coin_blessing_unlocked: account.coin_blessing,
             cleared_first_plane_last_run: account.cleared_first_plane_last_run,
         },
@@ -293,10 +291,10 @@ fn lineup<const N: usize>(
 
 pub(super) fn start(
     owner: super::StepKey,
-    stage: crate::DifficultyStage,
+    stage: crate::shop::DifficultyStage,
     (options, index): ([PortalId; 3], usize),
     account: super::RunAccount,
-    (plan, moon): (Arc<crate::opponents::Plan>, crate::MoonRoute),
+    (plan, moon): (Arc<crate::opponents::Plan>, crate::traits::MoonRoute),
     affixes: &[u32],
     rng: &mut Draws,
 ) -> Result<DecisionSession, Error> {
@@ -354,7 +352,7 @@ pub(super) fn start(
     .map_err(Error::Environment)?;
     run.account = account;
     run.set_health_bonuses(account.long_campaign, account.insurance);
-    run.set_streak_bonuses(crate::StreakBonuses {
+    run.set_streak_bonuses(crate::route::StreakBonuses {
         claims_business: account.claims_business,
         fantastic_animals: account.fantastic_animals,
     });
@@ -368,11 +366,11 @@ pub(super) fn start(
     run.companion.prepare_turbulence(&mut |n| rng.below(n));
     run.start_welt(&mut |n| rng.below(n));
     run.start_apprentice();
-    run.enable_character_offers();
+    run.traits.enable_character_offers();
     run.enable_s2_trailblaze_shop();
     assert!(run.enable_aha(CATALOG.s2_trait(200702).unwrap(), |n| rng.below(n)));
     // 4.8 图鉴给出五、六欢愉的商品档位。第五格暂按以下相对权重抽取。
-    let five = crate::AhaShopWeights {
+    let five = crate::shop::AhaShopWeights {
         character: 6,
         basic: 2,
         advanced: 1,
@@ -383,7 +381,7 @@ pub(super) fn start(
     };
     run.set_aha_shop_weights(
         five,
-        crate::AhaShopWeights {
+        crate::shop::AhaShopWeights {
             character: 5,
             basic: 1,
             advanced: 2,
@@ -396,7 +394,7 @@ pub(super) fn start(
         [200602, 200402, 201002, 200802].map(|n| CATALOG.s2_trait(n).unwrap()),
     );
     // 幻乐之主只占一份库存，随升费切换实际角色和费用。
-    assert!(run.enable_moon_lord(crate::MoonLordRules::new(
+    assert!(run.enable_moon_lord(crate::traits::MoonLordRules::new(
         CATALOG.s2_character(151112).unwrap(),
         CATALOG.s2_trait(200702).unwrap(),
         CATALOG.s2_trait(100302).unwrap(),
@@ -423,9 +421,13 @@ pub(super) fn start(
 
 // GridFightTraitBonus 10030211 -> 23161..23170 -> 123151..123160 -> 23151..23160。
 // 21060 取本地整局记录的两本五费聘用书。角色和星徽在开局封存，开矿才入账。
-fn enable_moon(run: &mut crate::RunState, moon: crate::MoonRoute, draw: crate::effect::Draw<'_>) {
-    use crate::{Consumable as I, CrystalReward as R, EquipmentBoxKind as BoxKind};
-    if moon == crate::MoonRoute::Wish {
+fn enable_moon(
+    run: &mut crate::RunState,
+    moon: crate::traits::MoonRoute,
+    draw: crate::effect::Draw<'_>,
+) {
+    use crate::items::{Consumable as I, CrystalReward as R, EquipmentBoxKind as BoxKind};
+    if moon == crate::traits::MoonRoute::Wish {
         let mut role = |cost| {
             R::Character(
                 crate::sampling::pick(run.characters_at_cost(cost), draw)
@@ -467,7 +469,7 @@ pub(crate) fn s2_fixture() -> crate::RunState {
 
 #[cfg(test)]
 fn fixture(catalog: &Arc<CharacterCatalog>) -> crate::RunState {
-    use crate::{CardPool, Health, RunState};
+    use crate::{Health, RunState, shop::CardPool};
     let mut run = RunState::with_card_pool(
         Layout {
             field: 10,
@@ -496,8 +498,8 @@ mod tests {
     #[test]
     fn fixed_rewards_follow_plane_limits_and_grant_whole_gifts() {
         use crate::{
-            BenchOccupant, EquipmentBoxKind, ProjectorKind,
-            items::{DICE, WEALTH_DIAMOND},
+            board::BenchOccupant,
+            items::{DICE, EquipmentBoxKind, ProjectorKind, WEALTH_DIAMOND},
         };
         use CrystalQuality::{Blue, Gold};
         let mut seen = [false; 2];
@@ -531,28 +533,42 @@ mod tests {
                 super::super::RunAccount::STANDARD,
                 (
                     Arc::new(crate::opponents::Plan::draw(false, |_| 0)),
-                    crate::MoonRoute::Experience,
+                    crate::traits::MoonRoute::Experience,
                 ),
                 &[1001, 2002],
                 &mut rng,
             )
             .unwrap();
             let mut run = game.session().run().clone();
-            let before = run.coins();
-            assert!(run.advance_environment_countdown(11).is_none());
-            let gift = run.advance_environment_countdown(1).unwrap();
+            let before = run.economy.coins();
+            assert!(
+                run.environment
+                    .as_mut()
+                    .and_then(|env| env.advance_countdown(11))
+                    .is_none()
+            );
+            let gift = run
+                .environment
+                .as_mut()
+                .and_then(|env| env.advance_countdown(1))
+                .unwrap();
             run.grant_bundle(gift);
-            assert!(run.advance_environment_countdown(1).is_none());
-            let hiring=run.bench().iter().flatten().filter(|slot|matches!(slot,BenchOccupant::Box(b) if b.kind==EquipmentBoxKind::Hiring(5))).count();
-            assert_eq!(run.equipment().len(), 1);
-            match run.equipment()[0].definition_id {
+            assert!(
+                run.environment
+                    .as_mut()
+                    .and_then(|env| env.advance_countdown(1))
+                    .is_none()
+            );
+            let hiring=run.board.bench().iter().flatten().filter(|slot|matches!(slot,BenchOccupant::Box(b) if b.kind==EquipmentBoxKind::Hiring(5))).count();
+            assert_eq!(run.items.equipment().len(), 1);
+            match run.items.equipment()[0].definition_id {
                 WEALTH_DIAMOND => {
                     seen[0] = true;
                     assert_eq!(
                         (
-                            run.coins(),
+                            run.economy.coins(),
                             hiring,
-                            run.projector_uses(ProjectorKind::Perfect)
+                            run.items.projector_uses(ProjectorKind::Perfect)
                         ),
                         (before + 20, 0, 0)
                     );
@@ -561,9 +577,9 @@ mod tests {
                     seen[1] = true;
                     assert_eq!(
                         (
-                            run.coins(),
+                            run.economy.coins(),
                             hiring,
-                            run.projector_uses(ProjectorKind::Perfect)
+                            run.items.projector_uses(ProjectorKind::Perfect)
                         ),
                         (before, 2, 1)
                     );
@@ -592,20 +608,21 @@ mod tests {
                     super::super::RunAccount::STANDARD,
                     (
                         Arc::new(crate::opponents::Plan::draw(false, |_| 0)),
-                        crate::MoonRoute::Experience,
+                        crate::traits::MoonRoute::Experience,
                     ),
                     &[1001, 2002],
                     &mut rng,
                 )
                 .unwrap_or_else(|e| panic!("{seed} {id:?} {e:?}"));
-                assert!(game.session().run().moon_lord_progress().is_some());
+                assert!(game.session().run().traits.moon_lord_progress().is_some());
                 if let Some((pack, _)) = data::concept_pack(id.0) {
-                    assert_eq!(game.session().run().coins(), 3 + pack.pack_coins);
+                    assert_eq!(game.session().run().economy.coins(), 3 + pack.pack_coins);
                 }
                 assert_eq!(
                     game.session()
                         .run()
-                        .selected_environment()
+                        .environment()
+                        .map(|env| env.selected)
                         .unwrap()
                         .portal_id,
                     id.0

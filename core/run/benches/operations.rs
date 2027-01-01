@@ -1,7 +1,9 @@
-use run_core::route::{NodeKind, NodeOutcome, RouteProgress, RouteStage};
 use run_core::{
-    CardPool, CharacterCatalog, CharacterSpec, EquipmentLocation, Layout, NodeResult, Position,
-    RunState, Unit, UnitId,
+    Layout, Position, RunState, Unit, UnitId,
+    board::{CharacterCatalog, CharacterSpec},
+    items::EquipmentLocation,
+    route::{NodeKind, NodeOutcome, NodeResult, RouteProgress, RouteStage},
+    shop::CardPool,
 };
 use std::{hint::black_box, time::Instant};
 
@@ -24,8 +26,12 @@ fn fixture() -> Fixture {
         CardPool::new(catalog.into()),
     )
     .with_equipment_catalog(
-        run_core::EquipmentCatalog::new([(1, 2, 12)], Default::default(), Default::default())
-            .into(),
+        run_core::items::EquipmentCatalog::new(
+            [(1, 2, 12)],
+            Default::default(),
+            Default::default(),
+        )
+        .into(),
     );
     run.set_shop_progress(7, 0);
     run.set_coins(100);
@@ -53,7 +59,7 @@ fn place(run: &mut RunState, cost: u8, ordinal: usize, stars: u8, pos: Position)
 }
 
 fn equip(run: &mut RunState, owner: UnitId, slot: usize, definition_id: u32) {
-    let index = run.equipment().len();
+    let index = run.items().equipment().len();
     run.add_equipment(definition_id);
     run.set_equipment_location(index, EquipmentLocation::Equipped { unit: owner, slot });
 }
@@ -130,14 +136,17 @@ fn main() {
         place(&mut full.run, 1, slot, 1, Position::Bench(slot));
     }
     let first = place(&mut full.run, 2, 0, 1, Position::Field(0));
-    full.run.set_offer(1, full.run.offers()[0]);
+    full.run.set_offer(1, full.run.shop().offers()[0]);
     let mut check = full.clone();
     let id = buy(&mut check);
-    assert_eq!((check.run.unit(id).stars, check.run.coins()), (2, 96));
+    assert_eq!(
+        (check.run.unit(id).stars, check.run.economy().coins()),
+        (2, 96)
+    );
     measure("buy_two_full_bench", &full, 1, buy);
 
     for slot in 0..2 {
-        let filler = full.run.bench()[slot].unwrap().unit().unwrap();
+        let filler = full.run.board().bench()[slot].unwrap().unit().unwrap();
         full.run.sell_unit(filler);
     }
     let second = place(&mut full.run, 2, 0, 2, Position::Bench(0));
@@ -149,7 +158,7 @@ fn main() {
     assert_eq!(
         (
             check.run.unit(id).stars,
-            check.run.equipment()[0].definition_id
+            check.run.items().equipment()[0].definition_id
         ),
         (3, 12)
     );
@@ -176,7 +185,7 @@ fn main() {
     let mut battle = base.clone();
     place(&mut battle.run, 1, 14, 1, Position::Field(0));
     for _ in 0..2 {
-        let opening_coins = battle.run.coins();
+        let opening_coins = battle.run.economy().coins();
         settle(&mut battle, NodeOutcome::RewardClaimed { opening_coins });
     }
     battle
@@ -193,7 +202,7 @@ fn main() {
                 progress_percent: 100.0,
             },
         );
-        assert_eq!(check.run.shop_level(), if xp == 0 { 7 } else { 8 });
+        assert_eq!(check.run.economy().level(), if xp == 0 { 7 } else { 8 });
         measure(name, &battle, 1, |f| {
             settle(
                 f,
@@ -218,7 +227,7 @@ fn main() {
                 }
                 RouteStage::SupplyChoice => {
                     let equipment = [1];
-                    let supply = run_core::SupplyOption {
+                    let supply = run_core::route::SupplyOption {
                         character: f.run.catalog().character_id(1, 0),
                         equipment: &equipment,
                     };
@@ -232,7 +241,7 @@ fn main() {
             buy(f);
             let outcome = if f.route.current().kind == NodeKind::Reward {
                 NodeOutcome::RewardClaimed {
-                    opening_coins: f.run.coins(),
+                    opening_coins: f.run.economy().coins(),
                 }
             } else {
                 NodeOutcome::Combat {

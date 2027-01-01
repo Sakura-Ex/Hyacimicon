@@ -1,3 +1,4 @@
+pub use crate::catalog::{EnhancementId, S2RoleId};
 pub(crate) use unit::Units;
 pub const FRONT_SLOTS: usize = 4;
 const MAX_FIELD_UNITS: usize = 13;
@@ -9,11 +10,10 @@ pub use character::{
 mod npc;
 pub use npc::{FieldOccupant, Npc, NpcId};
 mod slots;
-pub(crate) use slots::Board;
+pub use slots::Board;
 mod twin_dragons;
 mod unit;
-use crate::event::RunEvent;
-use crate::{EquipmentBox, RunState};
+use crate::{RunState, event::RunEvent, items::EquipmentBox};
 pub use unit::{Unit, UnitId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,42 +54,24 @@ impl BenchOccupant {
 }
 
 impl RunState {
-    /// 场上角色投影。读取含特殊单位的实际占位请用 [Self::field_slots]。
-    pub fn field(&self) -> &[Option<UnitId>] {
-        self.board.field()
-    }
-    pub fn front(&self) -> &[Option<UnitId>] {
-        self.board.front()
-    }
-    /// 后台的普通角色与召唤角色。检查空位时用 [Self::field_occupant]。
-    pub fn back(&self) -> &[Option<UnitId>] {
-        self.board.back()
-    }
-    pub fn bench(&self) -> &[Option<BenchOccupant>] {
-        self.board.bench()
-    }
-    pub fn overflow(&self) -> &[Option<BenchOccupant>] {
-        self.board.overflow()
-    }
-
     // 商店 11 级的人口已经计入等级，额外开放一个后台格。
     fn slot_bonus(&self, level: u8, extra: u8, paired: bool) -> usize {
         usize::from(level == 11)
             + usize::from(extra)
             + self.effects.population_bonus()
             + usize::from(paired)
-            + self.diamond_population()
+            + self.items.diamond_population()
     }
 
     fn current_slot_bonus(&self) -> usize {
         self.slot_bonus(
-            self.shop_level(),
+            self.economy.level(),
             self.extra_population,
             self.twin_dragons.is_some(),
         )
     }
 
-    /// 当前允许的场格数，包含特殊单位提供的格子。收不回的已占用格仍可通过 [Self::field_slots] 读取。
+    /// 当前允许的场格数，包含特殊单位提供的格子。收不回的已占用格仍可通过 [Board::field_slots] 读取。
     pub fn field_slot_limit(&self) -> usize {
         self.board.capacity(self.current_slot_bonus())
     }
@@ -97,12 +79,12 @@ impl RunState {
     /// 当前允许的总上阵人数，包含特殊单位和腾荒本人。
     pub fn population_limit(&self) -> usize {
         self.field_slot_limit().min(
-            usize::from(self.shop_level())
+            usize::from(self.economy.level())
                 + usize::from(self.extra_population)
                 + self.effects.population_bonus()
                 + usize::from(self.twin_dragons.is_some())
-                + self.diamond_population()
-                + self.npcs().len(),
+                + self.items.diamond_population()
+                + self.board.npcs().len(),
         )
     }
 
@@ -125,14 +107,19 @@ impl RunState {
             .fielded_units()
             .map(|id| self.spotlight_population(id))
             .sum::<usize>()
-            + self.npcs().len();
+            + self.board.npcs().len();
         let excess = fielded.saturating_sub(self.population_limit());
-        excess.max(self.field().len().saturating_sub(self.field_slot_limit()))
+        excess.max(
+            self.board
+                .field()
+                .len()
+                .saturating_sub(self.field_slot_limit()),
+        )
     }
 
     /// 场上超员或备战溢出区仍有角色、箱典时，开战等待玩家处理。
     pub fn has_overflow_occupants(&self) -> bool {
-        self.overflow().iter().any(Option::is_some) || self.field_overflow() != 0
+        self.board.overflow().iter().any(Option::is_some) || self.field_overflow() != 0
     }
 
     /// 传入本局尚未放置的实例，目标为空格。传入 None 可清空该格。
@@ -145,11 +132,11 @@ impl RunState {
         if self.board.has_npc(position) {
             return Err(PositionError::MovementLocked);
         }
-        if unit.is_some_and(|id| !self.has_unit(id) || self.is_summoned(id))
+        if unit.is_some_and(|id| !self.units.contains(id) || self.is_summoned(id))
             || self
                 .board
                 .unit_at(position)
-                .is_some_and(|id| self.is_summoned(id) || self.is_retained(id))
+                .is_some_and(|id| self.is_summoned(id) || self.effects.is_retained(id))
         {
             return Err(PositionError::MovementLocked);
         }
@@ -181,7 +168,7 @@ impl RunState {
     }
 
     fn check_field_entry(&self, field_slot: usize, incoming: UnitId) -> Result<(), PositionError> {
-        debug_assert!(field_slot < self.field().len());
+        debug_assert!(field_slot < self.board.field().len());
         self.check_row(field_slot, incoming)?;
         if self.retreat_blocks(self.unit(incoming).character)
             || self
@@ -192,8 +179,8 @@ impl RunState {
         }
         let character = self.unit(incoming).character;
         self.check_twin_entry(field_slot, incoming)?;
-        let mut others = self.npcs().len();
-        for (slot, occupant) in self.field().iter().enumerate() {
+        let mut others = self.board.npcs().len();
+        for (slot, occupant) in self.board.field().iter().enumerate() {
             if slot != field_slot
                 && let Some(id) = occupant
             {
@@ -229,6 +216,7 @@ impl RunState {
     pub(crate) fn reposition_field(&mut self, i: usize, j: usize) -> Result<(), PositionError> {
         for (from, to) in [(i, j), (j, i)] {
             if let Some(id) = *self
+                .board
                 .field()
                 .get(from)
                 .ok_or(PositionError::LockedFieldSlot)?
@@ -237,7 +225,7 @@ impl RunState {
             }
         }
         self.board.swap(Position::Field(i), Position::Field(j))?;
-        if self.field().len() > self.field_slot_limit() {
+        if self.board.field().len() > self.field_slot_limit() {
             self.sync_field_slots();
         }
         Ok(())
@@ -267,7 +255,7 @@ impl RunState {
             _ => None,
         };
         if let Some((_, Some(BenchOccupant::Unit(outgoing)), _)) = field_change
-            && self.is_retained(outgoing)
+            && self.effects.is_retained(outgoing)
         {
             return Err(PositionError::MovementLocked);
         }
@@ -303,7 +291,7 @@ mod tests {
         );
         assert!(run.set_extra_population(3));
         assert!(run.set_extra_population(0));
-        assert!(run.back().is_empty());
+        assert!(run.board.back().is_empty());
         assert!(run.set_shop_progress(3, 2));
         for i in 0..2 {
             let id = run.insert_unit(Unit {
@@ -313,7 +301,7 @@ mod tests {
             run.set_position(Position::Field(i), Some(id)).unwrap();
         }
         assert!(run.set_shop_progress(1, 0));
-        assert_eq!((run.shop_level(), run.shop_experience()), (1, 0));
+        assert_eq!((run.economy.level(), run.economy.experience()), (1, 0));
         assert!(run.has_overflow_occupants());
         assert!(run.set_extra_population(1));
         assert!(run.set_shop_progress(1, 0));
@@ -321,40 +309,46 @@ mod tests {
         // 删去唯一一颗普通宝钻后，两个后台成员都留在原位。玩家手动撤下一人后回收空格。
         run.add_equipment(crate::items::WEALTH_DIAMOND);
         assert!(run.set_extra_population(0));
-        let unit = run.field()[1].unwrap();
+        let unit = run.board.field()[1].unwrap();
         run.swap_positions(Position::Field(1), Position::Field(4))
             .unwrap();
         let peppy = run.add_npc(1, [None; 3]);
-        assert_eq!(run.field_occupant(5), Some(FieldOccupant::Npc(peppy)));
+        assert_eq!(run.board.field_occupant(5), Some(FieldOccupant::Npc(peppy)));
         run.remove_equipment(0);
-        assert_eq!((run.population_limit(), run.field().len()), (2, 6));
+        assert_eq!((run.population_limit(), run.board.field().len()), (2, 6));
         assert_eq!((run.field_slot_limit(), run.field_overflow()), (5, 1));
         let mut expanded = run.clone();
         let twin = expanded.add_npc(1, [None; 3]);
-        assert_eq!(expanded.field_occupant(6), Some(FieldOccupant::Npc(twin)));
-        assert_eq!(expanded.field_occupant(5), Some(FieldOccupant::Npc(peppy)));
+        assert_eq!(
+            expanded.board.field_occupant(6),
+            Some(FieldOccupant::Npc(twin))
+        );
+        assert_eq!(
+            expanded.board.field_occupant(5),
+            Some(FieldOccupant::Npc(peppy))
+        );
         assert_eq!(expanded.field_overflow(), 1);
         assert!(expanded.set_extra_population(1));
         assert_eq!(expanded.field_overflow(), 0);
         assert!(run.has_overflow_occupants());
-        assert_eq!(run.field()[4], Some(unit));
-        assert_eq!(run.field_occupant(5), Some(FieldOccupant::Npc(peppy)));
-        assert_eq!(run.bench(), &[None]);
-        assert!(run.overflow().is_empty());
+        assert_eq!(run.board.field()[4], Some(unit));
+        assert_eq!(run.board.field_occupant(5), Some(FieldOccupant::Npc(peppy)));
+        assert_eq!(run.board.bench(), &[None]);
+        assert!(run.board.overflow().is_empty());
         run.swap_positions(Position::Field(4), Position::Bench(0))
             .unwrap();
         assert!(!run.has_overflow_occupants());
-        assert_eq!(run.field().len(), 5);
-        assert_eq!(run.field_occupant(4), Some(FieldOccupant::Npc(peppy)));
-        assert_eq!(run.bench()[0], Some(BenchOccupant::Unit(unit)));
+        assert_eq!(run.board.field().len(), 5);
+        assert_eq!(run.board.field_occupant(4), Some(FieldOccupant::Npc(peppy)));
+        assert_eq!(run.board.bench()[0], Some(BenchOccupant::Unit(unit)));
     }
 
     #[test]
     fn short_front_row_cannot_grow_by_requesting_back_slots() {
         let mut run = crate::tests::state();
         assert!(run.set_extra_population(1));
-        assert_eq!(run.front().len(), 1);
-        assert!(run.back().is_empty());
+        assert_eq!(run.board.front().len(), 1);
+        assert!(run.board.back().is_empty());
         assert!(run.set_extra_population(0));
     }
 
@@ -369,19 +363,19 @@ mod tests {
             crate::tests::fixtures(),
         );
         crate::tests::place_front(&mut run);
-        let front = run.front()[0];
+        let front = run.board.front()[0];
         assert!(run.set_extra_population(3));
-        assert_eq!(run.back().len(), 9);
-        assert_eq!(run.front()[0], front);
+        assert_eq!(run.board.back().len(), 9);
+        assert_eq!(run.board.front()[0], front);
         assert!(run.set_extra_population(4));
-        assert_eq!(run.back().len(), 9);
+        assert_eq!(run.board.back().len(), 9);
 
         assert!(run.set_extra_population(0));
         assert_eq!(
             run.swap_positions(Position::Field(0), Position::Overflow(0)),
             Err(PositionError::InvalidSlot)
         );
-        assert_eq!(run.front()[0], front);
+        assert_eq!(run.board.front()[0], front);
     }
 
     #[test]
@@ -436,22 +430,34 @@ mod tests {
                 );
             }
         }
-        assert_eq!(run.field(), &[Some(one), Some(other), None]);
-        assert_eq!(run.bench(), &[Some(crate::BenchOccupant::Unit(two))]);
-        assert_eq!(run.overflow(), &[Some(crate::BenchOccupant::Unit(three))]);
+        assert_eq!(run.board.field(), &[Some(one), Some(other), None]);
+        assert_eq!(
+            run.board.bench(),
+            &[Some(crate::board::BenchOccupant::Unit(two))]
+        );
+        assert_eq!(
+            run.board.overflow(),
+            &[Some(crate::board::BenchOccupant::Unit(three))]
+        );
 
         run.swap_positions(field(0), bench).unwrap();
-        assert_eq!(run.bench(), &[Some(crate::BenchOccupant::Unit(one))]);
-        assert_eq!(run.field()[0], Some(two));
+        assert_eq!(
+            run.board.bench(),
+            &[Some(crate::board::BenchOccupant::Unit(one))]
+        );
+        assert_eq!(run.board.field()[0], Some(two));
         run.swap_positions(bench, field(0)).unwrap();
-        assert_eq!(run.field()[0], Some(one));
+        assert_eq!(run.board.field()[0], Some(one));
         run.swap_positions(field(0), bench).unwrap();
         run.swap_positions(field(0), field(1)).unwrap();
         run.swap_positions(overflow, field(1)).unwrap();
-        assert_eq!(run.field(), &[Some(other), Some(three), None]);
-        assert_eq!(run.overflow(), &[Some(crate::BenchOccupant::Unit(two))]);
+        assert_eq!(run.board.field(), &[Some(other), Some(three), None]);
+        assert_eq!(
+            run.board.overflow(),
+            &[Some(crate::board::BenchOccupant::Unit(two))]
+        );
         run.sell_unit(three);
         run.swap_positions(bench, field(2)).unwrap();
-        assert_eq!(run.field(), &[Some(other), None, Some(one)]);
+        assert_eq!(run.board.field(), &[Some(other), None, Some(one)]);
     }
 }

@@ -1,9 +1,12 @@
 //! 确认时将固定属性和参战奖励绑定到共同效果系统。
 use super::{SpotlightOption, catalog::Rule};
 use crate::{
-    EffectHandle, EffectSource, MemberTarget, RunState,
-    effect::{Effect, MemberRule, Modifier, Participation, Trigger},
-    session::MemberBonuses,
+    RunState,
+    effect::{
+        Effect, EffectHandle, EffectSource, MemberRule, MemberTarget, Modifier, Participation,
+        Trigger,
+    },
+    route::session::MemberBonuses,
 };
 
 impl Rule {
@@ -60,26 +63,24 @@ impl Rule {
             _ => return None,
         })
     }
-}
 
-impl RunState {
-    pub(super) fn bind_spotlight(
-        &mut self,
+    pub(super) fn bind(
+        self,
+        run: &mut RunState,
         selected: SpotlightOption,
-        rule: Rule,
         target: MemberTarget,
     ) -> EffectHandle {
-        let bonuses = selected.bonuses.saturating_add(rule.passive());
+        let bonuses = selected.bonuses.saturating_add(self.passive());
         let member = Effect::Modify(Modifier::Member(MemberRule::Targeted { target, bonuses }));
-        let income = rule
+        let income = self
             .participation()
             .map(|reward| Effect::On(Trigger::Participated(target, reward)));
         let bank = [
             Effect::Modify(Modifier::InterestCap(8)),
             Effect::Modify(Modifier::RefreshPerInterest(15)),
         ];
-        let extra = if rule == Rule::Dream { &bank[..] } else { &[] };
-        self.bind_effects(
+        let extra = if self == Rule::Dream { &bank[..] } else { &[] };
+        run.bind_effects(
             EffectSource::Spotlight(selected.id),
             std::iter::once(&member).chain(income.as_ref()).chain(extra),
         )

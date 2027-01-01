@@ -1,8 +1,8 @@
 //! 商店手刷先按付款方式报价，再随交易提交进度。自动发牌与候选菜单刷新不经过这里。
 use super::{EffectSource, Effects, Variable};
 use crate::{
-    RefreshPayment,
     environment::{CountedRefreshes, UnusedRefreshes},
+    shop::RefreshPayment,
 };
 
 /// 单个来源的一次性手刷目标。达标后的最高价从下一次手刷开始生效。
@@ -73,7 +73,8 @@ impl Effects {
             })
     }
 
-    pub(crate) fn environment_goal(&self) -> Option<u8> {
+    /// 环境 106 和 120 距一次性奖励的剩余刷新次数。领奖后为 0，其他环境返回 None。
+    pub fn refreshes_until_reward(&self) -> Option<u8> {
         self.bindings
             .triggers
             .refresh_goals
@@ -127,8 +128,10 @@ impl Effects {
 mod tests {
     use super::*;
     use crate::{
-        CardPool, EffectSource, Layout, PurchaseError, RunState,
+        Layout, RunState,
+        effect::EffectSource,
         effect::{Effect::On, Trigger::*},
+        shop::{CardPool, PurchaseError},
         tests::catalog,
     };
 
@@ -176,15 +179,15 @@ mod tests {
         // 固定在 8 级起点，让本次 2 经验留在当前等级，单独核对手刷入账。
         assert!(run.set_shop_progress(8, 0));
         run.auto_refresh_shop(|_| 0);
-        assert_eq!(run.refreshes_until_reward(), Some(2));
+        assert_eq!(run.effects.refreshes_until_reward(), Some(2));
         assert_eq!(
             run.buy_shop_refresh(|_| panic!()),
             Err(PurchaseError::InsufficientCoins)
         );
-        assert_eq!(run.refreshes_until_reward(), Some(2));
+        assert_eq!(run.effects.refreshes_until_reward(), Some(2));
         run.buy_shop_refresh_at(0, |_| 0).unwrap();
-        assert_eq!(run.refreshes_until_reward(), Some(1));
-        assert_eq!(run.coins(), 0);
+        assert_eq!(run.effects.refreshes_until_reward(), Some(1));
+        assert_eq!(run.economy.coins(), 0);
         run.set_coins(2);
         let preview = run.preview_shop_refresh(2).unwrap();
         assert_eq!(
@@ -192,26 +195,29 @@ mod tests {
             (50, 50, 2)
         );
         assert!(preview.employee_projector);
-        assert_eq!(run.refreshes_until_reward(), Some(1));
+        assert_eq!(run.effects.refreshes_until_reward(), Some(1));
         assert_eq!(run.shop_refresh_price(), 2);
         let mut crossing = run.clone();
         assert!(crossing.set_shop_progress(1, 0));
         crossing.buy_shop_refresh(|_| 0).unwrap();
-        assert_eq!((crossing.shop_level(), crossing.shop_experience()), (2, 0));
+        assert_eq!(
+            (crossing.economy.level(), crossing.economy.experience()),
+            (2, 0)
+        );
         let mut paused = run.clone();
         paused.set_effect_active(first, false);
         paused.buy_shop_refresh(|_| 0).unwrap();
-        assert_eq!(paused.coins(), 20);
+        assert_eq!(paused.economy.coins(), 20);
         assert_eq!(paused.shop_refresh_price(), 1);
         paused.set_effect_active(first, true);
-        assert_eq!(paused.refreshes_until_reward(), Some(1));
+        assert_eq!(paused.effects.refreshes_until_reward(), Some(1));
         run.buy_shop_refresh(|_| 0).unwrap();
-        assert_eq!(run.coins(), 50);
-        assert_eq!((run.shop_level(), run.shop_experience()), (8, 2));
-        assert_eq!(run.refreshes_until_reward(), Some(0));
+        assert_eq!(run.economy.coins(), 50);
+        assert_eq!((run.economy.level(), run.economy.experience()), (8, 2));
+        assert_eq!(run.effects.refreshes_until_reward(), Some(0));
         assert_eq!(run.shop_refresh_price(), 1);
         run.buy_shop_refresh(|_| 0).unwrap();
-        assert_eq!(run.coins(), 49);
+        assert_eq!(run.economy.coins(), 49);
     }
 
     #[test]

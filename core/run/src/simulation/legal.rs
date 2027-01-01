@@ -3,17 +3,18 @@ use super::{
     ActionError, Decision, DecisionSession, Error, Operation, RunSession, State, StepId, actions,
 };
 use crate::{
-    BenchOccupant, Consumable, EquipmentLocation, Position, ProjectorKind, ReforgeTarget, RunState,
+    Position, RunState,
+    board::BenchOccupant,
     environment::InvestmentQuality,
-    route::NodeKind,
-    session::AttemptId,
+    items::{Consumable, EquipmentLocation, ProjectorKind, ReforgeTarget},
+    route::{NodeKind, session::AttemptId},
     spotlight::{SpotlightError, SpotlightMode},
 };
 
 /// 需要调用方填写参数的操作。每个决策最多开放一类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParameterizedAction {
-    /// 开局可以提交任意有效的 [crate::DifficultyStage]。
+    /// 开局可以提交任意有效的 [crate::shop::DifficultyStage]。
     SetDifficulty,
     /// 备战可推进指定的毫秒数。
     Wait,
@@ -194,7 +195,7 @@ fn candidates(game: &DecisionSession, ops: &mut Vec<Operation>) -> Option<Parame
     let view = game.decision().1;
     let run = game.session().run();
     if view.can_open_crystal() {
-        ops.extend(run.pending_crystals().map(|(id, _)| O::OpenCrystal(id)));
+        ops.extend(run.crystals.pending().map(|(id, _)| O::OpenCrystal(id)));
     }
     match view {
         D::Finished => {}
@@ -234,7 +235,7 @@ fn candidates(game: &DecisionSession, ops: &mut Vec<Operation>) -> Option<Parame
         }
         D::Spotlights { options, .. } => {
             for index in 0..options.len() {
-                for &unit in run.field().iter().flatten() {
+                for unit in run.board.fielded_units() {
                     ops.push(O::ChooseSpotlight { index, unit });
                 }
                 ops.push(O::RefreshSlot(index))
@@ -284,13 +285,15 @@ enum Movement {
 }
 fn swaps(run: &RunState, area: Movement, ops: &mut Vec<Operation>) {
     let mut slots: Vec<_> = run
+        .board
         .field_slots()
         .enumerate()
         .map(|(i, x)| (Position::Field(i), x.is_some()))
         .collect();
     if !matches!(area, Movement::Field) {
         slots.extend(
-            run.bench()
+            run.board
+                .bench()
                 .iter()
                 .enumerate()
                 .map(|(i, x)| (Position::Bench(i), x.is_some())),
@@ -298,7 +301,8 @@ fn swaps(run: &RunState, area: Movement, ops: &mut Vec<Operation>) {
     }
     if matches!(area, Movement::All) {
         slots.extend(
-            run.overflow()
+            run.board
+                .overflow()
                 .iter()
                 .enumerate()
                 .map(|(i, x)| (Position::Overflow(i), x.is_some())),
@@ -325,15 +329,15 @@ fn preparation(game: &DecisionSession, ops: &mut Vec<Operation>) {
         ops.push(O::SkipBattle)
     }
     if game.session().route().current().kind == NodeKind::Reward {
-        if run.treasury().is_some() {
+        if run.companion.treasury().is_some() {
             ops.extend([O::RefreshTreasury, O::ClaimTreasury]);
         } else if game.session().route().tea_due() {
             ops.push(O::TeaBreak);
             ops.extend(run.tea_options().into_iter().skip(1).map(O::TeaOption));
         }
     }
-    ops.extend([O::BuyXp, O::RefreshShop, O::LockShop(!run.shop_locked())]);
-    for (i, offer) in run.offers().iter().enumerate() {
+    ops.extend([O::BuyXp, O::RefreshShop, O::LockShop(!run.shop.locked())]);
+    for (i, offer) in run.shop.offers().iter().enumerate() {
         if offer.is_some() {
             ops.push(O::Buy(i))
         }
@@ -347,7 +351,7 @@ fn preparation(game: &DecisionSession, ops: &mut Vec<Operation>) {
             ops.push(O::RefreshJade);
         }
     }
-    if let Some(shop) = run.trailblaze_shop() {
+    if let Some(shop) = run.traits.trailblaze_shop() {
         if shop.is_open() {
             ops.extend(shop.offers().map(|(i, _)| O::BuyTrailblaze(i)));
             ops.push(O::CloseTrailblaze);
@@ -363,7 +367,8 @@ fn preparation(game: &DecisionSession, ops: &mut Vec<Operation>) {
         ]
         .into_iter()
         .chain(
-            run.owned_spotlights()
+            run.spotlights
+                .owned()
                 .map(|r| SpotlightMode::Reselect(r.handle)),
         )
         .map(O::OpenSpotlight),
@@ -381,10 +386,10 @@ fn preparation(game: &DecisionSession, ops: &mut Vec<Operation>) {
             .map(|(owner, source, _)| O::SacrificeToPhainon { owner, source }),
     );
     if run.s2_tier(crate::traits::DANCE) > 0 {
-        for (i, &left) in run.field().iter().enumerate() {
+        for (i, &left) in run.board.field().iter().enumerate() {
             if let Some(first) = left {
                 ops.extend(
-                    run.field()[i + 1..]
+                    run.board.field()[i + 1..]
                         .iter()
                         .flatten()
                         .map(|&second| O::ChooseDancePartners { first, second }),
@@ -394,15 +399,16 @@ fn preparation(game: &DecisionSession, ops: &mut Vec<Operation>) {
     }
     if run.s2_tier(crate::traits::RANGER) > 0 {
         ops.extend(
-            run.front()
+            run.board
+                .front()
                 .iter()
                 .flatten()
                 .map(|&target| O::ChooseRanger { target }),
         );
     }
-    if run.owned_spotlights().next().is_some() {
-        for &student in run.field().iter().flatten() {
-            for &mentor in run.field().iter().flatten() {
+    if run.spotlights.owned().next().is_some() {
+        for student in run.board.fielded_units() {
+            for mentor in run.board.fielded_units() {
                 if student != mentor {
                     ops.push(O::ChooseMentor { student, mentor });
                 }
@@ -411,8 +417,8 @@ fn preparation(game: &DecisionSession, ops: &mut Vec<Operation>) {
     }
     swaps(run, Movement::All, ops);
     for (places, position) in [
-        (run.bench(), Position::Bench as fn(usize) -> Position),
-        (run.overflow(), Position::Overflow),
+        (run.board.bench(), Position::Bench as fn(usize) -> Position),
+        (run.board.overflow(), Position::Overflow),
     ] {
         for (i, slot) in places.iter().enumerate() {
             if let Some(BenchOccupant::Box(_)) = slot {
@@ -428,13 +434,14 @@ fn preparation(game: &DecisionSession, ops: &mut Vec<Operation>) {
 fn inventory(run: &RunState, ops: &mut Vec<Operation>) {
     use Operation as O;
     let bag = run
+        .items
         .equipment()
         .iter()
         .filter(|piece| piece.location == EquipmentLocation::Bag)
         .map(|piece| piece.instance_id);
     for first in bag.clone() {
         ops.push(O::SellEquipment(first));
-        if run.furnace_uses() > 0 {
+        if run.items.furnace_uses() > 0 {
             ops.push(O::UseFurnace(ReforgeTarget::BagEquipment(first)))
         }
         // 合成成功沿用第一件实例号，两种次序都保留。
@@ -446,14 +453,15 @@ fn inventory(run: &RunState, ops: &mut Vec<Operation>) {
     }
     for (unit, _) in run.units() {
         ops.push(O::Sell(unit));
-        if run.lucky_tokens() > 0 {
+        if run.items.lucky_tokens() > 0 {
             ops.push(O::UseLuckyToken(unit))
         }
-        if run.furnace_uses() > 0 {
+        if run.items.furnace_uses() > 0 {
             ops.push(O::UseFurnace(ReforgeTarget::Character(unit)))
         }
-        if run.removal_wrench_uses() > 0
+        if run.items.removal_wrench_uses() > 0
             || run
+                .items
                 .consumables()
                 .iter()
                 .any(|x| x.kind == Consumable::PrecisionWrench)
@@ -461,13 +469,13 @@ fn inventory(run: &RunState, ops: &mut Vec<Operation>) {
             ops.push(O::UseWrench(unit))
         }
         for kind in ProjectorKind::ALL {
-            if run.projector_uses(kind) > 0 {
+            if run.items.projector_uses(kind) > 0 {
                 ops.push(O::UseProjector { kind, target: unit })
             }
         }
         ops.extend(bag.clone().map(|instance| O::Equip { instance, unit }));
     }
-    for item in run.aha_bag() {
+    for item in run.items.aha_bag() {
         let instance = item.instance_id;
         ops.push(O::EquipAha(instance));
         ops.extend(
@@ -475,18 +483,18 @@ fn inventory(run: &RunState, ops: &mut Vec<Operation>) {
                 .map(|(unit, _)| O::EquipAhaOnCharacter { instance, unit }),
         );
     }
-    for item in run.consumables() {
+    for item in run.items.consumables() {
         let id = item.id;
         match item.kind {
             Consumable::PrivilegeCard | Consumable::ChamberCard => {
-                ops.extend(run.equipment().iter().map(|piece| O::UsePrivilege {
+                ops.extend(run.items.equipment().iter().map(|piece| O::UsePrivilege {
                     card: id,
                     instance: piece.instance_id,
                 }));
             }
             Consumable::AhaRemovalWrench => ops.push(O::UseAhaWrench(id)),
             Consumable::AhaPrivilegeCard | Consumable::AhaFurnace => {
-                for piece in run.aha_slots().iter().flatten() {
+                for piece in run.traits.aha_slots().iter().flatten() {
                     let target = piece.instance_id;
                     if item.kind == Consumable::AhaPrivilegeCard {
                         ops.push(O::UseAhaPrivilege { card: id, target })
@@ -504,7 +512,7 @@ fn inventory(run: &RunState, ops: &mut Vec<Operation>) {
                 }
             }
             Consumable::ChimeraProjector | Consumable::ChimeraSnack => {
-                if let Some(garden) = run.garden() {
+                if let Some(garden) = run.traits.garden() {
                     for &target in garden.residents() {
                         let action = O::UseGardenItem { item: id, target };
                         if !ops.contains(&action) {

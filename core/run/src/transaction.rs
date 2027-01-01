@@ -1,7 +1,12 @@
 //! 各类操作的预检与提交。
 mod grant;
-use crate::affix::{BAD_START, FINANCING_CRISIS, GROWING_PAINS};
-use crate::effect::ShopReward;
+use crate::{
+    RunState,
+    affix::{BAD_START, FINANCING_CRISIS, GROWING_PAINS},
+    effect::ShopReward,
+    generated_run_catalog::economy::XP_PER_PURCHASE,
+    shop::{BuyXpError, PurchaseError, SHOP_XP_PRICE},
+};
 pub(crate) use grant::ExtraChoice;
 
 /// 本次购买经验支付的资源和数量。
@@ -11,15 +16,10 @@ pub enum ShopXpPrice {
     Health(u32),
 }
 
-use crate::{
-    BuyXpError, PurchaseError, RunState, SHOP_XP_PRICE,
-    generated_run_catalog::economy::XP_PER_PURCHASE,
-};
-
 const NORMAL_LEVEL_CAP: u8 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Economy {
+pub struct Economy {
     coins: u32,
     level: u8,
     experience: u32,
@@ -28,23 +28,6 @@ pub(crate) struct Economy {
 }
 
 impl Economy {
-    fn advance(&mut self, run: &RunState, xp: u32) -> u32 {
-        if xp == 0 || self.level >= run.shop_level_cap() {
-            return 0;
-        }
-        (self.level, self.experience) = run.progress_after_xp(xp);
-        if self.level >= 9 {
-            self.financing_left = 0;
-        }
-        if self.level > run.shop_level() {
-            run.effects.level_income(self.level).saturating_add(
-                run.effects
-                    .level_gold(self.level.saturating_sub(run.shop_level())),
-            )
-        } else {
-            0
-        }
-    }
     pub(crate) fn new() -> Self {
         Self {
             coins: 0,
@@ -52,6 +35,50 @@ impl Economy {
             experience: 0,
             refreshes: 0,
             financing_left: 0,
+        }
+    }
+
+    pub(crate) fn count_manual_refresh(&mut self) {
+        self.financing_left = self.financing_left.saturating_sub(1);
+    }
+
+    pub fn coins(&self) -> u32 {
+        self.coins
+    }
+
+    pub(crate) fn credit(&mut self, gold: u32) {
+        self.coins = self.coins().saturating_add(gold);
+    }
+
+    pub fn level(&self) -> u8 {
+        self.level
+    }
+
+    pub fn experience(&self) -> u32 {
+        self.experience
+    }
+
+    pub(crate) fn grant_free_refreshes(&mut self, count: u32) {
+        self.refreshes = self.refreshes.saturating_add(count);
+    }
+
+    fn advance(&mut self, amount: u32, cap: u8, difficulty: crate::Difficulty) {
+        if amount == 0 || self.level >= cap {
+            return;
+        }
+        let mut xp = u64::from(self.experience) + u64::from(amount);
+        let curve = difficulty.xp_curve();
+        while self.level < cap {
+            let required = u64::from(curve[usize::from(self.level - 1)]);
+            if xp < required {
+                break;
+            }
+            xp -= required;
+            self.level += 1;
+        }
+        self.experience = if self.level == cap { 0 } else { xp as u32 };
+        if self.level >= 9 {
+            self.financing_left = 0;
         }
     }
 }
@@ -76,9 +103,9 @@ impl Prepared {
         self.next.coins
     }
     pub(crate) fn commit(self, run: &mut RunState) {
-        let level = run.shop_level();
+        let level = run.economy.level();
         run.economy = self.next;
-        run.record_spending(self.spend);
+        run.effects.record_spending(self.spend);
         if self.next.level > level {
             run.level_changed(level, self.next.level);
         }
@@ -88,7 +115,7 @@ impl Prepared {
 impl Changes {
     /// 调用方已检查可用余额和免费次数。按支付、发放、升级的顺序合并变化。
     pub(crate) fn prepare(self, run: &RunState) -> Prepared {
-        self.prepare_with_balance(run, run.coins())
+        self.prepare_with_balance(run, run.economy.coins())
     }
 
     // 资源交换可以指定新的起始余额，只有真实付款参与购物支出累计。
@@ -98,7 +125,8 @@ impl Changes {
             .refreshes
             .saturating_sub(u32::from(self.use_refresh))
             .saturating_add(self.refreshes);
-        let reward = next.advance(run, self.xp);
+        next.advance(self.xp, run.shop_level_cap(), run.shop.difficulty());
+        let reward = run.effects.level_income(run.economy.level(), next.level);
         next.coins = balance
             .saturating_sub(self.spend)
             .saturating_add(self.gold)
@@ -112,7 +140,10 @@ impl Changes {
 
 impl RunState {
     pub(crate) fn apply_opening_affixes(&mut self) {
-        if self.opening_affix(BAD_START) {
+        if self
+            .environment()
+            .is_some_and(|env| env.opening_affix(BAD_START))
+        {
             self.spend_health(20);
         }
         if self.has_affix(FINANCING_CRISIS) {
@@ -126,23 +157,14 @@ impl RunState {
             .then_some(self.economy.financing_left)
     }
 
-    pub(crate) fn count_manual_refresh(&mut self) {
-        self.economy.financing_left = self.economy.financing_left.saturating_sub(1);
-    }
-
-    pub fn coins(&self) -> u32 {
-        self.economy.coins
-    }
     /// 恢复局面余额，保留消费记录。
     pub fn set_coins(&mut self, coins: u32) {
         self.economy.coins = coins;
     }
-    pub(crate) fn credit(&mut self, gold: u32) {
-        self.economy.coins = self.coins().saturating_add(gold);
-    }
+
     // 交换不记作购物消费。新余额取交换前生命，生命按存活下限和上限截断。
     fn exchange_balance(&self, health: &mut crate::Health) -> u32 {
-        health.current = self.coins().max(1).min(health.maximum);
+        health.current = self.economy.coins().max(1).min(health.maximum);
         self.health.current
     }
 
@@ -174,12 +196,12 @@ impl RunState {
     pub(crate) fn spend_health(&mut self, cost: u32) {
         let loss = self.health.lose_outside_battle(cost);
         let gold = self.queue_loss_rewards(loss);
-        self.credit(gold);
+        self.economy.credit(gold);
     }
 
     pub(crate) fn pay_checked(&mut self, price: u32) {
         self.economy.coins = self.economy.coins.saturating_sub(price);
-        self.record_spending(price);
+        self.effects.record_spending(price);
     }
 
     pub(crate) fn pay_for_units(
@@ -188,13 +210,14 @@ impl RunState {
         count: u32,
         spend: u32,
     ) -> Result<(), PurchaseError> {
-        if self.coins() < spend {
+        if self.economy.coins() < spend {
             return Err(PurchaseError::InsufficientCoins);
         }
         let (mut gold, xp) = self.effects.purchase_rewards(cost, count);
         if cost == 5 {
             gold = gold.saturating_add(
-                self.shop_effects()
+                self.shop
+                    .effects()
                     .cashback_purchases
                     .min(count)
                     .saturating_mul(2),
@@ -212,23 +235,14 @@ impl RunState {
         Ok(())
     }
 
-    pub fn shop_level(&self) -> u8 {
-        self.economy.level
-    }
-    pub fn shop_experience(&self) -> u32 {
-        self.economy.experience
-    }
     // 经验十人档直接突破自然上限，仍遵守投资指定的上限。跨级奖励统一按旧等级结算。
     pub(crate) fn ascend_shop(&mut self) {
-        let old = self.shop_level();
+        let old = self.economy.level();
         let next = self.effects.shop().level_cap.unwrap_or(11);
-        self.credit(99);
+        self.economy.credit(99);
         if next > old && self.set_shop_progress(next, 0) {
-            let income = self
-                .effects
-                .level_income(next)
-                .saturating_add(self.effects.level_gold(next - old));
-            self.credit(income);
+            let income = self.effects.level_income(old, next);
+            self.economy.credit(income);
             self.level_changed(old, next);
         }
     }
@@ -239,19 +253,19 @@ impl RunState {
             .shop()
             .level_cap
             .unwrap_or(NORMAL_LEVEL_CAP)
-            .max(self.shop_level())
+            .max(self.economy.level())
     }
 
     /// 当前等级升到下一级需要的总经验。到顶后返回 None。
     pub fn shop_xp_to_next(&self) -> Option<u32> {
-        if self.shop_level() >= self.shop_level_cap() {
+        if self.economy.level() >= self.shop_level_cap() {
             return None;
         }
-        self.difficulty().xp_to_next(self.shop_level())
+        self.shop.difficulty().xp_to_next(self.economy.level())
     }
 
     pub(crate) fn enforce_level_cap(&mut self, cap: u8) {
-        if self.shop_level() >= cap {
+        if self.economy.level() >= cap {
             self.economy.level = cap;
             self.economy.experience = 0;
             self.sync_field_slots();
@@ -282,7 +296,7 @@ impl RunState {
     /// 随机奖励通过 [Self::resolve_shop_rewards] 结算。
     pub fn add_shop_xp(&mut self, amount: u32) -> (u8, u32) {
         self.grant_income(0, amount);
-        (self.shop_level(), self.shop_experience())
+        (self.economy.level(), self.economy.experience())
     }
 
     pub(crate) fn grant_income(&mut self, gold: u32, xp: u32) {
@@ -294,26 +308,11 @@ impl RunState {
         .prepare(self)
         .commit(self);
     }
-    fn progress_after_xp(&self, amount: u32) -> (u8, u32) {
-        let mut level = self.economy.level;
-        let mut xp = u64::from(self.economy.experience) + u64::from(amount);
-        let curve = self.difficulty().xp_curve();
-        let cap = self.shop_level_cap();
-        while level < cap {
-            let required = u64::from(curve[usize::from(level - 1)]);
-            if xp < required {
-                break;
-            }
-            xp -= required;
-            level += 1;
-        }
-        (level, if level == cap { 0 } else { xp as u32 })
-    }
 
     /// 当前投资组合下购买一次经验的价格。生命支付优先于金币折扣。
     /// 按生命计价时，保留最后 1 点生命后须能足额支付。
     pub fn shop_xp_price(&self) -> ShopXpPrice {
-        let discount = self.effects.shop().discount[usize::from(self.shop_level() - 1)];
+        let discount = self.effects.shop().discount[usize::from(self.economy.level() - 1)];
         self.xp_price_at(SHOP_XP_PRICE.saturating_sub(discount.into()))
     }
     fn xp_price_at(&self, coins: u32) -> ShopXpPrice {
@@ -332,7 +331,11 @@ impl RunState {
             ShopXpPrice::Coins(amount) => amount,
             ShopXpPrice::Health(_) => 0,
         };
-        u32::from(self.shop_level() >= 8 && self.coins() > payment && self.has_affix(GROWING_PAINS))
+        u32::from(
+            self.economy.level() >= 8
+                && self.economy.coins() > payment
+                && self.has_affix(GROWING_PAINS),
+        )
     }
 
     /// 按当前价格购买经验。需要发牌时用 [Self::resolve_shop_rewards] 结算，或直接用 [Self::buy_shop_xp_with]。
@@ -349,15 +352,15 @@ impl RunState {
     /// 随机源接收正整数上界，返回从零开始且小于上界的下标。
     ///
     /// ```
-    /// use run_core::{CharacterCatalog, Layout, RunState, ShopXpPrice};
+    /// use run_core::{Layout, RunState, board::CharacterCatalog, transaction::ShopXpPrice};
     /// let catalog = CharacterCatalog::new(std::array::from_fn(|_| vec![]));
     /// let mut run = RunState::empty(Layout { offers: 5, field: 1, bench: 1 }, catalog.into());
     /// run.set_coins(10);
     /// run.set_shop_progress(4, 5);
     /// assert_eq!(run.shop_xp_price(), ShopXpPrice::Coins(4));
     /// assert_eq!(run.buy_shop_xp_with(|_| 0), Ok((5, 3)));
-    /// assert_eq!(run.coins(), 6);
-    /// assert!(!run.has_pending_shop_rewards());
+    /// assert_eq!(run.economy().coins(), 6);
+    /// assert!(!run.effects().has_pending_shop_rewards());
     /// ```
     pub fn buy_shop_xp_with(
         &mut self,
@@ -368,10 +371,10 @@ impl RunState {
         Ok(result)
     }
     fn purchase_xp(&mut self, price: ShopXpPrice) -> Result<(u8, u32), BuyXpError> {
-        if self.has_pending_shop_rewards() {
+        if self.effects.has_pending_shop_rewards() {
             return Err(BuyXpError::PendingShopRewards);
         }
-        if self.shop_level() >= self.shop_level_cap() {
+        if self.economy.level() >= self.shop_level_cap() {
             return Err(BuyXpError::AtLevelCap);
         }
         let mut changes = Changes {
@@ -380,7 +383,7 @@ impl RunState {
         };
         match price {
             ShopXpPrice::Coins(n) => {
-                if self.coins() < n {
+                if self.economy.coins() < n {
                     return Err(BuyXpError::InsufficientCoins);
                 }
                 changes.spend = n;
@@ -401,7 +404,7 @@ impl RunState {
         if self.effects.shop().promote {
             self.effects.enqueue_shop(ShopReward::Promote);
         }
-        Ok((self.shop_level(), self.shop_experience()))
+        Ok((self.economy.level(), self.economy.experience()))
     }
     pub(crate) fn clear_shop_refreshes(&mut self) {
         self.economy.refreshes = 0;
@@ -413,7 +416,10 @@ impl RunState {
             .refreshes
             .saturating_add(self.effects.plane_credits())
     }
-    pub(crate) fn grant_free_refreshes(&mut self, count: u32) {
-        self.economy.refreshes = self.economy.refreshes.saturating_add(count);
+
+    pub(crate) fn elapse_free_refreshes(&mut self, ms: u32) {
+        if self.effects.expire_refreshes(ms) {
+            self.clear_shop_refreshes();
+        }
     }
 }

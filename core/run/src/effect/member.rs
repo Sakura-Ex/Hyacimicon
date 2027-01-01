@@ -1,6 +1,21 @@
 //! 投资、光环等来源提供的单个成员加成。复用战斗名单已展开的装备和临时星级。
 use super::{MemberRule, Variable};
-use crate::{Equipment, RunState, UnitId, session::MemberBonuses};
+use crate::{CharacterId, RunState, UnitId, items::Equipment, route::session::MemberBonuses};
+
+/// 百分之一百分点，1.5% 记为 150。
+#[derive(Clone, Copy)]
+pub(crate) struct BasisPoints(pub(crate) u16);
+
+impl BasisPoints {
+    pub(crate) fn power(self, stacks: u16) -> MemberBonuses {
+        let value = u32::from(self.0) * u32::from(stacks);
+        MemberBonuses {
+            power: (value / 100).min(u32::from(u16::MAX)) as u16,
+            power_basis_points: (value % 100) as u8,
+            ..MemberBonuses::ZERO
+        }
+    }
+}
 
 /// 角色效果的匹配条件。按开战时的实际角色匹配，避免把加成留在原格。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,7 +27,7 @@ pub enum MemberTarget {
     /// 本局当前费用，随角色升费变化。
     Cost(u8),
     /// 当前已激活羁绊中的成员，包括通过星徽或额外羁绊加入的角色。
-    ActiveTrait(crate::TraitId),
+    ActiveTrait(crate::traits::TraitId),
 }
 
 impl MemberTarget {
@@ -22,7 +37,7 @@ impl MemberTarget {
             Self::Unit(unit) => unit == id,
             Self::ActiveTrait(group) => {
                 !run.is_summoned(id)
-                    && run.trait_status(group).active_threshold > 0
+                    && run.traits.status(group).active_threshold > 0
                     && run.belongs_to(run.unit(id).character, group)
             }
             Self::Cost(cost) => {
@@ -37,7 +52,7 @@ impl RunState {
     /// 预览该角色的静态加成，队伍部分由 investment_bonuses 提供。
     /// 遇强则强按签发难度计入战斗名单，实时强度由光环战斗规则计算。
     pub fn member_investment_bonuses(&self, id: UnitId) -> Option<MemberBonuses> {
-        if !self.field().contains(&Some(id)) {
+        if !self.board.field().contains(&Some(id)) {
             return None;
         }
         let temporary = self.spotlight_promotions();
@@ -54,7 +69,7 @@ impl RunState {
         id: UnitId,
         stars: u8,
         gear: &[Equipment],
-        temporary: &[crate::session::BattlePromotion],
+        temporary: &[crate::route::session::BattlePromotion],
         temporary_gear: &[Equipment],
     ) -> MemberBonuses {
         let mut b = self.spotlight_bonuses(id, stars, gear, temporary, temporary_gear);
@@ -63,7 +78,7 @@ impl RunState {
         for &rule in &effects.bindings.modifiers.members {
             match rule {
                 MemberRule::FrontEidolons(n) => {
-                    if self.front().contains(&Some(id)) && !self.is_summoned(id) {
+                    if self.board.front().contains(&Some(id)) && !self.is_summoned(id) {
                         b.eidolon_bonus = b.eidolon_bonus.saturating_add(n);
                     }
                 }
@@ -112,7 +127,10 @@ impl RunState {
         let Some((count, bonuses)) = self.effects.bindings.modifiers.row_power else {
             return;
         };
-        for (row, power) in [self.front(), self.back()].into_iter().zip(bonuses) {
+        for (row, power) in [self.board.front(), self.board.back()]
+            .into_iter()
+            .zip(bonuses)
+        {
             let candidates = row
                 .iter()
                 .flatten()
@@ -139,9 +157,9 @@ impl RunState {
         if amount == 0 {
             return;
         }
-        for index in 0..self.equipment().len() {
-            let piece = self.equipment()[index];
-            if let crate::EquipmentLocation::Equipped { unit, .. } = piece.location
+        for index in 0..self.items.equipment().len() {
+            let piece = self.items.equipment()[index];
+            if let crate::items::EquipmentLocation::Equipped { unit, .. } = piece.location
                 && self.items.is_diamond(piece.definition_id)
             {
                 self.effects.add_diamond_damage(unit, amount);
@@ -151,7 +169,7 @@ impl RunState {
 
     pub(super) fn different_equipment(&self, temporary: &[Equipment]) -> u16 {
         let mut definitions = Vec::new();
-        for &id in self.field().iter().flatten() {
+        for id in self.board.fielded_units() {
             for e in self.battle_equipment_with(id, temporary) {
                 if !definitions.contains(&e.definition_id) {
                     definitions.push(e.definition_id);
@@ -159,6 +177,37 @@ impl RunState {
             }
         }
         definitions.len().min(u16::MAX as usize) as u16
+    }
+
+    pub(crate) fn field_holder(&self, target: MemberTarget) -> Option<UnitId> {
+        self.board
+            .fielded_units()
+            .find(|&id| target.matches(id, self))
+    }
+
+    pub(crate) fn field_character(&self, target: MemberTarget) -> Option<CharacterId> {
+        self.field_holder(target).map(|id| self.unit(id).character)
+    }
+
+    pub(crate) fn triple_conditions(
+        &self,
+        character: CharacterId,
+        stars: u8,
+        gear: &[Equipment],
+    ) -> u16 {
+        u16::from(stars == 3)
+            + u16::from(self.character_cost(character) == 3)
+            + u16::from(gear.len() == 3)
+    }
+
+    pub(crate) fn field_material_count(&self, material: u32, temporary: &[Equipment]) -> u16 {
+        self.board
+            .fielded_units()
+            .map(|unit| {
+                let gear = self.battle_equipment_with(unit, temporary);
+                self.items.worn_material_count(unit, &gear, material)
+            })
+            .sum()
     }
 }
 impl super::Effects {

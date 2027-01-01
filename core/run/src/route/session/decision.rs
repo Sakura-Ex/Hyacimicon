@@ -1,4 +1,16 @@
 //! 每次只接受当前局面的一次输入。候选由调用方给出，局内只保留已展示的这一组。
+mod draw;
+mod encounter;
+mod menus;
+mod preparation;
+mod preview;
+mod spotlight;
+#[cfg(test)]
+mod tests;
+
+pub use draw::InvestmentDrawError;
+pub use encounter::EncounterPool;
+
 use super::{
     AttemptId, BattleReport, BattleStart, CrystalDrop, CrystalId, FinishNodeError,
     GrantedCrystalReward, InvestmentChoiceError, MatchSession, NodeResult, NodeSettlement,
@@ -6,24 +18,16 @@ use super::{
     WrongRouteStage,
 };
 use crate::{
-    BuyXpError, CharacterId, CrystalQuality, InvestmentCrystal, InvestmentId, PurchaseError,
-    TraitId, UnitId, environment::InvestmentRequirements,
+    CharacterId, UnitId,
+    environment::InvestmentRequirements,
+    items::{CrystalQuality, InvestmentCrystal},
+    route::InvestmentId,
+    shop::{BuyXpError, PurchaseError},
+    spotlight::{SpotlightError, SpotlightMode, SpotlightOption},
+    traits::TraitId,
 };
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use crate::spotlight::{SpotlightError, SpotlightMode, SpotlightOption};
-mod draw;
-mod encounter;
-mod menus;
-pub use draw::InvestmentDrawError;
-pub use encounter::EncounterPool;
 use menus::Menu;
-mod preparation;
-mod preview;
-mod spotlight;
-
-#[cfg(test)]
-mod tests;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 本次输入的局面编号。成功后换号，拒绝后可用原号重试。复制局面会分配独立编号。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,7 +75,7 @@ impl SupplyGroup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision<'a> {
     /// 合成三星或战败触发额外重选。先展示光环候选，确认后恢复备战。
-    NeedSpotlightReselection(crate::EffectHandle),
+    NeedSpotlightReselection(crate::effect::EffectHandle),
     /// 遭遇的两个可选难度，从左至右升序。整组最多刷新一次。
     Encounters {
         options: [u8; 2],
@@ -91,16 +95,16 @@ pub enum Decision<'a> {
         can_open_crystal: bool,
     },
     /// 选择招聘对象，达到五人档后每次招聘可以刷新一次。
-    Chimeras(crate::Recruitment),
+    Chimeras(crate::traits::Recruitment),
     /// 千星宝库。可刷新一次，整组领取后返回原节点。
-    ChamberTreasury(crate::ChamberVault),
+    ChamberTreasury(crate::traits::ChamberVault),
     /// 银狼 LV.999 的当前星级。按升星顺序逐轮确认。
     SilverWolf {
         star: u8,
-        options: [crate::ConsoleId; 2],
+        options: [crate::traits::ConsoleId; 2],
     },
     /// 克拉拉首轮三选一，后续通常有四项。标价由改装表提供。
-    Svarog(&'a [crate::EnhancementId]),
+    Svarog(&'a [crate::board::EnhancementId]),
     /// 阿哈大悦的四种简易装备。
     AhaTemplates([u32; 4]),
     Preparation,
@@ -238,35 +242,35 @@ pub enum Action<'a> {
     Buy(usize),
     /// 选中奇美拉并消耗匹配的奇美拉投影仪或零食。
     UseGardenItem {
-        item: crate::ConsumableId,
-        target: crate::Chimera,
+        item: crate::items::ConsumableId,
+        target: crate::traits::Chimera,
     },
     /// 本节点首次开店时揭示货位。
     OpenTrailblaze,
     BuyTrailblaze(usize),
-    BuyJade(crate::JadeSku),
+    BuyJade(crate::traits::JadeSku),
     RefreshJade,
     CloseTrailblaze,
     BuyAha,
     /// 将专属栏的一件装备穿给阿哈。
-    EquipAha(crate::AhaEquipmentId),
+    EquipAha(crate::items::AhaEquipmentId),
     /// 将专属栏的一件装备穿给普通角色，需持有独乐乐不如众乐乐。
     EquipAhaOnCharacter {
-        instance: crate::AhaEquipmentId,
+        instance: crate::items::AhaEquipmentId,
         unit: UnitId,
     },
-    UseAhaWrench(crate::ConsumableId),
+    UseAhaWrench(crate::items::ConsumableId),
     UseAhaPrivilege {
-        card: crate::ConsumableId,
-        target: crate::AhaEquipmentId,
+        card: crate::items::ConsumableId,
+        target: crate::items::AhaEquipmentId,
     },
     ViewAhaFurnace {
-        furnace: crate::ConsumableId,
-        target: crate::AhaEquipmentId,
+        furnace: crate::items::ConsumableId,
+        target: crate::items::AhaEquipmentId,
     },
     UseAhaFurnace {
-        furnace: crate::ConsumableId,
-        target: crate::AhaEquipmentId,
+        furnace: crate::items::ConsumableId,
+        target: crate::items::AhaEquipmentId,
         choice: usize,
     },
     RefreshChimeras,
@@ -278,13 +282,13 @@ pub enum Action<'a> {
     SellEquipment(u32),
     /// 在正常备战阶段对指定角色使用一枚投影仪。
     UseProjector {
-        kind: crate::ProjectorKind,
+        kind: crate::items::ProjectorKind,
         target: UnitId,
     },
     /// 优先用精密扳手卸下指定角色的装备。
     UseWrench(UnitId),
     /// 用普通冶金炉重铸部品栏装备或指定角色穿戴的装备。
-    UseFurnace(crate::ReforgeTarget),
+    UseFurnace(crate::items::ReforgeTarget),
     /// 从该角色的推荐装备中抽取四件，使用 Choose 选一件放入部品栏。
     UseLuckyToken(UnitId),
     /// 使用部品栏中两件装备的实例编号合成。
@@ -299,7 +303,7 @@ pub enum Action<'a> {
     ChooseBox(Position, usize),
     /// 消耗指定普通特权卡升级装备，产物回到部品栏。
     UsePrivilege {
-        card: crate::ConsumableId,
+        card: crate::items::ConsumableId,
         instance: u32,
     },
     /// 将一张符合条件的卡转化为场上白厄的永久薪火。
@@ -425,8 +429,8 @@ impl MatchSession {
     /// 结清恢复局面时已触发的商店奖励，开始按当前决策推进。
     ///
     /// ```
-    /// use run_core::{CharacterCatalog, Layout, RunState, route::RouteProgress};
-    /// use run_core::session::{Action, ActionError, Decision, MatchSession};
+    /// use run_core::{Layout, RunState, route::RouteProgress, board::CharacterCatalog};
+    /// use run_core::route::session::{Action, ActionError, Decision, MatchSession};
     /// let catalog = CharacterCatalog::new([vec![], vec![], vec![], vec![], vec![]]);
     /// let run = RunState::empty(Layout { offers: 3, field: 4, bench: 2 }, catalog.into());
     /// let session = MatchSession::new(run, RouteProgress::default()).unwrap();
@@ -434,7 +438,7 @@ impl MatchSession {
     /// let (id, decision) = game.decision();
     /// assert_eq!(decision, Decision::Preparation);
     /// game.step(id, Action::LockShop(true), |_| 0).unwrap();
-    /// assert!(game.session().run().shop_locked());
+    /// assert!(game.session().run().shop().locked());
     /// assert!(matches!(game.step(id, Action::LockShop(false), |_| 0), Err(ActionError::StaleDecision)));
     /// ```
     pub fn into_decisions(mut self, mut below: impl FnMut(usize) -> usize) -> DecisionSession {
@@ -442,7 +446,7 @@ impl MatchSession {
             run.sync_chamber(&mut below);
             run.resolve_shop_rewards(&mut below);
             run.open_character_offers(&mut below);
-            run.open_recruitment(below);
+            run.traits.open_recruitment(below);
         }
         DecisionSession {
             session: self,
@@ -476,7 +480,7 @@ impl DecisionSession {
             route.stage(),
             crate::route::RouteStage::Finished | crate::route::RouteStage::SupplyChoice
         ) || route.tea_due()
-            || game.run().treasury().is_some()
+            || game.run().companion.treasury().is_some()
         {
             return None;
         }
@@ -505,8 +509,8 @@ impl DecisionSession {
         if let Some((star, options)) = run.console_offer() {
             return Decision::SilverWolf { star, options };
         }
-        if run.has_svarog_offer() {
-            return Decision::Svarog(run.svarog_choices());
+        if run.traits.has_svarog_offer() {
+            return Decision::Svarog(run.traits.svarog_choices());
         }
         if let Some(options) = run.aha_templates() {
             return Decision::AhaTemplates(options);
@@ -531,26 +535,26 @@ impl DecisionSession {
                 .filter(|_| run.has_spotlight_target())
                 .map_or(Decision::Preparation, Decision::NeedSpotlightReselection),
         };
-        if let Some(crystal) = run.next_investment_crystal() {
+        if let Some(crystal) = run.crystals.next_investment() {
             return Decision::InvestmentCrystal(crystal);
         }
-        if run.pending_loot() != 0 {
+        if run.crystals.pending_loot() != 0 {
             return Decision::Loot {
-                remaining: run.pending_loot(),
+                remaining: run.crystals.pending_loot(),
             };
         }
-        if let Some(source) = run.pending_mining().next() {
+        if let Some(source) = run.crystals.pending_mining().next() {
             return Decision::Mining { source };
         }
         if self.menu.is_none()
             && matches!(stage, Decision::Preparation)
-            && let Some(vault) = run.chamber_vault()
+            && let Some(vault) = run.traits.chamber_vault()
         {
             return Decision::ChamberTreasury(vault);
         }
         if self.menu.is_none()
             && matches!(stage, Decision::Preparation)
-            && let Some(offer) = run.recruitment()
+            && let Some(offer) = run.traits.recruitment()
         {
             return Decision::Chimeras(offer);
         }
@@ -587,7 +591,7 @@ impl DecisionSession {
             run.check_contract(false);
             run.resolve_shop_rewards(&mut below);
             run.open_character_offers(&mut below);
-            run.open_recruitment(below);
+            run.traits.open_recruitment(below);
         }
         self.id.step += 1;
         Ok(result)
@@ -768,6 +772,7 @@ impl DecisionSession {
             (D::Chimeras(_), A::RefreshChimeras) => {
                 self.session
                     .run
+                    .traits
                     .refresh_recruitment(below)
                     .ok_or(E::RefreshUnavailable)?;
             }

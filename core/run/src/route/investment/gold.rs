@@ -1,12 +1,15 @@
-use crate::Consumable::{EmployeeProjector, PerfectProjector};
-use crate::EquipmentKind::{Basic, StarEmblem};
 use crate::effect::{
     Buff::*, Effect, Effect::*, EntryAction::*, EntryCondition::*, MemberRule::*, Modifier::*,
     Replacement::*, Reward::*, StatReward::*, TeamRule::*, Trigger::*,
 };
-use crate::environment::InvestmentQuality::{Prismatic, Silver};
-use crate::route::NodeKind::Boss;
-use crate::session::MemberBonuses;
+use crate::{
+    environment::InvestmentQuality::{Prismatic, Silver},
+    items::{
+        Consumable::{EmployeeProjector, PerfectProjector},
+        EquipmentKind::{Basic, StarEmblem},
+    },
+    route::{NodeKind::Boss, session::MemberBonuses},
+};
 
 /// 定期福利。
 pub(super) const fn regular_benefits(now: u8, each: u8) -> [Effect; 2] {
@@ -219,7 +222,7 @@ pub(super) const fn peace_pistol(item: u32, power: u8, energy: u8) -> [Effect; 3
 /// 回收计划。
 pub(super) const fn recycling(advanced: u8, nodes: u8, basic: u8) -> [Effect; 3] {
     [
-        Grant(Random(crate::EquipmentKind::Advanced, advanced)),
+        Grant(Random(crate::items::EquipmentKind::Advanced, advanced)),
         On(AfterNodes(nodes, Random(Basic, basic))),
         Replace(DisassembleOnSale),
     ]
@@ -227,7 +230,7 @@ pub(super) const fn recycling(advanced: u8, nodes: u8, basic: u8) -> [Effect; 3]
 /// 升级锅炉。
 pub(super) const fn upgrade_furnace(n: u8) -> [Effect; 2] {
     [
-        Grant(Item(crate::Consumable::Furnace, n)),
+        Grant(Item(crate::items::Consumable::Furnace, n)),
         Replace(UpgradeBasic),
     ]
 }
@@ -235,7 +238,7 @@ pub(super) const fn upgrade_furnace(n: u8) -> [Effect; 2] {
 pub(super) const fn secret_tome(count: u8, gold: u8) -> [Effect; 2] {
     [
         Gold(gold),
-        Grant(Boxes(crate::EquipmentBoxKind::StarEmblem, count)),
+        Grant(Boxes(crate::items::EquipmentBoxKind::StarEmblem, count)),
     ]
 }
 /// 全武行。
@@ -265,7 +268,7 @@ pub(super) const fn peppy_diamond() -> [Effect; 2] {
 pub(super) const fn aha_delight(damage: u8, choices: u8, boxes: u8) -> [Effect; 2] {
     [
         Replace(AhaTemplates { damage, choices }),
-        Grant(Boxes(crate::EquipmentBoxKind::Basic, boxes)),
+        Grant(Boxes(crate::items::EquipmentBoxKind::Basic, boxes)),
     ]
 }
 /// 人海战术。
@@ -357,7 +360,7 @@ pub(super) const fn shining_diamond(diamond: u32, count: u8, nodes: u8) -> [Effe
         Grant(Equipment(diamond, count)),
         On(AfterEntries(
             nodes,
-            Boxes(crate::EquipmentBoxKind::Basic, 1),
+            Boxes(crate::items::EquipmentBoxKind::Basic, 1),
         )),
     ]
 }
@@ -365,8 +368,8 @@ pub(super) const fn shining_diamond(diamond: u32, count: u8, nodes: u8) -> [Effe
 /// 精密拆装·金。
 pub(super) const fn precision_tools(wrenches: u8, furnaces: u8, items: u8) -> [Effect; 3] {
     [
-        Grant(Item(crate::Consumable::PrecisionWrench, wrenches)),
-        Grant(Item(crate::Consumable::Furnace, furnaces)),
+        Grant(Item(crate::items::Consumable::PrecisionWrench, wrenches)),
+        Grant(Item(crate::items::Consumable::Furnace, furnaces)),
         Grant(Random(Basic, items)),
     ]
 }
@@ -374,7 +377,7 @@ pub(super) const fn precision_tools(wrenches: u8, furnaces: u8, items: u8) -> [E
 /// 好运令牌·金。
 pub(super) const fn lucky_token(count: u8, gold: u8) -> [Effect; 2] {
     [
-        Grant(Item(crate::Consumable::LuckyToken, count)),
+        Grant(Item(crate::items::Consumable::LuckyToken, count)),
         Gold(gold),
     ]
 }
@@ -471,7 +474,7 @@ pub(super) const fn chimera_growth(
     [
         On(LevelResources { gold, energy }),
         RecruitRole { role, count },
-        Grant(Item(crate::Consumable::ChimeraProjector, projectors)),
+        Grant(Item(crate::items::Consumable::ChimeraProjector, projectors)),
     ]
 }
 
@@ -479,7 +482,7 @@ pub(super) const fn chimera_growth(
 pub(super) const fn fleet_refit(chance: u8, boxes: u8) -> [Effect; 2] {
     [
         Modify(FleetPrivilege(chance)),
-        Grant(Boxes(crate::EquipmentBoxKind::Basic, boxes)),
+        Grant(Boxes(crate::items::EquipmentBoxKind::Basic, boxes)),
     ]
 }
 
@@ -492,7 +495,7 @@ pub(super) const fn moon_rally(roles: &'static [u32], after: u8) -> [Effect; 2] 
         },
         On(AfterEntries(
             after,
-            Boxes(crate::EquipmentBoxKind::Basic, 1),
+            Boxes(crate::items::EquipmentBoxKind::Basic, 1),
         )),
     ]
 }
@@ -546,7 +549,7 @@ pub(super) const fn lifetime(step: u8) -> [Effect; 2] {
 /// 再议一次·金。
 pub(super) const fn reconsider(nodes: u8) -> [Effect; 2] {
     [
-        Grant(Boxes(crate::EquipmentBoxKind::Basic, 1)),
+        Grant(Boxes(crate::items::EquipmentBoxKind::Basic, 1)),
         super::shared::later_choice(crate::environment::InvestmentQuality::Gold, nodes),
     ]
 }

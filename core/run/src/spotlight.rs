@@ -1,9 +1,9 @@
 //! 主角光环的回放与试算。先对 [RunState] 调用 [RunState::enable_spotlights]，
-//! 再用 [Action::OfferSpotlights](crate::session::Action::OfferSpotlights) 输入当前可见的两项。
+//! 再用 [Action::OfferSpotlights](crate::route::session::Action::OfferSpotlights) 输入当前可见的两项。
 //! [SpotlightOption::s2] 提供内置候选，成员效果随阵容动态结算。回放可附加额外属性。
 //!
 //! ```
-//! use run_core::{CharacterCatalog, Layout, RunState};
+//! use run_core::{Layout, RunState, board::CharacterCatalog};
 //! use run_core::spotlight::SpotlightRules;
 //! let catalog = CharacterCatalog::new([vec![],vec![],vec![],vec![],vec![]]);
 //! let mut run = RunState::empty(Layout { offers: 3, field: 4, bench: 3 }, catalog.into());
@@ -13,35 +13,38 @@
 //! };
 //! assert!(run.enable_spotlights(rules));
 //! assert!(!run.enable_spotlights(rules));
-//! assert!(run.spotlight_history().is_empty());
+//! assert!(run.spotlights().history().is_empty());
 //! ```
 mod abilities;
-mod blue_star;
+mod battle;
 mod bonds;
 mod catalog;
 mod combat;
 mod events;
 mod gear;
 mod register;
-mod shop;
-pub use catalog::SpotlightId;
-#[cfg(feature = "diagnostics")]
-pub(crate) use catalog::name;
 mod retreat;
 mod selection;
 mod state;
-pub(crate) use selection::Round;
-pub(crate) use state::Book;
 
-mod battle;
-use crate::{
-    EffectHandle, MemberTarget, RunState, UnitId,
-    choice::{ChoiceError, ChoiceState, RefreshLimit, RefreshPrice, RefreshRule, RefreshTarget},
-    route::{NodeKind, RouteNode, RouteStage},
-    session::{MatchSession, MemberBonuses},
-};
 pub use battle::{BattleSpotlight, SitUpEffect, SpotlightImplant, SpotlightPayload, TicketPrize};
+pub use catalog::SpotlightId;
+pub use state::Book;
+
 pub(crate) use catalog::lights;
+#[cfg(feature = "diagnostics")]
+pub(crate) use catalog::name;
+pub(crate) use selection::Round;
+
+use crate::{
+    RunState, UnitId,
+    choice::{ChoiceError, ChoiceState, RefreshLimit, RefreshPrice, RefreshRule, RefreshTarget},
+    effect::{EffectHandle, MemberTarget},
+    route::{
+        NodeKind, RouteNode, RouteStage,
+        session::{MatchSession, MemberBonuses},
+    },
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Environment {
@@ -88,7 +91,7 @@ pub enum SpotlightMode {
     Defeat(EffectHandle),
 }
 
-/// 选择成功时追加的历史记录。当前持有的光环由 [RunState::owned_spotlights] 提供。
+/// 选择成功时追加的历史记录。当前持有的光环由 [Book::owned] 提供。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpotlightRecord {
     /// 选择所在的位面，从 1 开始。
@@ -97,7 +100,7 @@ pub struct SpotlightRecord {
     pub mode: SpotlightMode,
     /// 按角色定义绑定，同名实例共享。
     pub target: MemberTarget,
-    /// 用于关联 [RunState::effect_records]。
+    /// 用于关联 [crate::effect::Effects::records]。
     pub handle: EffectHandle,
     /// 当时确认的光环。
     pub selected: SpotlightOption,

@@ -4,9 +4,9 @@ use super::*;
 fn evolution_tracks_instances_on_both_rows_only_at_formal_entry() {
     use run_core::environment::EvolutionBoost;
     let mut game = start(145, &Default::default());
-    let first = game.run().field()[0].unwrap();
-    let other = game.run().field()[1].unwrap();
-    let bench = game.run().bench()[0].unwrap().unit().unwrap();
+    let first = game.run().board().field()[0].unwrap();
+    let other = game.run().board().field()[1].unwrap();
+    let bench = game.run().board().bench()[0].unwrap().unit().unwrap();
     let count = |game: &MatchSession, unit| game.run().evolution_boost(unit).unwrap().stacks;
     assert_eq!((count(&game, first), count(&game, bench)), (1, 0));
     let branch = game.clone();
@@ -72,11 +72,11 @@ fn only_the_active_environment_can_grant_evolution_stacks() {
     assert_eq!(
         control
             .run()
-            .evolution_boost(control.run().field()[0].unwrap()),
+            .evolution_boost(control.run().board().field()[0].unwrap()),
         None
     );
     for game in [&mut direct, &mut via] {
-        let unit = game.run().field()[0].unwrap();
+        let unit = game.run().board().field()[0].unwrap();
         while game.route().stage() != RouteStage::Finished {
             let stacks = game.run().evolution_boost(unit).unwrap().stacks;
             assert_eq!(usize::from(stacks), game.route().entered_nodes());

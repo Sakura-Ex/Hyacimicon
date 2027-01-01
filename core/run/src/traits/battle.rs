@@ -1,8 +1,11 @@
 //! 把已生效的羁绊档位展开到本场战斗名单，人数只由备战局面决定。
-use crate::session::{
-    BattleGarden, BattleMember, BattleRoster, MemberBonuses, TraitRecipient, TraitRules,
+use crate::{
+    UnitId,
+    board::FRONT_SLOTS,
+    route::session::{
+        BattleGarden, BattleMember, BattleRoster, MemberBonuses, TraitRecipient, TraitRules,
+    },
 };
-use crate::{FRONT_SLOTS, UnitId};
 use currency_wars_rules::LineupTrait;
 
 pub(crate) struct TraitProperties {

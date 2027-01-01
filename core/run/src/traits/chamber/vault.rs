@@ -1,6 +1,6 @@
 //! 千星城宝库 1001。四格在打开和重抽时确定，领取时按原顺序结算。
 use crate::{
-    EquipmentBoxKind, ResolvedReward, RunState, companion::TreasuryId, effect::Draw,
+    RunState, companion::TreasuryId, effect::Draw, items::EquipmentBoxKind, reward::ResolvedReward,
     sampling::weighted_index,
 };
 
@@ -15,10 +15,10 @@ pub enum VaultReward {
 }
 
 impl VaultReward {
-    fn grant(self, run: &mut RunState) {
+    pub(super) fn grant(self, run: &mut RunState) {
         match self {
-            Self::Coins(n) => run.credit(n),
-            Self::Refreshes(n) => run.grant_free_refreshes(n),
+            Self::Coins(n) => run.economy.credit(n),
+            Self::Refreshes(n) => run.economy.grant_free_refreshes(n),
             Self::Equipment(id) => run.grant_equipment(id),
             Self::Boxes(kind, n) => run.grant_copies(ResolvedReward::Box(kind), n),
         }
@@ -75,22 +75,10 @@ impl ChamberVault {
     }
 }
 
-impl RunState {
-    pub(crate) fn claim_chamber(&mut self) -> bool {
-        let Some(vault) = self.traits.chamber.vault.take() else {
-            return false;
-        };
-        for reward in vault.offers {
-            reward.grant(self);
-        }
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{ChamberVault, VaultReward::*};
-    use crate::EquipmentBoxKind::*;
+    use crate::items::EquipmentBoxKind::*;
 
     #[test]
     fn sampled_screen_before_and_after_one_refresh() {

@@ -1,9 +1,10 @@
 use super::*;
 use crate::{
-    EquipmentBoxKind, GrantedCrystalReward as R, MoonRoute, RunState, Unit,
-    route::RouteProgress,
-    session::Action,
+    RunState, Unit,
+    items::{EquipmentBoxKind, GrantedCrystalReward as R},
+    route::{RouteProgress, session::Action},
     spotlight::{SpotlightMode, SpotlightOption},
+    traits::MoonRoute,
 };
 
 fn field(run: &mut RunState, slot: usize, ch: crate::CharacterId, stars: u8) -> crate::UnitId {
@@ -36,19 +37,19 @@ fn wish_thresholds_are_cumulative_and_rewards_wait_in_ten_crystals() {
     let mut run = moon(MoonRoute::Wish, 9);
     assert_eq!(run.s2_tier(100302), 9);
     run.settle_wish(true);
-    assert_eq!(run.wish_progress().unwrap().level, 5);
-    assert_eq!(run.pending_crystals().len(), 4);
+    assert_eq!(run.traits.wish_progress().unwrap().level, 5);
+    assert_eq!(run.crystals.pending().len(), 4);
     for _ in 0..6 {
         run.settle_wish(true);
     }
-    assert_eq!(run.wish_progress().unwrap().points, 180);
-    assert_eq!(run.wish_progress().unwrap().required(), Some(240));
+    assert_eq!(run.traits.wish_progress().unwrap().points, 180);
+    assert_eq!(run.traits.wish_progress().unwrap().required(), Some(240));
     run.settle_wish(false);
-    assert_eq!(run.wish_progress().unwrap().required(), None);
+    assert_eq!(run.traits.wish_progress().unwrap().required(), None);
     run.settle_wish(true);
-    let ids: Vec<_> = run.pending_crystals().map(|(id, _)| id).collect();
+    let ids: Vec<_> = run.crystals.pending().map(|(id, _)| id).collect();
     assert_eq!(ids.len(), 10);
-    assert_eq!(run.extra_spotlight_changes(), 0);
+    assert_eq!(run.spotlights.extra_changes(), 0);
     assert_eq!(
         run.open_crystal(ids[4]).unwrap().as_ref(),
         [R::Box(EquipmentBoxKind::Hiring(5)); 2]
@@ -59,8 +60,8 @@ fn wish_thresholds_are_cumulative_and_rewards_wait_in_ten_crystals() {
     );
     assert_eq!(
         (
-            run.extra_spotlight_changes(),
-            run.free_spotlight_refreshes()
+            run.spotlights.extra_changes(),
+            run.spotlights.free_refreshes()
         ),
         (1, 8)
     );
@@ -80,7 +81,7 @@ fn wish_thresholds_are_cumulative_and_rewards_wait_in_ten_crystals() {
 #[test]
 fn calling_counts_an_operational_spotlight_for_combat_bonuses() {
     let run = moon(MoonRoute::Calling, 7);
-    let unit = run.field()[2].unwrap();
+    let unit = run.board.field()[2].unwrap();
     let mut game = MatchSession::new(run, RouteProgress::default())
         .unwrap()
         .into_decisions(|_| 0);
@@ -99,7 +100,7 @@ fn calling_counts_an_operational_spotlight_for_combat_bonuses() {
         |_| 0,
     )
     .unwrap();
-    let crate::session::ActionResult::Battle(b) = game
+    let crate::route::session::ActionResult::Battle(b) = game
         .step(game.decision().0, Action::Start { seed: 1 }, |_| 0)
         .unwrap()
     else {
@@ -117,11 +118,11 @@ fn adjudicator_keeps_personal_wish_below_three() {
     let ch = run.catalog().s2_character(150502).unwrap();
     field(&mut run, 0, ch, 3);
     run.settle_wish(true);
-    assert_eq!(run.wish_progress().unwrap().points, 4);
+    assert_eq!(run.traits.wish_progress().unwrap().points, 4);
     run.swap_positions(Position::Field(0), Position::Bench(0))
         .unwrap();
     run.settle_wish(true);
-    assert_eq!(run.wish_progress().unwrap().points, 4);
+    assert_eq!(run.traits.wish_progress().unwrap().points, 4);
 }
 
 #[test]
@@ -129,7 +130,7 @@ fn experience_grants_entry_xp_and_ascends_only_once() {
     let mut run = moon(MoonRoute::Experience, 7);
     run.set_shop_progress(7, 0);
     run.enter_moon_node();
-    assert_eq!(run.shop_experience(), 4);
+    assert_eq!(run.economy.experience(), 4);
     run.set_shop_progress(10, 0);
     for i in 7..10 {
         let ch = run.catalog().character_id(1, i);
@@ -138,7 +139,11 @@ fn experience_grants_entry_xp_and_ascends_only_once() {
     }
     run.sync_moon_game();
     assert_eq!(
-        (run.shop_level(), run.coins(), run.shop_experience()),
+        (
+            run.economy.level(),
+            run.economy.coins(),
+            run.economy.experience()
+        ),
         (11, 99, 0)
     );
     assert_eq!(run.shop_cost_odds(), &[3, 7, 15, 45, 30]);
@@ -148,7 +153,7 @@ fn experience_grants_entry_xp_and_ascends_only_once() {
             .unwrap();
         run.sync_moon_game();
     }
-    assert_eq!(run.coins(), 99);
+    assert_eq!(run.economy.coins(), 99);
     let mut game = MatchSession::new(run, RouteProgress::default()).unwrap();
     let battle = game.start_battle(|| 0).unwrap();
     let roster = game.battle_roster(battle.id).unwrap();
@@ -159,7 +164,7 @@ fn experience_grants_entry_xp_and_ascends_only_once() {
 #[test]
 fn calling_uses_a_separate_slot_and_pauses_across_swaps() {
     let run = moon(MoonRoute::Calling, 5);
-    let unit = run.field()[0].unwrap();
+    let unit = run.board.field()[0].unwrap();
     let mut game = MatchSession::new(run, RouteProgress::default())
         .unwrap()
         .into_decisions(|_| 0);
@@ -174,7 +179,7 @@ fn calling_uses_a_separate_slot_and_pauses_across_swaps() {
         |_| 0,
     )
     .unwrap();
-    let handle = game.session().run().moon_spotlight().unwrap().handle;
+    let handle = game.session().run().spotlights.moon().unwrap().handle;
     for enabled in [false, true, false, true] {
         game.step(
             game.decision().0,
@@ -183,9 +188,9 @@ fn calling_uses_a_separate_slot_and_pauses_across_swaps() {
         )
         .unwrap();
         let run = game.session().run();
-        assert_eq!(run.effect_active(handle), enabled);
+        assert_eq!(run.effects.active(handle), enabled);
         assert_eq!(run.spotlight_difficulty(), if enabled { 5 } else { 0 });
-        assert_eq!(run.moon_spotlight().unwrap().handle, handle);
+        assert_eq!(run.spotlights.moon().unwrap().handle, handle);
         assert!(!game.can_offer_spotlights(SpotlightMode::Moon));
     }
 }

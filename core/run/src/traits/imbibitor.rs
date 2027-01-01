@@ -1,5 +1,5 @@
 use super::update_count;
-use crate::{CharacterId, RunState, TraitId, UnitId};
+use crate::{CharacterId, RunState, UnitId, traits::TraitId};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Choice {
@@ -19,6 +19,13 @@ impl Choice {
     }
 }
 
+impl super::Traits {
+    pub(super) fn imbibitor_contributes(&self, character: CharacterId, id: TraitId) -> bool {
+        self.imbibitor
+            .is_some_and(|c| c.character == character && c.contributes(id))
+    }
+}
+
 impl RunState {
     pub(crate) fn imbibitor_is_savior(&self) -> bool {
         self.fielded_imbibitor().is_some_and(|id| {
@@ -31,9 +38,9 @@ impl RunState {
 
     pub(crate) fn checked_imbibitor_paths(
         &self,
-    ) -> Result<Vec<currency_wars_rules::ImbibitorLunaePath>, crate::session::BattleInputError>
+    ) -> Result<Vec<currency_wars_rules::ImbibitorLunaePath>, crate::route::session::BattleInputError>
     {
-        use crate::session::BattleInputError;
+        use crate::route::session::BattleInputError;
         use currency_wars_rules::ImbibitorLunaePath::{Combo, Counter, Healing, Summon};
         if self.imbibitor_is_savior() {
             return Ok(Vec::new());
@@ -77,13 +84,7 @@ impl RunState {
             field_stars: 0,
         };
         self.traits.imbibitor = Some(choice);
-        if let Some(id) = self
-            .field()
-            .iter()
-            .flatten()
-            .copied()
-            .find(|&id| self.unit(id).character == character)
-        {
+        if let Some(id) = self.fielded_copy(character) {
             self.update_imbibitor(None, Some(id));
             self.sync_trait_effects();
         }
@@ -132,12 +133,6 @@ impl RunState {
         true
     }
 
-    pub(super) fn imbibitor_contributes(&self, character: CharacterId, id: TraitId) -> bool {
-        self.traits
-            .imbibitor
-            .is_some_and(|c| c.character == character && c.contributes(id))
-    }
-
     pub(super) fn update_imbibitor(&mut self, outgoing: Option<UnitId>, incoming: Option<UnitId>) {
         let Some(mut choice) = self.traits.imbibitor else {
             return;
@@ -166,7 +161,7 @@ impl RunState {
             }
             gained |= add;
             if self.catalog.get(next.character).innate_traits.contains(&id)
-                || self.extra_traits(next.character).contains(&id)
+                || self.traits.extra_traits(next.character).contains(&id)
                 || self.wears_trait(next.character, id)
             {
                 continue;
@@ -190,6 +185,11 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use crate::*;
+    use crate::{
+        board::{CharacterCatalog, CharacterSpec},
+        items::EquipmentLocation,
+        traits::TraitKind,
+    };
     use Position::*;
 
     #[test]
@@ -221,21 +221,21 @@ mod tests {
         }
         assert_eq!(run.imbibitor_options(), options);
         assert!(run.imbibitor_traits().is_empty());
-        assert!(options.iter().all(|&id| run.trait_status(id).members == 0));
+        assert!(options.iter().all(|&id| run.traits.status(id).members == 0));
         let (source, companion) = run.twin_dragons().unwrap();
         let summon = run.add_equipment(355200602);
         assert!(run.equip_from_bag(summon, source));
         assert!(run.choose_imbibitor_trait(options[0]));
-        assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
+        assert_eq!(run.items.equipment()[0].location, EquipmentLocation::Bag);
         assert_eq!(run.battle_trait_ids(character), [200602]);
         run.add_extra_trait(character, options[0]);
         assert_eq!(run.battle_trait_ids(character), [200602]);
-        assert_eq!(run.trait_status(options[0]).members, 1);
+        assert_eq!(run.traits.status(options[0]).members, 1);
         assert!(run.choose_imbibitor_trait(options[1]));
         assert_eq!(run.battle_trait_ids(character), [200602, 200402]);
-        assert_eq!(run.trait_status(options[0]).members, 1);
+        assert_eq!(run.traits.status(options[0]).members, 1);
         run.remove_extra_trait(character, options[0]);
-        assert_eq!(run.trait_status(options[0]).members, 0);
+        assert_eq!(run.traits.status(options[0]).members, 0);
         assert_eq!(run.imbibitor_traits(), [options[1]]);
         assert_eq!(run.battle_trait_ids(character), [200402]);
         assert_eq!(run.unit(companion).stars, 2);
@@ -248,7 +248,8 @@ mod tests {
         let promoted = run.buy_shop_offer(0).unwrap();
         assert_eq!(run.unit(promoted).stars, 3);
         assert!(
-            run.equipment()
+            run.items
+                .equipment()
                 .iter()
                 .any(|piece| piece.instance_id == healing
                     && piece.location == EquipmentLocation::Bag)
@@ -266,25 +267,29 @@ mod tests {
         );
         assert!(run.imbibitor_options().is_empty());
         assert!(!run.choose_imbibitor_trait(options[2]));
-        assert!(options.iter().all(|&id| run.trait_status(id).members == 1));
+        assert!(options.iter().all(|&id| run.traits.status(id).members == 1));
         let spare = run.insert_unit(Unit {
             character,
             stars: 1,
         });
         run.set_position(Bench(0), Some(spare)).unwrap();
         run.swap_positions(Field(0), Bench(0)).unwrap();
-        assert_eq!(options.map(|id| run.trait_status(id).members), [0, 1, 0, 0]);
+        assert_eq!(
+            options.map(|id| run.traits.status(id).members),
+            [0, 1, 0, 0]
+        );
         assert_eq!(run.battle_trait_ids(character), [200402]);
         run.swap_positions(Field(0), Bench(0)).unwrap();
         run.sell_unit(promoted);
         assert!(run.battle_trait_ids(character).is_empty());
         assert!(run.twin_dragons().is_none());
-        assert!(run.back()[0].is_none());
+        assert!(run.board.back()[0].is_none());
         assert!(
-            run.equipment()
+            run.items
+                .equipment()
                 .iter()
                 .all(|piece| piece.location == EquipmentLocation::Bag)
         );
-        assert!(options.iter().all(|&id| run.trait_status(id).members == 0));
+        assert!(options.iter().all(|&id| run.traits.status(id).members == 0));
     }
 }

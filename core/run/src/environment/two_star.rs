@@ -1,5 +1,5 @@
-use super::{ActiveEnvironment, Effect, EnvironmentError};
-use crate::{CardPool, CharacterId, RunState};
+use super::{ActiveEnvironment, Effect, EnvironmentError, ReplayError};
+use crate::{CharacterId, shop::CardPool};
 use std::sync::Arc;
 
 /// 121 的一次二星机会。实际发牌从 1 计，货位从 0 计。
@@ -29,7 +29,7 @@ impl std::fmt::Debug for TwoStarTrials {
 #[derive(Clone, Debug)]
 pub(crate) struct TwoStarShelf {
     trials: Option<TwoStarTrials>,
-    deals: u64,
+    pub(super) deals: u64,
 }
 
 impl TwoStarShelf {
@@ -43,7 +43,7 @@ impl TwoStarShelf {
         let mut previous = None;
         for &trial in trials.0.iter() {
             if trial.deal == 0 || trial.slot >= size || previous.is_some_and(|last| trial <= last) {
-                return Err(EnvironmentError::InvalidTwoStarTrial(trial));
+                return Err(EnvironmentError::Replay(ReplayError::TwoStarTrial(trial)));
             }
             previous = Some(trial);
         }
@@ -96,19 +96,5 @@ impl ActiveEnvironment {
             Effect::TwoStar(shelf) => Some(shelf),
             _ => None,
         }
-    }
-}
-
-impl RunState {
-    pub(crate) fn two_star_shelf(&self) -> Option<&TwoStarShelf> {
-        match &self.environment.as_ref()?.effect {
-            Effect::TwoStar(shelf) => Some(shelf),
-            _ => None,
-        }
-    }
-
-    /// 121 已实际发牌的次数。锁店跳过的入场和付款失败均不计。
-    pub fn two_star_deals(&self) -> Option<u64> {
-        Some(self.two_star_shelf()?.deals)
     }
 }

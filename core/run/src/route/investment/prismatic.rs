@@ -2,10 +2,11 @@ use crate::effect::{
     Buff::*, Effect, Effect::*, EntryAction::*, MemberRule::WornBonus, Modifier::*, Replacement::*,
     Reward::*, TeamRule::*, Trigger::*,
 };
-use crate::environment::InvestmentQuality::Gold as GoldTier;
-use crate::items::WEALTH_DIAMOND;
-use crate::session::MemberBonuses;
-use crate::{Consumable::*, EquipmentBoxKind::Basic as BasicBox};
+use crate::items::{Consumable::*, EquipmentBoxKind::Basic as BasicBox};
+use crate::{
+    environment::InvestmentQuality::Gold as GoldTier, items::WEALTH_DIAMOND,
+    route::session::MemberBonuses,
+};
 
 /// 开源节流。
 pub(super) const fn thrift(gold: u8, cap: u8) -> [Effect; 3] {
@@ -110,7 +111,9 @@ pub(super) const fn quick_decisions(rolls: u16, seconds: u8) -> [Effect; 2] {
 /// 奋斗协议。
 pub(super) const fn effort(hp: u8, heal: u8) -> [Effect; 2] {
     [
-        Replace(XpPayment(crate::ShopXpPrice::Health(hp as u32))),
+        Replace(XpPayment(crate::transaction::ShopXpPrice::Health(
+            hp as u32,
+        ))),
         On(BossHeal(heal)),
     ]
 }
@@ -128,7 +131,7 @@ pub(super) const fn armed_entry(factor: u8, boxes: u8) -> [Effect; 2] {
 /// 黄晶矿工。
 pub(super) const fn gold_miner(chance: u8) -> [Effect; 2] {
     [
-        Grant(Crystal(crate::CrystalQuality::Gold)),
+        Grant(Crystal(crate::items::CrystalQuality::Gold)),
         On(MineCrystal(chance)),
     ]
 }
@@ -165,7 +168,7 @@ pub(super) const fn twin_peppy() -> [Effect; 1] {
 
 /// 节假日礼盒。领取时即请求实际掉落。
 pub(super) const fn holiday_gift(orb: u32) -> [Effect; 1] {
-    [Grant(Orb(crate::CrystalQuality::Rainbow, orb))]
+    [Grant(Orb(crate::items::CrystalQuality::Rainbow, orb))]
 }
 
 /// 藏一手。
@@ -261,7 +264,7 @@ pub(super) const fn arms_supply(first: u8, entries: u8, count: u8) -> [Effect; 2
 /// 公司军火更新·彩。
 pub(super) const fn rearmament(count: u8) -> [Effect; 2] {
     [
-        Grant(Random(crate::EquipmentKind::Privilege, count)),
+        Grant(Random(crate::items::EquipmentKind::Privilege, count)),
         On(Entry(RerollBag)),
     ]
 }
@@ -290,7 +293,7 @@ pub(super) const fn diverse_team(count: u8, cap: u8) -> [Effect; 2] {
 
 /// 终身学习。获得时发放本位面的星徽秘典。
 pub(super) const fn lifelong_learning() -> [Effect; 3] {
-    let book = Boxes(crate::EquipmentBoxKind::StarEmblem, 1);
+    let book = Boxes(crate::items::EquipmentBoxKind::StarEmblem, 1);
     [
         Grant(book),
         On(PlaneItems(1, book)),
@@ -344,7 +347,7 @@ pub(super) const fn tactical_eye_basic(ordinary: u8, elite: u8) -> [Effect; 2] {
 pub(super) const fn tactical_eye_advanced(ordinary: u8, elite: u8) -> [Effect; 2] {
     [
         kill_energy(ordinary, elite),
-        Grant(Boxes(crate::EquipmentBoxKind::Advanced, 1)),
+        Grant(Boxes(crate::items::EquipmentBoxKind::Advanced, 1)),
     ]
 }
 
@@ -457,7 +460,7 @@ pub(super) const fn lucky_token(first: u8, nodes: u8, count: u8) -> [Effect; 2] 
 }
 
 /// 分解万物。
-pub(super) const fn dissolution(rule: &'static crate::session::Dissolution) -> [Effect; 2] {
+pub(super) const fn dissolution(rule: &'static crate::route::session::Dissolution) -> [Effect; 2] {
     [
         Replace(Dissolve(rule)),
         Grant(Equipment(rule.equipment[0], 1)),
@@ -531,7 +534,7 @@ pub(super) const fn scramble(slots: u8, rolls: u16, gold: u8) -> [Effect; 3] {
 
 /// 装备变现。选中时首轮入场已经结束，从下个位面开始发简易装备。
 pub(super) const fn equipment_sales(boxes: u8, count: u8) -> [Effect; 4] {
-    let basic = Random(crate::EquipmentKind::Basic, count);
+    let basic = Random(crate::items::EquipmentKind::Basic, count);
     [
         Replace(EquipmentSales),
         Grant(Boxes(BasicBox, boxes)),
@@ -549,7 +552,7 @@ pub(super) const fn core_relay(count: u8) -> [Effect; 2] {
 /// 人脉网络。
 pub(super) const fn network(count: u8, gold: u8) -> [Effect; 2] {
     [
-        Grant(Random(crate::EquipmentKind::StarEmblem, count)),
+        Grant(Random(crate::items::EquipmentKind::StarEmblem, count)),
         Gold(gold),
     ]
 }
@@ -564,7 +567,7 @@ pub(super) const fn network_plus(count: u8, furnaces: u8, gold: u8) -> [Effect; 
 pub(super) const fn crossover(material: u32, count: u8, basic: u8, gold: u8) -> [Effect; 3] {
     [
         Grant(Equipment(material, count)),
-        Grant(Random(crate::EquipmentKind::Basic, basic)),
+        Grant(Random(crate::items::EquipmentKind::Basic, basic)),
         Gold(gold),
     ]
 }
@@ -581,7 +584,7 @@ pub(super) const fn expansion(population: u8, reduction: u8, loss: u8) -> [Effec
 /// 扩编筹备。
 pub(super) const fn preparations(diamond: u32, count: u8, nodes: u8, items: u8) -> [Effect; 2] {
     [
-        Grant(Random(crate::EquipmentKind::StarEmblem, count)),
+        Grant(Random(crate::items::EquipmentKind::StarEmblem, count)),
         On(AfterEntries(nodes, Equipment(diamond, items))),
     ]
 }
@@ -589,7 +592,7 @@ pub(super) const fn preparations(diamond: u32, count: u8, nodes: u8, items: u8) 
 /// 人脉进阶。
 pub(super) const fn network_goals(count: u8, initial: u8) -> [Effect; 2] {
     [
-        Grant(Random(crate::EquipmentKind::StarEmblem, count)),
+        Grant(Random(crate::items::EquipmentKind::StarEmblem, count)),
         On(ProgressiveTraits {
             initial,
             rewards: super::generated_investment::NETWORK_ORBS,

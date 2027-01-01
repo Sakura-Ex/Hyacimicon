@@ -1,8 +1,10 @@
 use super::*;
 use crate::{
     Position, Unit,
-    route::RouteProgress,
-    session::{Action, MatchSession},
+    route::{
+        RouteProgress,
+        session::{Action, MatchSession},
+    },
     simulation::s2_fixture,
 };
 
@@ -13,7 +15,7 @@ fn place(run: &mut RunState, stars: u8) {
 }
 fn market(stars: u8) -> RunState {
     let mut run = s2_fixture();
-    run.enable_character_offers();
+    run.traits.enable_character_offers();
     run.set_coins(100);
     place(&mut run, stars);
     run.sync_jade(&mut |_| 0);
@@ -37,35 +39,50 @@ fn catalog_has_40_buyable_rows_and_preserves_bundle_sizes() {
         assert!(run.buy_jade(offer.sku, &mut |_| 0));
         let n = u32::from(offer.quantity);
         match offer.price {
-            JadePrice::Coins(cost) => assert_eq!(run.coins(), 100 - cost),
+            JadePrice::Coins(cost) => assert_eq!(run.economy.coins(), 100 - cost),
             JadePrice::Health(cost) => {
                 hp += 1;
                 assert_eq!(run.health().current, 100 - cost);
-                assert_eq!(run.coins(), 100 + n);
+                assert_eq!(run.economy.coins(), 100 + n);
             }
         }
         match offer.product {
-            JadeProduct::Item(Furnace) => assert_eq!(run.furnace_uses(), n),
-            JadeProduct::Item(LuckyToken) => assert_eq!(run.lucky_tokens(), n),
-            JadeProduct::Item(EmployeeProjector) => assert_eq!(run.employee_projector_uses(), n),
+            JadeProduct::Item(Furnace) => assert_eq!(run.items.furnace_uses(), n),
+            JadeProduct::Item(LuckyToken) => assert_eq!(run.items.lucky_tokens(), n),
+            JadeProduct::Item(EmployeeProjector) => assert_eq!(
+                run.items
+                    .projector_uses(crate::items::ProjectorKind::Employee),
+                n
+            ),
             JadeProduct::Item(PerfectProjector) => {
-                assert_eq!(run.projector_uses(crate::ProjectorKind::Perfect), n)
+                assert_eq!(
+                    run.items
+                        .projector_uses(crate::items::ProjectorKind::Perfect),
+                    n
+                )
             }
             JadeProduct::Item(kind) => assert_eq!(
-                run.consumables().iter().filter(|c| c.kind == kind).count(),
+                run.items
+                    .consumables()
+                    .iter()
+                    .filter(|c| c.kind == kind)
+                    .count(),
                 n as usize
             ),
             JadeProduct::Equipment(id) => assert_eq!(
-                run.equipment()
+                run.items
+                    .equipment()
                     .iter()
                     .filter(|e| e.definition_id == id)
                     .count(),
                 n as usize
             ),
-            JadeProduct::RandomAdvanced => assert_eq!(run.equipment().len(), 1),
+            JadeProduct::RandomAdvanced => assert_eq!(run.items.equipment().len(), 1),
             JadeProduct::ShopRefreshes => assert_eq!(run.free_shop_refreshes(), n),
             JadeProduct::Box(kind) => {
-                assert!(matches!(run.bench()[0],Some(crate::BenchOccupant::Box(b)) if b.kind==kind))
+                assert!(
+                    matches!(run.board.bench()[0],Some(crate::board::BenchOccupant::Box(b)) if b.kind==kind)
+                )
             }
             _ => {}
         }
@@ -90,7 +107,7 @@ fn signature_repeats_but_only_entry_and_promotions_restock_sold_slots() {
     for _ in 0..2 {
         assert!(run.buy_jade(sku, &mut |_| panic!()));
     }
-    assert_eq!((run.coins(), run.free_shop_refreshes()), (94, 4));
+    assert_eq!((run.economy.coins(), run.free_shop_refreshes()), (94, 4));
     assert!(run.buy_jade(JadeSku(20001), &mut |_| panic!()));
     run.swap_positions(Position::Field(0), Position::Bench(0))
         .unwrap();
@@ -100,12 +117,12 @@ fn signature_repeats_but_only_entry_and_promotions_restock_sold_slots() {
         .unwrap();
     run.sync_jade(&mut |_| panic!());
     assert_eq!(run.jade_market().unwrap().offers().count(), 1);
-    run.enter_jade_node();
+    run.traits.enter_jade_node();
     assert!(run.jade_market().is_none());
     run.sync_jade(&mut |n| n - 1);
     assert_eq!(run.jade_market().unwrap().offers().count(), 2);
     for (stars, count) in [(2, 3), (3, 4), (1, 4)] {
-        run.withdraw_sale(run.field()[0].unwrap());
+        run.withdraw_sale(run.board.field()[0].unwrap());
         place(&mut run, stars);
         run.sync_jade(&mut |_| 0);
         let m = run.jade_market().unwrap();
@@ -126,7 +143,7 @@ fn signature_repeats_but_only_entry_and_promotions_restock_sold_slots() {
     }
     assert_eq!(
         (
-            run.coins(),
+            run.economy.coins(),
             run.free_shop_refreshes(),
             run.chamber().manual_refreshes
         ),
@@ -150,19 +167,31 @@ fn failed_purchase_is_atomic_and_health_counts_for_claims_once() {
         assert!(!run.buy_jade(sku, &mut |_| panic!()));
         assert_eq!(run.jade_market(), Some(&before));
         assert_eq!(
-            (run.coins(), run.cumulative_health_loss, run.health.current),
+            (
+                run.economy.coins(),
+                run.cumulative_health_loss,
+                run.health.current
+            ),
             (2, 0, 10)
         );
     }
     run.health.current = 11;
     assert!(run.buy_jade(JadeSku(20001), &mut |_| panic!()));
     assert_eq!(
-        (run.coins(), run.health.current, run.cumulative_health_loss),
+        (
+            run.economy.coins(),
+            run.health.current,
+            run.cumulative_health_loss
+        ),
         (17, 1, 10)
     );
     assert!(run.buy_jade(JadeSku(20002), &mut |_| panic!()));
     assert_eq!(
-        (run.coins(), run.health.current, run.cumulative_health_loss),
+        (
+            run.economy.coins(),
+            run.health.current,
+            run.cumulative_health_loss
+        ),
         (12, 11, 10)
     );
 }
@@ -187,7 +216,7 @@ fn session_restock_is_optional_and_replayable() {
         state
             .step(id, Action::BuyJade(JadeSku(30003)), |_| 0)
             .unwrap();
-        assert_eq!(state.session().run().coins(), 95);
+        assert_eq!(state.session().run().economy.coins(), 95);
     }
     assert_ne!(game.session().run().jade_market(), Some(&before));
     assert_eq!(

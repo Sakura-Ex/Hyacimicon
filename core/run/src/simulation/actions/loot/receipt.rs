@@ -24,12 +24,12 @@ impl SpawnOutcome {
     }
 }
 
-impl crate::session::BattleInput {
+impl crate::route::session::BattleInput {
     /// 根据本次尝试中已经观察到的出场结果，列出已经触发的固定掉落。含投资矿的结果见 [Self::crystal_snapshot]。
     /// 只显示编号、触发条件和品质。按结算进度发放的奖励留到战后核算。
     ///
     /// ```
-    /// # use run_core::{session::BattleInput,simulation::{SpawnOutcome,Error}};
+    /// # use run_core::{simulation::{SpawnOutcome,Error}, route::session::BattleInput};
     /// # fn inspect(input:&BattleInput)->Result<(),Error>{
     /// let group=input.opponents.as_ref().unwrap();
     /// let pending:Vec<_>=group.members.iter().map(|m|(m.id,SpawnOutcome::Pending)).collect();
@@ -48,7 +48,7 @@ impl crate::session::BattleInput {
     /// 奖励内容保留到备战开启，未入场、仍存活和逃跑的敌人都不计入击败。
     ///
     /// ```
-    /// # use run_core::{session::BattleInput,simulation::{SpawnOutcome,Error}};
+    /// # use run_core::{simulation::{SpawnOutcome,Error}, route::session::BattleInput};
     /// # fn inspect(input:&BattleInput)->Result<(),Error>{
     /// let group = input.opponents.as_ref().unwrap();
     /// let pending: Vec<_> = group.members.iter().map(|m| (m.id, SpawnOutcome::Pending)).collect();

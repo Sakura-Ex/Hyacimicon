@@ -40,8 +40,8 @@ fn advances_through_all_positions_with_mandatory_choices() {
             bench: 0,
             offers: 0,
         },
-        run_core::CharacterCatalog::new([
-            vec![run_core::CharacterSpec { max_stars: 3 }],
+        run_core::board::CharacterCatalog::new([
+            vec![run_core::board::CharacterSpec { max_stars: 3 }],
             vec![],
             vec![],
             vec![],
@@ -105,8 +105,8 @@ fn cannot_skip_supply_or_enter_a_battle_before_choosing_an_investment() {
             bench: 0,
             offers: 0,
         },
-        run_core::CharacterCatalog::new([
-            vec![run_core::CharacterSpec { max_stars: 3 }],
+        run_core::board::CharacterCatalog::new([
+            vec![run_core::board::CharacterSpec { max_stars: 3 }],
             vec![],
             vec![],
             vec![],

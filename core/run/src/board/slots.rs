@@ -4,7 +4,7 @@ use super::{
 };
 
 #[derive(Clone, Debug)]
-pub(crate) struct Board {
+pub struct Board {
     pub(super) field: Vec<Option<UnitId>>,
     pub(super) npcs: Vec<super::Npc>,
     pub(super) next_npc: usize,
@@ -28,19 +28,21 @@ impl Board {
         }
     }
 
-    pub(super) fn field(&self) -> &[Option<UnitId>] {
+    /// 场上角色投影。读取含特殊单位的实际占位请用 [Self::field_slots]。
+    pub fn field(&self) -> &[Option<UnitId>] {
         &self.field
     }
-    pub(super) fn front(&self) -> &[Option<UnitId>] {
+    pub fn front(&self) -> &[Option<UnitId>] {
         &self.field[..self.initial_slots.min(FRONT_SLOTS)]
     }
-    pub(super) fn back(&self) -> &[Option<UnitId>] {
+    /// 后台的普通角色与召唤角色。检查空位时用 [Self::field_occupant]。
+    pub fn back(&self) -> &[Option<UnitId>] {
         &self.field[self.front().len()..]
     }
-    pub(super) fn bench(&self) -> &[Option<BenchOccupant>] {
+    pub fn bench(&self) -> &[Option<BenchOccupant>] {
         &self.bench
     }
-    pub(super) fn overflow(&self) -> &[Option<BenchOccupant>] {
+    pub fn overflow(&self) -> &[Option<BenchOccupant>] {
         &self.overflow
     }
     pub(super) fn capacity(&self, bonus: usize) -> usize {
@@ -89,7 +91,7 @@ impl Board {
         }
     }
 
-    pub(crate) fn fielded_units(&self) -> impl Iterator<Item = UnitId> + '_ {
+    pub(crate) fn fielded_units(&self) -> impl Iterator<Item = UnitId> + Clone + '_ {
         self.field.iter().flatten().copied()
     }
 

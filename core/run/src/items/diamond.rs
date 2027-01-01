@@ -1,5 +1,7 @@
 use super::{EquipmentLocation, Items};
-use crate::{NpcId, RunState};
+#[cfg(test)]
+use crate::RunState;
+use crate::board::NpcId;
 
 pub(crate) const WEALTH_DIAMOND: u32 = 350701;
 
@@ -26,56 +28,53 @@ impl Items {
     pub(crate) fn add_worn_diamond(&mut self, npc: NpcId) {
         self.diamonds.push((DiamondSource::Npc(npc), 0));
     }
-}
 
-impl RunState {
     pub(crate) fn diamond_population(&self) -> usize {
-        self.items.diamonds.len()
-    }
-
-    pub(super) fn sync_diamonds(&mut self) {
-        use DiamondSource::*;
-        let items = &mut self.items;
-        let previous = items.diamonds.len();
-        items.diamonds.retain(|&(source, _)| match source {
-            Equipment(id) => items
-                .equipment
-                .iter()
-                .any(|e| e.instance_id == id && e.definition_id == WEALTH_DIAMOND),
-            Npc(_) => true,
-        });
-        for e in &items.equipment {
-            if e.definition_id == WEALTH_DIAMOND
-                && !items
-                    .diamonds
-                    .iter()
-                    .any(|&(source, _)| source == Equipment(e.instance_id))
-            {
-                items.diamonds.push((Equipment(e.instance_id), 0));
-            }
-        }
-        if previous != items.diamonds.len() {
-            self.sync_field_slots();
-        }
+        self.diamonds.len()
     }
 
     fn diamond_worn(&self, source: DiamondSource) -> bool {
         match source {
             DiamondSource::Npc(_) => true,
-            DiamondSource::Equipment(id) => self.items.equipment.iter().any(|e| {
+            DiamondSource::Equipment(id) => self.equipment.iter().any(|e| {
                 e.instance_id == id && matches!(e.location, EquipmentLocation::Equipped { .. })
             }),
         }
     }
 
-    pub(crate) fn advance_diamonds(&mut self) {
-        for i in 0..self.items.diamonds.len() {
-            let (source, steps) = self.items.diamonds[i];
-            if self.diamond_worn(source) {
-                self.items.diamonds[i].1 = (steps + 1) % 3;
-                self.credit(u32::from(steps == 2));
+    pub(super) fn sync_diamonds(&mut self) -> bool {
+        use DiamondSource::*;
+
+        let previous = self.diamonds.len();
+        self.diamonds.retain(|&(source, _)| match source {
+            Equipment(id) => self
+                .equipment
+                .iter()
+                .any(|e| e.instance_id == id && e.definition_id == WEALTH_DIAMOND),
+            Npc(_) => true,
+        });
+        for e in &self.equipment {
+            if e.definition_id == WEALTH_DIAMOND
+                && !self
+                    .diamonds
+                    .iter()
+                    .any(|&(source, _)| source == Equipment(e.instance_id))
+            {
+                self.diamonds.push((Equipment(e.instance_id), 0));
             }
         }
+        previous != self.diamonds.len()
+    }
+    pub(crate) fn advance_diamonds(&mut self) -> u32 {
+        let mut coins: u32 = 0;
+        for i in 0..self.diamonds.len() {
+            let (source, steps) = self.diamonds[i];
+            if self.diamond_worn(source) {
+                self.diamonds[i].1 = (steps + 1) % 3;
+                coins = coins.saturating_add(u32::from(steps == 2));
+            }
+        }
+        coins
     }
 }
 
@@ -90,7 +89,7 @@ fn crafting_wealth_diamonds_updates_population_and_back_slots() {
         crate::tests::fixtures(),
     );
     crate::tests::place_front(&mut run);
-    let unit = run.field()[0].unwrap();
+    let unit = run.board.field()[0].unwrap();
     let initial = run.population_limit();
     let [blue, red] = [350602, 350601].map(|id| run.add_equipment(id));
     assert!(run.combine_in_bag(blue, red));
@@ -110,10 +109,11 @@ fn crafting_wealth_diamonds_updates_population_and_back_slots() {
     run.grant_reward_unit(*run.unit(unit));
     assert_eq!(run.unit(unit).stars, 2);
     assert_eq!(run.population_limit(), initial + 3);
-    assert_eq!(run.field().len(), 13);
-    assert_eq!(run.equipment().len(), 3);
+    assert_eq!(run.board.field().len(), 13);
+    assert_eq!(run.items.equipment().len(), 3);
     assert!(
-        run.equipment()
+        run.items
+            .equipment()
             .iter()
             .all(|e| e.definition_id == WEALTH_DIAMOND)
     );

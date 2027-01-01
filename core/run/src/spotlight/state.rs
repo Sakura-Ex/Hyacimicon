@@ -1,8 +1,8 @@
 //! 两枚常规光环和唱名的额外光环。历史中保留被替换时的最终进度，当前槽位按索引引用同一份记录。
 use super::*;
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Book {
-    pub(super) rules: SpotlightRules,
+pub struct Book {
+    rules: Option<SpotlightRules>,
     // 指向唯一的进度记录，保持选择顺序。覆盖只停用效果，替换才移除旧索引。
     current: [Option<usize>; 3],
     // 额外槽位随重选继承，人数不足时保留记录和进度。
@@ -10,8 +10,8 @@ pub(crate) struct Book {
     dormant: bool,
     claimed: u8,
     pub(super) history: Vec<SpotlightRecord>,
-    pub(super) spent: bool,
-    pub(super) changes: u32,
+    spent: bool,
+    changes: u32,
     pub(super) free_refreshes: u32,
     pub(super) pending: Vec<EffectHandle>,
     pub(super) blue_stars: Vec<(EffectHandle, crate::CharacterId)>,
@@ -34,40 +34,11 @@ impl RunState {
     /// 配置前两位面的光环选择。光环环境默认开启，首次展示前可指定解锁。重复设置返回 false，保留本局历史和解锁配置。
     /// 未启用的对照局沿用普通备战流程。
     pub fn enable_spotlights(&mut self, rules: SpotlightRules) -> bool {
-        if self.spotlights.is_some() {
+        if self.spotlights.rules.is_some() {
             return false;
         }
-        self.spotlights = Some(Box::new(Book {
-            rules,
-            ..Book::default()
-        }));
+        self.spotlights.rules = Some(rules);
         true
-    }
-
-    pub(crate) fn grant_spotlight_credits(&mut self, changes: u8, refreshes: u8) {
-        let book = self.spotlights.get_or_insert_default();
-        book.changes = book.changes.saturating_add(changes.into());
-        book.free_refreshes = book.free_refreshes.saturating_add(refreshes.into());
-    }
-
-    /// 投资发放、可跨轮使用的光环刷新次数。环境提供的当轮免费次数优先使用。
-    pub fn free_spotlight_refreshes(&self) -> u32 {
-        self.spotlights
-            .as_ref()
-            .map_or(0, |book| book.free_refreshes)
-    }
-
-    /// 投资发放的通用重选次数，可补空位或更换当前主角。第二位面的账号机会另计。
-    pub fn extra_spotlight_changes(&self) -> u32 {
-        self.spotlights.as_ref().map_or(0, |book| book.changes)
-    }
-
-    /// 已解锁且尚未填补的光环位。补位还需一次重选机会。
-    pub fn spotlight_vacancies(&self) -> u8 {
-        self.spotlights.as_ref().map_or(0, |book| {
-            let unlocked = book.claimed.count_ones() as u8;
-            unlocked.saturating_sub(book.ordinary_count())
-        })
     }
 
     // 在旧记录仍可查询时撤销关联的羁绊、改件及牌库锁定，再切换当前光环位。
@@ -80,14 +51,16 @@ impl RunState {
     ) -> Result<(), SpotlightError> {
         if let Some(old) = mode.replacing() {
             let original = self
-                .owned_spotlights()
+                .spotlights
+                .owned()
                 .find(|r| r.handle == old)
                 .ok_or(SpotlightError::InvalidTarget)?
                 .target;
             self.retire_effect(old);
             if original != target {
                 let restore = self
-                    .owned_spotlights()
+                    .spotlights
+                    .owned()
                     .filter(|r| r.handle != old && r.target == original)
                     .map(|r| r.handle)
                     .last();
@@ -97,7 +70,8 @@ impl RunState {
             }
         }
         let previous = self
-            .owned_spotlights()
+            .spotlights
+            .owned()
             .filter(|r| r.target == target && mode.replacing() != Some(r.handle))
             .map(|r| r.handle)
             .last();
@@ -105,24 +79,21 @@ impl RunState {
             self.suppress_effect(handle, true);
         }
         let rule = selected.rule();
-        let suit = (rule == catalog::Rule::Suit).then(|| self.allocate_suit());
-        let handle = self.bind_spotlight(selected, rule, target);
-        self.spotlights
-            .as_mut()
-            .expect("已开启的光环待选保留本局规则")
-            .install(SpotlightRecord {
-                mentor: None,
-                retreat: None,
-                rule,
-                handle,
-                plane,
-                mode,
-                target,
-                selected,
-                refresh_stacks: 0,
-                progress: 0,
-                suit,
-            });
+        let suit = (rule == catalog::Rule::Suit).then(|| self.items.allocate_suit());
+        let handle = rule.bind(self, selected, target);
+        self.spotlights.install(SpotlightRecord {
+            mentor: None,
+            retreat: None,
+            rule,
+            handle,
+            plane,
+            mode,
+            target,
+            selected,
+            refresh_stacks: 0,
+            progress: 0,
+            suit,
+        });
         self.sync_spotlight_effect(handle, true);
         Ok(())
     }
@@ -136,9 +107,10 @@ impl RunState {
 
     pub(crate) fn dismiss_spotlights(&mut self) {
         // 撤销时仍能由持有记录找回目标和羁绊。旧记录留在历史里供回放。
-        let Some(book) = &self.spotlights else {
+        let book = &self.spotlights;
+        if book.rules.is_none() {
             return;
-        };
+        }
         let refunds = book.ordinary_count();
         let handles = book
             .current
@@ -146,23 +118,19 @@ impl RunState {
         for handle in handles.into_iter().flatten() {
             self.retire_effect(handle);
         }
-        if let Some(book) = &mut self.spotlights {
+        {
+            let book = &mut self.spotlights;
             book.current = [None; 3];
             book.moon = None;
             book.dormant = false;
             book.pending.clear();
             book.blue_stars.clear();
         }
-        self.grant_spotlight_credits(refunds, 0);
-    }
-
-    /// 按确认顺序读取光环及难度记录。取消重选不会增加记录。
-    pub fn spotlight_history(&self) -> &[SpotlightRecord] {
-        self.spotlights.as_ref().map_or(&[], |s| &s.history)
+        self.spotlights.grant_credits(refunds, 0);
     }
 
     pub(crate) fn needs_spotlight(&self, node: RouteNode) -> bool {
-        let env = self.spotlight_environment();
+        let env = self.environment().and_then(|env| env.spotlight());
         let due = match env {
             Some(Environment::Early) => matches!(
                 node.key,
@@ -170,32 +138,12 @@ impl RunState {
             ),
             _ => node.kind == NodeKind::Boss && node.plane() <= 2,
         };
-        due && (env.is_some() || self.spotlights.is_some())
-            && self
-                .spotlights
-                .as_ref()
-                .is_none_or(|book| book.claimed & (1 << node.plane()) == 0)
-    }
-
-    /// 当前持有的光环。同一角色可持有两枚并分别贡献难度，只有后一枚提供成员加成。
-    /// 重选成功会移除指定的旧光环，完整选择记录可通过 [Self::spotlight_history] 查询。
-    pub fn owned_spotlights(&self) -> impl Iterator<Item = &SpotlightRecord> {
-        self.spotlights.iter().flat_map(|book| {
-            book.visible()
-                .into_iter()
-                .flatten()
-                .map(|index| &book.history[index])
-        })
-    }
-
-    /// 唱名授予的额外光环。人数不足时记录保留，暂不计入持有和难度。
-    pub fn moon_spotlight(&self) -> Option<&SpotlightRecord> {
-        let book = self.spotlights.as_ref()?;
-        book.history.get(book.moon?)
+        due && (env.is_some() || self.spotlights.rules.is_some())
+            && self.spotlights.claimed & (1 << node.plane()) == 0
     }
 
     pub(crate) fn sync_moon_spotlight(&mut self, enabled: bool) {
-        let Some(book) = &self.spotlights else { return };
+        let book = &self.spotlights;
         let Some(index) = book.moon else { return };
         if book.dormant != enabled {
             return;
@@ -213,7 +161,7 @@ impl RunState {
         } else if let Some(h) = earlier {
             self.suppress_effect(h, true);
         }
-        self.spotlights.as_mut().unwrap().dormant = !enabled;
+        self.spotlights.dormant = !enabled;
         if enabled && other.is_none_or(|i| i < index) {
             self.suppress_effect(record.handle, false);
         } else if !enabled && let Some(h) = earlier {
@@ -221,20 +169,47 @@ impl RunState {
         }
     }
 
-    /// 11100101 的强力光环暂按 GridFightSpotLight.EnemyDiffLvAdd 非零识别。
-    pub(crate) fn hacked_spotlights(&self) -> bool {
-        self.chosen_tea_event() == Some(crate::companion::CompanionEffectId(111001))
-    }
-
     pub(crate) fn spotlight_difficulty(&self) -> i16 {
         // 包含提前登场等在茶歇前取得的光环，保留原始历史。
-        if self.hacked_spotlights() {
+        if self.companion.hacked_spotlights() {
             return 0;
         }
 
-        self.owned_spotlights()
+        self.spotlights
+            .owned()
             .map(|r| i16::from(r.selected.difficulty))
             .sum()
+    }
+
+    /// 每轮光环刷新价格，提前开放和购买环境沿用本局的实际规则。
+    pub(crate) fn spotlight_price(&self) -> RefreshPrice {
+        if self.environment().and_then(|env| env.spotlight()) == Some(Environment::Purchase) {
+            RefreshPrice::Tiered {
+                count: 6,
+                initial: 0,
+                later: 1,
+            }
+        } else {
+            RefreshPrice::Tiered {
+                count: if self.spotlights.rules.is_some_and(|r| r.extended_discount) {
+                    8
+                } else {
+                    6
+                },
+                initial: 1,
+                later: 2,
+            }
+        }
+    }
+
+    pub(super) fn active_lights(&self) -> impl Iterator<Item = &SpotlightRecord> {
+        self.spotlights
+            .owned()
+            .filter(|r| self.effects.active(r.handle))
+    }
+
+    pub(crate) fn holder_spotlight(&self, id: UnitId) -> Option<&super::SpotlightRecord> {
+        self.active_lights().find(|r| r.target.matches(id, self))
     }
 }
 
@@ -243,7 +218,7 @@ impl Book {
         self.current.iter().flatten().count() as u8 - u8::from(self.moon.is_some())
     }
 
-    fn visible(&self) -> [Option<usize>; 3] {
+    pub(super) fn visible(&self) -> [Option<usize>; 3] {
         self.current.map(|entry| {
             if self.dormant && entry == self.moon {
                 None
@@ -254,7 +229,7 @@ impl Book {
     }
 
     pub(super) fn standard_reselection(&self, plane: u8) -> bool {
-        plane == 2 && self.rules.reselection && !self.spent
+        plane == 2 && self.rules.is_some_and(|r| r.reselection) && !self.spent
     }
 
     pub(super) fn install(&mut self, record: SpotlightRecord) {
@@ -285,26 +260,70 @@ impl Book {
         }
         self.history.push(record);
     }
-}
 
-impl RunState {
-    pub(super) fn current_indices(&self) -> impl Iterator<Item = usize> + use<> {
-        self.spotlights
-            .as_deref()
-            .map_or([None; 3], Book::visible)
-            .into_iter()
-            .flatten()
+    /// 按确认顺序保留所有光环。撤销或替换保留旧记录，取消菜单不增加记录。
+    pub fn history(&self) -> &[SpotlightRecord] {
+        &self.history
     }
-    pub(super) fn active_lights(&self) -> impl Iterator<Item = &SpotlightRecord> {
-        self.owned_spotlights()
-            .filter(|r| self.effect_active(r.handle))
+
+    /// 同一角色的两枚光环都贡献难度，只有最后一枚提供成员加成。
+    pub fn owned(&self) -> impl Iterator<Item = &SpotlightRecord> {
+        self.current_indices().map(|i| &self.history[i])
+    }
+
+    /// 唱名授予的额外光环。人数不足时记录保留，暂不计入持有和难度。
+    pub fn moon(&self) -> Option<&SpotlightRecord> {
+        self.history.get(self.moon?)
+    }
+
+    /// 跨轮保留的免费刷新次数。每轮先用环境提供的免费次数。
+    pub fn free_refreshes(&self) -> u32 {
+        self.free_refreshes
+    }
+
+    /// 可跨轮补位或重选的次数，第二位面的账号机会另计。
+    pub fn extra_changes(&self) -> u32 {
+        self.changes
+    }
+
+    /// 已解锁的常规空位数。补位还需一次重选机会。
+    pub fn vacancies(&self) -> u8 {
+        (self.claimed.count_ones() as u8).saturating_sub(self.ordinary_count())
+    }
+
+    pub(crate) fn grant_credits(&mut self, changes: u8, refreshes: u8) {
+        self.rules.get_or_insert_default();
+        self.changes = self.changes.saturating_add(changes.into());
+        self.free_refreshes = self.free_refreshes.saturating_add(refreshes.into());
+    }
+
+    pub(super) fn begin_round(&mut self, mode: SpotlightMode, plane: u8) -> SpotlightRules {
+        let rules = *self.rules.get_or_insert_default();
+        if mode.is_voluntary() {
+            if self.standard_reselection(plane) {
+                self.spent = true;
+            } else {
+                self.changes = self.changes.saturating_sub(1);
+            }
+        }
+        rules
+    }
+
+    pub(super) fn queue_reselection(&mut self, handle: EffectHandle) {
+        if !self.pending.contains(&handle) {
+            self.pending.push(handle);
+        }
+    }
+
+    pub(super) fn current_indices(&self) -> impl Iterator<Item = usize> + use<> {
+        self.visible().into_iter().flatten()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MoonRoute, Position, Unit, simulation::s2_fixture};
+    use crate::{Position, Unit, simulation::s2_fixture, traits::MoonRoute};
 
     #[test]
     fn third_slot_tracks_replacement_cover_and_dismissal() {
@@ -330,38 +349,39 @@ mod tests {
                 plane,
             )
             .unwrap();
-            run.spotlight_history().last().unwrap().handle
+            run.spotlights.history().last().unwrap().handle
         };
         let one = install(&mut run, SpotlightMode::Boss, 0, 1);
         let moon = install(&mut run, SpotlightMode::Moon, 1, 1);
         let two = install(&mut run, SpotlightMode::Boss, 2, 2);
         run.spotlight_shop_refresh();
         assert_eq!(
-            run.owned_spotlights()
+            run.spotlights
+                .owned()
                 .filter(|rec| rec.refresh_stacks == 1)
                 .count(),
             3
         );
-        assert_eq!(run.spotlight_vacancies(), 0);
+        assert_eq!(run.spotlights.vacancies(), 0);
         let new = install(&mut run, SpotlightMode::Reselect(moon), 0, 2);
-        assert_eq!(run.moon_spotlight().unwrap().handle, new);
-        assert!(!run.effect_active(one));
+        assert_eq!(run.spotlights.moon().unwrap().handle, new);
+        assert!(!run.effects.active(one));
         run.sync_moon_spotlight(false);
-        assert!(run.effect_active(one) && run.effect_active(two));
-        assert_eq!(run.owned_spotlights().count(), 2);
+        assert!(run.effects.active(one) && run.effects.active(two));
+        assert_eq!(run.spotlights.owned().count(), 2);
         run.sync_moon_spotlight(true);
-        assert!(!run.effect_active(one));
-        assert!(run.effect_active(new));
+        assert!(!run.effects.active(one));
+        assert!(run.effects.active(new));
         let later = install(&mut run, SpotlightMode::Reselect(two), 0, 2);
         for active in [false, true] {
             run.sync_moon_spotlight(active);
-            assert!(run.effect_active(later));
-            assert!(!run.effect_active(new));
+            assert!(run.effects.active(later));
+            assert!(!run.effects.active(new));
         }
         run.dismiss_spotlights();
-        assert_eq!(run.spotlight_vacancies(), 2);
-        assert_eq!(run.extra_spotlight_changes(), 2);
-        assert_eq!(run.owned_spotlights().count(), 0);
-        assert!(run.moon_spotlight().is_none());
+        assert_eq!(run.spotlights.vacancies(), 2);
+        assert_eq!(run.spotlights.extra_changes(), 2);
+        assert_eq!(run.spotlights.owned().count(), 0);
+        assert!(run.spotlights.moon().is_none());
     }
 }

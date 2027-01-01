@@ -1,7 +1,8 @@
 //! 从观察中的实体反推备战指令，独立比较枚举、预检和分叉后的实际提交。
 use super::*;
 use run_core::{
-    Consumable, CrystalReward as Reward, EquipmentBoxKind, Position, ReforgeTarget,
+    Position,
+    items::{Consumable, CrystalReward as Reward, EquipmentBoxKind, ReforgeTarget},
     simulation::{
         LegalActions,
         observation::{Menu, Reserve},

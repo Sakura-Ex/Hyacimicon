@@ -94,7 +94,7 @@ impl DecisionSession {
                 .map(|_| ())
                 .ok_or(E::CannotSellEquipment),
             (D::Preparation, A::RefreshShop) => run
-                .preview_shop_refresh(crate::SHOP_REFRESH_PRICE)
+                .preview_shop_refresh(crate::shop::SHOP_REFRESH_PRICE)
                 .map(|_| ())
                 .map_err(E::Purchase),
             (D::Preparation, A::Sell(unit)) => {

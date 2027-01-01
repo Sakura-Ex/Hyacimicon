@@ -1,5 +1,5 @@
 use super::*;
-use run_core::CrystalQuality;
+use run_core::items::CrystalQuality;
 
 fn reserve(start: &StandardOpening) -> StandardOpening<3> {
     StandardOpening {
@@ -13,7 +13,7 @@ fn reserve(start: &StandardOpening) -> StandardOpening<3> {
 
 #[test]
 fn talent_reserve_replaces_the_entire_opening_before_dealing_and_tracks_current_stars() {
-    use run_core::{CrystalReward, environment::ReserveBoost};
+    use run_core::{environment::ReserveBoost, items::CrystalReward};
     let mut start = StandardOpening {
         catalog: CharacterCatalog::new(
             [3, 2, 3, 0, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]),
@@ -23,7 +23,7 @@ fn talent_reserve_replaces_the_entire_opening_before_dealing_and_tracks_current_
     };
     let catalog = std::sync::Arc::get_mut(&mut start.catalog).unwrap();
     catalog
-        .define_s2_trait(100802, run_core::TraitKind::Faction, [2])
+        .define_s2_trait(100802, run_core::traits::TraitKind::Faction, [2])
         .unwrap();
     catalog
         .bind_s2_roles(&[
@@ -84,7 +84,7 @@ fn talent_reserve_replaces_the_entire_opening_before_dealing_and_tracks_current_
         .unwrap()
         .choose(action(0, 0), &trio, &input, |_| 0)
         .unwrap();
-    assert_eq!(plain.coins(), 3);
+    assert_eq!(plain.economy().coins(), 3);
     assert_eq!(plain.units().count(), 3);
     let mut bounds = vec![];
     let (mut run, route) = choice
@@ -94,17 +94,17 @@ fn talent_reserve_replaces_the_entire_opening_before_dealing_and_tracks_current_
         })
         .unwrap();
     assert_eq!(bounds, [100, 90, 100, 89, 100, 88, 100, 87, 100, 86]);
-    assert_eq!((route.current().id, run.coins()), ("1-1", 9));
-    assert_eq!(run.environment(), Some(id(144)));
-    assert_eq!(run.field().iter().flatten().count(), 3);
-    assert!(run.bench().iter().all(Option::is_none));
+    assert_eq!((route.current().id, run.economy().coins()), ("1-1", 9));
+    assert_eq!(run.environment().map(|env| env.id), Some(id(144)));
+    assert_eq!(run.board().field().iter().flatten().count(), 3);
+    assert!(run.board().bench().iter().all(Option::is_none));
     for (i, (character, _)) in trio.lineup.into_iter().enumerate() {
-        let held = run.field()[i].unwrap();
+        let held = run.board().field()[i].unwrap();
         assert_eq!(run.unit(held).character, character);
         assert_eq!(run.card_pool().unwrap().remaining(character), 17);
         assert_eq!(run.reserve_boost(held), None);
     }
-    let held = run.field()[0].unwrap();
+    let held = run.board().field()[0].unwrap();
     let emblem = run.add_equipment(355100802);
     assert!(run.equip_from_bag(emblem, held));
     for (count, speed_percent, damage_percent) in [(2, 11, 22), (6, 33, 66)] {
@@ -124,10 +124,12 @@ fn talent_reserve_replaces_the_entire_opening_before_dealing_and_tracks_current_
         );
         assert_eq!(
             roster.members[0].environment,
-            Some(run_core::session::EnvironmentBonus::Reserve(ReserveBoost {
-                speed_percent,
-                damage_percent
-            }))
+            Some(run_core::route::session::EnvironmentBonus::Reserve(
+                ReserveBoost {
+                    speed_percent,
+                    damage_percent
+                }
+            ))
         );
         assert!(
             roster.members[1..]
@@ -147,13 +149,13 @@ fn talent_reserve_replaces_the_entire_opening_before_dealing_and_tracks_current_
         vec![CrystalReward::Character(wrong); 3],
     );
     run.open_crystal(other).unwrap();
-    let two_cost = run.bench()[0].unwrap().unit().unwrap();
+    let two_cost = run.board().bench()[0].unwrap().unit().unwrap();
     assert_eq!(run.unit(two_cost).stars, 2);
     assert_eq!(run.reserve_boost(two_cost), None);
     run.sell_unit(held);
     assert_eq!(
-        run.equipment()[0].location,
-        run_core::EquipmentLocation::Bag
+        run.items().equipment()[0].location,
+        run_core::items::EquipmentLocation::Bag
     );
     assert_eq!(run.reserve_boost(held), None);
 }

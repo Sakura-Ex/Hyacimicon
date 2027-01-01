@@ -1,7 +1,10 @@
 //! 4.8 GridFightTraitLayer。光环羁绊单独计档，从师只借用效果。
 use super::catalog::Rule;
-use crate::traits::{Contribution, SAVIOR};
-use crate::{EffectHandle, MemberTarget, RunState, TraitKind, UnitId};
+use crate::{
+    RunState, UnitId,
+    effect::{EffectHandle, MemberTarget},
+    traits::{Contribution, SAVIOR, TraitKind},
+};
 
 impl Rule {
     fn contribution(self) -> Contribution {
@@ -27,7 +30,8 @@ impl Rule {
 impl RunState {
     pub(super) fn sync_spotlight_membership(&mut self, handle: EffectHandle, active: bool) {
         let Some((MemberTarget::Character(ch), rule, retreat)) = self
-            .owned_spotlights()
+            .spotlights
+            .owned()
             .find(|r| r.handle == handle)
             .map(|r| (r.target, r.rule(), r.retreat))
         else {
@@ -69,7 +73,7 @@ impl RunState {
     pub(super) fn spotlight_tier(&self, rule: Rule) -> usize {
         rule.bond()
             .and_then(|n| self.catalog.s2_trait(n))
-            .map_or(1, |id| self.trait_status(id).active_threshold)
+            .map_or(1, |id| self.traits.status(id).active_threshold)
     }
 
     pub(super) fn can_follow_up(&self, id: UnitId) -> bool {
@@ -78,8 +82,8 @@ impl RunState {
     }
 
     pub(crate) fn choose_mentor(&mut self, student: UnitId, mentor: UnitId) -> bool {
-        if !self.field().contains(&Some(student))
-            || !self.field().contains(&Some(mentor))
+        if !self.board.field().contains(&Some(student))
+            || !self.board.field().contains(&Some(mentor))
             || self.is_summoned(student)
             || self.is_summoned(mentor)
         {
@@ -90,21 +94,21 @@ impl RunState {
         if learner == teacher {
             return false;
         }
-        let Some(i) = self.current_indices().find(|&i| {
-            let r = &self.spotlight_history()[i];
+        let Some(i) = self.spotlights.current_indices().find(|&i| {
+            let r = &self.spotlights.history()[i];
             r.rule() == Rule::Apprentice
                 && r.target.matches(student, self)
-                && self.effect_active(r.handle)
+                && self.effects.active(r.handle)
         }) else {
             return false;
         };
-        self.spotlights.as_mut().unwrap().history[i].mentor = Some(teacher);
+        self.spotlights.history[i].mentor = Some(teacher);
         true
     }
 
     /// 返回当前生效的师父实例。同名角色重新上场时恢复。
     pub fn spotlight_mentor(&self, student: UnitId) -> Option<UnitId> {
-        if !self.field().contains(&Some(student)) {
+        if !self.board.field().contains(&Some(student)) {
             return None;
         }
         self.bound_mentor(self.holder_spotlight(student)?)
@@ -125,7 +129,7 @@ impl RunState {
     /// 从师借用师父的羁绊，救世主借用前台所有已激活的非独立羁绊。
     /// 按成员和羁绊顺序去重，不增加羁绊人数，也不转借已经借来的效果。
     pub fn borrowed_traits(&self, unit: UnitId) -> Vec<u32> {
-        if !self.field().contains(&Some(unit)) || self.is_summoned(unit) {
+        if !self.board.field().contains(&Some(unit)) || self.is_summoned(unit) {
             return Vec::new();
         }
         self.holder_spotlight(unit)
@@ -135,7 +139,7 @@ impl RunState {
     // 签发时已核对上场实例和光环归属，复用当前记录。
     pub(crate) fn borrowed_spotlight_traits(&self, record: &super::SpotlightRecord) -> Vec<u32> {
         match record.rule() {
-            Rule::Savior => self.borrow_active_traits(self.front().iter().flatten().copied()),
+            Rule::Savior => self.borrow_active_traits(self.board.front().iter().flatten().copied()),
             Rule::Apprentice => self.borrow_active_traits(self.bound_mentor(record)),
             _ => Vec::new(),
         }
@@ -150,7 +154,7 @@ impl RunState {
                         matches!(
                             self.catalog.trait_definition(id).kind,
                             TraitKind::Style | TraitKind::Faction
-                        ) && self.trait_status(id).active_threshold > 0
+                        ) && self.traits.status(id).active_threshold > 0
                     })
                 {
                     ids.push(n);

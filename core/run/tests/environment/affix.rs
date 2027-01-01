@@ -20,19 +20,31 @@ fn sabotage_rejects_ambiguous_or_missing_results_before_any_draw_and_can_retry()
     let mut missing_result = affixes(&[1001], 1001);
     missing_result.disabled_affix = None;
     for (input, expected) in [
-        (missing_list, MissingEnemyAffixes),
-        (missing_result, MissingDisabledAffix),
-        (affixes(&[], 1001), AffixNotGenerated(1001)),
-        (affixes(&[1006, 2002], 1001), AffixNotGenerated(1001)),
-        (affixes(&[1001], 35301001), UnknownEnemyAffix(35301001)),
-        (affixes(&[1001, 4004], 1001), UnknownEnemyAffix(4004)),
+        (missing_list, Missing(RequiredInput::EnemyAffixes)),
+        (missing_result, Missing(RequiredInput::DisabledAffix)),
+        (
+            affixes(&[], 1001),
+            Affix(AffixError::AffixNotGenerated(1001)),
+        ),
+        (
+            affixes(&[1006, 2002], 1001),
+            Affix(AffixError::AffixNotGenerated(1001)),
+        ),
+        (
+            affixes(&[1001], 35301001),
+            Affix(AffixError::UnknownEnemyAffix(35301001)),
+        ),
+        (
+            affixes(&[1001, 4004], 1001),
+            Affix(AffixError::UnknownEnemyAffix(4004)),
+        ),
         (
             affixes(&[1001, 2002, 1001], 1001),
-            DuplicateEnemyAffix(1001),
+            Affix(AffixError::DuplicateEnemyAffix(1001)),
         ),
         (
             affixes(&[1001, 2002, 2002], 1001),
-            DuplicateEnemyAffix(2002),
+            Affix(AffixError::DuplicateEnemyAffix(2002)),
         ),
     ] {
         for slot in [0, 1] {
@@ -49,11 +61,11 @@ fn sabotage_rejects_ambiguous_or_missing_results_before_any_draw_and_can_retry()
     let (run, route) = choice
         .choose(action(0, 1), &opening(), &affixes(&[4013], 4013), |_| 0)
         .unwrap();
-    assert_eq!(run.selected_environment(), Some(id(113)));
-    assert_eq!(run.environment(), Some(id(146)));
-    assert_eq!(run.coins(), 9);
+    assert_eq!(run.environment().map(|env| env.selected), Some(id(113)));
+    assert_eq!(run.environment().map(|env| env.id), Some(id(146)));
+    assert_eq!(run.economy().coins(), 9);
     assert_eq!(
-        run.disabled_enemy_affix(),
+        run.environment().and_then(|env| env.disabled_enemy_affix()),
         Some(DisabledAffix { id: 4013, slot: 0 })
     );
     assert_eq!(run.enemy_affixes(), Some([].as_slice()));
@@ -80,13 +92,21 @@ fn shared_rule_and_empty_rule_ids_stay_distinct_and_keep_their_order() {
         (run, draws)
     };
     let (ordinary, baseline) = play(120, u32::MAX);
-    assert_eq!(ordinary.disabled_enemy_affix(), None);
+    assert_eq!(
+        ordinary
+            .environment()
+            .and_then(|env| env.disabled_enemy_affix()),
+        None
+    );
     assert_eq!(ordinary.enemy_affixes(), Some(ids.as_slice()));
     for (slot, &id) in ids.iter().enumerate() {
         let (run, draws) = play(146, id);
         assert_eq!(draws, baseline);
-        assert_eq!(run.offers(), ordinary.offers());
-        assert_eq!(run.disabled_enemy_affix(), Some(DisabledAffix { id, slot }));
+        assert_eq!(run.shop().offers(), ordinary.shop().offers());
+        assert_eq!(
+            run.environment().and_then(|env| env.disabled_enemy_affix()),
+            Some(DisabledAffix { id, slot })
+        );
         let mut expected = ids.to_vec();
         expected.remove(slot);
         assert_eq!(run.enemy_affixes(), Some(expected.as_slice()));
@@ -96,7 +116,13 @@ fn shared_rule_and_empty_rule_ids_stay_distinct_and_keep_their_order() {
     assert_eq!(missing.battle_affixes(attempt.id), Ok(None));
     let empty = start(120, &affixes(&[], 1001));
     assert_eq!(empty.run().enemy_affixes(), Some([].as_slice()));
-    assert_eq!(empty.run().disabled_enemy_affix(), None);
+    assert_eq!(
+        empty
+            .run()
+            .environment()
+            .and_then(|env| env.disabled_enemy_affix()),
+        None
+    );
 }
 
 #[test]
@@ -158,20 +184,29 @@ fn absorber_removes_only_its_left_neighbors_before_sabotage() {
                     |_| unreachable!()
                 )
                 .unwrap_err(),
-            EnvironmentError::AffixNotGenerated(1003)
+            EnvironmentError::Affix(AffixError::AffixNotGenerated(1003))
         );
         let (run, _) = choice
             .choose(action(0, 0), &opening(), &affixes(&ids, 4041), |_| 0)
             .unwrap();
-        assert_eq!(run.original_enemy_affixes(), Some(ids.as_slice()));
         assert_eq!(
-            run.disabled_enemy_affix(),
+            run.environment()
+                .and_then(|env| env.original_enemy_affixes()),
+            Some(ids.as_slice())
+        );
+        assert_eq!(
+            run.environment().and_then(|env| env.disabled_enemy_affix()),
             Some(DisabledAffix {
                 id: 4041,
                 slot: pos
             })
         );
-        assert_eq!(run.absorbed_enemy_affixes(), &ids[..pos]);
+        assert_eq!(
+            run.environment()
+                .map(|env| env.absorbed_enemy_affixes())
+                .unwrap_or_default(),
+            &ids[..pos]
+        );
         assert_eq!(run.enemy_affixes(), Some(&ids[pos + 1..]));
         let mut choice = EnvironmentSelection::new(91, 2, [120, 113, 146]).unwrap();
         let (run, _) = choice
@@ -230,24 +265,27 @@ fn growing_pains_can_take_only_coins_left_after_payment() {
         let run = game.preparation().unwrap();
         assert!(run.set_shop_progress(8, 0));
         run.set_coins(balance);
-        assert_eq!(run.shop_xp_price(), run_core::ShopXpPrice::Coins(4));
+        assert_eq!(
+            run.shop_xp_price(),
+            run_core::transaction::ShopXpPrice::Coins(4)
+        );
         assert_eq!(run.shop_xp_coin_loss(), loss);
         if balance == 3 {
             assert_eq!(
                 run.buy_shop_xp(),
-                Err(run_core::BuyXpError::InsufficientCoins)
+                Err(run_core::shop::BuyXpError::InsufficientCoins)
             );
-            assert_eq!((run.coins(), run.shop_experience()), (3, 0));
+            assert_eq!((run.economy().coins(), run.economy().experience()), (3, 0));
         } else {
             assert_eq!(run.buy_shop_xp(), Ok((8, 4)));
-            assert_eq!(run.coins(), balance - 4 - loss);
+            assert_eq!(run.economy().coins(), balance - 4 - loss);
         }
     }
 }
 
 #[test]
 fn growing_pains_keeps_xp_discounts_and_accepts_health_at_zero_coins() {
-    use run_core::{InvestmentId, ShopXpPrice};
+    use run_core::{route::InvestmentId, transaction::ShopXpPrice};
     for (ids, price) in [
         ([103701, 100101, 100201], ShopXpPrice::Coins(3)),
         ([301801, 300101, 300401], ShopXpPrice::Health(6)),
@@ -270,7 +308,7 @@ fn growing_pains_keeps_xp_discounts_and_accepts_health_at_zero_coins() {
             assert_eq!(run.shop_xp_coin_loss(), extra.min(1));
             run.buy_shop_xp().unwrap();
             assert_eq!(
-                (run.health().current, run.coins()),
+                (run.health().current, run.economy().coins()),
                 (before - hp, extra.saturating_sub(1))
             );
         }
@@ -279,13 +317,13 @@ fn growing_pains_keeps_xp_discounts_and_accepts_health_at_zero_coins() {
 
 #[test]
 fn sold_out_positions_never_reserve_a_card_and_survive_a_lock() {
-    use run_core::ShopOffer;
+    use run_core::shop::ShopOffer;
     let mut game = start(135, &affixes(&[4040], 4040));
     let run = game.preparation().unwrap();
     let ch = run.catalog().character_id(1, 0);
     let stock = |run: &RunState| run.card_pool().unwrap().remaining(ch);
     let original = stock(run);
-    assert!((0..5).all(|i| run.shop_offer(i) == Some(ShopOffer::SoldOut)));
+    assert!((0..5).all(|i| run.shop().offer(i) == Some(ShopOffer::SoldOut)));
     let mut mask = [0, 1, 0, 9, 0].into_iter();
     run.refresh_shop(|n| {
         if let Some(draw) = mask.next() {
@@ -294,40 +332,46 @@ fn sold_out_positions_never_reserve_a_card_and_survive_a_lock() {
         }
         0
     });
-    assert_eq!(run.offers(), &[None, Some(ch), None, Some(ch), None]);
+    assert_eq!(run.shop().offers(), &[None, Some(ch), None, Some(ch), None]);
     assert_eq!(stock(run), original - 2);
     assert_eq!(run.buy_shop_offer(2), Err(PurchaseError::EmptyOffer));
     run.buy_shop_offer(1).unwrap();
     run.set_shop_locked(true);
     run.auto_refresh_shop(|_| panic!());
-    assert_eq!(run.shop_offer(1), None);
-    assert_eq!(run.shop_offer(2), Some(ShopOffer::SoldOut));
-    assert_eq!(run.shop_offer(3), Some(ShopOffer::Character(ch)));
+    assert_eq!(run.shop().offer(1), None);
+    assert_eq!(run.shop().offer(2), Some(ShopOffer::SoldOut));
+    assert_eq!(run.shop().offer(3), Some(ShopOffer::Character(ch)));
     run.auto_refresh_shop(|n| {
         assert_eq!(n, 10);
         0
     });
     assert_eq!(stock(run), original - 1);
-    assert!((0..5).all(|i| run.shop_offer(i) == Some(ShopOffer::SoldOut)));
+    assert!((0..5).all(|i| run.shop().offer(i) == Some(ShopOffer::SoldOut)));
     run.refresh_shop(|n| n - 1);
-    assert!(run.offers().iter().all(Option::is_some));
+    assert!(run.shop().offers().iter().all(Option::is_some));
 }
 
 #[test]
 fn removing_shortage_restores_all_positions_on_the_next_deal() {
     let mut game = start(120, &affixes(&[1001, 4040], 4040));
-    assert!(game.run().offers().iter().all(Option::is_none));
+    assert!(game.run().shop().offers().iter().all(Option::is_none));
     advance(&mut game);
     advance(&mut game);
-    let choices = [260601, 200101, 100101].map(|id| run_core::InvestmentId::from_id(id).unwrap());
+    let choices =
+        [260601, 200101, 100101].map(|id| run_core::route::InvestmentId::from_id(id).unwrap());
     game.take_investment(choices, 0, |_| 0).unwrap();
     assert_eq!(game.run().enemy_affixes(), Some([1001].as_slice()));
-    assert!(game.run().offers().iter().all(Option::is_some));
+    assert!(game.run().shop().offers().iter().all(Option::is_some));
 }
 
 #[test]
 fn shortage_in_the_fifth_slot_skips_even_a_guaranteed_miracle() {
-    use run_core::{AhaProduct, CompletedNode, MoonLordRules, ShopOffer, TraitKind, Unit};
+    use run_core::{
+        Unit,
+        route::CompletedNode,
+        shop::{AhaProduct, ShopOffer},
+        traits::{MoonLordRules, TraitKind},
+    };
     let mut opening = opening();
     let mut catalog =
         CharacterCatalog::new([3, 2, 1, 1, 0].map(|n| vec![CharacterSpec { max_stars: 3 }; n]));
@@ -352,21 +396,21 @@ fn shortage_in_the_fifth_slot_skips_even_a_guaranteed_miracle() {
     });
     run.set_position(Position::Field(3), Some(id)).unwrap();
     run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
-    assert!(run.miracle_ready());
+    assert!(run.shop().miracle_ready());
     run.refresh_shop(|n| {
         assert_eq!(n, 10);
         0
     });
-    assert_eq!(run.shop_offer(4), Some(ShopOffer::SoldOut));
+    assert_eq!(run.shop().offer(4), Some(ShopOffer::SoldOut));
     assert_eq!(
         run.buy_aha_offer(|_| panic!()),
         Err(PurchaseError::EmptyOffer)
     );
-    assert!(run.miracle_ready());
+    assert!(run.shop().miracle_ready());
     let mut mask = [0, 0, 0, 0, 1].into_iter();
     run.refresh_shop(|_| mask.next().unwrap_or(0));
     assert!(matches!(
-        run.shop_offer(4),
+        run.shop().offer(4),
         Some(ShopOffer::Aha(AhaProduct::Miracle(_)))
     ));
 }

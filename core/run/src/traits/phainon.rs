@@ -1,4 +1,7 @@
-use crate::{RunState, UnitId, route::RouteStage, session::MatchSession};
+use crate::{
+    RunState, UnitId,
+    route::{RouteStage, session::MatchSession},
+};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Phainon {
@@ -6,23 +9,25 @@ pub(super) struct Phainon {
     used: bool,
 }
 
-impl RunState {
+impl super::Traits {
     /// 本局羁绊保存的永久薪火。入战临时转化由战斗另行累加。
     pub fn phainon_flame(&self) -> u32 {
-        self.traits.phainon.flame
+        self.phainon.flame
     }
 
     pub fn phainon_sacrifice_used(&self) -> bool {
-        self.traits.phainon.used
+        self.phainon.used
     }
 
     pub(crate) fn enter_phainon_node(&mut self) {
-        self.traits.phainon.used = false;
+        self.phainon.used = false;
     }
+}
 
+impl RunState {
     /// 查询实例的转化表值，供备战预览和战斗组装共用。
     pub fn phainon_flame_value(&self, id: UnitId) -> Option<u32> {
-        if !self.has_unit(id) {
+        if !self.units.contains(id) {
             return None;
         }
         let unit = self.unit(id);
@@ -31,7 +36,7 @@ impl RunState {
     }
 
     fn phainon_owner(&self) -> Option<UnitId> {
-        if self.phainon_sacrifice_used() {
+        if self.traits.phainon_sacrifice_used() {
             return None;
         }
         self.board.fielded_units().find(|&id| {

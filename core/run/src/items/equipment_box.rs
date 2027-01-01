@@ -1,4 +1,4 @@
-use crate::{BenchOccupant, EquipmentKind, Position, RunState};
+use crate::{Position, RunState, board::BenchOccupant, items::EquipmentKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
@@ -48,7 +48,7 @@ fn draw_offers(pool: &[u32], below: impl FnMut(usize) -> usize) -> Option<[u32; 
     Some(crate::sampling::distinct_indices(pool.len(), below).map(|i| pool[i]))
 }
 
-impl crate::EquipmentCatalog {
+impl super::EquipmentCatalog {
     pub(crate) fn can_offer_box(&self, kind: EquipmentBoxKind) -> bool {
         kind.equipment_kind()
             .is_some_and(|k| self.reforge_pool.definitions(k).len() >= 4)
@@ -63,8 +63,8 @@ impl RunState {
 
     fn equipment_box_at(&self, pos: Position) -> Option<EquipmentBox> {
         let slot = match pos {
-            Position::Bench(i) => self.bench().get(i),
-            Position::Overflow(i) => self.overflow().get(i),
+            Position::Bench(i) => self.board.bench().get(i),
+            Position::Overflow(i) => self.board.overflow().get(i),
             Position::Field(_) => None,
         };
         match slot {
@@ -153,7 +153,7 @@ impl RunState {
         &mut self,
         pos: Position,
         choice: usize,
-    ) -> Option<crate::AhaEquipmentId> {
+    ) -> Option<crate::items::AhaEquipmentId> {
         let definition = self.box_choice(pos, choice, true)?;
         let id = self.add_aha_equipment(definition)?;
         self.board.set_box(pos, None);
@@ -165,8 +165,9 @@ impl RunState {
 mod tests {
     use super::*;
     use crate::{
-        CrystalQuality, CrystalReward, EquipmentCatalog, EquipmentLocation, PositionError,
-        PurchaseError, ReforgePool,
+        board::PositionError,
+        items::{CrystalQuality, CrystalReward, EquipmentCatalog, EquipmentLocation, ReforgePool},
+        shop::PurchaseError,
     };
 
     fn state() -> RunState {
@@ -228,20 +229,20 @@ mod tests {
             let pos = Position::Bench(0);
             assert_eq!(run.open_equipment_box(pos, 0), None);
             assert_eq!(run.view_equipment_box(pos, |_| 0), Some(offers));
-            let count = run.equipment().len();
+            let count = run.items.equipment().len();
             assert_eq!(run.open_equipment_box(pos, 4), None);
             assert_eq!(
                 run.view_equipment_box(pos, |_| unreachable!()),
                 Some(offers)
             );
-            assert_eq!(run.equipment().len(), count);
+            assert_eq!(run.items.equipment().len(), count);
             let id = run.open_equipment_box(pos, 2).unwrap();
-            let item = run.equipment().last().unwrap();
+            let item = run.items.equipment().last().unwrap();
             assert_eq!(
                 (item.instance_id, item.definition_id, item.location),
                 (id, offers[2], EquipmentLocation::Bag)
             );
-            assert_eq!(run.bench()[0], None);
+            assert_eq!(run.board.bench()[0], None);
             assert_eq!(run.open_equipment_box(pos, 0), None);
         }
     }
@@ -273,17 +274,17 @@ mod tests {
             Some([1, 2, 3, 4])
         );
         assert_eq!(run.open_aha_equipment_box(bench, 4), None);
-        assert!(run.aha_bag().is_empty());
+        assert!(run.items.aha_bag().is_empty());
         let id = run.open_aha_equipment_box(bench, 1).unwrap();
         assert_eq!(
-            run.aha_bag(),
-            [crate::AhaEquipment {
+            run.items.aha_bag(),
+            [crate::items::AhaEquipment {
                 instance_id: id,
                 definition_id: 2
             }]
         );
-        assert_eq!(run.equipment().len(), 1);
-        assert_eq!(run.bench()[0], None);
+        assert_eq!(run.items.equipment().len(), 1);
+        assert_eq!(run.board.bench()[0], None);
         assert_eq!(run.open_aha_equipment_box(bench, 1), None);
     }
 
@@ -319,7 +320,7 @@ mod tests {
         let basic = run
             .view_equipment_box(Position::Overflow(0), |_| 0)
             .unwrap();
-        assert!(run.equipment().is_empty());
+        assert!(run.items.equipment().is_empty());
         let overflow = Position::Overflow(0);
         let unit_slot = Position::Bench(0);
         let box_slot = Position::Bench(1);
@@ -342,9 +343,9 @@ mod tests {
         let mut open_in_place = run.clone();
         assert!(open_in_place.open_equipment_box(overflow, 0).is_some());
         assert!(!open_in_place.has_overflow_occupants());
-        let unit = run.bench()[0];
+        let unit = run.board.bench()[0];
         run.swap_positions(overflow, unit_slot).unwrap();
-        assert_eq!(run.overflow()[0], unit);
+        assert_eq!(run.board.overflow()[0], unit);
         for (a, b) in [(unit_slot, overflow), (overflow, unit_slot)] {
             assert_eq!(
                 run.swap_positions(a, b),
@@ -371,6 +372,6 @@ mod tests {
         assert!(run.open_equipment_box(unit_slot, 1).is_some());
         assert!(run.open_crystal(unopened).is_some());
         let bought = run.buy_shop_offer(0).unwrap();
-        assert_eq!(run.bench()[0], Some(BenchOccupant::Unit(bought)));
+        assert_eq!(run.board.bench()[0], Some(BenchOccupant::Unit(bought)));
     }
 }

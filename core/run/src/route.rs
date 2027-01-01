@@ -2,28 +2,39 @@
 
 mod advance;
 mod battle_effects;
+mod choices;
 #[cfg(test)]
 mod companion_tests;
-mod fury;
-pub use fury::NodeFury;
+pub(crate) mod economy;
 pub(crate) mod enemy_difficulty;
+mod entry;
+mod fury;
+pub mod health;
 pub(crate) mod investment;
-pub(crate) use battle_effects::BattleEffects;
-pub use battle_effects::FrontDamage;
-
 pub(crate) mod opening;
-
+pub mod session;
+mod settlement;
 pub(crate) mod supply;
 
-pub(crate) mod economy;
+pub use battle_effects::FrontDamage;
+pub use economy::{CompletedNode, NodeGold, NodeResult, NodeSettlement, StreakBonuses};
+pub use enemy_difficulty::EnemyDifficultyStats;
+pub use fury::NodeFury;
+pub use investment::InvestmentId;
+pub use opening::{OpeningBonuses, OpeningError, StandardOpening};
+pub use supply::{SupplyOption, TakeSupplyError};
 
-pub mod session;
-use crate::environment::{
-    InvestmentChoiceError, InvestmentQuality, InvestmentRequirements, QualityRule,
-    TrotterEncounter, TrotterTheme,
+pub(crate) use battle_effects::BattleEffects;
+
+use crate::{
+    RunState,
+    environment::{
+        InvestmentChoiceError, InvestmentQuality, InvestmentRequirements, QualityRule,
+        TrotterEncounter, TrotterTheme,
+    },
+    event::{BattleOutcome, RunEvent},
 };
-use crate::event::{BattleOutcome, RunEvent};
-use crate::{CompletedNode, NodeResult, NodeSettlement, OrdinaryTimedNodeHpRule, RunState};
+use health::OrdinaryTimedNodeHpRule;
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -150,7 +161,7 @@ pub enum RouteStage {
     /// 从三件进阶装备中确认独家代言。
     EndorsementChoice {
         #[serde(skip)]
-        source: crate::InvestmentId,
+        source: crate::route::InvestmentId,
         options: [u32; 3],
     },
     SupplyChoice,
@@ -189,15 +200,6 @@ pub enum NodeOutcome {
         progress_percent: f64,
     },
     TeaBreakClaimed,
-}
-
-struct CheckedOutcome {
-    outcome: NodeOutcome,
-    event: CompletedNode,
-    opening_coins: u32,
-    health_loss: Option<u32>,
-    protected: bool,
-    rescue: Option<(crate::EffectHandle, crate::UnitId)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,7 +274,7 @@ pub struct RouteProgress {
     coin_blessing: bool,
     environment: EnvironmentRoute,
     // 三个位面的路线固定。每次推进或完成投资都改变步数，重开则改变尝试编号。
-    version: (crate::session::AttemptId, u32),
+    version: (crate::route::session::AttemptId, u32),
     enemy_base: Option<u64>,
     battle_opening_coins: u32,
     reward_from: Option<usize>,
@@ -295,7 +297,7 @@ impl Default for RouteProgress {
             early_visit: None,
             coin_blessing: false,
             environment: EnvironmentRoute::Standard,
-            version: (crate::session::AttemptId::initial(None), 0),
+            version: (crate::route::session::AttemptId::initial(None), 0),
             enemy_base: None,
             battle_opening_coins: 0,
             reward_from: None,
@@ -308,13 +310,15 @@ impl Default for RouteProgress {
 impl RouteProgress {
     pub(crate) fn opening(
         run: &mut RunState,
-        bonuses: crate::OpeningBonuses,
+        bonuses: crate::route::OpeningBonuses,
         mut below: impl FnMut(usize) -> usize,
     ) -> Self {
         let mut route = Self {
-            environment: run.environment_route(),
+            environment: run
+                .environment()
+                .map_or(EnvironmentRoute::Standard, |env| env.route()),
             fury: fury::FuryPlan::draw(run, &mut below),
-            has_encounters: run.difficulty().at_least(crate::Difficulty::A2),
+            has_encounters: run.shop.difficulty().at_least(crate::Difficulty::A2),
             coin_blessing: bonuses.coin_blessing_unlocked && bonuses.cleared_first_plane_last_run,
             ..Self::default()
         };
@@ -420,7 +424,7 @@ impl RouteProgress {
 
     // 先处理所有离开方式共有的必选事项。只有实际参战才检查阵容和饮月选路。
     fn check_preparation(&self, run: &RunState) -> Result<(), StartBattleError> {
-        if run.has_pending_shop_rewards() {
+        if run.effects.has_pending_shop_rewards() {
             return Err(StartBattleError::PendingShopRewards);
         }
         if run.pending_spotlight_reselection().is_some() || run.needs_spotlight(self.current()) {
@@ -430,7 +434,7 @@ impl RouteProgress {
     }
 
     fn skip_due(&self, run: &RunState) -> bool {
-        self.current().kind == NodeKind::Battle && run.remaining_battle_skips() > 0
+        self.current().kind == NodeKind::Battle && run.effects.remaining_battle_skips() > 0
     }
 
     pub(crate) fn check_skip(&self, run: &RunState) -> Result<(), StartBattleError> {
@@ -456,10 +460,14 @@ impl RouteProgress {
         mut below: impl FnMut(usize) -> usize,
     ) -> Result<RouteChange, StartBattleError> {
         self.check_skip(run)?;
-        run.use_battle_skip();
-        run.close_trailblaze_shop();
+        run.effects.use_battle_skip();
+        run.traits.close_trailblaze_shop();
         self.enemy_base = None;
-        if let Some(gift) = run.advance_environment_countdown(1) {
+        if let Some(gift) = run
+            .environment
+            .as_mut()
+            .and_then(|env| env.advance_countdown(1))
+        {
             run.grant_bundle(gift);
         }
         let gold = self.entry_gold(run);
@@ -485,7 +493,7 @@ impl RouteProgress {
         self.require_current(run)
             .map_err(StartBattleError::WrongStage)?;
         self.check_preparation(run)?;
-        if self.tea_due() || run.treasury().is_some() {
+        if self.tea_due() || run.companion.treasury().is_some() {
             return Err(StartBattleError::NotCombatNode);
         }
         if self.skip_due(run) {
@@ -494,7 +502,7 @@ impl RouteProgress {
         if run.has_overflow_occupants() {
             return Err(StartBattleError::OverflowOccupied);
         }
-        if run.front().iter().all(Option::is_none) {
+        if run.board.front().iter().all(Option::is_none) {
             return Err(StartBattleError::EmptyFront);
         }
         if run.missing_character_choice() {
@@ -512,13 +520,13 @@ impl RouteProgress {
     pub(crate) fn begin_attempt(&mut self, run: &RunState) -> Result<(), StartBattleError> {
         self.check_attempt(run)?;
         self.stage = RouteStage::BattleStarted;
-        self.battle_opening_coins = run.coins();
+        self.battle_opening_coins = run.economy.coins();
         if self.reward_from.is_none()
             && run
                 .effects
                 .node()
                 .route_threshold
-                .is_some_and(|n| run.coins() >= u32::from(n))
+                .is_some_and(|n| run.economy.coins() >= u32::from(n))
         {
             self.reward_from = Some(self.index + 1);
         }
@@ -537,7 +545,7 @@ impl RouteProgress {
         (result, progress): (NodeResult, f64),
         report: session::BattleReport,
         kill_loot: Option<&crate::event::KillLoot>,
-        drops: &mut Vec<crate::CrystalDrop>,
+        drops: &mut Vec<crate::items::CrystalDrop>,
         below: impl FnMut(usize) -> usize,
     ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
         self.require_stage(RouteStage::BattleStarted)
@@ -561,837 +569,9 @@ impl RouteProgress {
         }
     }
 
-    fn require_settlement_stage(&self) -> Result<(), WrongRouteStage> {
-        self.require_stage(if self.current().is_combat() {
-            RouteStage::BattleStarted
-        } else {
-            RouteStage::NodeEntered
-        })
-    }
-
-    /// 校验结束方式后，一次性发放收益并推进当前路线。
-    pub fn finish_node(
-        &mut self,
-        run: &mut RunState,
-        outcome: NodeOutcome,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.finish_with_drops(run, outcome, &mut Vec::new(), below)
-    }
-
-    /// 在纯运营模拟中附上真实或模拟的战斗明细，计数沿用当前局面。
-    pub fn finish_node_with_stats(
-        &mut self,
-        run: &mut RunState,
-        outcome: NodeOutcome,
-        stats: session::BattleStats,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.require_settlement_stage()
-            .map_err(FinishNodeError::WrongStage)?;
-        if !matches!(
-            outcome,
-            NodeOutcome::Combat { .. } | NodeOutcome::RewardBattle { .. }
-        ) {
-            return Err(FinishNodeError::InvalidOutcome);
-        }
-        let report = session::BattleReport {
-            counters: run.battle_counters,
-            stats: Some(stats),
-        };
-        self.settle_valid_stage(run, outcome, Some(report), None, &mut Vec::new(), below)
-    }
-
-    fn finish_with_drops(
-        &mut self,
-        run: &mut RunState,
-        outcome: NodeOutcome,
-        drops: &mut Vec<crate::CrystalDrop>,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.require_settlement_stage()
-            .map_err(FinishNodeError::WrongStage)?;
-        self.settle_valid_stage(run, outcome, None, None, drops, below)
-    }
-
-    // 提交和查询复用同一份战果检查。到此保留替罪羊、物品和所有战斗计数。
-    fn required_stats(&self, run: &RunState) -> currency_wars_rules::investment::ReportNeeds {
-        let mut needs = run.required_battle_stats();
-        needs.meatball_hits = run.needs_meatball_hits();
-        needs.assassin_attacks =
-            self.current().kind == NodeKind::Battle && run.has_affix(crate::affix::SQUAD_ASSASSIN);
-        if self.index + 1 == ROUTE.len() && run.account.great_victory {
-            needs.remaining_av = true;
-        }
-        needs
-    }
-
-    fn check_outcome(
-        &self,
-        run: &RunState,
-        outcome: NodeOutcome,
-        report: Option<session::BattleReport>,
-    ) -> Result<CheckedOutcome, FinishNodeError> {
-        self.require_current(run)
-            .map_err(FinishNodeError::WrongStage)?;
-        let node = self.current();
-        if self.stage == RouteStage::NodeEntered && node.kind == NodeKind::Reward {
-            self.check_preparation(run)
-                .map_err(FinishNodeError::PendingPreparation)?;
-        }
-        if (self.tea_due() || run.treasury().is_some()) && outcome != NodeOutcome::TeaBreakClaimed {
-            return Err(FinishNodeError::InvalidOutcome);
-        }
-        if matches!(
-            outcome,
-            NodeOutcome::RewardClaimed { .. } | NodeOutcome::RewardBattle { .. }
-        ) && run.has_overflow_occupants()
-        {
-            return Err(FinishNodeError::OverflowOccupied);
-        }
-        // 替罪羊保留原进度供战报校验。先试算胜利，所有可失败的检查通过后才出售。
-        let mut outcome = outcome;
-        let mut protected = false;
-        let rescue = match &mut outcome {
-            NodeOutcome::Combat {
-                result,
-                progress_percent,
-            }
-            | NodeOutcome::RewardBattle {
-                result,
-                progress_percent,
-                ..
-            } if *result == NodeResult::Loss
-                && (0.0..=100.0).contains(progress_percent)
-                && run.companion.protects() =>
-            {
-                *result = NodeResult::Win;
-                *progress_percent = 100.;
-                protected = true;
-                None
-            }
-            NodeOutcome::Combat { result, .. } | NodeOutcome::RewardBattle { result, .. }
-                if *result == NodeResult::Loss =>
-            {
-                run.scapegoat().inspect(|_| *result = NodeResult::Win)
-            }
-            _ => None,
-        };
-        let (event, opening_coins, health_loss) = match (node.kind, outcome) {
-            (
-                NodeKind::Battle | NodeKind::Encounter | NodeKind::Boss,
-                NodeOutcome::Combat {
-                    result,
-                    progress_percent,
-                },
-            ) => {
-                if !(0.0..=100.0).contains(&progress_percent) {
-                    return Err(FinishNodeError::InvalidProgress);
-                }
-                (
-                    if node.kind == NodeKind::Boss {
-                        CompletedNode::Boss(result)
-                    } else {
-                        CompletedNode::Battle(result)
-                    },
-                    self.battle_opening_coins,
-                    Some(node.hp_loss(progress_percent, run.difficulty())),
-                )
-            }
-            (
-                NodeKind::Reward,
-                NodeOutcome::RewardBattle {
-                    progress_percent, ..
-                },
-            ) if !(0.0..=100.0).contains(&progress_percent) => {
-                return Err(FinishNodeError::InvalidProgress);
-            }
-            (
-                NodeKind::Reward,
-                NodeOutcome::RewardClaimed { opening_coins }
-                | NodeOutcome::RewardBattle { opening_coins, .. },
-            ) => (CompletedNode::Reward(node), opening_coins, Some(0)),
-            (NodeKind::Reward, NodeOutcome::TeaBreakClaimed)
-                if (self.tea_due()
-                    || run.treasury().is_some()
-                    || self.opponents.is_none() && !self.tea_break_claimed)
-                    && matches!(node.key, NodeId(1, 8) | NodeId(2, 6) | NodeId(3, 6)) =>
-            {
-                (CompletedNode::TeaBreak, run.coins(), None)
-            }
-            _ => return Err(FinishNodeError::InvalidOutcome),
-        };
-        if outcome != NodeOutcome::TeaBreakClaimed {
-            let required = self.required_stats(run);
-            let stats = report.and_then(|r| r.stats);
-            if stats.is_some_and(|s| {
-                s.meatball_hits > 20
-                    || !required.meatball_hits && s.meatball_hits != 0
-                    || !required.assassin_attacks && s.assassin_attacks != 0
-            }) {
-                return Err(FinishNodeError::InvalidOutcome);
-            }
-            if stats.is_none() && !required.is_empty() {
-                return Err(FinishNodeError::MissingBattleStats(required));
-            }
-        }
-        Ok(CheckedOutcome {
-            outcome,
-            event,
-            opening_coins,
-            health_loss,
-            protected,
-            rescue,
-        })
-    }
-
-    fn settle_valid_stage(
-        &mut self,
-        run: &mut RunState,
-        outcome: NodeOutcome,
-        report: Option<session::BattleReport>,
-        kill_loot: Option<&crate::event::KillLoot>,
-        drops: &mut Vec<crate::CrystalDrop>,
-        mut below: impl FnMut(usize) -> usize,
-    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        let CheckedOutcome {
-            event,
-            opening_coins,
-            health_loss,
-            outcome,
-            protected,
-            rescue,
-        } = self.check_outcome(run, outcome, report)?;
-        let node = self.current();
-        let lost_battle = matches!(
-            outcome,
-            NodeOutcome::Combat {
-                result: NodeResult::Loss,
-                ..
-            } | NodeOutcome::RewardBattle {
-                result: NodeResult::Loss,
-                ..
-            }
-        );
-        if protected {
-            run.companion.protected = true;
-        }
-        let health_loss = if protected || rescue.is_some() {
-            Some(0)
-        } else if lost_battle {
-            health_loss.map(|amount| {
-                amount.saturating_add(u32::from(run.effects.loss_penalty().unwrap_or(0)))
-            })
-        } else {
-            health_loss
-        };
-        let perfect_battle = rescue.is_none()
-            && match outcome {
-                NodeOutcome::Combat {
-                    result,
-                    progress_percent,
-                }
-                | NodeOutcome::RewardBattle {
-                    result,
-                    progress_percent,
-                    ..
-                } => result == NodeResult::Win && progress_percent == 100.0,
-                NodeOutcome::RewardClaimed { .. } | NodeOutcome::TeaBreakClaimed => false,
-            };
-        let steps = 1 + u8::from(perfect_battle);
-        let perfect = perfect_battle || matches!(outcome, NodeOutcome::RewardClaimed { .. });
-        let counters = report.map(|r| r.counters);
-        let stats = report.and_then(|r| r.stats);
-        let mut settlement = run.preview_with_perfect(event, opening_coins, perfect);
-        let rewards = stats
-            .map(|stats| run.effects.stats_rewards(stats))
-            .unwrap_or_default();
-        settlement.gold.investment_gold =
-            settlement.gold.investment_gold.saturating_add(rewards.gold);
-        let played = matches!(
-            outcome,
-            NodeOutcome::Combat { .. } | NodeOutcome::RewardBattle { .. }
-        );
-        if played && let Some(stats) = stats {
-            if run.has_skill_ticket() {
-                settlement.gold.ticket_gold = stats.ticket_gold;
-            }
-            settlement.trailblaze_power = settlement
-                .trailblaze_power
-                .saturating_add(run.train_fuel().saturating_mul(stats.train_strikes));
-        }
-        settlement.shop_xp = settlement.shop_xp.saturating_add(rewards.xp);
-        let revival = rewards
-            .healing
-            .saturating_add(run.battle_healing(event))
-            .saturating_add(
-                if self.index + 1 == ROUTE.len() && node.kind == NodeKind::Boss {
-                    // S2 试算：剩余至少 100 行动值视为一整轮。
-                    let great_victory = run.account.great_victory
-                        && event == CompletedNode::Boss(NodeResult::Win)
-                        && stats.is_some_and(|s| s.remaining_av >= 100);
-                    run.effects
-                        .final_healing()
-                        .saturating_add(40 * u32::from(great_victory))
-                } else {
-                    0
-                },
-            );
-        let attacks = stats.map_or(0, |s| s.assassin_attacks);
-        let health = health_loss.map(|loss| run.preview_combat_health(loss, revival, attacks));
-        if let Some(change) = health {
-            change.add_rewards(&mut settlement);
-        }
-        let remaining = health.map(|change| change.remaining);
-        let loss = remaining.map_or(0, |hp| run.health.current.saturating_sub(hp));
-        if matches!(
-            outcome,
-            NodeOutcome::Combat {
-                result: NodeResult::Win,
-                ..
-            } | NodeOutcome::RewardBattle {
-                result: NodeResult::Win,
-                ..
-            }
-        ) {
-            settlement.gold.investment_gold = settlement
-                .gold
-                .investment_gold
-                .saturating_add(run.victory_bonus(loss));
-        }
-        settlement.gold.investment_gold = settlement
-            .gold
-            .investment_gold
-            .saturating_add(run.effects.loss_gold(loss));
-        let finished =
-            remaining == Some(0) && (matches!(outcome, NodeOutcome::Combat { .. }) || loss > 0);
-        let gift = run.advance_environment_countdown(steps);
-        if let Some(counters) = counters {
-            run.battle_counters = counters;
-        }
-        if let Some(change) = health {
-            settlement.gold.claims_gold = change.commit(run);
-        }
-        run.apply_loss_rewards(loss, &mut below);
-        if played {
-            let outcome = if perfect_battle {
-                BattleOutcome::Perfect
-            } else if lost_battle {
-                BattleOutcome::Loss
-            } else {
-                BattleOutcome::Win
-            };
-            run.dispatch(RunEvent::BattleSettled {
-                route: self,
-                outcome,
-                stats,
-                kill_loot,
-                draw: &mut below,
-            });
-        }
-        run.apply_settlement(event, settlement, perfect);
-        run.check_contract(false);
-        let multiplier = run.battle_drop_multiplier(node.kind);
-        if let Some((handle, unit)) = rescue {
-            run.sacrifice_scapegoat(handle, unit);
-        }
-        run.grant_battle_drops(drops, multiplier);
-        if run.account.basic_armament
-            && node.plane() < 3
-            && event == CompletedNode::Boss(NodeResult::Win)
-        {
-            run.grant_basic_items(1, &mut below);
-        }
-        if outcome != NodeOutcome::TeaBreakClaimed {
-            run.settle_wish(perfect);
-        }
-        if let Some(gift) = gift {
-            run.grant_bundle(gift);
-        }
-        self.enemy_base = None;
-        if outcome == NodeOutcome::TeaBreakClaimed {
-            self.tea_break_claimed = true;
-        }
-        if !finished {
-            run.resolve_shop_rewards(&mut below);
-        }
-        let next = if finished {
-            self.record_step(run);
-            self.stage = RouteStage::Finished;
-            RouteChange::Finished
-        } else {
-            self.advance(run, below)
-        };
-        Ok((settlement, next))
-    }
-
-    /// 结算普通战斗、遭遇或首领战，并将调用方传入的晶矿加入待开列表。
-    pub fn finish_combat_node(
-        &mut self,
-        run: &mut RunState,
-        result: NodeResult,
-        progress_percent: f64,
-        drops: &mut Vec<crate::CrystalDrop>,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.finish_with_drops(
-            run,
-            NodeOutcome::Combat {
-                result,
-                progress_percent,
-            },
-            drops,
-            below,
-        )
-    }
-
-    /// 领取一次茶歇奖励。拒绝时保留调用方的掉落列表。
-    pub fn claim_tea_break(
-        &mut self,
-        run: &mut RunState,
-        drops: &mut Vec<crate::CrystalDrop>,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.require_stage(RouteStage::NodeEntered)
-            .map_err(FinishNodeError::WrongStage)?;
-        if self.tea_due() {
-            return self.take_tea(run, run.tea_options()[0], drops, below);
-        }
-        self.settle_valid_stage(run, NodeOutcome::TeaBreakClaimed, None, None, drops, below)
-    }
-
-    fn check_mimic(&self, run: &RunState) -> Result<(), FinishNodeError> {
-        self.require_stage(RouteStage::NodeEntered)
-            .map_err(FinishNodeError::WrongStage)?;
-        if !run.companion.waiting_for_mimic() || !self.tea_due() {
-            return Err(FinishNodeError::InvalidOutcome);
-        }
-        self.check_outcome(run, NodeOutcome::TeaBreakClaimed, None)
-            .map(|_| ())
-    }
-
-    fn check_tea(
-        &self,
-        run: &RunState,
-        option: crate::companion::TeaOption,
-    ) -> Result<(), FinishNodeError> {
-        self.require_stage(RouteStage::NodeEntered)
-            .map_err(FinishNodeError::WrongStage)?;
-        if !self.tea_due()
-            || !run.tea_options().contains(&option)
-            || (run.companion.waiting_for_mimic() && option == crate::companion::TeaOption::Event)
-        {
-            return Err(FinishNodeError::InvalidOutcome);
-        }
-        self.check_outcome(run, NodeOutcome::TeaBreakClaimed, None)
-            .map(|_| ())
-    }
-
-    fn take_tea(
-        &mut self,
-        run: &mut RunState,
-        option: crate::companion::TeaOption,
-        drops: &mut Vec<crate::CrystalDrop>,
-        mut below: impl FnMut(usize) -> usize,
-    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.check_tea(run, option)?;
-        if matches!(run.companion.effect(), 111006 | 111007)
-            && option == crate::companion::TeaOption::Event
-        {
-            use InvestmentQuality::*;
-            self.scheduled_choices.push(ScheduledChoice {
-                due: self.entered_nodes + 1,
-                quality: [Silver, Gold, Prismatic][below(3)],
-                refreshes: [crate::choice::RefreshBudget::new(1); 3],
-            });
-        }
-        if option == crate::companion::TeaOption::Event
-            && let Some(swap) = advance::Advance::for_event(run.companion.effect())
-        {
-            self.early_visit = Some(swap);
-        }
-        run.tea_event(option, &mut below);
-        run.resolve_shop_rewards(&mut below);
-        self.settle_valid_stage(run, NodeOutcome::TeaBreakClaimed, None, None, drops, below)
-    }
-
-    pub fn finish_reward_battle(
-        &mut self,
-        run: &mut RunState,
-        opening_coins: u32,
-        progress_percent: f64,
-        drops: &mut Vec<crate::CrystalDrop>,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.finish_with_drops(
-            run,
-            NodeOutcome::RewardBattle {
-                result: NodeResult::Win,
-                opening_coins,
-                progress_percent,
-            },
-            drops,
-            below,
-        )
-    }
-
-    /// 结算已打满的常规奖励关。成功后按顺序移走本关掉落，保留输入列表的容量。
-    pub fn finish_reward_node(
-        &mut self,
-        run: &mut RunState,
-        opening_coins: u32,
-        drops: &mut Vec<crate::CrystalDrop>,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<(NodeSettlement, RouteChange), FinishNodeError> {
-        self.finish_with_drops(
-            run,
-            NodeOutcome::RewardClaimed { opening_coins },
-            drops,
-            below,
-        )
-    }
-
     /// Counts formal node entries, including the opening node and excluding supplies.
     pub fn entered_nodes(&self) -> usize {
         self.entered_nodes
-    }
-
-    /// 将普通投资的基础品质转换为本轮实际品质。固定要求已经包含这次提升。
-    pub fn investment_quality(&self, base: InvestmentQuality) -> InvestmentQuality {
-        if !self.upgrade_investment {
-            return base;
-        }
-        base.promoted()
-    }
-
-    /// 仅在当前投资待选有固定品质要求时返回三格的要求。
-    pub fn investment_requirements(&self) -> Option<InvestmentRequirements> {
-        if self.stage != RouteStage::QualityInvestmentChoice {
-            return None;
-        }
-        if let Some((_, choice)) = self.deferred_choice {
-            return Some(InvestmentRequirements {
-                qualities: [self.investment_quality(choice.quality); 3],
-                extra_refreshes: 0,
-            });
-        }
-        self.fixed_qualities(self.current().key).map(|mut rule| {
-            rule.qualities = rule.qualities.map(|q| self.investment_quality(q));
-            rule
-        })
-    }
-
-    /// 当前追加投资各格的剩余次数。普通投资由菜单计次。
-    pub fn fixed_investment_refreshes(&self) -> Option<[u8; 3]> {
-        self.deferred_choice
-            .map(|(_, rule)| rule.refreshes.map(|budget| budget.remaining() as u8))
-    }
-
-    /// 在展示追加投资时按本局解锁条件限制额度。重复调用不会补回次数。
-    pub fn apply_investment_refresh_unlock(&mut self, unlocked: bool) {
-        if !unlocked && let Some((_, choice)) = &mut self.deferred_choice {
-            choice.refreshes = [crate::choice::RefreshBudget::new(0); 3];
-        }
-    }
-
-    /// 投资策略额外提供的三选一是否用尽刷新次数。
-    pub fn investment_refresh_locked(&self) -> bool {
-        self.fixed_investment_refreshes() == Some([0; 3])
-    }
-
-    /// 校验新候选后扣除指定格的一次刷新。
-    pub fn spend_investment_refresh(&mut self, index: usize) -> bool {
-        self.deferred_choice
-            .as_mut()
-            .and_then(|(_, choice)| choice.refreshes.get_mut(index))
-            .is_some_and(crate::choice::RefreshBudget::spend)
-    }
-
-    fn resolve_choices(
-        &mut self,
-        run: &mut RunState,
-        stage: RouteStage,
-        mut below: impl FnMut(usize) -> usize,
-    ) -> RouteChange {
-        self.stage = stage;
-        if stage != RouteStage::SupplyChoice
-            && let Some(index) = self
-                .scheduled_choices
-                .iter()
-                .position(|choice| choice.due <= self.entered_nodes)
-        {
-            let choice = self.scheduled_choices.remove(index);
-            self.deferred_choice = Some((stage, choice));
-            self.stage = RouteStage::QualityInvestmentChoice;
-        }
-        let choosing = matches!(
-            self.stage,
-            RouteStage::InvestmentChoice
-                | RouteStage::QualityInvestmentChoice
-                | RouteStage::InvestmentGrant
-        );
-        self.upgrade_investment = choosing && run.effects.upgrade_pending();
-        if choosing
-            && self.deferred_choice.is_none()
-            && let Some(quality) = run.effects.node().auto_investment
-        {
-            self.grant_random_investment(run, self.investment_quality(quality), &mut below);
-            return self.finish_choice(run, below);
-        }
-        if self.stage == RouteStage::NodeEntered {
-            self.deal_shop(run, below);
-            return RouteChange::Entered(self.current());
-        }
-        RouteChange::ChoiceRequired {
-            node: self.current(),
-            stage: self.stage,
-        }
-    }
-    // 仅标准路线原有的三次投资计入，追加选择可能与常规选择发生在同一节点。
-    fn regular_investment(&self) -> bool {
-        let node = ROUTE[self.index];
-        if self.companion().is_some_and(|pal| pal.early(node.plane())) {
-            node.key.1 == 1
-        } else {
-            node.investment_on_entry
-        }
-    }
-
-    fn record_quality(&self, run: &mut RunState, quality: InvestmentQuality) {
-        if self.deferred_choice.is_some() || !self.regular_investment() {
-            return;
-        }
-        let rate = run.difficulty().investment_difficulty_rate();
-        let points = match quality {
-            InvestmentQuality::Silver => 0,
-            InvestmentQuality::Gold => 1,
-            InvestmentQuality::Prismatic => 2,
-        };
-        run.battle_effects.quality_increase = run
-            .battle_effects
-            .quality_increase
-            .saturating_add(points * rate);
-    }
-    fn finish_choice(
-        &mut self,
-        run: &mut RunState,
-        below: impl FnMut(usize) -> usize,
-    ) -> RouteChange {
-        if self.environment == EnvironmentRoute::StrategyMaster {
-            let known = u32::try_from(run.investments().len()).unwrap_or(u32::MAX);
-            self.reward_master(run, self.master_owned.saturating_add(1).max(known));
-        }
-        self.resume_after_investment(run, below)
-    }
-
-    fn resume_after_investment(
-        &mut self,
-        run: &mut RunState,
-        below: impl FnMut(usize) -> usize,
-    ) -> RouteChange {
-        self.record_step(run);
-        if std::mem::take(&mut self.upgrade_investment) {
-            run.effects.spend_upgrade();
-        }
-        if matches!(self.stage, RouteStage::EndorsementChoice { .. }) {
-            return RouteChange::ChoiceRequired {
-                node: self.current(),
-                stage: self.stage,
-            };
-        }
-        let stage = self
-            .deferred_choice
-            .take()
-            .map_or(RouteStage::NodeEntered, |(stage, _)| stage);
-        self.resolve_choices(run, stage, below)
-    }
-    fn fixed_qualities(&self, node: NodeId) -> Option<InvestmentRequirements> {
-        let node = if self.companion().is_some_and(|pal| pal.early(node.0)) && node.1 == 1 {
-            NodeId(node.0, 2)
-        } else {
-            node
-        };
-        let base = match self.environment {
-            EnvironmentRoute::Quality(rule) => rule.for_node(node),
-            _ => None,
-        };
-        // 泡泡狼暂按一彩两金三选一。先覆盖常规品质，保留环境刷新额度和后续投资升档。
-        if self.companion().is_some_and(|pal| pal.hacks_investments()) && self.regular_investment()
-        {
-            use InvestmentQuality::{Gold, Prismatic};
-            return Some(InvestmentRequirements {
-                qualities: [Prismatic, Gold, Gold],
-                extra_refreshes: base.map_or(0, |rule| rule.extra_refreshes),
-            });
-        }
-        base
-    }
-
-    /// 由策略服务传入本次已核对的三个可见选项的实际品质和所选格位。
-    pub fn complete_quality_investment(
-        &mut self,
-        run: &mut RunState,
-        qualities: [InvestmentQuality; 3],
-        choice: usize,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<RouteChange, InvestmentChoiceError> {
-        use InvestmentChoiceError::*;
-        let Some(required) = self.investment_requirements() else {
-            return Err(WrongStage(WrongRouteStage {
-                expected: RouteStage::QualityInvestmentChoice,
-                actual: self.stage,
-            }));
-        };
-        self.require_current(run).map_err(WrongStage)?;
-        if choice >= qualities.len() {
-            return Err(InvalidChoice);
-        }
-        for (index, (expected, actual)) in required.qualities.into_iter().zip(qualities).enumerate()
-        {
-            if actual != expected {
-                return Err(WrongQuality {
-                    index,
-                    expected,
-                    actual,
-                });
-            }
-        }
-        self.record_quality(run, qualities[choice]);
-        Ok(self.finish_choice(run, below))
-    }
-
-    /// 外部已应用所选策略，继续本轮尚未完成的选择或发牌。
-    pub fn complete_investment(
-        &mut self,
-        run: &mut RunState,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<RouteChange, WrongRouteStage> {
-        self.require_stage(RouteStage::InvestmentChoice)?;
-        self.require_current(run)?;
-        Ok(self.resume_after_investment(run, below))
-    }
-
-    /// 147 的计奖策略数由策略服务按实际获得结果提供。不能按第几次选择推算。
-    pub fn complete_counted_investment(
-        &mut self,
-        run: &mut RunState,
-        owned_count: u32,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<RouteChange, WrongRouteStage> {
-        self.require_stage(RouteStage::InvestmentGrant)?;
-        self.require_current(run)?;
-        Ok(self.finish_counted_investment(run, owned_count, below))
-    }
-
-    fn finish_counted_investment(
-        &mut self,
-        run: &mut RunState,
-        owned_count: u32,
-        below: impl FnMut(usize) -> usize,
-    ) -> RouteChange {
-        self.reward_master(run, owned_count);
-        self.resume_after_investment(run, below)
-    }
-
-    fn reward_master(&mut self, run: &mut RunState, owned_count: u32) {
-        self.master_owned = owned_count;
-        run.credit(owned_count.saturating_mul(2));
-    }
-
-    /// 传入已扣除投资减项的可见候选。发放所选组及投资追加的组后进入正式节点。
-    pub fn take_supply(
-        &mut self,
-        run: &mut RunState,
-        options: &[crate::SupplyOption<'_>],
-        choice: usize,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<RouteChange, crate::TakeSupplyError> {
-        use crate::TakeSupplyError;
-        self.require_stage(RouteStage::SupplyChoice)
-            .map_err(TakeSupplyError::WrongStage)?;
-        self.require_current(run)
-            .map_err(TakeSupplyError::WrongStage)?;
-        if choice >= options.len() {
-            return Err(TakeSupplyError::InvalidChoice);
-        }
-        self.check_supply_options(run, options, Some(choice))?;
-        Ok(self.grant_supply(run, choice, options.len(), |i| options[i], below))
-    }
-
-    // 完整呈现候选时检查全部角色和装备。外部回放可沿用自有的装备目录。
-    fn check_supply_options(
-        &self,
-        run: &RunState,
-        options: &[crate::SupplyOption<'_>],
-        choice: Option<usize>,
-    ) -> Result<(), crate::TakeSupplyError> {
-        use crate::TakeSupplyError;
-        // 回放可以少于满解锁组数，不能把本屏隐藏的选项一并发放。
-        if options.is_empty() || options.len() > run.supply_group_count(run.account.extra_supply) {
-            return Err(TakeSupplyError::InvalidChoice);
-        }
-        let required = self.required_supply_equipment();
-        let extra = run.effects.extra_supply() || run.remaining_full_supplies() > 0;
-        for (index, group) in options.iter().enumerate() {
-            if (choice.is_none_or(|i| i == index) || extra)
-                && group.character.index() >= run.catalog().tier_range(4).end
-            {
-                return Err(TakeSupplyError::UnknownCharacter(group.character));
-            }
-            if let Some(expected) = required
-                && group.equipment.len() != expected
-            {
-                return Err(TakeSupplyError::InvalidEquipmentCount {
-                    index,
-                    expected,
-                    actual: group.equipment.len(),
-                });
-            }
-            if choice.is_none()
-                && let Some(&id) = group.equipment.iter().find(|&&id| {
-                    !(run.items.knows_equipment(id)
-                        || (run.account.diamond_supply
-                            && self.plane() == 3
-                            && id == crate::items::WEALTH_DIAMOND))
-                })
-            {
-                return Err(TakeSupplyError::UnknownEquipment(id));
-            }
-        }
-        Ok(())
-    }
-
-    fn grant_supply<'a>(
-        &mut self,
-        run: &mut RunState,
-        choice: usize,
-        count: usize,
-        at: impl Fn(usize) -> crate::SupplyOption<'a>,
-        mut below: impl FnMut(usize) -> usize,
-    ) -> RouteChange {
-        at(choice).grant(run);
-        if run.remaining_full_supplies() > 0 {
-            for index in 0..count {
-                if index != choice {
-                    at(index).grant(run);
-                }
-            }
-        } else if run.effects.extra_supply() && count > 1 {
-            let index = below(count - 1);
-            at(index + usize::from(index >= choice)).grant(run);
-        }
-        self.advance(run, below)
-    }
-
-    /// 外部已校验补给候选并发放本轮奖励后，只推进路线。由本模块发放时使用 take_supply。
-    pub fn complete_supply(
-        &mut self,
-        run: &mut RunState,
-        below: impl FnMut(usize) -> usize,
-    ) -> Result<RouteChange, WrongRouteStage> {
-        self.require_stage(RouteStage::SupplyChoice)?;
-        self.require_current(run)?;
-        Ok(self.advance(run, below))
     }
 
     /// 仅推进已由外层结算的节点，不含胜负和进度。环境倒计时须使用 finish_node。
@@ -1429,155 +609,13 @@ impl RouteProgress {
         self.version = Self::version_for(run);
     }
 
-    fn version_for(run: &RunState) -> (crate::session::AttemptId, u32) {
+    fn version_for(run: &RunState) -> (crate::route::session::AttemptId, u32) {
         (run.last_attempt, run.route_step)
     }
 
     fn record_step(&mut self, run: &mut RunState) {
         run.route_step += 1;
         self.sync_version(run);
-    }
-
-    /// 到期付款、赛飞儿与投资的入场金币。招募返金在实际获得角色时结算。
-    fn entry_gold(&self, run: &RunState) -> u32 {
-        let node = self.next_entry();
-        // 额外的首领前补给也算补给阶段，在最后一次打开选择界面时发放。
-        let final_kind = if self.environment == EnvironmentRoute::SupplyBeforeBoss {
-            NodeKind::Boss
-        } else {
-            NodeKind::Supply
-        };
-        let final_supply = self
-            .future_nodes()
-            .next()
-            .is_some_and(|next| next.plane() == 3 && next.kind == final_kind);
-        let boss = node.filter(|n| n.kind == NodeKind::Boss);
-        let mut direct = run.effects.entry_gold(
-            boss.is_some(),
-            final_supply,
-            self.stage != RouteStage::SupplyChoice,
-        );
-        if boss.is_some() {
-            direct = direct.saturating_add(run.cipher_gold(run.cipher_coins()));
-        }
-        direct
-    }
-
-    /// 补给与首领共用下标。投资在入场之后选择，补给仍在入场之前领取。
-    fn next_entry(&self) -> Option<RouteNode> {
-        if self.stage == RouteStage::SupplyChoice && ROUTE[self.index].kind == NodeKind::Boss {
-            return Some(ROUTE[self.index]);
-        }
-        let node = self.future_nodes().next()?;
-        if node.kind == NodeKind::Supply
-            || (node.kind == NodeKind::Boss
-                && self.environment == EnvironmentRoute::SupplyBeforeBoss)
-        {
-            return None;
-        }
-        Some(node)
-    }
-
-    fn advance(
-        &mut self,
-        run: &mut RunState,
-        mut below: impl FnMut(usize) -> usize,
-    ) -> RouteChange {
-        let entry_gold = self.entry_gold(run);
-        if self.stage != RouteStage::SupplyChoice {
-            run.dispatch(RunEvent::NodeCompleted {
-                kind: self.current().kind,
-                draw: &mut below,
-            });
-        } else {
-            run.dispatch(RunEvent::SupplyTaken);
-        }
-        self.enter_next(run, entry_gold, below)
-    }
-
-    fn enter_next(
-        &mut self,
-        run: &mut RunState,
-        entry_gold: u32,
-        below: impl FnMut(usize) -> usize,
-    ) -> RouteChange {
-        run.credit(entry_gold);
-        self.record_step(run);
-        // 额外补给和首领共用一个位置。末关也要先进入首领战，再判断路线结束。
-        if self.stage == RouteStage::SupplyChoice && ROUTE[self.index].kind == NodeKind::Boss {
-            return self.enter(run, RouteStage::NodeEntered, below);
-        }
-        if self.index + 1 == ROUTE.len() {
-            self.stage = RouteStage::Finished;
-            return RouteChange::Finished;
-        }
-
-        self.index += 1;
-        let node = self.current();
-        run.companion.set_plane(node.plane());
-        let stage = match node.kind {
-            NodeKind::Boss if self.environment == EnvironmentRoute::SupplyBeforeBoss => {
-                RouteStage::SupplyChoice
-            }
-            NodeKind::Supply => RouteStage::SupplyChoice,
-            _ if node.investment_on_entry && self.fixed_qualities(node.key).is_some() => {
-                RouteStage::QualityInvestmentChoice
-            }
-            _ if node.investment_on_entry
-                && self.environment == EnvironmentRoute::StrategyMaster =>
-            {
-                RouteStage::InvestmentGrant
-            }
-            _ if node.investment_on_entry => RouteStage::InvestmentChoice,
-            _ => RouteStage::NodeEntered,
-        };
-        self.enter(run, stage, below)
-    }
-
-    fn enter(
-        &mut self,
-        run: &mut RunState,
-        stage: RouteStage,
-        mut below: impl FnMut(usize) -> usize,
-    ) -> RouteChange {
-        if self.at_early_supply() {
-            // 提前补给允许回到备战，先重置本位面合成机会和资源。正式入场留给下一格。
-            run.prepare_first_craft(&mut below);
-            run.enter_plane(self.plane(), self.coin_blessing, &mut below);
-            run.resolve_shop_rewards(&mut below);
-        }
-        if stage != RouteStage::SupplyChoice {
-            self.stage = stage;
-            self.entered_nodes += 1;
-            self.apply_entry(run, &mut below);
-        }
-        self.resolve_choices(run, stage, below)
-    }
-
-    fn apply_entry(&self, run: &mut RunState, mut below: impl FnMut(usize) -> usize) {
-        if self.current().key.1 == 1 {
-            run.prepare_first_craft(&mut below);
-        }
-        run.begin_contract(&mut below);
-        run.enter_companion(self.current(), &mut below);
-        let draw = &mut below;
-        run.dispatch(RunEvent::NodeEntered {
-            node: self.current(),
-            number: self.entered_nodes,
-            coin_blessing: self.coin_blessing,
-            draw,
-        });
-    }
-
-    // 所有追加选择完成后再发牌，刚选的商店规则参与本次刷新。
-    fn deal_shop(&self, run: &mut RunState, mut below: impl FnMut(usize) -> usize) {
-        run.roll_dice_gear(&mut below);
-        if let Some(rule) = run.effects.take_curated_shop(self.first_shop()) {
-            run.open_curated_shop(rule, below);
-        } else {
-            run.shop_for_march(&mut below);
-            run.automatic_deal(true, below);
-        }
     }
 }
 
@@ -1587,7 +625,7 @@ mod settlement_tests {
 
     #[test]
     fn only_front_presence_is_required_within_the_shared_population_limit() {
-        use crate::{Layout, Position::*, PositionError, Unit};
+        use crate::{Layout, Position::*, Unit, board::PositionError};
         let mut run = RunState::empty(
             Layout {
                 field: 13,
@@ -1597,7 +635,7 @@ mod settlement_tests {
             crate::tests::fixtures(),
         );
         run.set_shop_progress(3, 0);
-        assert_eq!((run.front().len(), run.back().len()), (4, 6));
+        assert_eq!((run.board.front().len(), run.board.back().len()), (4, 6));
         for i in 0..4 {
             let id = run.insert_unit(Unit {
                 character: crate::tests::character(i),
@@ -1624,17 +662,21 @@ mod settlement_tests {
         run.add_shop_xp(4);
         run.swap_positions(Bench(0), Field(4)).unwrap();
         assert!(run.set_extra_population(1));
-        assert_eq!((run.population_limit(), run.back().len()), (5, 7));
+        assert_eq!((run.population_limit(), run.board.back().len()), (5, 7));
         run.swap_positions(Field(4), Field(10)).unwrap();
         assert!(run.set_extra_population(0));
-        assert_eq!(run.back().len(), 6);
-        assert_eq!(run.field().iter().flatten().count(), 4);
+        assert_eq!(run.board.back().len(), 6);
+        assert_eq!(run.board.field().iter().flatten().count(), 4);
         route.start_battle(&run).unwrap();
     }
 
     #[test]
     fn blessing_follows_final_drops_on_every_plane_and_pays_only_on_open() {
-        use crate::{CrystalDrop, CrystalQuality, Health, OpeningBonuses};
+        use crate::{
+            Health,
+            items::{CrystalDrop, CrystalQuality},
+            route::OpeningBonuses,
+        };
         for unlocked in [false, true] {
             for cleared in [false, true] {
                 let mut run = crate::tests::state();
@@ -1667,27 +709,27 @@ mod settlement_tests {
                         route
                             .finish_combat_node(&mut run, NodeResult::Win, 100.0, &mut drops, |_| 0)
                             .unwrap();
-                        let (id, quality) = run.pending_crystals().next().unwrap();
+                        let (id, quality) = run.crystals.pending().next().unwrap();
                         assert_eq!(quality, CrystalQuality::Gold);
                         run.open_crystal(id).unwrap();
                     }
                     assert_eq!(route.current(), ROUTE[index]);
                     assert_eq!(
-                        run.pending_crystals().len(),
+                        run.crystals.pending().len(),
                         usize::from(unlocked && cleared)
                     );
                     if unlocked && cleared {
-                        let before = run.coins();
-                        let (id, quality) = run.pending_crystals().next().unwrap();
+                        let before = run.economy.coins();
+                        let (id, quality) = run.crystals.pending().next().unwrap();
                         assert_eq!(quality, CrystalQuality::White);
                         run.open_crystal(id).unwrap();
-                        assert_eq!(run.coins(), before + 2);
+                        assert_eq!(run.economy.coins(), before + 2);
                     }
                     if route.current().is_combat() {
                         route.start_battle(&run).unwrap();
                     }
                     route.complete_node(&mut run, |_| 0).unwrap();
-                    assert_eq!(run.pending_crystals().len(), 0);
+                    assert_eq!(run.crystals.pending().len(), 0);
                 }
             }
         }
@@ -1695,7 +737,11 @@ mod settlement_tests {
 
     #[test]
     fn combat_requires_empty_overflow_and_allows_a_full_bench() {
-        use crate::{BenchOccupant, CrystalQuality, CrystalReward, EquipmentBoxKind, Position};
+        use crate::{
+            Position,
+            board::BenchOccupant,
+            items::{CrystalQuality, CrystalReward, EquipmentBoxKind},
+        };
         let character = crate::tests::character(0);
         for excess in [
             CrystalReward::Character(character),
@@ -1738,18 +784,18 @@ mod settlement_tests {
                 ),
                 Err(FinishNodeError::WrongStage(_))
             ));
-            match run.overflow()[0].unwrap() {
+            match run.board.overflow()[0].unwrap() {
                 BenchOccupant::Unit(id) => {
                     run.sell_unit(id);
                 }
                 BenchOccupant::Box(_) => {
-                    let id = run.bench()[0].unwrap().unit().unwrap();
+                    let id = run.board.bench()[0].unwrap().unit().unwrap();
                     run.swap_positions(Position::Overflow(0), Position::Bench(0))
                         .unwrap();
                     run.sell_unit(id);
                 }
             }
-            assert!(run.bench().iter().all(Option::is_some));
+            assert!(run.board.bench().iter().all(Option::is_some));
             assert_eq!(route.start_battle(&run), Ok(()));
             assert_eq!(route.stage(), RouteStage::BattleStarted);
         }
@@ -1757,7 +803,10 @@ mod settlement_tests {
 
     #[test]
     fn combat_drops_wait_for_success_and_remain_unopened() {
-        use crate::{CrystalDrop, CrystalQuality, CrystalReward, Health};
+        use crate::{
+            Health,
+            items::{CrystalDrop, CrystalQuality, CrystalReward},
+        };
 
         for (index, result, progress) in [
             (2, NodeResult::Win, 100.0),
@@ -1796,15 +845,15 @@ mod settlement_tests {
                 Err(FinishNodeError::InvalidProgress)
             );
             assert_eq!(drops, expected);
-            assert_eq!(run.pending_crystals().len(), 1);
+            assert_eq!(run.crystals.pending().len(), 1);
             let (paid, change) = route
                 .finish_combat_node(&mut run, result, progress, &mut drops, |_| 0)
                 .unwrap();
             assert_eq!(change == RouteChange::Finished, index == 8);
             assert!(drops.is_empty());
-            assert_eq!(run.coins(), paid.gold.total());
-            assert!(run.equipment().is_empty());
-            let pending: Vec<_> = run.pending_crystals().collect();
+            assert_eq!(run.economy.coins(), paid.gold.total());
+            assert!(run.items.equipment().is_empty());
+            let pending: Vec<_> = run.crystals.pending().collect();
             assert_eq!(pending[0], (prior, CrystalQuality::White));
             assert_eq!(
                 pending.iter().map(|entry| entry.1).collect::<Vec<_>>(),
@@ -1815,13 +864,16 @@ mod settlement_tests {
                 ]
             );
             run.open_crystal(pending[1].0).unwrap();
-            assert_eq!(run.coins(), paid.gold.total() + 12);
+            assert_eq!(run.economy.coins(), paid.gold.total() + 12);
         }
     }
 
     #[test]
     fn reward_crystals_survive_rejected_settlement_and_wait_for_bench_space() {
-        use crate::{CrystalDrop, CrystalQuality, CrystalReward, Position, Unit};
+        use crate::{
+            Position, Unit,
+            items::{CrystalDrop, CrystalQuality, CrystalReward},
+        };
         let mut run = crate::tests::state();
         let mut route = RouteProgress::default();
         let unit = Unit {
@@ -1852,17 +904,17 @@ mod settlement_tests {
             Err(FinishNodeError::OverflowOccupied)
         );
         assert_eq!(drops, expected);
-        assert_eq!(run.pending_crystals().len(), 0);
+        assert_eq!(run.crystals.pending().len(), 0);
         assert_eq!(route.current().id, "1-1");
         run.sell_unit(extra);
-        let coins = run.coins();
+        let coins = run.economy.coins();
         let (_, next) = route
             .finish_reward_node(&mut run, coins, &mut drops, |_| 0)
             .unwrap();
         assert_eq!(next, RouteChange::Entered(ROUTE[1]));
         assert!(drops.is_empty());
-        assert_eq!(run.coins(), coins + 3);
-        let minerals: Vec<_> = run.pending_crystals().collect();
+        assert_eq!(run.economy.coins(), coins + 3);
+        let minerals: Vec<_> = run.crystals.pending().collect();
         assert_eq!(
             minerals
                 .iter()
@@ -1874,20 +926,20 @@ mod settlement_tests {
         route
             .finish_reward_node(&mut run, coins + 3, &mut drops, |_| 0)
             .unwrap();
-        assert_eq!(run.pending_crystals().len(), 2);
+        assert_eq!(run.crystals.pending().len(), 2);
         run.sell_unit(bench[0]);
-        let before_open = run.coins();
+        let before_open = run.economy.coins();
         run.open_crystal(minerals[0].0).unwrap();
-        assert_eq!(run.coins(), before_open + 9);
+        assert_eq!(run.economy.coins(), before_open + 9);
         assert!(run.open_crystal(minerals[0].0).is_none());
-        assert!(run.equipment().is_empty());
+        assert!(run.items.equipment().is_empty());
         run.open_crystal(minerals[1].0).unwrap();
-        assert_eq!(run.equipment()[0].definition_id, 3);
+        assert_eq!(run.items.equipment()[0].definition_id, 3);
     }
 
     #[test]
     fn locked_partial_shop_keeps_empty_slots_across_supply() {
-        use crate::{CardPool, Health, Layout, Position, SupplyOption, Unit};
+        use crate::{Health, Layout, Position, Unit, route::SupplyOption, shop::CardPool};
         let pool = CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
         let offered = pool.character_id(1, 0);
         let other = pool.character_id(1, 1);
@@ -1919,7 +971,7 @@ mod settlement_tests {
         run.buy_shop_offer(3).unwrap();
         run.set_shop_locked(true);
         let expected = [None, Some(offered), Some(offered), None, Some(offered)];
-        assert_eq!(run.offers(), expected);
+        assert_eq!(run.shop.offers(), expected);
         route.start_battle(&run).unwrap();
         route
             .finish_combat_node(
@@ -1931,8 +983,8 @@ mod settlement_tests {
             )
             .unwrap();
         assert_eq!(route.current().id, "1-5");
-        assert!(run.shop_locked());
-        assert_eq!(run.offers(), expected);
+        assert!(run.shop.locked());
+        assert_eq!(run.shop.offers(), expected);
         let options = [SupplyOption {
             character: other,
             equipment: &[],
@@ -1941,15 +993,15 @@ mod settlement_tests {
             .take_supply(&mut run, &options, 0, |_| unreachable!())
             .unwrap();
         assert_eq!(route.current().id, "1-6");
-        assert!(!run.shop_locked());
-        assert_eq!(run.offers(), expected);
+        assert!(!run.shop.locked());
+        assert_eq!(run.shop.offers(), expected);
         assert_eq!(run.card_pool().unwrap().remaining(offered), 25);
         assert_eq!(run.card_pool().unwrap().remaining(other), 28);
     }
 
     #[test]
     fn shop_draws_once_on_entry_after_investment_or_supply() {
-        use crate::{CardPool, Layout, SupplyOption};
+        use crate::{Layout, route::SupplyOption, shop::CardPool};
         for locked in [false, true] {
             let pool = CardPool::new(crate::tests::catalog([2, 0, 0, 0, 0], 3));
             let first = pool.character_id(1, 0);
@@ -2016,9 +1068,9 @@ mod settlement_tests {
             route
                 .finish_node(&mut run, win, |_| panic!("supply pending"))
                 .unwrap();
-            assert_eq!((route.current().id, run.shop_locked()), ("1-5", locked));
-            assert_eq!(run.offers(), &[Some(first)]);
-            let coins = run.coins();
+            assert_eq!((route.current().id, run.shop.locked()), ("1-5", locked));
+            assert_eq!(run.shop.offers(), &[Some(first)]);
+            let coins = run.economy.coins();
             let option = SupplyOption {
                 character: first,
                 equipment: &[],
@@ -2030,7 +1082,7 @@ mod settlement_tests {
                 })
                 .unwrap();
             assert_eq!(
-                (route.current().id, run.coins(), run.shop_locked()),
+                (route.current().id, run.economy.coins(), run.shop.locked()),
                 ("1-6", coins, false)
             );
             let (expected_draws, offer, last_stock) = if locked {
@@ -2039,7 +1091,7 @@ mod settlement_tests {
                 (8, last, 29)
             };
             assert_eq!(draws, expected_draws);
-            assert_eq!(run.offers(), &[Some(offer)]);
+            assert_eq!(run.shop.offers(), &[Some(offer)]);
             assert_eq!(run.card_pool().unwrap().remaining(last), last_stock);
         }
     }
@@ -2131,10 +1183,19 @@ mod settlement_tests {
             current: 55,
             maximum: 100,
         });
-        assert_eq!(run.preview_combat_health(5, 0, 0).commit(&mut run), 0);
-        assert_eq!(run.preview_combat_health(1, 5, 0).commit(&mut run), 5);
+        assert_eq!(
+            crate::effect::CombatHealth::preview(&run, 5, 0, 0).commit(&mut run),
+            0
+        );
+        assert_eq!(
+            crate::effect::CombatHealth::preview(&run, 1, 5, 0).commit(&mut run),
+            5
+        );
         assert_eq!(run.health().current, 54);
-        assert_eq!(run.preview_combat_health(6, 0, 0).commit(&mut run), 0);
+        assert_eq!(
+            crate::effect::CombatHealth::preview(&run, 6, 0, 0).commit(&mut run),
+            0
+        );
     }
 
     #[test]
@@ -2146,14 +1207,14 @@ mod settlement_tests {
         });
         run.set_health_bonuses(true, true);
         run.set_investment_loss_multiplier(2);
-        run.preview_combat_health(3, 0, 0).commit(&mut run);
+        crate::effect::CombatHealth::preview(&run, 3, 0, 0).commit(&mut run);
         assert_eq!((run.health().current, run.insurance_available()), (1, true));
-        run.preview_combat_health(3, 0, 0).commit(&mut run);
+        crate::effect::CombatHealth::preview(&run, 3, 0, 0).commit(&mut run);
         assert_eq!(
             (run.health().current, run.insurance_available()),
             (1, false)
         );
-        run.preview_combat_health(3, 0, 0).commit(&mut run);
+        crate::effect::CombatHealth::preview(&run, 3, 0, 0).commit(&mut run);
         assert_eq!(run.health().current, 0);
     }
 
@@ -2162,15 +1223,15 @@ mod settlement_tests {
         let mut run = crate::simulation::s2_fixture();
         run.set_investment_loss_multiplier(2);
         run.set_health_bonuses(true, true);
-        let _ = run.preview_combat_health(5, 0, 3).commit(&mut run);
+        let _ = crate::effect::CombatHealth::preview(&run, 5, 0, 3).commit(&mut run);
         assert_eq!(run.health().current, 86);
-        let _ = run.preview_combat_health(0, 0, 43).commit(&mut run);
+        let _ = crate::effect::CombatHealth::preview(&run, 0, 0, 43).commit(&mut run);
         assert_eq!(run.health().current, 2);
         assert!(run.insurance_available());
-        let _ = run.preview_combat_health(0, 0, 2).commit(&mut run);
+        let _ = crate::effect::CombatHealth::preview(&run, 0, 0, 2).commit(&mut run);
         assert_eq!(run.health().current, 1);
         assert!(!run.insurance_available());
-        let _ = run.preview_combat_health(0, 0, u32::MAX).commit(&mut run);
+        let _ = crate::effect::CombatHealth::preview(&run, 0, 0, u32::MAX).commit(&mut run);
         assert_eq!(run.health().current, 0);
     }
 
@@ -2191,9 +1252,11 @@ mod settlement_tests {
     #[test]
     fn tea_break_drops_are_granted_once_in_order_before_advancing() {
         use crate::{
-            CrystalDrop,
-            CrystalQuality::{Blue, Gold},
-            session::MatchSession,
+            items::{
+                CrystalDrop,
+                CrystalQuality::{Blue, Gold},
+            },
+            route::session::MatchSession,
         };
         let mut run = crate::tests::state();
         crate::tests::place_front(&mut run);
@@ -2219,14 +1282,15 @@ mod settlement_tests {
         assert_eq!(drops.len(), 2);
         route.index = 7;
         let mut game = MatchSession::new(run, route).unwrap();
-        let base = game.run().difficulty_stage().enemy_difficulty();
+        let base = game.run().shop.stage().enemy_difficulty();
         game.set_base_enemy_difficulty(Some(base + 55));
         let (paid, _) = game.claim_tea_break(&mut drops, |_| 0).unwrap();
         assert_eq!(paid.shop_xp, 0);
         assert_eq!(game.route().current().id, "1-9");
         assert_eq!(
             game.run()
-                .pending_crystals()
+                .crystals
+                .pending()
                 .map(|(_, q)| q)
                 .collect::<Vec<_>>(),
             [Blue, Gold]
@@ -2253,7 +1317,7 @@ mod settlement_tests {
             Err(FinishNodeError::InvalidOutcome)
         );
         assert_eq!(drops.len(), 1);
-        assert_eq!(later.run().pending_crystals().len(), 2);
+        assert_eq!(later.run().crystals.pending().len(), 2);
     }
 
     #[test]
@@ -2274,7 +1338,7 @@ mod settlement_tests {
             .unwrap();
         assert_eq!(paid.gold.interest, 3);
         assert_eq!(paid.shop_xp, 0);
-        assert_eq!(run.coins(), 39 + paid.gold.total());
+        assert_eq!(run.economy.coins(), 39 + paid.gold.total());
     }
 
     #[test]
@@ -2290,9 +1354,9 @@ mod settlement_tests {
         for node in ROUTE {
             assert_eq!(route.current(), node);
             let before = (
-                run.coins(),
-                run.shop_level(),
-                run.shop_experience(),
+                run.economy.coins(),
+                run.economy.level(),
+                run.economy.experience(),
                 run.win_streak(),
             );
             if node.kind == NodeKind::Supply {
@@ -2300,9 +1364,9 @@ mod settlement_tests {
                 route.complete_supply(&mut run, |_| 0).unwrap();
                 assert_eq!(
                     (
-                        run.coins(),
-                        run.shop_level(),
-                        run.shop_experience(),
+                        run.economy.coins(),
+                        run.economy.level(),
+                        run.economy.experience(),
                         run.win_streak()
                     ),
                     before
@@ -2325,7 +1389,7 @@ mod settlement_tests {
                         Err(FinishNodeError::InvalidOutcome)
                     );
                     NodeOutcome::RewardClaimed {
-                        opening_coins: run.coins(),
+                        opening_coins: run.economy.coins(),
                     }
                 }
                 _ => NodeOutcome::Combat {
@@ -2340,7 +1404,7 @@ mod settlement_tests {
                 }
             } else {
                 NodeOutcome::RewardClaimed {
-                    opening_coins: run.coins(),
+                    opening_coins: run.economy.coins(),
                 }
             };
             assert_eq!(
@@ -2350,9 +1414,9 @@ mod settlement_tests {
             assert_eq!(route, original_route);
             assert_eq!(
                 (
-                    run.coins(),
-                    run.shop_level(),
-                    run.shop_experience(),
+                    run.economy.coins(),
+                    run.economy.level(),
+                    run.economy.experience(),
                     run.win_streak()
                 ),
                 before
@@ -2370,13 +1434,13 @@ mod settlement_tests {
                     2
                 }
             );
-            assert_eq!(run.coins(), paid.gold.total());
+            assert_eq!(run.economy.coins(), paid.gold.total());
             assert_eq!(
                 run.win_streak(),
                 before.3 + u32::from(node.kind != NodeKind::Reward)
             );
         }
         assert_eq!(route.stage(), RouteStage::Finished);
-        assert_eq!((run.shop_level(), run.shop_experience()), (6, 34));
+        assert_eq!((run.economy.level(), run.economy.experience()), (6, 34));
     }
 }

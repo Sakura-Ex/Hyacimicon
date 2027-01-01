@@ -91,8 +91,10 @@ fn encounter_gate_keeps_preparation_and_respects_the_actual_route() {
 fn signed_investment_drops_survive_the_end_of_a_run_and_ignore_encounter_multipliers() {
     use crate::{
         effect::{Effect, Modifier, Trigger},
-        route::RouteStage,
-        session::{BattleReport, BattleStats},
+        route::{
+            RouteStage,
+            session::{BattleReport, BattleStats},
+        },
         simulation::{SpawnOutcome, s2_fixture},
     };
     for (index, hp, expected_base, finished) in
@@ -105,7 +107,7 @@ fn signed_investment_drops_survive_the_end_of_a_run_and_ignore_encounter_multipl
             maximum: 100,
         });
         run.bind_effects(
-            crate::EffectSource::Equipment(42),
+            crate::effect::EffectSource::Equipment(42),
             &[
                 Effect::On(Trigger::KillDrop(100)),
                 Effect::Modify(Modifier::EncounterRewards(2)),
@@ -154,7 +156,7 @@ fn signed_investment_drops_survive_the_end_of_a_run_and_ignore_encounter_multipl
             .unwrap();
         assert_eq!(game.route().stage() == RouteStage::Finished, finished);
         assert_eq!(game.run().health().current == 0, hp == 1);
-        let inventory: Vec<_> = game.run().pending_crystals().map(|(_, q)| q).collect();
+        let inventory: Vec<_> = game.run().crystals.pending().map(|(_, q)| q).collect();
         assert_eq!(
             inventory
                 .iter()
@@ -169,7 +171,7 @@ fn signed_investment_drops_survive_the_end_of_a_run_and_ignore_encounter_multipl
                 .count(),
             1
         );
-        assert_eq!(game.run().pending_loot(), 0);
+        assert_eq!(game.run().crystals.pending_loot(), 0);
     }
 }
 
@@ -189,7 +191,7 @@ fn encounter_bonus_follows_division_and_chosen_grade() {
             assert!(g.session.run.set_difficulty(division));
             // 额外的奖励档位不能强化敌人，四档奖励可升到五档。
             g.session.run.bind_effects(
-                crate::EffectSource::Equipment(42),
+                crate::effect::EffectSource::Equipment(42),
                 &[crate::effect::Effect::Modify(
                     crate::effect::Modifier::EncounterRewardLevel(1),
                 )],

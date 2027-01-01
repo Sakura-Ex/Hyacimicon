@@ -1,45 +1,47 @@
-mod battle;
-pub use battle::{CounterKing, EnergyRules, UltimateTargets};
-pub(crate) use battle::{
-    CounterRules, TraitProperties, apply_trait_properties, select_counter_king,
-};
-mod combo;
-pub use combo::ComboTiles;
-mod contribution;
-pub(crate) use contribution::{Contribution, SAVIOR};
-mod chamber;
-mod emblem;
-pub use chamber::{Chamber, ChamberVault, VaultReward};
-mod moon_lord;
-pub use moon_lord::{MoonLordProgress, MoonLordRules};
 mod aha;
-mod jade;
-pub use jade::{JadeMarket, JadeOffer, JadePrice, JadeProduct, JadeSku};
-mod trailblaze;
-pub(crate) use trailblaze::TrainEffect;
-pub use trailblaze::{TrailblazeOffer, TrailblazeProduct, TrailblazeShop};
+mod battle;
+mod chamber;
+mod combo;
+mod contribution;
+mod emblem;
 mod garden;
-pub(crate) use garden::GardenDefinition;
+mod imbibitor;
+mod jade;
+mod moon_game;
+mod moon_lord;
+mod phainon;
+mod silver_wolf;
+mod svarog;
+mod targets;
+mod trailblaze;
+mod wish;
+
+pub use battle::{CounterKing, EnergyRules, UltimateTargets};
+pub use chamber::{Chamber, ChamberVault, VaultReward};
+pub use combo::ComboTiles;
 pub use garden::{
     BattleChimera, BattleGarden, Chimera, ChimeraEffect, ChimeraId, ChimeraKind, ChimeraTrigger,
     Garden, Recruitment, RecruitmentChoice,
 };
-mod moon_game;
+pub use jade::{JadeMarket, JadeOffer, JadePrice, JadeProduct, JadeSku};
 pub use moon_game::{MoonGame, MoonRoute};
-mod wish;
-pub use wish::WishProgress;
-mod phainon;
-mod silver_wolf;
+pub use moon_lord::{MoonLordProgress, MoonLordRules};
 pub use silver_wolf::ConsoleId;
-mod svarog;
 pub use svarog::SvarogProgress;
-mod imbibitor;
-mod targets;
-use std::collections::HashMap;
 pub use targets::TargetRule;
-pub(crate) use targets::{DANCE, RANGER};
+pub use trailblaze::{TrailblazeOffer, TrailblazeProduct, TrailblazeShop};
+pub use wish::WishProgress;
 
-use crate::{CharacterCatalog, CharacterId, RunState, UnitId};
+pub(crate) use battle::{
+    CounterRules, TraitProperties, apply_trait_properties, select_counter_king,
+};
+pub(crate) use contribution::{Contribution, SAVIOR};
+pub(crate) use garden::GardenDefinition;
+pub(crate) use targets::{DANCE, RANGER};
+pub(crate) use trailblaze::TrainEffect;
+
+use crate::{CharacterId, RunState, UnitId, board::CharacterCatalog};
+use std::collections::HashMap;
 
 /// 使用签发此 ID 的角色定义表查询羁绊。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,7 +106,7 @@ pub struct TraitThresholdChange {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Traits {
+pub struct Traits {
     moon_lord: Option<Box<moon_lord::MoonLord>>,
     aha: Option<Box<aha::Aha>>,
     trailblaze: Option<Box<TrailblazeShop>>,
@@ -124,11 +126,11 @@ pub(crate) struct Traits {
     changes: Vec<TraitThresholdChange>,
     counts: Box<[TraitStatus]>,
     extra: HashMap<CharacterId, Vec<TraitId>>,
-    grants: Vec<(CharacterId, TraitId, Option<crate::EffectHandle>)>,
+    grants: Vec<(CharacterId, TraitId, Option<crate::effect::EffectHandle>)>,
 }
 
 impl Traits {
-    pub(crate) fn status(&self, id: TraitId) -> TraitStatus {
+    pub fn status(&self, id: TraitId) -> TraitStatus {
         self.counts[id.index()]
     }
 
@@ -155,6 +157,19 @@ impl Traits {
             extra: HashMap::new(),
             grants: Vec::new(),
         }
+    }
+
+    pub(crate) fn enable_character_offers(&mut self) {
+        self.fixed_offers = true;
+    }
+
+    pub(crate) fn has_svarog_offer(&self) -> bool {
+        self.fixed_offers && !self.svarog_choices().is_empty()
+    }
+
+    /// 返回按角色登记的额外羁绊。星徽由具体上阵实例持有，计入 [crate::traits::Traits::status]。
+    pub fn extra_traits(&self, character: CharacterId) -> &[TraitId] {
+        self.extra.get(&character).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -224,10 +239,6 @@ fn update_threshold(
 }
 
 impl RunState {
-    pub(crate) fn enable_character_offers(&mut self) {
-        self.traits.fixed_offers = true;
-    }
-
     // 整局每次只生成一轮角色候选。输入回放由已有的逐项接口提供选择。
     pub(crate) fn open_character_offers(&mut self, below: crate::effect::Draw<'_>) {
         if !self.traits.fixed_offers {
@@ -243,10 +254,6 @@ impl RunState {
         }
     }
 
-    pub(crate) fn has_svarog_offer(&self) -> bool {
-        self.traits.fixed_offers && !self.svarog_choices().is_empty()
-    }
-
     pub(crate) fn missing_character_choice(&self) -> bool {
         self.traits.fixed_offers
             && (self.pending_silver_wolf_star().is_some()
@@ -258,19 +265,10 @@ impl RunState {
         self.traits.changes.drain(..)
     }
 
-    pub fn trait_status(&self, id: TraitId) -> TraitStatus {
-        self.traits.status(id)
-    }
-
-    /// 返回按角色登记的额外羁绊。星徽由具体上阵实例持有，计入 [Self::trait_status]。
-    pub fn extra_traits(&self, character: CharacterId) -> &[TraitId] {
-        self.traits.extra.get(&character).map_or(&[], Vec::as_slice)
-    }
-
     pub(crate) fn s2_tier(&self, number: u32) -> usize {
         self.catalog
             .s2_trait(number)
-            .map_or(0, |id| self.trait_status(id).active_threshold)
+            .map_or(0, |id| self.traits.status(id).active_threshold)
     }
     pub(crate) fn belongs_to(&self, character: CharacterId, id: TraitId) -> bool {
         self.trait_contribution(character)
@@ -284,7 +282,7 @@ impl RunState {
             return false;
         }
         let active = |id| {
-            self.trait_status(id).active_threshold > 0
+            self.traits.status(id).active_threshold > 0
                 && matches!(
                     self.catalog.trait_definition(id).kind,
                     TraitKind::Style | TraitKind::Faction
@@ -298,7 +296,7 @@ impl RunState {
             || self
                 .imbibitor_traits()
                 .iter()
-                .any(|&id| self.imbibitor_contributes(character, id) && active(id))
+                .any(|&id| self.traits.imbibitor_contributes(character, id) && active(id))
     }
     // 按角色对求最高共同羁绊人数，包含临时羁绊、星徽和饮月路径。
     pub(crate) fn largest_shared_trait(&self, a: CharacterId, b: CharacterId) -> Option<usize> {
@@ -311,7 +309,7 @@ impl RunState {
         (0..self.catalog.trait_count())
             .map(TraitId::from_index)
             .filter(|&id| has(a, ca, id) && has(b, cb, id))
-            .map(|id| self.trait_status(id).members)
+            .map(|id| self.traits.status(id).members)
             .max()
     }
     pub(crate) fn battle_trait_ids(&self, character: CharacterId) -> Vec<u32> {
@@ -327,7 +325,7 @@ impl RunState {
             .filter_map(|id| self.catalog.trait_definition(id).s2_id)
             .collect();
         for &id in self.imbibitor_traits() {
-            if self.imbibitor_contributes(character, id)
+            if self.traits.imbibitor_contributes(character, id)
                 && let Some(number) = self.catalog.trait_definition(id).s2_id
                 && !ids.contains(&number)
             {
@@ -347,7 +345,7 @@ impl RunState {
         &mut self,
         character: CharacterId,
         id: TraitId,
-        source: Option<crate::EffectHandle>,
+        source: Option<crate::effect::EffectHandle>,
     ) {
         let key = (character, id, source);
         if self.traits.grants.contains(&key) {
@@ -361,7 +359,7 @@ impl RunState {
         &mut self,
         character: CharacterId,
         id: TraitId,
-        source: Option<crate::EffectHandle>,
+        source: Option<crate::effect::EffectHandle>,
     ) {
         let Some(i) = self
             .traits
@@ -395,7 +393,7 @@ impl RunState {
         extra.push(id);
         // 新羁绊接替星徽时，原有的人数和档位保持不变。
         let adds_member = !self.catalog.get(character).innate_traits.contains(&id)
-            && !self.imbibitor_contributes(character, id)
+            && !self.traits.imbibitor_contributes(character, id)
             && !self.wears_trait(character, id)
             && self.character_is_fielded(character);
         self.return_conflicting_emblems(character);
@@ -431,7 +429,7 @@ impl RunState {
             self.traits.extra.remove(&character);
         }
         if !self.catalog.get(character).innate_traits.contains(&id)
-            && !self.imbibitor_contributes(character, id)
+            && !self.traits.imbibitor_contributes(character, id)
             && !self.wears_trait(character, id)
             && let Some(unit) = self.fielded_copy(character)
         {
@@ -470,9 +468,9 @@ impl RunState {
     fn sync_trait_effects(&mut self) {
         self.sync_apprentice();
         self.sync_moon_lord();
-        self.sync_aha();
-        self.sync_garden();
-        self.sync_trailblaze();
+        self.traits.sync_aha();
+        self.traits.sync_garden();
+        self.traits.sync_trailblaze();
     }
 
     fn character_is_fielded(&self, character: CharacterId) -> bool {
@@ -489,7 +487,7 @@ impl RunState {
         if let Some((source, back)) = self.twin_dragons()
             && source == unit
         {
-            self.unit_mut(back).stars = self.unit(source).stars;
+            self.units.get_mut(back).stars = self.unit(source).stars;
         }
         self.update_imbibitor(None, Some(unit));
         self.sync_console_trait();
@@ -522,7 +520,7 @@ impl RunState {
     ) {
         self.update_imbibitor(outgoing, incoming);
         for unit in outgoing.into_iter().chain(incoming) {
-            self.update_emblems(crate::FieldOccupant::Unit(unit));
+            self.update_emblems(crate::board::FieldOccupant::Unit(unit));
         }
         let outgoing = outgoing.map(|unit| self.unit(unit).character);
         let incoming = incoming.map(|unit| self.unit(unit).character);
@@ -555,20 +553,22 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CharacterSpec, Layout, Position, Unit};
+    use crate::{Layout, Position, Unit, board::CharacterSpec};
 
     fn check(run: &RunState, ids: &[TraitId]) {
         for &id in ids {
             let members = run
-                .field()
-                .iter()
-                .flatten()
-                .filter(|&&unit| {
+                .board
+                .fielded_units()
+                .filter(|&unit| {
                     run.catalog()
                         .get(run.unit(unit).character)
                         .innate_traits
                         .contains(&id)
-                        || run.extra_traits(run.unit(unit).character).contains(&id)
+                        || run
+                            .traits
+                            .extra_traits(run.unit(unit).character)
+                            .contains(&id)
                 })
                 .count();
             let active_threshold = run
@@ -581,7 +581,7 @@ mod tests {
                 .max()
                 .unwrap_or(0);
             assert_eq!(
-                run.trait_status(id),
+                run.traits.status(id),
                 TraitStatus {
                     members,
                     active_threshold
@@ -623,13 +623,16 @@ mod tests {
             });
             run.set_position(Position::Field(i), Some(card)).unwrap();
             assert_eq!(
-                run.trait_status(band),
+                run.traits.status(band),
                 TraitStatus {
                     members: i + 1,
                     active_threshold: [1, 0, 0, 4][i]
                 }
             );
-            assert_eq!(run.trait_status(ordinary).active_threshold, [1, 1, 1, 4][i]);
+            assert_eq!(
+                run.traits.status(ordinary).active_threshold,
+                [1, 1, 1, 4][i]
+            );
             assert_eq!(run.active_traits(false), [2, 1, 1, 2][i]);
         }
         run.drain_trait_changes().for_each(drop);
@@ -643,7 +646,7 @@ mod tests {
             }));
         run.swap_positions(Position::Bench(0), Position::Field(3))
             .unwrap();
-        assert_eq!(run.trait_status(band).active_threshold, 4);
+        assert_eq!(run.traits.status(band).active_threshold, 4);
     }
 
     #[test]
@@ -736,15 +739,15 @@ mod tests {
             })
         });
         for (i, &unit) in units.iter().enumerate() {
-            assert!(run.extra_traits(run.unit(unit).character).is_empty());
+            assert!(run.traits.extra_traits(run.unit(unit).character).is_empty());
             run.set_position(field(i), Some(unit)).unwrap();
             check(&run, &ids);
         }
-        assert_eq!(run.trait_status(style).active_threshold, 3);
+        assert_eq!(run.traits.status(style).active_threshold, 3);
         run.add_extra_trait(chars[0], faction);
         run.add_extra_trait(chars[0], faction);
-        assert_eq!(run.extra_traits(chars[0]), &[faction]);
-        assert_eq!(run.trait_status(faction).members, 1);
+        assert_eq!(run.traits.extra_traits(chars[0]), &[faction]);
+        assert_eq!(run.traits.status(faction).members, 1);
         run.remove_extra_trait(chars[0], faction);
         check(&run, &ids);
 
@@ -755,10 +758,10 @@ mod tests {
         run.set_position(bench(0), Some(replacement)).unwrap();
         run.add_extra_trait(chars[1], faction);
         check(&run, &ids);
-        assert_eq!(run.trait_status(faction).members, 2);
+        assert_eq!(run.traits.status(faction).members, 2);
         run.swap_positions(field(1), bench(0)).unwrap();
         check(&run, &ids);
-        assert_eq!(run.trait_status(faction).active_threshold, 2);
+        assert_eq!(run.traits.status(faction).active_threshold, 2);
         run.remove_extra_trait(chars[1], faction);
         check(&run, &ids);
         run.add_extra_trait(chars[1], faction);
@@ -781,25 +784,25 @@ mod tests {
         run.set_coins(1);
         assert_eq!(run.buy_shop_offer(0).unwrap(), replacement);
         assert_eq!(run.unit(replacement).stars, 3);
-        assert_eq!(run.extra_traits(chars[1]), &[faction]);
+        assert_eq!(run.traits.extra_traits(chars[1]), &[faction]);
         check(&run, &ids);
         let mut copy = run.clone();
         copy.sell_unit(replacement);
-        assert_eq!(copy.extra_traits(chars[1]), &[faction]);
-        assert_eq!(copy.trait_status(faction).members, 1);
+        assert_eq!(copy.traits.extra_traits(chars[1]), &[faction]);
+        assert_eq!(copy.traits.status(faction).members, 1);
         let reacquired = copy.insert_unit(Unit {
             character: chars[1],
             stars: 1,
         });
         copy.set_position(field(0), Some(reacquired)).unwrap();
-        assert_eq!(copy.trait_status(faction).members, 2);
+        assert_eq!(copy.traits.status(faction).members, 2);
         copy.remove_extra_trait(chars[1], faction);
-        assert_eq!(copy.trait_status(faction).members, 1);
-        assert_eq!(run.extra_traits(chars[1]), &[faction]);
+        assert_eq!(copy.traits.status(faction).members, 1);
+        assert_eq!(run.traits.extra_traits(chars[1]), &[faction]);
         copy.sell_unit(reacquired);
         check(&copy, &ids);
         assert_eq!(
-            copy.trait_status(style),
+            copy.traits.status(style),
             TraitStatus {
                 members: 2,
                 active_threshold: 0

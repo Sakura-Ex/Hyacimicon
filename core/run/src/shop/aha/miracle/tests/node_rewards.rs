@@ -1,7 +1,10 @@
 use super::{aha_transform::ascended, *};
 use crate::{
-    CompletedNode, NodeResult, Position,
-    route::{NodeKind, NodeOutcome, ROUTE, RouteProgress, session::MatchSession},
+    Position,
+    route::{
+        CompletedNode, NodeKind, NodeOutcome, NodeResult, ROUTE, RouteProgress,
+        session::MatchSession,
+    },
 };
 
 #[test]
@@ -16,7 +19,7 @@ fn champagne_uses_the_actual_battle_result_and_pays_once() {
         let mut route = RouteProgress::default();
         buy(&mut run, id);
         let pending = if id == 326 { 5 } else { 6 };
-        assert_eq!(run.coins(), 29);
+        assert_eq!(run.economy.coins(), 29);
         assert_eq!(
             run.preview_node(CompletedNode::Reward(ROUTE[0]), 29)
                 .gold
@@ -43,7 +46,7 @@ fn champagne_uses_the_actual_battle_result_and_pays_once() {
         assert_eq!(paid.gold.miracle_gold, reward);
         assert_eq!(paid.gold.interest, 2);
         assert_eq!(paid.gold.total(), 5 + reward);
-        assert_eq!(run.coins(), 34 + reward);
+        assert_eq!(run.economy.coins(), 34 + reward);
         assert_eq!(run.pending_champagne_gold(), 0);
         let (next, _) = route
             .finish_reward_node(&mut run, 0, &mut vec![], |_| 0)
@@ -95,7 +98,7 @@ fn recurring_recruit_follows_actual_entries_through_investment_and_supply() {
             run.buy_aha_offer(|_| unreachable!()),
             Err(PurchaseError::InsufficientCoins)
         );
-        assert!(run.recurring_recruits().is_empty());
+        assert!(run.effects.recurring_recruits().is_empty());
         run.set_coins(30);
         assert_eq!(
             run.buy_aha_offer(|n| {
@@ -104,8 +107,8 @@ fn recurring_recruit_follows_actual_entries_through_investment_and_supply() {
             }),
             Ok(product)
         );
-        assert_eq!(run.recurring_recruits(), &[five]);
-        assert_eq!(run.coins(), 0);
+        assert_eq!(run.effects.recurring_recruits(), &[five]);
+        assert_eq!(run.economy.coins(), 0);
         assert_eq!(run.card_pool().unwrap().remaining(five), 8);
         run.set_shop_locked(true);
         route
@@ -148,19 +151,21 @@ fn recurring_recruits_stack_and_overflow_even_with_empty_stock() {
         .unwrap();
     offer(&mut run, 438);
     run.buy_aha_offer(|_| 0).unwrap();
-    assert_eq!(run.recurring_recruits(), &[five, five]);
-    let second = run.effect_records().last().unwrap();
-    assert!(matches!(second.source, crate::EffectSource::Miracle(miracle) if miracle.id() == 438));
+    assert_eq!(run.effects.recurring_recruits(), &[five, five]);
+    let second = run.effects.records().last().unwrap();
+    assert!(
+        matches!(second.source, crate::effect::EffectSource::Miracle(miracle) if miracle.id() == 438)
+    );
     assert!(run.set_effect_active(second.handle, false));
-    assert_eq!(run.recurring_recruits(), &[five]);
+    assert_eq!(run.effects.recurring_recruits(), &[five]);
     assert!(run.set_effect_active(second.handle, true));
-    assert_eq!(run.recurring_recruits(), &[five, five]);
+    assert_eq!(run.effects.recurring_recruits(), &[five, five]);
     run.grant_reward_box(EquipmentBoxKind::Basic);
     route
         .finish_reward_node(&mut run, 0, &mut vec![], |_| 0)
         .unwrap();
     route.complete_investment(&mut run, |_| 0).unwrap();
-    assert_eq!(run.overflow().iter().flatten().count(), 2);
+    assert_eq!(run.board.overflow().iter().flatten().count(), 2);
     let ids = run
         .units()
         .filter(|(_, unit)| unit.character == five)
@@ -186,8 +191,8 @@ fn recurring_aha_keeps_its_identity_after_ascending() {
         0
     })
     .unwrap();
-    assert_eq!(run.recurring_recruits(), &[rules.aha]);
-    assert_eq!(run.coins(), 5);
+    assert_eq!(run.effects.recurring_recruits(), &[rules.aha]);
+    assert_eq!(run.economy.coins(), 5);
     for i in 0..3 {
         let ch = run.catalog().character_id(1, i);
         let unit = run.insert_unit(crate::Unit {
@@ -218,9 +223,9 @@ fn difficulty_follows_the_battle_until_a_valid_result() {
     let mut game = MatchSession::new(run, RouteProgress::default()).unwrap();
     for (id, delta) in [(327, 0), (334, -3)] {
         let run = game.preparation().unwrap();
-        let before = run.coins();
+        let before = run.economy.coins();
         buy(run, id);
-        assert_eq!(run.coins(), before - if id == 327 { 4 } else { 0 });
+        assert_eq!(run.economy.coins(), before - if id == 327 { 4 } else { 0 });
         let attempt = game.start_battle(|| 7).unwrap();
         assert_eq!(attempt.enemy_difficulty_delta, delta);
         game.finish_battle(attempt.id, NodeResult::Win, 100.0, &mut vec![], |_| 0)
@@ -254,7 +259,7 @@ fn difficulty_follows_the_battle_until_a_valid_result() {
         .unwrap();
     assert_eq!(game.run().free_shop_refreshes(), 3);
     assert_eq!(
-        game.run().bench()[0],
+        game.run().board.bench()[0],
         Some(BenchOccupant::Box(EquipmentBox::new(
             EquipmentBoxKind::Basic
         )))
@@ -276,7 +281,7 @@ fn zero_net_difficulty_still_pays_only_for_a_perfect_win() {
         });
         let mut route = RouteProgress::default();
         buy(&mut run, 427);
-        assert_eq!(run.coins(), 26);
+        assert_eq!(run.economy.coins(), 26);
         for _ in 0..2 {
             route
                 .finish_reward_node(&mut run, 0, &mut vec![], |_| 0)
@@ -293,7 +298,7 @@ fn zero_net_difficulty_still_pays_only_for_a_perfect_win() {
         run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
         assert_eq!(run.free_shop_refreshes(), earned);
         assert_eq!(
-            run.bench().iter().flatten().count(),
+            run.board.bench().iter().flatten().count(),
             usize::from(earned > 0)
         );
     }
@@ -319,7 +324,7 @@ fn risk_stacks_across_rewards_and_full_bench_boxes_overflow() {
     run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
     assert_eq!(run.free_shop_refreshes(), 6);
     assert_eq!(
-        run.overflow(),
+        run.board.overflow(),
         &[Some(BenchOccupant::Box(EquipmentBox::new(
             EquipmentBoxKind::Basic
         ))); 2]

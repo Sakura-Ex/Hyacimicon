@@ -15,7 +15,7 @@ pub(crate) struct StarEmblem {
     pub members: &'static [u32],
 }
 
-/// 史瓦罗改装配置编号。通过 [crate::RunState::svarog_choices] 获取本次候选。
+/// 史瓦罗改装配置编号。通过 [crate::traits::Traits::svarog_choices] 获取本次候选。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EnhancementId(pub(crate) u32);
 

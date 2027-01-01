@@ -1,11 +1,12 @@
 use super::*;
 use crate::{
-    NodeResult,
     Position::{Bench, Field},
     Unit,
     companion::{Companion, CompanionEffectId, CompanionId, TeaOption},
-    route::{ROUTE, RouteProgress},
-    session::{Action, ActionResult, BattleReport, MatchSession},
+    route::{
+        NodeResult, ROUTE, RouteProgress,
+        session::{Action, ActionResult, BattleReport, MatchSession},
+    },
     simulation::s2_fixture,
     spotlight::{SpotlightMode, SpotlightOption, SpotlightRules},
 };
@@ -25,7 +26,7 @@ fn field(run: &mut RunState, slot: usize, role: u32, stars: u8) -> UnitId {
     id
 }
 fn complete(run: &RunState) -> bool {
-    run.companion_contract().unwrap().complete
+    run.companion.contract().unwrap().complete
 }
 fn wear(run: &mut RunState, id: UnitId, equipment: u32) {
     let item = run.add_equipment(equipment);
@@ -47,7 +48,7 @@ fn all_contract_ids_reachable_and_no_duplicates_in_tea_pair() {
                 assert_eq!(n, goals.len());
                 i
             });
-            let q = run.companion_contract().unwrap();
+            let q = run.companion.contract().unwrap();
             assert_eq!(q.goal, goal);
             assert_eq!(q.id.number(), effect * 100 + 1 + i as u32);
             assert!(seen.insert(q.id.number()));
@@ -73,9 +74,9 @@ fn all_contract_ids_reachable_and_no_duplicates_in_tea_pair() {
             assert!(seen.insert(a.number()));
             let mut skip = run.clone();
             skip.tea_event(TeaOption::Heal, &mut |_| panic!());
-            assert_eq!(skip.companion_contract(), None);
+            assert_eq!(skip.companion.contract(), None);
             run.tea_event(tea[0], &mut |_| panic!());
-            assert_eq!(run.companion_contract().unwrap().id, a);
+            assert_eq!(run.companion.contract().unwrap().id, a);
         }
     }
     assert_eq!(seen.len(), 32);
@@ -95,12 +96,12 @@ fn merge_is_an_event_and_reward_is_paid_once() {
     }
     run.check_contract(false);
     assert!(!complete(&run));
-    let before = run.coins();
+    let before = run.economy.coins();
     run.grant_reward_character(character);
     run.check_contract(false);
     run.check_contract(true);
     assert!(complete(&run));
-    assert_eq!(run.coins(), before + 8);
+    assert_eq!(run.economy.coins(), before + 8);
 }
 
 #[test]
@@ -141,7 +142,7 @@ fn entry_uses_equipped_advanced_only_and_static_luck_in_percentage_points() {
     }
     run.add_equipment(advanced);
     run.check_contract(true);
-    assert_eq!(run.companion_contract().unwrap().progress, 7);
+    assert_eq!(run.companion.contract().unwrap().progress, 7);
     wear(&mut run, units[2], advanced);
     run.check_contract(false);
     assert!(!complete(&run));
@@ -197,7 +198,7 @@ fn encounter_grade_and_streaks_advance_only_for_committed_battles() {
         for result in [Loss, Perfect, Win, Perfect] {
             r.contract_battle(result);
         }
-        assert_eq!(r.companion_contract().unwrap().progress, 2);
+        assert_eq!(r.companion.contract().unwrap().progress, 2);
         r.contract_battle(Win);
         assert!(complete(&r));
         r.companion.accept(ContractId(base + 9));
@@ -206,7 +207,7 @@ fn encounter_grade_and_streaks_advance_only_for_committed_battles() {
         ] {
             r.contract_battle(result);
         }
-        assert_eq!(r.companion_contract().unwrap().progress, 3);
+        assert_eq!(r.companion.contract().unwrap().progress, 3);
         r.contract_battle(Perfect);
         assert!(complete(&r));
     }
@@ -245,8 +246,8 @@ fn three_star_spotlight_and_restart_require_successful_report() {
         let u = field(&mut r, i, role, if i == 0 { 3 } else { 1 });
         r.add_extra_trait(r.unit(u).character, moon);
     }
-    r.enable_moon_game(crate::MoonRoute::Calling);
-    let unit = r.field()[0].unwrap();
+    r.enable_moon_game(crate::traits::MoonRoute::Calling);
+    let unit = r.board.field()[0].unwrap();
     let mut g = MatchSession::new(r, RouteProgress::default())
         .unwrap()
         .into_decisions(|_| 0);

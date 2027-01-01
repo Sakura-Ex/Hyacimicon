@@ -1,6 +1,6 @@
-use crate::generated_run_catalog::economy::{BOSS_BONUS_XP, INTEREST_CAP, INTEREST_STEP, WAVE_XP};
 use crate::{
     RunState,
+    generated_run_catalog::economy::{BOSS_BONUS_XP, INTEREST_CAP, INTEREST_STEP, WAVE_XP},
     route::{NodeKind, RouteNode},
 };
 
@@ -157,7 +157,7 @@ impl CompletedNode {
 }
 
 impl RunState {
-    /// 按基础上限计算利息。含投资效果的结算使用 [Self::interest_for]。
+    /// 按基础上限计算利息。含投资效果的结算使用 [crate::effect::Effects::interest_for]。
     pub fn interest_on(coins: u32) -> u32 {
         (coins / INTEREST_STEP).min(INTEREST_CAP)
     }
@@ -186,18 +186,18 @@ impl RunState {
         perfect: bool,
     ) -> NodeSettlement {
         let mut payout = node.settlement(
-            self.interest_for(opening_coins),
+            self.effects.interest_for(opening_coins),
             self.win_streak,
             self.streak_bonuses,
-            self.effects.loss_penalty().is_some(),
+            self.effects.modifiers().keep_streak.is_some(),
         );
         if matches!(
             node,
             CompletedNode::Battle(_) | CompletedNode::Boss(_) | CompletedNode::Reward(_)
         ) {
-            payout.trailblaze_power = self.trailblaze_income();
+            payout.trailblaze_power = self.traits.trailblaze_income();
             if !perfect {
-                payout.garden_refreshes = self.garden_refreshes();
+                payout.garden_refreshes = self.traits.garden_refreshes();
             }
         }
         if matches!(node, CompletedNode::Boss(NodeResult::Win)) {
@@ -219,7 +219,7 @@ impl RunState {
     /// 与 preview_node 采用相同的完胜约定，以开战余额计算利息。
     pub fn settle_node(&mut self, node: CompletedNode, opening_coins: u32) -> NodeSettlement {
         let payout = self.preview_node(node, opening_coins);
-        let heal = self.battle_healing(node);
+        let heal = self.effects.battle_healing(node);
         if heal > 0 {
             self.health.current = self
                 .health
@@ -254,19 +254,37 @@ impl RunState {
         }
 
         self.settle_shop_effects(node);
-        self.close_trailblaze_shop();
+        self.traits.close_trailblaze_shop();
         if matches!(node, CompletedNode::Battle(_) | CompletedNode::Reward(_)) {
-            self.settle_battle_effects(node, perfect);
-            self.grant_trailblaze_power(payout.trailblaze_power);
-            self.grant_free_refreshes(payout.garden_refreshes);
+            let rewards = self.battle_effects.settle(node, perfect);
+            self.economy.grant_free_refreshes(3 * u32::from(rewards));
+            for _ in 0..rewards {
+                self.grant_reward_box(crate::items::EquipmentBoxKind::Basic);
+            }
+            self.traits.grant_trailblaze_power(payout.trailblaze_power);
+            self.economy.grant_free_refreshes(payout.garden_refreshes);
         }
+    }
+
+    pub(crate) fn settle_shop_effects(&mut self, node: CompletedNode) {
+        let ready = self
+            .traits
+            .moon_lord_progress()
+            .is_some_and(|lord| lord.active);
+        self.shop.settle(
+            node,
+            ready,
+            self.board
+                .fielded_units()
+                .map(|id| self.units.get(id).character),
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CardPool, Layout, route::ROUTE};
+    use crate::{Layout, route::ROUTE, shop::CardPool};
 
     #[test]
     fn shop_xp_levels_exactly_and_carries_excess() {
@@ -275,9 +293,12 @@ mod tests {
             run.set_shop_progress(3, xp);
             let node = CompletedNode::Battle(NodeResult::Loss);
             assert_eq!(run.preview_node(node, 0).shop_xp, 2);
-            assert_eq!((run.shop_level(), run.shop_experience()), (3, xp));
+            assert_eq!((run.economy.level(), run.economy.experience()), (3, xp));
             assert_eq!(run.settle_node(node, 0).shop_xp, 2);
-            assert_eq!((run.shop_level(), run.shop_experience()), (4, remaining));
+            assert_eq!(
+                (run.economy.level(), run.economy.experience()),
+                (4, remaining)
+            );
         }
     }
 
@@ -293,13 +314,13 @@ mod tests {
                 preview.gold,
                 run.preview_node(CompletedNode::Battle(result), 30).gold
             );
-            assert_eq!(run.shop_level(), 3);
+            assert_eq!(run.economy.level(), 3);
             assert_eq!(run.settle_node(boss, 30), preview);
-            assert_eq!((run.shop_level(), run.shop_experience()), (5, 2));
+            assert_eq!((run.economy.level(), run.economy.experience()), (5, 2));
             assert_eq!(run.win_streak(), u32::from(result == NodeResult::Win));
             run.set_shop_progress(9, 72);
             run.settle_node(boss, 0);
-            assert_eq!((run.shop_level(), run.shop_experience()), (10, 0));
+            assert_eq!((run.economy.level(), run.economy.experience()), (10, 0));
         }
     }
 
@@ -307,13 +328,13 @@ mod tests {
     fn tea_break_preserves_reward_gold_and_skips_experience() {
         let mut run = crate::tests::state();
         run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
-        let xp = (run.shop_level(), run.shop_experience());
+        let xp = (run.economy.level(), run.economy.experience());
         let normal = run.preview_node(CompletedNode::Reward(ROUTE[7]), 20);
         let tea = run.settle_node(CompletedNode::TeaBreak, 20);
         assert_eq!(tea.gold, normal.gold);
         assert_eq!((normal.shop_xp, tea.shop_xp, run.win_streak()), (2, 0, 1));
         run.settle_node(CompletedNode::Supply, 20);
-        assert_eq!((run.shop_level(), run.shop_experience()), xp);
+        assert_eq!((run.economy.level(), run.economy.experience()), xp);
     }
 
     #[test]
@@ -332,9 +353,9 @@ mod tests {
             (Battle(Win), 6, 3),
             (Battle(Loss), 0, 0),
         ] {
-            let before = (run.coins(), run.win_streak());
+            let before = (run.economy.coins(), run.win_streak());
             let preview = run.preview_node(node, 20);
-            assert_eq!((run.coins(), run.win_streak()), before);
+            assert_eq!((run.economy.coins(), run.win_streak()), before);
             let paid = run.settle_node(node, 20);
             assert_eq!(preview, paid);
             assert_eq!(
@@ -342,7 +363,7 @@ mod tests {
                 (expected_count, expected_gold)
             );
             assert_eq!(
-                run.coins(),
+                run.economy.coins(),
                 before.0 + paid.gold.base + paid.gold.interest + expected_gold
             );
         }
@@ -414,7 +435,7 @@ mod tests {
                 "{}",
                 node.id
             );
-            assert_eq!(run.coins(), 55 + base + interest);
+            assert_eq!(run.economy.coins(), 55 + base + interest);
         }
     }
 
@@ -462,7 +483,7 @@ mod tests {
         save.set_coins(20);
         let mut refresh = save.clone();
         refresh.buy_shop_refresh(|_| 0).unwrap();
-        let opening = refresh.coins();
+        let opening = refresh.economy.coins();
         assert_eq!(opening, 18);
         assert_eq!(
             save.settle_node(CompletedNode::Battle(NodeResult::Loss), 20)
@@ -479,6 +500,6 @@ mod tests {
                 .total(),
             6
         );
-        assert_eq!((save.coins(), refresh.coins()), (27, 26));
+        assert_eq!((save.economy.coins(), refresh.economy.coins()), (27, 26));
     }
 }

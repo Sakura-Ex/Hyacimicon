@@ -1,6 +1,9 @@
 mod miracle;
 use super::PurchaseError;
-use crate::{Consumable, EquipmentBox, EquipmentBoxKind, EquipmentKind, Position, RunState};
+use crate::{
+    Position, RunState,
+    items::{Consumable, EquipmentBox, EquipmentBoxKind, EquipmentKind},
+};
 pub use miracle::Miracle;
 
 pub(super) const AHA_SLOT: usize = 4;
@@ -40,7 +43,7 @@ impl AhaProduct {
     }
 
     pub(super) fn draw(
-        lord: Option<(&crate::MoonLordRules, u8)>,
+        lord: Option<(&crate::traits::MoonLordRules, u8)>,
         miracle_ready: bool,
         stars: usize,
         weights: &[AhaShopWeights; 2],
@@ -107,6 +110,25 @@ impl AhaShopWeights {
     }
 }
 
+impl super::Shop {
+    /// 按货位读取角色、阿哈商品或「卖掉了」。第五格对应下标 4，已买走的商品返回 None。
+    pub fn offer(&self, index: usize) -> Option<ShopOffer> {
+        if self.sold_out.contains(&index) {
+            return Some(ShopOffer::SoldOut);
+        }
+        if index == AHA_SLOT
+            && let Some(product) = self.aha_offer
+        {
+            return Some(ShopOffer::Aha(product));
+        }
+        self.offers()
+            .get(index)
+            .copied()
+            .flatten()
+            .map(ShopOffer::Character)
+    }
+}
+
 impl RunState {
     /// 节点入场时从能升一费的不同货位中等概率选择，最多替换两格。
     pub(super) fn upgrade_moon_lord_offers(
@@ -114,7 +136,7 @@ impl RunState {
         protected: usize,
         mut below: impl FnMut(usize) -> usize,
     ) {
-        let Some(lord) = self.moon_lord_progress().filter(|p| p.active) else {
+        let Some(lord) = self.traits.moon_lord_progress().filter(|p| p.active) else {
             return;
         };
         let ceiling = lord.cost.min(5);
@@ -122,7 +144,8 @@ impl RunState {
         for _ in 0..if lord.cost == 4 { 1 } else { 2 } {
             let pool = self.pool.as_ref().unwrap();
             let eligible = || {
-                self.offers()
+                self.shop
+                    .offers()
                     .iter()
                     .enumerate()
                     .skip(protected)
@@ -158,23 +181,6 @@ impl RunState {
         self.shop.aha_weights = [five, six];
     }
 
-    /// 按货位读取角色、阿哈商品或「卖掉了」。第五格对应下标 4，已买走的商品返回 None。
-    pub fn shop_offer(&self, index: usize) -> Option<ShopOffer> {
-        if self.shop.sold_out.contains(&index) {
-            return Some(ShopOffer::SoldOut);
-        }
-        if index == AHA_SLOT
-            && let Some(product) = self.shop.aha_offer
-        {
-            return Some(ShopOffer::Aha(product));
-        }
-        self.offers()
-            .get(index)
-            .copied()
-            .flatten()
-            .map(ShopOffer::Character)
-    }
-
     fn aha_price(&self, product: AhaProduct) -> u32 {
         let extra = match product {
             AhaProduct::Basic(_) | AhaProduct::Advanced(_) => {
@@ -198,13 +204,13 @@ impl RunState {
         self.require_shop_ready()?;
         let product = self.shop.aha_offer.ok_or(PurchaseError::EmptyOffer)?;
         let price = self.aha_price(product);
-        if self.coins() < price {
+        if self.economy.coins() < price {
             return Err(PurchaseError::InsufficientCoins);
         }
         let mut next_offer = None;
         match product {
             AhaProduct::Miracle(miracle) => {
-                next_offer = self.apply_miracle(miracle, below)?;
+                next_offer = miracle.apply(self, below)?;
                 self.shop.miracle_ready = false;
             }
             AhaProduct::Basic(id) | AhaProduct::Advanced(id) => {
@@ -213,6 +219,7 @@ impl RunState {
             }
             AhaProduct::BasicBox => {
                 let slot = self
+                    .board
                     .bench()
                     .iter()
                     .position(Option::is_none)

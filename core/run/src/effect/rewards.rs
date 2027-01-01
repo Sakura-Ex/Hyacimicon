@@ -1,10 +1,10 @@
 use super::*;
-use crate::ResolvedReward;
+use crate::reward::ResolvedReward;
 
 /// 已经确定内容、将在事件触发时交给玩家的晶矿。提前登记的品质只在发放后可见。
 #[derive(Clone, Copy)]
 pub(crate) struct CoinCrystal {
-    quality: crate::CrystalQuality,
+    quality: crate::items::CrystalQuality,
     gold: u32,
 }
 
@@ -15,18 +15,20 @@ impl std::fmt::Debug for CoinCrystal {
 }
 
 impl Reward {
-    pub(crate) fn coin_crystal(quality: crate::CrystalQuality, gold: u32) -> Self {
+    pub(crate) fn coin_crystal(quality: crate::items::CrystalQuality, gold: u32) -> Self {
         Self::CoinCrystal(CoinCrystal { quality, gold })
     }
 }
 
 impl RunState {
     pub(crate) fn owned_emblems(&self) -> impl Iterator<Item = u32> + Clone + '_ {
-        self.equipment()
+        self.items
+            .equipment()
             .iter()
             .map(|item| item.definition_id)
             .chain(
-                self.npcs()
+                self.board
+                    .npcs()
                     .iter()
                     .flat_map(|npc| npc.equipment.into_iter().flatten()),
             )
@@ -58,7 +60,7 @@ impl RunState {
 
     pub(crate) fn grant_effect_reward(&mut self, reward: Reward, draw: Draw<'_>) {
         match reward {
-            Reward::TrailblazePower(power) => self.grant_trailblaze_power(power.into()),
+            Reward::TrailblazePower(power) => self.traits.grant_trailblaze_power(power.into()),
             Reward::TalentPack(packs) => {
                 let selected = crate::sampling::pick(self.eligible_packs(packs), &mut *draw);
                 if let Some(pack) = selected {
@@ -68,7 +70,7 @@ impl RunState {
                 }
             }
             Reward::SpotlightCredits { changes, refreshes } => {
-                self.grant_spotlight_credits(changes, refreshes)
+                self.spotlights.grant_credits(changes, refreshes)
             }
             Reward::RandomCharacters { cost, count } => self.grant_random_group(
                 RecruitGroup {
@@ -92,7 +94,7 @@ impl RunState {
             }
             Reward::Character(id) => self.grant_reward_character(id),
             Reward::CoinCrystal(CoinCrystal { quality, gold }) => {
-                self.add_crystal(quality, [crate::CrystalReward::Coins(gold)]);
+                self.add_crystal(quality, [crate::items::CrystalReward::Coins(gold)]);
             }
             Reward::Companion(npc_id) => {
                 self.add_npc(npc_id, [None; 3]);
@@ -106,8 +108,8 @@ impl RunState {
                     self.grant_copies(ResolvedReward::Equipment(id), count);
                 }
             }
-            Reward::Orb(quality, orb) => self.request_crystal(quality, Some(orb)),
-            Reward::Crystal(quality) => self.request_crystal(quality, None),
+            Reward::Orb(quality, orb) => self.crystals.request(quality, Some(orb)),
+            Reward::Crystal(quality) => self.crystals.request(quality, None),
             Reward::Item(item, n) => self.grant_copies(ResolvedReward::Item(item), n),
             Reward::Boxes(kind, n) => self.grant_copies(ResolvedReward::Box(kind), n),
             Reward::Equipment(id, n) => self.grant_copies(ResolvedReward::Equipment(id), n),
@@ -115,18 +117,12 @@ impl RunState {
         }
     }
     pub(crate) fn grant_basic_items(&mut self, count: u32, below: impl FnMut(usize) -> usize) {
-        self.grant_random_equipment(crate::EquipmentKind::Basic, count, below);
+        self.grant_random_equipment(crate::items::EquipmentKind::Basic, count, below);
     }
-    pub(crate) fn health_after_gain(&self, amount: u8) -> crate::Health {
-        let gain = u32::from(amount);
-        crate::Health {
-            current: self.health.current.saturating_add(gain),
-            maximum: self.health.maximum.saturating_add(gain),
-        }
-    }
+
     pub(crate) fn grant_random_equipment(
         &mut self,
-        kind: crate::EquipmentKind,
+        kind: crate::items::EquipmentKind,
         count: u32,
         mut below: impl FnMut(usize) -> usize,
     ) {

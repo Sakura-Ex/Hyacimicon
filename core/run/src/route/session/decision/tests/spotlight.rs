@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    EffectSource, Unit, route::NodeKind, session::MemberBonuses, spotlight::SpotlightRules,
+    Unit,
+    effect::EffectSource,
+    route::{NodeKind, session::MemberBonuses},
+    spotlight::SpotlightRules,
 };
 fn option(id: u32, speed: u16, difficulty: u8) -> SpotlightOption {
     SpotlightOption {
@@ -16,7 +19,7 @@ fn option(id: u32, speed: u16, difficulty: u8) -> SpotlightOption {
 fn before_boss(extended_discount: bool, great_victory: bool) -> (DecisionSession, UnitId, UnitId) {
     let mut run = state();
     place_front(&mut run);
-    let original = run.field()[0].unwrap();
+    let original = run.board.field()[0].unwrap();
     let other = run.insert_unit(Unit {
         character: run.catalog().character_id(1, 0),
         stars: 1,
@@ -66,7 +69,7 @@ fn rejected(game: &mut DecisionSession, action: Action<'_>, error: ActionError) 
 
 #[test]
 fn spotlight_follows_all_copies_even_after_selling_and_buying_back() {
-    let pool = crate::CardPool::new(crate::tests::fixtures());
+    let pool = crate::shop::CardPool::new(crate::tests::fixtures());
     let character = pool.character_id(1, 0);
     let mut run = crate::RunState::with_card_pool(
         crate::Layout {
@@ -215,7 +218,7 @@ fn preview_checks_menu_history_and_payment_before_drawing() {
         .draw_spotlight_replacement(0, trial, |_| panic!())
         .unwrap();
     assert_eq!(replacement, c);
-    assert_eq!(game.session().run().coins(), 10);
+    assert_eq!(game.session().run().economy.coins(), 10);
     submit(
         &mut game,
         Action::RefreshSpotlight {
@@ -262,7 +265,7 @@ fn preview_checks_menu_history_and_payment_before_drawing() {
             },
         );
     }
-    assert_eq!(game.session().run().coins(), 0);
+    assert_eq!(game.session().run().economy.coins(), 0);
     let id = game.decision().0;
     let err = Refresh(ChoiceError::InsufficientCoins {
         price: 2,
@@ -286,10 +289,10 @@ fn preview_checks_menu_history_and_payment_before_drawing() {
 #[test]
 fn spotlight_preserves_paid_progress_and_targets_through_preparation() {
     let (mut game, first, other) = boss();
-    let crystal = game
-        .session
-        .run
-        .add_crystal(CrystalQuality::White, [crate::CrystalReward::Coins(1)]);
+    let crystal = game.session.run.add_crystal(
+        CrystalQuality::White,
+        [crate::items::CrystalReward::Coins(1)],
+    );
     let swap = || Action::Swap(Position::Field(0), Position::Bench(0));
     rejected(&mut game, swap(), ActionError::UnexpectedAction);
     for i in 0..6 {
@@ -301,7 +304,7 @@ fn spotlight_preserves_paid_progress_and_targets_through_preparation() {
             },
         );
     }
-    assert_eq!(game.session().run().coins(), 4);
+    assert_eq!(game.session().run().economy.coins(), 4);
     rejected(
         &mut game,
         Action::RefreshSpotlight {
@@ -324,7 +327,7 @@ fn spotlight_preserves_paid_progress_and_targets_through_preparation() {
         Action::OpenCrystal(crystal),
         ActionError::UnexpectedAction,
     );
-    assert_eq!(game.session().run().pending_crystals().count(), 1);
+    assert_eq!(game.session().run().crystals.pending().count(), 1);
     rejected(
         &mut game,
         Action::RefreshShop,
@@ -376,7 +379,7 @@ fn spotlight_preserves_paid_progress_and_targets_through_preparation() {
             replacement: option(9, 30, 3),
         },
     );
-    assert_eq!(game.session().run().coins(), 2);
+    assert_eq!(game.session().run().economy.coins(), 2);
     submit(
         &mut game,
         Action::ChooseSpotlight {
@@ -385,7 +388,7 @@ fn spotlight_preserves_paid_progress_and_targets_through_preparation() {
         },
     );
     let run = game.session().run();
-    assert_eq!(run.spotlight_history().len(), 1);
+    assert_eq!(run.spotlights.history().len(), 1);
     assert_eq!(run.member_investment_bonuses(other).unwrap().speed, 30);
     assert_eq!(run.enemy_difficulty_delta(NodeKind::Boss), 3);
     submit(&mut game, swap());
@@ -418,7 +421,7 @@ fn reselect_consumes_on_open_and_cancel_preserves_previous_binding() {
             unit: first,
         },
     );
-    let handle = game.session().run().spotlight_history()[0].handle;
+    let handle = game.session().run().spotlights.history()[0].handle;
     let mode = SpotlightMode::Reselect(handle);
     let offer = || Action::OfferSpotlights {
         mode,
@@ -459,8 +462,8 @@ fn reselect_consumes_on_open_and_cancel_preserves_previous_binding() {
         ActionError::Spotlight(SpotlightError::Unavailable),
     );
     let original = fork.session().run();
-    assert_eq!(original.spotlight_history().len(), 1);
-    assert!(original.effect_active(handle));
+    assert_eq!(original.spotlights.history().len(), 1);
+    assert!(original.effects.active(handle));
     assert_eq!(original.member_investment_bonuses(first).unwrap().speed, 5);
     submit(
         &mut game,
@@ -470,8 +473,8 @@ fn reselect_consumes_on_open_and_cancel_preserves_previous_binding() {
         },
     );
     let run = game.session().run();
-    assert_eq!(run.spotlight_history().len(), 2);
-    assert!(!run.effect_active(handle));
+    assert_eq!(run.spotlights.history().len(), 2);
+    assert!(!run.effects.active(handle));
     let mut simulation = run.clone();
     assert!(!simulation.set_effect_active(handle, true));
     assert_eq!(
@@ -481,14 +484,16 @@ fn reselect_consumes_on_open_and_cancel_preserves_previous_binding() {
     assert_eq!(run.member_investment_bonuses(first).unwrap().speed, 15);
     assert_eq!(run.enemy_difficulty_delta(NodeKind::Battle), 5);
     assert_eq!(
-        run.owned_spotlights()
+        run.spotlights
+            .owned()
             .map(|r| r.selected.id)
             .collect::<Vec<_>>(),
         [4]
     );
     assert_eq!(original.enemy_difficulty_delta(NodeKind::Battle), 2);
     assert_eq!(
-        run.effect_records()
+        run.effects
+            .records()
             .filter(|r| r.active)
             .map(|r| r.source)
             .collect::<Vec<_>>(),
@@ -548,15 +553,15 @@ fn second_boss_replaces_only_the_same_target_and_keeps_history() {
             .speed,
         23
     );
-    assert!(game.session().run().effect_active(gear));
-    assert_eq!(game.session().run().owned_spotlights().count(), 2);
+    assert!(game.session().run().effects.active(gear));
+    assert_eq!(game.session().run().spotlights.owned().count(), 2);
     assert_eq!(
         game.session().run().enemy_difficulty_delta(NodeKind::Boss),
         10
     );
     let mut moved = game.clone();
-    let old = moved.session.run.spotlight_history()[0].handle;
-    let latest = moved.session.run.spotlight_history()[1].handle;
+    let old = moved.session.run.spotlights.history()[0].handle;
+    let latest = moved.session.run.spotlights.history()[1].handle;
     assert!(!moved.session.run.set_effect_active(old, true));
     submit(
         &mut moved,
@@ -589,8 +594,8 @@ fn second_boss_replaces_only_the_same_target_and_keeps_history() {
     let run = moved.session.run();
     assert_eq!(run.member_investment_bonuses(other).unwrap().speed, 31);
     assert_eq!(run.enemy_difficulty_delta(NodeKind::Boss), 5);
-    assert!(run.effect_active(old));
-    assert!(!run.effect_active(latest));
+    assert!(run.effects.active(old));
+    assert!(!run.effects.active(latest));
     submit(
         &mut moved,
         Action::Swap(Position::Field(0), Position::Bench(0)),
@@ -620,7 +625,8 @@ fn second_boss_replaces_only_the_same_target_and_keeps_history() {
     assert_eq!(
         fork.session()
             .run()
-            .effect_records()
+            .effects
+            .records()
             .filter(|r| r.active)
             .count(),
         2
@@ -679,7 +685,7 @@ fn bubble_tea_changes_the_fixed_pool_and_all_held_difficulty() {
         .tea_event(TeaOption::Event, &mut |_| panic!());
     assert_eq!(old.session.run.enemy_difficulty_delta(NodeKind::Boss), 0);
     assert_eq!(
-        old.session.run.spotlight_history()[0].selected.difficulty,
+        old.session.run.spotlights.history()[0].selected.difficulty,
         5
     );
 
@@ -759,7 +765,7 @@ fn mandatory_spotlights_can_be_finished_without_refresh_money_and_replay_is_exac
     );
     submit(&mut game, Action::OfferSpotlights { mode, options });
     submit(&mut game, Action::ChooseSpotlight { index: 1, unit });
-    assert_eq!(game.session.run.coins(), 0);
+    assert_eq!(game.session.run.economy.coins(), 0);
 }
 
 #[test]
@@ -788,7 +794,7 @@ fn last_discounted_roll_preserves_history_and_a_playable_slot() {
             );
             seen.push(id);
         }
-        assert_eq!(game.session.run.coins(), 2);
+        assert_eq!(game.session.run.economy.coins(), 2);
         let mut rolls = [light_roll(100800, &seen), 0].into_iter();
         let replacement = game
             .draw_s2_spotlight_replacement(1, |_| rolls.next().unwrap())
@@ -802,7 +808,7 @@ fn last_discounted_roll_preserves_history_and_a_playable_slot() {
                 replacement,
             },
         );
-        assert_eq!(game.session.run.coins(), 1);
+        assert_eq!(game.session.run.economy.coins(), 1);
         assert!(matches!(
             game.decision().1,
             Decision::Spotlights { price: 2, .. }
@@ -822,7 +828,7 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
     let mut paid = g.clone();
     let mut credited = g.clone();
     credited.session.run.set_coins(0);
-    credited.session.run.grant_spotlight_credits(0, 2);
+    credited.session.run.spotlights.grant_credits(0, 2);
     let env = (0..512)
         .find_map(|seed| {
             let mut opening = RunSession::new(seed);
@@ -846,7 +852,7 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
             options,
         },
     );
-    assert_eq!(credited.session.run.free_spotlight_refreshes(), 2);
+    assert_eq!(credited.session.run.spotlights.free_refreshes(), 2);
     g.session.run.environment = Some(env);
     g.session.run.set_coins(0);
     let options = [100111, 100000].map(|id| SpotlightOption::s2(id).unwrap());
@@ -898,7 +904,7 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
         }
     ));
     submit(&mut g, Action::ChooseSpotlight { index: 1, unit });
-    assert_eq!(g.session.run.coins(), 0);
+    assert_eq!(g.session.run.economy.coins(), 0);
 
     submit(
         &mut paid,
@@ -910,7 +916,7 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
     submit(&mut paid, Action::ChooseSpotlight { index: 1, unit });
     paid.session.route.index = 15;
     paid.session.run.set_coins(0);
-    let h = paid.session.run.spotlight_history()[0].handle;
+    let h = paid.session.run.spotlights.history()[0].handle;
     let mode = SpotlightMode::Reselect(h);
     let mut draws = [light_roll(100111, &[]), light_roll(100800, &[100111])].into_iter();
     let options = paid
@@ -919,7 +925,7 @@ fn last_free_purchase_roll_and_optional_reselection_use_different_guarantees() {
     assert_eq!(options.map(|opt| opt.id), [100111, 100800]);
     submit(&mut paid, Action::OfferSpotlights { mode, options });
     submit(&mut paid, Action::CancelSpotlightReselection);
-    assert!(paid.session.run.effect_active(h));
+    assert!(paid.session.run.effects.active(h));
 }
 
 #[test]

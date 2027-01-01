@@ -1,7 +1,9 @@
 //! 升级和购买经验引起的发牌。按提交顺序消费奖励，所有抽取共用本次操作的随机源。
 use super::{PurchaseError, RunState};
-use crate::effect::{CuratedShop, ShopReward};
-use crate::sampling::pick;
+use crate::{
+    effect::{CuratedShop, ShopReward},
+    sampling::pick,
+};
 
 impl RunState {
     /// 购买角色，并结算购买经验奖励可能引起的合成和重新发牌。
@@ -17,13 +19,13 @@ impl RunState {
     /// 结算升级发牌、随机招募和货位升费。调用方的随机源须返回小于上界的下标。
     #[inline]
     pub fn resolve_shop_rewards(&mut self, mut below: impl FnMut(usize) -> usize) {
-        if self.has_pending_shop_rewards() {
+        if self.effects.has_pending_shop_rewards() {
             self.grant_shop_rewards(&mut below);
         }
     }
     // 先归还货位占用，再按实际星级入队，奖励可以临时溢出。
     pub(crate) fn collect_shop_reward(&mut self, index: usize) {
-        if let Some(unit) = self.shop_unit(index) {
+        if let Some(unit) = self.shop.unit(index) {
             self.set_offer(index, None);
             self.grant_reward_unit(unit);
         }
@@ -38,7 +40,7 @@ impl RunState {
                     }
                     self.deal_shop(level, &mut *below);
                     for _ in 0..count {
-                        let best = (0..self.offers().len())
+                        let best = (0..self.shop.offers().len())
                             .rev()
                             .filter_map(|i| self.shop_unit_price(i).map(|price| (i, price)))
                             .max_by_key(|&(_, price)| price);
@@ -68,7 +70,7 @@ impl RunState {
                         .filter(|_| below(100) < usize::from(percent))
                         .count() as u32;
                     if count != 0 {
-                        self.grant_free_refreshes(count);
+                        self.economy.grant_free_refreshes(count);
                     }
                 }
                 ShopReward::Promote => self.promote_offer(&mut *below),
@@ -78,8 +80,8 @@ impl RunState {
     }
     fn promote_offer(&mut self, mut below: impl FnMut(usize) -> usize) {
         let Some(pool) = self.card_pool() else { return };
-        let slots = (0..self.offers().len()).filter_map(|i| {
-            let unit = self.shop_unit(i)?;
+        let slots = (0..self.shop.offers().len()).filter_map(|i| {
+            let unit = self.shop.unit(i)?;
             let next = self.actual_cost(unit.character).next_regular()?;
             let eligible = self
                 .recruitable(next.number(), unit.stars)
@@ -109,7 +111,7 @@ impl RunState {
         rule: CuratedShop,
         mut below: impl FnMut(usize) -> usize,
     ) {
-        self.credit(rule.gold.into());
+        self.economy.credit(rule.gold.into());
         let mut candidates: Vec<_> = self.characters_at_cost(rule.cost).collect();
         let shortage = self.has_affix(crate::affix::SHORTAGE);
         let Some(pool) = &mut self.pool else { return };
@@ -133,6 +135,27 @@ impl RunState {
             *offer = Some(ch);
         }
         let _ = self.advance_refresh_tier();
-        self.finish_fixed_shop(self.shop_level(), below);
+        self.finish_fixed_shop(self.economy.level(), below);
+    }
+
+    // 在节点正式发牌之前处理，保留普通发牌的保底和锁店语义。
+    pub(crate) fn shop_for_march(&mut self, draw: crate::effect::Draw<'_>) {
+        if self.companion.chosen_tea_event() != Some(crate::companion::CompanionEffectId(103005))
+            || self.shop.locked()
+            || self.effects.shop_actions_blocked()
+            || self.card_pool().is_none()
+            || draw(100) >= 20
+        {
+            return;
+        }
+        // 暂按伙伴支付，每次自动刷新带回随机一格，走获得角色和合成流程。
+        for _ in 0..=draw(3) {
+            self.automatic_deal(false, &mut *draw);
+            let slots = (0..self.shop.offers().len()).filter(|&i| self.shop.unit(i).is_some());
+            if let Some(i) = pick(slots, &mut *draw) {
+                self.collect_shop_reward(i);
+                self.resolve_shop_rewards(&mut *draw);
+            }
+        }
     }
 }

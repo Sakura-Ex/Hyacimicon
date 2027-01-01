@@ -1,8 +1,10 @@
 //! 通过整局的晶矿、换位和道具操作构造局面，并复核诊断回放。
 use super::*;
 use run_core::{
-    Consumable, CrystalDrop, CrystalQuality, CrystalReward as Reward, EquipmentLocation,
-    FieldOccupant, Position, UnitId, simulation::observation::Reserve,
+    Position, UnitId,
+    board::FieldOccupant,
+    items::{Consumable, CrystalDrop, CrystalQuality, CrystalReward as Reward, EquipmentLocation},
+    simulation::observation::Reserve,
 };
 
 pub(super) fn preparation(roles: &[u32], extras: &[Reward]) -> RunSession {
@@ -76,8 +78,8 @@ fn check_replay(g: &RunSession) {
         assert_eq!(g.trace(), replay.trace());
         // 回放重新签发光环句柄，按操作记录中的选择顺序关联同一枚光环。
         let mut expected = g.observe().run.unwrap();
-        let history = g.game().unwrap().run().spotlight_history();
-        let replayed = replay.game().unwrap().run().spotlight_history();
+        let history = g.game().unwrap().run().spotlights().history();
+        let replayed = replay.game().unwrap().run().spotlights().history();
         assert_eq!(history.len(), replayed.len());
         for entry in &mut expected.spotlights {
             let index = history
@@ -102,7 +104,7 @@ fn rejected(g: &mut RunSession, op: Op) {
 
 #[test]
 fn train_inventory_and_buying_are_replayable_through_visible_actions() {
-    use run_core::ProjectorKind;
+    use run_core::items::ProjectorKind;
     let mut g = preparation(
         &[100402, 122402, 131302, 111202],
         &[
@@ -296,7 +298,7 @@ fn phainon_uses_the_chosen_material_once_per_preparation() {
 
 fn lineup(
     g: &mut RunSession,
-) -> run_core::session::BattleRoster<run_core::session::BattleUnitInput> {
+) -> run_core::route::session::BattleRoster<run_core::route::session::BattleUnitInput> {
     let ActionResult::Battle(start) = step(g, Op::Start) else {
         panic!()
     };
@@ -588,7 +590,15 @@ fn switching_three_garden_members_in_shows_recruits_only_when_the_menu_opens() {
     for (i, role) in [140502, 140402, 140602].into_iter().enumerate() {
         field(&mut g, role, i);
     }
-    let pending = g.game().unwrap().run().garden().unwrap().offer().unwrap();
+    let pending = g
+        .game()
+        .unwrap()
+        .run()
+        .traits()
+        .garden()
+        .unwrap()
+        .offer()
+        .unwrap();
     let visible = |g: &RunSession| g.observe().run.unwrap().traits.garden.unwrap().visible_ids;
     assert!(visible(&g).is_empty());
     step(&mut g, Op::ReturnToSelection);

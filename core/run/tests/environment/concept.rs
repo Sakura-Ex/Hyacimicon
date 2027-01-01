@@ -1,6 +1,9 @@
 use super::*;
 use run_core::{
-    EquipmentKind, EquipmentLocation, S2RoleError, TraitKind, environment::ConceptBalance,
+    board::S2RoleError,
+    environment::ConceptBalance,
+    items::{EquipmentKind, EquipmentLocation},
+    traits::TraitKind,
 };
 
 // 4.7 的 42001–42014。最后一列是本夹具 14 名一费各 30 张，四人入场后的剩余一费数。
@@ -174,17 +177,18 @@ fn revealed_packs_use_bound_roles_and_reserve_four_cards_before_the_only_deal() 
                         .flat_map(|n| [100, remaining + bonus - n * step])
                         .collect::<Vec<_>>()
                 );
-                assert_eq!(run.environment(), Some(id(portal)));
-                assert_eq!(run.coins(), coins);
+                assert_eq!(run.environment().map(|env| env.id), Some(id(portal)));
+                assert_eq!(run.economy().coins(), coins);
                 assert_eq!(run.units().count(), 4);
                 assert!(run.units().all(|(_, u)| u.stars == 1));
-                assert_eq!(run.equipment().len(), 1);
-                assert_eq!(run.equipment()[0].definition_id, equipment);
-                assert_eq!(run.equipment()[0].location, EquipmentLocation::Bag);
+                assert_eq!(run.items().equipment().len(), 1);
+                assert_eq!(run.items().equipment()[0].definition_id, equipment);
+                assert_eq!(run.items().equipment()[0].location, EquipmentLocation::Bag);
                 assert!(boxes(&run).is_empty());
                 let pool = run.card_pool().unwrap();
                 for (character, _) in op.lineup {
                     let offers = run
+                        .shop()
                         .offers()
                         .iter()
                         .filter(|&&c| c == Some(character))
@@ -198,7 +202,7 @@ fn revealed_packs_use_bound_roles_and_reserve_four_cards_before_the_only_deal() 
                 while game.route().current().id != "3-1" {
                     advance(&mut game);
                 }
-                assert_eq!(game.run().equipment().len(), 1);
+                assert_eq!(game.run().items().equipment().len(), 1);
             }
         }
     }
@@ -224,22 +228,22 @@ fn wrong_identity_even_with_identical_cost_and_traits_is_retryable() {
             assert_eq!(selection.options(), Some(&options));
             assert_eq!(selection.revision(), 0);
         };
-        reject(1, &op, &input, MissingBlueOceanResult);
+        reject(1, &op, &input, Missing(RequiredInput::BlueOceanResult));
         reject(
             2,
             &op,
             &input,
             Opening(OpeningError::InvalidCosts([1, 1, 1, 2])),
         );
-        reject(0, &opening(), &input, MissingS2Roles);
+        reject(0, &opening(), &input, Missing(RequiredInput::S2Roles));
         reject(
             0,
             &op,
             &pack_input(vec![], vec![350207]),
-            MissingEquipment {
+            Missing(RequiredInput::Equipment {
                 definition: 350207,
                 expected: EquipmentKind::Basic,
-            },
+            }),
         );
         let mut wrong = op.clone();
         wrong.lineup[1].0 = op.catalog.s2_character(131502).unwrap();
@@ -247,21 +251,21 @@ fn wrong_identity_even_with_identical_cost_and_traits_is_retryable() {
             0,
             &wrong,
             &input,
-            WrongConceptRole {
+            Replay(ReplayError::WrongConceptRole {
                 expected: 122502,
                 actual: 131502,
-            },
+            }),
         );
         let two = op.catalog.s2_character(122102).unwrap();
         for i in [2, 3] {
             let mut bad = op.clone();
             bad.lineup[i].0 = two;
-            reject(0, &bad, &input, InvalidConceptDraw(two));
+            reject(0, &bad, &input, Replay(ReplayError::ConceptDraw(two)));
         }
         let (run, _) = selection.choose(action(0, 0), &op, &input, |_| 0).unwrap();
-        let held = run.unit(run.field()[1].unwrap()).character;
+        let held = run.unit(run.board().field()[1].unwrap()).character;
         assert_eq!(run.catalog().s2_role(held), Some(122502));
-        assert_eq!(run.equipment().len(), 1);
+        assert_eq!(run.items().equipment().len(), 1);
         assert!(selection.options().is_none());
     }
 }
@@ -279,7 +283,7 @@ fn blue_ocean_keeps_the_concept_weight_on_manual_refresh() {
     let mut rolls = [0, 59, 0, 58, 0, 0, 0, 0, 0, 0].into_iter();
     run.buy_shop_refresh_at(0, |_| rolls.next().unwrap())
         .unwrap();
-    assert_eq!(run.offers()[..2], [Some(first), Some(next)]);
+    assert_eq!(run.shop().offers()[..2], [Some(first), Some(next)]);
     assert_eq!(run.card_pool().unwrap().remaining(first), 26);
     assert_eq!(run.card_pool().unwrap().remaining(next), 29);
 }
@@ -297,9 +301,9 @@ fn blue_ocean_adds_coins_after_the_pack_balance_is_set() {
         input.blue_ocean_result = Some(2201);
         input.concept_balance = Some(balance);
         let (run, _) = selection.choose(action(0, 0), &op, &input, |_| 0).unwrap();
-        assert_eq!(run.selected_environment(), Some(id(113)));
-        assert_eq!(run.environment(), Some(id(2201)));
-        assert_eq!(run.coins(), expected);
-        assert_eq!(run.equipment().len(), 1);
+        assert_eq!(run.environment().map(|env| env.selected), Some(id(113)));
+        assert_eq!(run.environment().map(|env| env.id), Some(id(2201)));
+        assert_eq!(run.economy().coins(), expected);
+        assert_eq!(run.items().equipment().len(), 1);
     }
 }

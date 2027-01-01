@@ -8,33 +8,33 @@ fn only_the_thirtieth_paid_refresh_pays_out_and_the_next_one_costs_one() {
     for _ in 0..29 {
         run.buy_shop_refresh(|_| 0).unwrap();
     }
-    assert_eq!(run.coins(), 1);
+    assert_eq!(run.economy().coins(), 1);
     run.auto_refresh_shop(|_| 0);
     run.buy_shop_refresh_at(0, |_| 0).unwrap();
     assert_eq!(run.shop_refresh_price(), 2);
-    assert_eq!(run.refreshes_until_reward(), Some(1));
+    assert_eq!(run.effects().refreshes_until_reward(), Some(1));
     assert_eq!(
         run.buy_shop_refresh(|_| unreachable!()),
         Err(PurchaseError::InsufficientCoins)
     );
-    assert_eq!(run.refreshes_until_reward(), Some(1));
+    assert_eq!(run.effects().refreshes_until_reward(), Some(1));
     run.set_coins(2);
     let preview = run.preview_shop_refresh(2).unwrap();
     assert_eq!(
         (preview.bonus, preview.balance, preview.interest),
         (20, 20, 2)
     );
-    assert_eq!(run.refreshes_until_reward(), Some(1));
+    assert_eq!(run.effects().refreshes_until_reward(), Some(1));
     run.buy_shop_refresh(|_| 0).unwrap();
-    assert_eq!(run.coins(), 20);
-    assert_eq!(run.refreshes_until_reward(), Some(0));
+    assert_eq!(run.economy().coins(), 20);
+    assert_eq!(run.effects().refreshes_until_reward(), Some(0));
     assert_eq!(run.shop_refresh_price(), 1);
     run.buy_shop_refresh(|_| 0).unwrap();
-    assert_eq!(run.coins(), 19);
+    assert_eq!(run.economy().coins(), 19);
     run.buy_shop_refresh_at(0, |_| 0).unwrap();
-    assert_eq!(run.coins(), 19);
+    assert_eq!(run.economy().coins(), 19);
     run.buy_shop_refresh_at(2, |_| 0).unwrap();
-    assert_eq!(run.coins(), 18);
+    assert_eq!(run.economy().coins(), 18);
 }
 
 #[test]
@@ -46,19 +46,31 @@ fn twentieth_manual_refresh_grants_a_usable_projector_once() {
     for _ in 0..19 {
         run.buy_shop_refresh(|_| 0).unwrap();
     }
-    assert_eq!(run.coins(), 2);
-    assert_eq!(run.employee_projector_uses(), 0);
+    assert_eq!(run.economy().coins(), 2);
+    assert_eq!(
+        run.items()
+            .projector_uses(run_core::items::ProjectorKind::Employee),
+        0
+    );
     run.buy_shop_refresh_at(0, |_| 0).unwrap();
-    assert_eq!(run.coins(), 32);
-    assert_eq!(run.refreshes_until_reward(), Some(0));
-    assert_eq!(run.employee_projector_uses(), 1);
-    let unit = run.field()[0].unwrap();
-    assert!(run.use_employee_projector(unit));
+    assert_eq!(run.economy().coins(), 32);
+    assert_eq!(run.effects().refreshes_until_reward(), Some(0));
+    assert_eq!(
+        run.items()
+            .projector_uses(run_core::items::ProjectorKind::Employee),
+        1
+    );
+    let unit = run.board().field()[0].unwrap();
+    assert!(run.use_projector(run_core::items::ProjectorKind::Employee, unit));
     assert_eq!(run.units().count(), 5);
-    let coins = run.coins();
+    let coins = run.economy().coins();
     run.buy_shop_refresh(|_| 0).unwrap();
-    assert_eq!(run.coins(), coins - 2);
-    assert_eq!(run.employee_projector_uses(), 0);
+    assert_eq!(run.economy().coins(), coins - 2);
+    assert_eq!(
+        run.items()
+            .projector_uses(run_core::items::ProjectorKind::Employee),
+        0
+    );
 }
 
 #[test]
@@ -73,14 +85,18 @@ fn a_discounted_refresh_can_reach_the_threshold_after_a_session_takeover() {
         advance(&mut game);
         let mut resumed = MatchSession::new(game.run().clone(), game.route().clone()).unwrap();
         let run = resumed.preparation().unwrap();
-        assert_eq!(run.refreshes_until_reward(), Some(1));
+        assert_eq!(run.effects().refreshes_until_reward(), Some(1));
         run.set_shop_locked(true);
-        let before = run.coins();
+        let before = run.economy().coins();
         run.buy_shop_refresh_at(1, |_| 0).unwrap();
-        assert!(!run.shop_locked());
-        assert_eq!(run.coins(), before - 1 + bonus);
-        assert_eq!(run.refreshes_until_reward(), Some(0));
-        assert_eq!(run.employee_projector_uses(), u32::from(portal == 106));
+        assert!(!run.shop().locked());
+        assert_eq!(run.economy().coins(), before - 1 + bonus);
+        assert_eq!(run.effects().refreshes_until_reward(), Some(0));
+        assert_eq!(
+            run.items()
+                .projector_uses(run_core::items::ProjectorKind::Employee),
+            u32::from(portal == 106)
+        );
         assert_eq!(run.shop_refresh_price(), if portal == 120 { 1 } else { 2 });
     }
 }
@@ -95,7 +111,11 @@ fn free_refresh_at_coin_cap_still_grants_projector() {
     run.set_coins(u32::MAX - 29);
     assert_eq!(run.preview_shop_refresh(0).unwrap().balance, u32::MAX);
     run.buy_shop_refresh_at(0, |_| 0).unwrap();
-    assert_eq!(run.coins(), u32::MAX);
-    assert_eq!(run.refreshes_until_reward(), Some(0));
-    assert_eq!(run.employee_projector_uses(), 1);
+    assert_eq!(run.economy().coins(), u32::MAX);
+    assert_eq!(run.effects().refreshes_until_reward(), Some(0));
+    assert_eq!(
+        run.items()
+            .projector_uses(run_core::items::ProjectorKind::Employee),
+        1
+    );
 }

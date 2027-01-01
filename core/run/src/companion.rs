@@ -8,7 +8,8 @@
 //! assert_eq!(game.companion(),pal);
 //! ```
 use crate::{
-    CharacterId, Consumable, RunState,
+    CharacterId, RunState,
+    items::Consumable,
     route::{NodeId, NodeKind, RouteNode},
 };
 
@@ -182,7 +183,7 @@ pub enum TeaOption {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupplyReward {
     Character(crate::Unit),
-    Box(crate::EquipmentBoxKind),
+    Box(crate::items::EquipmentBoxKind),
 }
 
 /// GridFightTreasuryInfo.ID。
@@ -194,12 +195,12 @@ pub struct TreasuryId(pub u16);
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 pub struct Treasury {
     pub id: TreasuryId,
-    pub ores: [crate::CrystalQuality; 7],
+    pub ores: [crate::items::CrystalQuality; 7],
 }
 impl Treasury {
     pub const PRICE: u32 = 1;
     pub(crate) fn draw(id: TreasuryId, draw: crate::effect::Draw<'_>) -> Self {
-        use crate::CrystalQuality::*;
+        use crate::items::CrystalQuality::*;
         // 借用同位面七矿组合。幸运宝库暂多一枚保底金矿，替换蓝矿。
         let mut ores = [White, White, Blue, Blue, Blue, Blue, Blue];
         if matches!(id.0, 1003 | 1005) {
@@ -222,7 +223,8 @@ mod bubble;
 mod contract;
 #[cfg(test)]
 mod luck_tests;
-mod march;
+#[cfg(test)]
+mod march_tests;
 mod tea;
 mod welt;
 pub use welt::{RobotSupport, Singularity};
@@ -239,20 +241,20 @@ const MARKET_DURATION_MS: u32 = 7 * REFRESH_MS;
 pub use contract::{Contract, ContractId};
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct State {
-    pub active: Option<Companion>,
-    pub plane: u8,
-    pub protected: bool,
-    pub reduction: u8,
-    pub lower_stars: bool,
+pub struct State {
+    pub(crate) active: Option<Companion>,
+    pub(crate) plane: u8,
+    pub(crate) protected: bool,
+    pub(crate) reduction: u8,
+    pub(crate) lower_stars: bool,
     saved: Vec<CharacterId>,
     market_elapsed: Option<u32>,
     turbulent_bench: Option<usize>,
     turbulent_equipment: bubble::Turbulence,
     singularity: Option<Singularity>,
-    pub refunded: bool,
+    pub(crate) refunded: bool,
     investment_refreshed: bool,
-    pub hole: Option<usize>,
+    pub(crate) hole: Option<usize>,
     treasury: Option<Treasury>,
     contract: Option<Contract>,
     menu: Option<tea::Menu>,
@@ -267,14 +269,14 @@ impl State {
         self.menu = None;
         self.treasury = None;
     }
-    pub fn init(&mut self, pal: Companion) {
+    pub(crate) fn init(&mut self, pal: Companion) {
         self.active = Some(pal);
         self.set_plane(1);
     }
-    pub fn effect(&self) -> u32 {
+    pub(crate) fn effect(&self) -> u32 {
         self.active.map_or(0, |c| c.effect.0)
     }
-    pub fn set_plane(&mut self, plane: u8) {
+    pub(crate) fn set_plane(&mut self, plane: u8) {
         if self.plane == plane {
             return;
         }
@@ -290,7 +292,7 @@ impl State {
             self.investment_refreshed = true;
         }
     }
-    pub fn protects(&self) -> bool {
+    pub(crate) fn protects(&self) -> bool {
         !self.protected
             && match self.effect() {
                 102001..=102003 => u32::from(self.plane) >= self.effect() - 102000,
@@ -298,13 +300,13 @@ impl State {
                 _ => false,
             }
     }
-    pub fn xp(&self) -> u32 {
+    pub(crate) fn xp(&self) -> u32 {
         u32::from(matches!(
             (self.effect(), self.plane),
             (103002, 2) | (103004, 3)
         ))
     }
-    pub fn supply_cost(&self) -> Option<usize> {
+    pub(crate) fn supply_cost(&self) -> Option<usize> {
         match (self.effect(), self.plane) {
             (109005, 1 | 2) => Some(1),
             (109006, 1) => Some(4),
@@ -312,31 +314,22 @@ impl State {
             _ => None,
         }
     }
-    pub fn supply_emblems(&self) -> Option<usize> {
+    pub(crate) fn supply_emblems(&self) -> Option<usize> {
         match (self.effect(), self.plane) {
             (109001, 1) | (109003, 2) => Some(1),
             (109002, 1) => Some(2),
             _ => None,
         }
     }
-}
-impl RunState {
+
     /// 仅在宝库待领取时展示品质。整组刷新后原预览失效。
     pub fn treasury(&self) -> Option<Treasury> {
-        self.companion.treasury
-    }
-    pub(crate) fn can_refresh_treasury(&self) -> bool {
-        self.treasury().is_some() && self.coins() >= Treasury::PRICE
-    }
-    pub(crate) fn refresh_treasury(&mut self, draw: crate::effect::Draw<'_>) {
-        let id = self.treasury().expect("checked treasury").id;
-        self.pay_checked(Treasury::PRICE);
-        self.companion.treasury = Some(Treasury::draw(id, draw));
+        self.treasury
     }
 
     /// 本位面菇菇兔的首次投资刷新升档尚未使用。每次试抽都沿用当前状态。
     pub fn investment_refresh_upgrade(&self) -> bool {
-        self.companion.effect() == 107005 && !self.companion.investment_refreshed
+        self.effect() == 107005 && !self.investment_refreshed
     }
 
     pub(crate) fn investment_refresh_quality(
@@ -351,7 +344,35 @@ impl RunState {
     }
 
     pub fn black_hole_slot(&self) -> Option<usize> {
-        self.companion.hole
+        self.hole
+    }
+
+    /// 市场混乱期间只能等待自动刷新，仍可购买、锁店。计时结束后恢复手刷。
+    pub fn market_refreshes(&self) -> Option<MarketTimer> {
+        self.market_elapsed.map(|elapsed| MarketTimer {
+            remaining: ((MARKET_DURATION_MS - elapsed).div_ceil(REFRESH_MS)) as u8,
+            next_ms: REFRESH_MS - elapsed % REFRESH_MS,
+        })
+    }
+
+    /// 选择伙伴专属事件后记录其效果编号。选择恢复生命或其他独立选项时返回 None。
+    pub fn chosen_tea_event(&self) -> Option<CompanionEffectId> {
+        self.chosen_event
+    }
+
+    /// 11100101 的强力光环暂按 GridFightSpotLight.EnemyDiffLvAdd 非零识别。
+    pub(crate) fn hacked_spotlights(&self) -> bool {
+        self.chosen_tea_event() == Some(crate::companion::CompanionEffectId(111001))
+    }
+}
+impl RunState {
+    pub(crate) fn can_refresh_treasury(&self) -> bool {
+        self.companion.treasury().is_some() && self.economy.coins() >= Treasury::PRICE
+    }
+    pub(crate) fn refresh_treasury(&mut self, draw: crate::effect::Draw<'_>) {
+        let id = self.companion.treasury().expect("checked treasury").id;
+        self.pay_checked(Treasury::PRICE);
+        self.companion.treasury = Some(Treasury::draw(id, draw));
     }
 
     // BV1Wzyyz8EDt 00:25–00:49。105007 的五次入场和星级取自录像。
@@ -391,7 +412,7 @@ impl RunState {
         self.companion.prepare_tea(node.key, draw);
         // 11100301 与实战 BV18UsJ6BEUa。当前每场生成一个波次，暂按 20% 同时替换所有普通小怪。
         self.companion.hacked_trotter = matches!(node.kind, NodeKind::Battle | NodeKind::Encounter)
-            && self.chosen_tea_event() == Some(CompanionEffectId(111003))
+            && self.companion.chosen_tea_event() == Some(CompanionEffectId(111003))
             && draw(5) == 0;
         self.move_turbulence(draw);
         self.mechanical_support(node.key, draw);
@@ -406,14 +427,6 @@ impl RunState {
             }
         }
         self.check_contract(true);
-    }
-
-    /// 市场混乱期间只能等待自动刷新，仍可购买、锁店。计时结束后恢复手刷。
-    pub fn market_refreshes(&self) -> Option<MarketTimer> {
-        self.companion.market_elapsed.map(|elapsed| MarketTimer {
-            remaining: ((MARKET_DURATION_MS - elapsed).div_ceil(REFRESH_MS)) as u8,
-            next_ms: REFRESH_MS - elapsed % REFRESH_MS,
-        })
     }
 
     pub(crate) fn market_timer(&mut self, ms: u32, draw: crate::effect::Draw<'_>) -> u8 {
@@ -444,7 +457,8 @@ impl RunState {
             let scores = [
                 usize::from(unit.stars),
                 usize::from(self.actual_cost(unit.character).number()),
-                self.equipment()
+                self.items
+                    .equipment()
                     .iter()
                     .filter(|piece| piece.worn_by(id))
                     .count()
@@ -463,20 +477,15 @@ impl RunState {
             .collect()
     }
 
-    /// 选择伙伴专属事件后记录其效果编号。选择恢复生命或其他独立选项时返回 None。
-    pub fn chosen_tea_event(&self) -> Option<CompanionEffectId> {
-        self.companion.chosen_event
-    }
-
     /// 当前伙伴对应的茶歇候选。可领取时机由 RouteProgress::tea_due 决定。
     pub fn tea_options(&self) -> Vec<TeaOption> {
         use TeaOption::*;
-        if self.treasury().is_some() {
+        if self.companion.treasury().is_some() {
             return Vec::new();
         }
         if let Some(menu) = self.companion.menu {
             let mut options = menu.options.to_vec();
-            if self.tea_mimic().is_none() {
+            if self.companion.tea_mimic().is_none() {
                 options.push(Heal);
             }
             return options;
@@ -497,6 +506,7 @@ impl RunState {
         };
         self.companion.chosen_event = match option {
             Event => self
+                .companion
                 .tea_mimic()
                 .or_else(|| self.companion.active.map(|pal| pal.effect)),
             _ => None,
@@ -548,7 +558,7 @@ impl RunState {
                 cost = 10;
             }
             Skates => self.grant_equipment(350201),
-            Coins => self.credit(5),
+            Coins => self.economy.credit(5),
             Boots => {
                 for _ in 0..3 {
                     self.grant_equipment(47030101);
@@ -557,8 +567,10 @@ impl RunState {
             Event => match self.companion.effect() {
                 102004 => {
                     let n = self.enemy_affixes().map_or(0, <[u32]>::len);
-                    if n > 0 {
-                        self.remove_companion_affix(draw(n));
+                    if n > 0
+                        && let Some(env) = &mut self.environment
+                    {
+                        env.remove_companion_affix(draw(n));
                     }
                 }
                 102005 => self.companion.reduction = 8,
@@ -574,7 +586,12 @@ impl RunState {
                     self.companion.saved = self
                         .board
                         .fielded_units()
-                        .chain(self.bench().iter().filter_map(|b| b.and_then(|v| v.unit())))
+                        .chain(
+                            self.board
+                                .bench()
+                                .iter()
+                                .filter_map(|b| b.and_then(|v| v.unit())),
+                        )
                         .filter(|&id| !self.is_summoned(id))
                         .map(|id| self.unit(id).character)
                         .collect();
@@ -595,7 +612,7 @@ impl RunState {
         if cost > 0 {
             let loss = self.health.lose_outside_battle(cost);
             let claim = self.record_health_loss(loss, self.health.current);
-            self.credit(claim);
+            self.economy.credit(claim);
             self.apply_loss_rewards(loss, draw);
         }
     }
@@ -638,8 +655,8 @@ mod tests {
         use TeaOption::Copy;
         let mut run = fixture(112001);
         run.set_shop_progress(9, 0);
-        for i in 0..run.field().len() {
-            if run.field()[i].is_some() {
+        for i in 0..run.board.field().len() {
+            if run.board.field()[i].is_some() {
                 run.set_position(Position::Field(i), None).unwrap();
             }
         }
@@ -819,15 +836,15 @@ mod tests {
         run.companion.accept(ContractId(10800105));
         run.set_coins(100);
         run.refresh_shop(|_| 0);
-        assert_eq!(run.companion_contract().unwrap().progress, 0);
+        assert_eq!(run.companion.contract().unwrap().progress, 0);
         for _ in 0..10 {
             run.buy_shop_refresh_at(0, |_| 0).unwrap();
         }
-        let before = run.coins();
+        let before = run.economy.coins();
         run.check_contract(false);
         run.check_contract(false);
-        assert_eq!(run.coins(), before + 8);
-        assert!(run.companion_contract().unwrap().complete);
+        assert_eq!(run.economy.coins(), before + 8);
+        assert!(run.companion.contract().unwrap().complete);
     }
     #[test]
     fn hole_replaces_exactly_one_purchase() {
@@ -835,17 +852,17 @@ mod tests {
             let mut run = fixture(effect);
             run.set_coins(100);
             run.refresh_shop(|_| 0);
-            let i = run.black_hole_slot().unwrap();
+            let i = run.companion.black_hole_slot().unwrap();
             let cost = run
-                .actual_cost(run.shop_unit(i).unwrap().character)
+                .actual_cost(run.shop.unit(i).unwrap().character)
                 .number();
             run.buy_with_companion(i, &mut |_| 0).unwrap();
             assert_eq!(
-                run.actual_cost(run.shop_unit(i).unwrap().character)
+                run.actual_cost(run.shop.unit(i).unwrap().character)
                     .number(),
                 if effect == 105003 { cost } else { 3 }
             );
-            assert_eq!(run.black_hole_slot(), None);
+            assert_eq!(run.companion.black_hole_slot(), None);
         }
     }
     #[test]
@@ -855,7 +872,7 @@ mod tests {
         run.enter_companion(node, &mut |_| 0);
         assert_eq!(run.market_timer(3999, &mut |_| 0), 0);
         assert_eq!(
-            run.market_refreshes(),
+            run.companion.market_refreshes(),
             Some(MarketTimer {
                 remaining: 7,
                 next_ms: 1
@@ -864,25 +881,25 @@ mod tests {
         run.set_coins(11);
         assert_eq!(
             run.buy_shop_refresh(|_| panic!()),
-            Err(crate::PurchaseError::ShopBlocked)
+            Err(crate::shop::PurchaseError::ShopBlocked)
         );
         assert!(run.preview_shop_refresh(0).is_err());
         assert_eq!(run.market_timer(1, &mut |_| 0), 1);
         assert_eq!(
-            run.market_refreshes(),
+            run.companion.market_refreshes(),
             Some(MarketTimer {
                 remaining: 6,
                 next_ms: 4000
             })
         );
         assert_eq!(run.market_timer(u32::MAX, &mut |_| 0), 6);
-        assert_eq!(run.market_refreshes(), None);
+        assert_eq!(run.companion.market_refreshes(), None);
         assert_eq!(run.market_timer(4000, &mut |_| 0), 0);
-        assert_eq!(run.coins(), 11);
+        assert_eq!(run.economy.coins(), 11);
         run.buy_shop_refresh(|_| 0).unwrap();
-        assert_eq!(run.coins(), 9);
+        assert_eq!(run.economy.coins(), 9);
         run.enter_companion(crate::route::ROUTE[8], &mut |_| 0);
-        assert_eq!(run.market_refreshes(), None);
+        assert_eq!(run.companion.market_refreshes(), None);
     }
     #[test]
     fn hidden_coffee_preserves_last_hp_and_uses_visible_recipe() {
@@ -892,22 +909,22 @@ mod tests {
         run.tea_event(TeaOption::Mystery, &mut |_| 0);
         visible.tea_event(TeaOption::Emblem, &mut |_| 0);
         assert_eq!(run.health.current, 1);
-        assert_eq!(run.equipment(), visible.equipment());
+        assert_eq!(run.items.equipment(), visible.items.equipment());
         assert_eq!(run.cumulative_health_loss, 3);
     }
     #[test]
     fn treasury_refresh_requires_a_coin_and_keeps_its_kind() {
         let mut run = fixture(112007);
         run.enter_companion(crate::route::ROUTE[14], &mut |_| 0);
-        let first = run.treasury().unwrap();
+        let first = run.companion.treasury().unwrap();
         assert_eq!(first.id, TreasuryId(1004));
         assert!(run.tea_options().is_empty());
         run.set_coins(1);
         run.refresh_treasury(&mut |n| n - 1);
-        assert_eq!(run.coins(), 0);
+        assert_eq!(run.economy.coins(), 0);
         assert!(!run.can_refresh_treasury());
-        assert_ne!(first.ores, run.treasury().unwrap().ores);
-        assert_eq!(run.treasury().unwrap().id, first.id);
+        assert_ne!(first.ores, run.companion.treasury().unwrap().ores);
+        assert_eq!(run.companion.treasury().unwrap().id, first.id);
     }
     #[test]
     fn fishing_gifts_and_affix_removal() {
@@ -916,8 +933,14 @@ mod tests {
         run.tea_event(TeaOption::Event, &mut |_| 0);
         assert_eq!(run.enemy_affixes().unwrap().len(), n.saturating_sub(1));
         let mut run = fixture(112002);
-        let before = run.projector_uses(crate::ProjectorKind::Intern);
+        let before = run
+            .items
+            .projector_uses(crate::items::ProjectorKind::Intern);
         run.tea_event(TeaOption::Event, &mut |_| 0);
-        assert_eq!(run.projector_uses(crate::ProjectorKind::Intern), before + 3);
+        assert_eq!(
+            run.items
+                .projector_uses(crate::items::ProjectorKind::Intern),
+            before + 3
+        );
     }
 }

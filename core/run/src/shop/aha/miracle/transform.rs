@@ -1,5 +1,9 @@
-use crate::sampling::pick;
-use crate::{CharacterId, Consumable, Position, PurchaseError, RunState, Unit, UnitId};
+use crate::{
+    CharacterId, Position, RunState, Unit, UnitId, items::Consumable, sampling::pick,
+    shop::PurchaseError,
+};
+use PurchaseError::InsufficientCandidates;
+type Material = (Position, UnitId);
 
 #[derive(Clone, Copy)]
 pub(super) enum Mode {
@@ -15,7 +19,7 @@ impl RunState {
         cost: u8,
     ) -> impl Iterator<Item = CharacterId> + Clone + '_ {
         self.recruitable(cost, old.stars)
-            .filter(move |&ch| ch != old.character && self.moon_lord_body(ch).is_none())
+            .filter(move |&ch| ch != old.character && self.traits.moon_lord_body(ch).is_none())
     }
 
     /// 同类相吸先预留同一角色两张，再按普通规则刷新余下货位。
@@ -28,14 +32,14 @@ impl RunState {
             let unit = self.unit(self.available_reserve(pos)?);
             let ch = unit.character;
             (unit.stars < self.catalog.get(ch).max_stars
-                && self.moon_lord_body(ch).is_none()
+                && self.traits.moon_lord_body(ch).is_none()
                 && pool.can_offer_pair(ch, &self.shop))
             .then_some(ch)
         });
         let ch = pick(candidates, &mut below).ok_or(PurchaseError::InsufficientCandidates)?;
         // 本次购买已经成功，先关闭神迹再重发第五格。
         self.shop.miracle_ready = false;
-        self.refresh_with_guaranteed(self.shop_level(), &[ch; 2], false, below);
+        self.refresh_with_guaranteed(self.economy.level(), &[ch; 2], false, below);
         Ok(())
     }
 
@@ -97,7 +101,7 @@ impl RunState {
             return Err(PurchaseError::InsufficientCandidates);
         }
         let claim = self.record_health_loss(self.health.current.saturating_sub(1), 1);
-        self.credit(claim);
+        self.economy.credit(claim);
         self.health.current = 1;
         Ok(())
     }
@@ -107,10 +111,10 @@ impl RunState {
         if let Some(pool) = &mut self.pool {
             pool.exchange_owned(old, target);
         }
-        self.forget_moon_lord(id);
-        *self.unit_mut(id) = target;
+        self.traits.forget_moon_lord(id);
+        *self.units.get_mut(id) = target;
         self.return_incompatible_equipment(id, target.character);
-        self.track_moon_lord(target.character, id);
+        self.traits.track_moon_lord(target.character, id);
         self.ownership_changed(target.character);
         if old.character != target.character {
             self.record_spotlight_acquisition(target.character, 1);
@@ -151,9 +155,9 @@ impl RunState {
         self.recruitable(cost.saturating_add(1).min(5), old.stars)
             .filter(move |&ch| {
                 cost < 5
-                    && self.moon_lord_body(ch).is_none()
+                    && self.traits.moon_lord_body(ch).is_none()
                     && !self.retreat_blocks(ch)
-                    && !(slot < crate::FRONT_SLOTS
+                    && !(slot < crate::board::FRONT_SLOTS
                         && self
                             .catalog
                             .s2_role(ch)
@@ -280,6 +284,93 @@ impl RunState {
                 self.finish_promotion((pos, id), self.unit(id).character);
             }
         }
+        Ok(())
+    }
+
+    fn reserve_of_cost(&self, cost: u8) -> impl Iterator<Item = Material> + '_ {
+        self.board.reserve_positions().filter_map(move |pos| {
+            let id = self.available_reserve(pos)?;
+            (self.character_cost(self.unit(id).character) == cost).then_some((pos, id))
+        })
+    }
+
+    fn ascended_aha(&self, stars: u8) -> Result<Unit, PurchaseError> {
+        let character = self.traits.moon_lord_rules().aha;
+        debug_assert_eq!(self.character_cost(character), 7);
+        if stars > self.catalog.get(character).max_stars {
+            return Err(InsufficientCandidates);
+        }
+        Ok(Unit { character, stars })
+    }
+
+    // 机械降神
+    pub(super) fn convert_leftmost_five(&mut self) -> Result<(), PurchaseError> {
+        let first = self
+            .reserve_of_cost(5)
+            .next()
+            .ok_or(InsufficientCandidates)?;
+        self.convert_material(first)
+    }
+
+    // 倍投加注
+    pub(super) fn combine_mixed_costs(&mut self) -> Result<(), PurchaseError> {
+        let first = |cost, stars| {
+            self.reserve_of_cost(cost)
+                .find(|&(_, id)| self.unit(id).stars == stars)
+                .ok_or(InsufficientCandidates)
+        };
+        let mut materials = [first(3, 2)?, first(4, 1)?, first(5, 1)?];
+        materials.sort_unstable_by_key(|&(pos, _)| pos);
+        self.combine_into_aha(materials)
+    }
+
+    // 华丽变身。两套材料齐全时，优先使用首名材料更靠左的一套。
+    pub(super) fn combine_fives(&mut self) -> Result<(), PurchaseError> {
+        let two_star = self
+            .reserve_of_cost(5)
+            .find(|&(_, id)| self.unit(id).stars == 2);
+        let trio = {
+            let mut singles = self
+                .reserve_of_cost(5)
+                .filter(|&(_, id)| self.unit(id).stars == 1);
+            [singles.next(), singles.next(), singles.next()]
+        };
+        if let [Some(a), Some(b), Some(c)] = trio
+            && two_star.is_none_or(|two| a.0 < two.0)
+        {
+            return self.combine_into_aha([a, b, c]);
+        }
+        self.convert_material(two_star.ok_or(InsufficientCandidates)?)
+    }
+
+    // 直接毕业
+    pub(super) fn graduate_aha(&mut self) -> Result<(), PurchaseError> {
+        self.grant_reward_unit(self.ascended_aha(3)?);
+        Ok(())
+    }
+
+    fn convert_material(&mut self, (pos, id): Material) -> Result<(), PurchaseError> {
+        let aha = self.ascended_aha(self.unit(id).stars)?;
+        self.replace_reserve(id, aha);
+        self.finish_promotion((pos, id), aha.character);
+        Ok(())
+    }
+
+    fn combine_into_aha(
+        &mut self,
+        [(pos, keep), b, c]: [Material; 3],
+    ) -> Result<(), PurchaseError> {
+        let aha = self.ascended_aha(2)?;
+        for id in [keep, b.1, c.1] {
+            self.return_incompatible_equipment(id, aha.character);
+        }
+        self.merge_equipment_as(keep, &[b.1, c.1], aha.character);
+        for (slot, id) in [b, c] {
+            self.write_position(slot, None);
+            self.remove_unit(id);
+        }
+        self.replace_reserve(keep, aha);
+        self.finish_promotion((pos, keep), aha.character);
         Ok(())
     }
 }

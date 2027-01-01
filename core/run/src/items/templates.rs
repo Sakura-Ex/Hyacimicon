@@ -1,7 +1,7 @@
 //! 4.8 GridFightTraitEquipTemplate、TraitEffectLayerPa 和 TraitConstValueS2。
 //! 本局各抽一套。借用件在稳定的备战局面按实例增减，和玩家自己的同名件分开。
 use super::{Equipment, EquipmentLocation, Items};
-use crate::{RunState, UnitId, generated_run_catalog::s2_privilege, session::BattleMember};
+use crate::{RunState, UnitId, generated_run_catalog::s2_privilege, route::session::BattleMember};
 
 #[cfg(test)]
 mod tests;
@@ -153,6 +153,28 @@ impl Items {
             .as_ref()
             .is_some_and(|data| data.visible.issued.contains(&Some(instance)))
     }
+
+    pub(crate) fn settle_meatball(&mut self, hits: u8) {
+        if let Some(data) = self.templates.as_mut() {
+            data.meatball_hits = data.meatball_hits.saturating_add(u32::from(hits));
+        }
+    }
+
+    fn dish_holder(&self, id: u32) -> Option<UnitId> {
+        let view = &self.templates.as_ref()?.visible;
+        let slot = view.menu.iter().position(|&d| d == id)?;
+        let instance = view.issued[slot + 3]?;
+        self.equipment()
+            .iter()
+            .find_map(|piece| match piece.location {
+                EquipmentLocation::Implant { unit } if piece.instance_id == instance => Some(unit),
+                _ => None,
+            })
+    }
+
+    pub(crate) fn needs_meatball_hits(&self) -> bool {
+        self.dish_holder(MEATBALL).is_some()
+    }
 }
 
 impl RunState {
@@ -181,13 +203,12 @@ impl RunState {
         let mut view = data.visible;
         let hotel = self.catalog.s2_trait(HOTEL)?;
         view.hotel_stars = self
-            .field()
-            .iter()
-            .flatten()
-            .filter(|&&unit| {
+            .board
+            .fielded_units()
+            .filter(|&unit| {
                 !self.is_summoned(unit) && self.belongs_to(self.unit(unit).character, hotel)
             })
-            .map(|&unit| u16::from(self.unit(unit).stars))
+            .map(|unit| u16::from(self.unit(unit).stars))
             .sum();
         view.permanent_hp =
             data.meatball_hits
@@ -215,8 +236,12 @@ impl RunState {
                 base
             };
             let definition = self.convert_equipment(definition);
-            let current = view.issued[slot]
-                .and_then(|id| self.equipment().iter().position(|e| e.instance_id == id));
+            let current = view.issued[slot].and_then(|id| {
+                self.items
+                    .equipment()
+                    .iter()
+                    .position(|e| e.instance_id == id)
+            });
             match (enabled, current) {
                 (true, None) => view.issued[slot] = Some(self.items.add_equipment(definition)),
                 (true, Some(index)) => {
@@ -244,34 +269,12 @@ impl RunState {
         self.items.templates = Some(data);
     }
 
-    fn dish_holder(&self, id: u32) -> Option<UnitId> {
-        let view = &self.items.templates.as_ref()?.visible;
-        let slot = view.menu.iter().position(|&d| d == id)?;
-        let instance = view.issued[slot + 3]?;
-        self.equipment()
-            .iter()
-            .find_map(|piece| match piece.location {
-                EquipmentLocation::Implant { unit } if piece.instance_id == instance => Some(unit),
-                _ => None,
-            })
-    }
-
-    pub(crate) fn needs_meatball_hits(&self) -> bool {
-        self.dish_holder(MEATBALL).is_some()
-    }
-
-    pub(crate) fn settle_meatball(&mut self, hits: u8) {
-        if let Some(data) = self.items.templates.as_mut() {
-            data.meatball_hits = data.meatball_hits.saturating_add(u32::from(hits));
-        }
-    }
-
     pub(crate) fn enter_hotel(&mut self, reward: bool, draw: crate::effect::Draw<'_>) {
         if self.items.templates.is_none() {
             return;
         }
         self.sync_templates();
-        let eats = self.dish_holder(SWEET_POTATO).is_some();
+        let eats = self.items.dish_holder(SWEET_POTATO).is_some();
         let view = &mut self.items.templates.as_mut().unwrap().visible;
         if reward {
             view.bites_left = BITES
@@ -290,7 +293,7 @@ impl RunState {
                 .min(self.health.maximum);
             self.add_shop_xp(amount);
         }
-        if let Some(unit) = self.dish_holder(SOULGLAD) {
+        if let Some(unit) = self.items.dish_holder(SOULGLAD) {
             let ch = self.unit(unit).character;
             if self.character_cost(ch) <= 2 && draw(2) == 0 {
                 self.grant_reward_character(ch);

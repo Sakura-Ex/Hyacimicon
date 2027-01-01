@@ -1,5 +1,5 @@
 //! 4.8 GridFightBonfireEventOption 的两个入口分别抽取一次。只有点选变身后才抽模仿目标。
-use super::{CompanionEffectId, ContractId, NodeId, RunState, State, TeaOption};
+use super::{CompanionEffectId, ContractId, NodeId, State, TeaOption};
 use crate::effect::Draw;
 
 #[derive(Clone, Copy, Debug)]
@@ -50,14 +50,11 @@ impl State {
             Menu::draw(effect, draw)
         };
     }
-}
 
-impl RunState {
     /// 菇菇兔本次茶歇已揭晓的模仿对象，领取后清空。本局伙伴编号保持不变。
     pub fn tea_mimic(&self) -> Option<CompanionEffectId> {
-        self.companion
-            .menu
-            .filter(|_| self.companion.effect() == 107001)
+        self.menu
+            .filter(|_| self.effect() == 107001)
             .map(|m| m.effect)
     }
 }

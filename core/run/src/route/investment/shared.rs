@@ -1,10 +1,10 @@
-use crate::EquipmentBoxKind::Hiring;
 use crate::effect::{Effect, Effect::*, Reward::*, Trigger::*};
+use crate::items::EquipmentBoxKind::Hiring;
 
 /// 公司军火更新，两种品质共用入场重铸。
 pub(super) const fn armory_update(count: u8) -> [Effect; 2] {
     [
-        Grant(Random(crate::EquipmentKind::Basic, count)),
+        Grant(Random(crate::items::EquipmentKind::Basic, count)),
         On(Entry(crate::effect::EntryAction::RerollBag)),
     ]
 }
@@ -59,10 +59,10 @@ pub(super) const fn later_choice(
 
 /// 按战斗时的角色费用发放个人加成。
 pub(super) const fn cost_bonus(cost: u8, power: u8, damage: u8) -> Effect {
-    use crate::session::MemberBonuses;
+    use crate::route::session::MemberBonuses;
     Modify(crate::effect::Modifier::Member(
         crate::effect::MemberRule::Targeted {
-            target: crate::MemberTarget::Cost(cost),
+            target: crate::effect::MemberTarget::Cost(cost),
             bonuses: MemberBonuses {
                 power: power as u16,
                 damage: damage as u32,

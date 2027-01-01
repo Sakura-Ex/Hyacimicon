@@ -1,5 +1,9 @@
 //! 整局共享的 S2 羁绊和招聘池。
-use crate::{CharacterCatalog, ChimeraKind, TraitKind, generated_run_catalog as data};
+use crate::{
+    board::CharacterCatalog,
+    generated_run_catalog as data,
+    traits::{ChimeraKind, TraitKind},
+};
 pub(super) fn register(catalog: &mut CharacterCatalog, wish: bool) {
     for &(number, steps) in data::TRAIT_LAYERS {
         let kind = match number / 100000 {
@@ -15,10 +19,7 @@ pub(super) fn register(catalog: &mut CharacterCatalog, wish: bool) {
         };
         catalog.define_s2_trait(number, kind, steps).unwrap();
     }
-    use crate::{
-        TargetRule,
-        traits::{DANCE, RANGER},
-    };
+    use crate::traits::{DANCE, RANGER, TargetRule};
     for (number, rule) in [
         (DANCE, TargetRule::DancePartners),
         (RANGER, TargetRule::Front),

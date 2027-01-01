@@ -48,7 +48,7 @@ fn hacked_wave_replaces_all_normals_and_keeps_separate_trotter_ids() {
     use crate::{
         Position, Unit,
         opponents::{MonsterId, SpawnId},
-        session::MatchSession,
+        route::session::MatchSession,
         simulation::DropTrigger,
     };
     for choice in [TeaOption::Event, TeaOption::Heal] {
@@ -107,7 +107,7 @@ fn hacked_wave_replaces_all_normals_and_keeps_separate_trotter_ids() {
                                 .drop_rules
                                 .iter()
                                 .any(|r| r.trigger == DropTrigger::Defeat(SpawnId(i))
-                                    && r.quality == crate::CrystalQuality::Gold)
+                                    && r.quality == crate::items::CrystalQuality::Gold)
                         );
                     } else {
                         assert_eq!(count, 0);
@@ -123,8 +123,8 @@ fn march_first_shops_on_entry_to_first_boss_after_the_tea_choice() {
     for (option, expected) in [(TeaOption::Event, 1), (TeaOption::Heal, 0)] {
         let (route, run) = tea(103005, option);
         assert_eq!(route.current().key, NodeId(1, 9));
-        assert_eq!(run.bench().iter().flatten().count(), expected);
-        assert_eq!(run.offers().iter().flatten().count(), 5);
+        assert_eq!(run.board.bench().iter().flatten().count(), expected);
+        assert_eq!(run.shop.offers().iter().flatten().count(), 5);
         assert_eq!(run.chamber().manual_refreshes, 0);
     }
 }

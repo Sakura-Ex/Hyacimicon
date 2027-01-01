@@ -1,10 +1,16 @@
 use super::*;
 use crate::{
-    CardPool, CharacterCatalog, CharacterSpec, CompletedNode, Health, Layout, NodeResult,
+    Health, Layout,
     Position::*,
-    TraitKind, Unit,
+    Unit,
+    board::{CharacterCatalog, CharacterSpec},
+    route::{
+        CompletedNode, NodeResult,
+        session::{BattleReport, BattleStats, MatchSession},
+    },
     route::{FinishNodeError, RouteProgress},
-    session::{BattleReport, BattleStats, MatchSession},
+    shop::CardPool,
+    traits::TraitKind,
 };
 use TrailblazeProduct::*;
 
@@ -85,11 +91,11 @@ fn only_battles_pay_power_at_the_current_threshold() {
         );
         run.settle_node(CompletedNode::TeaBreak, 0);
         run.settle_node(CompletedNode::Supply, 0);
-        assert_eq!(run.trailblaze_shop().unwrap().power(), 0);
+        assert_eq!(run.traits.trailblaze_shop().unwrap().power(), 0);
         run.settle_node(CompletedNode::Battle(NodeResult::Loss), 0);
-        assert_eq!(run.trailblaze_shop().unwrap().power(), expected);
+        assert_eq!(run.traits.trailblaze_shop().unwrap().power(), expected);
         run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
-        assert_eq!(run.trailblaze_shop().unwrap().power(), 2 * expected);
+        assert_eq!(run.traits.trailblaze_shop().unwrap().power(), 2 * expected);
     }
 }
 
@@ -105,10 +111,10 @@ fn reward_battle_pays_once_after_retry() {
     ]
     .map(|(tier, cost, id)| offer(tier, cost, 1, TrainUpgrade(id)));
     assert!(run.enable_trailblaze_shop(id, goods));
-    run.grant_trailblaze_power(140);
-    assert!(run.open_trailblaze_shop());
+    run.traits.grant_trailblaze_power(140);
+    assert!(run.traits.open_trailblaze_shop());
     assert!(!run.buy_trailblaze_offer(1));
-    let initial = run.trailblaze_shop().unwrap().train().unwrap();
+    let initial = run.traits.trailblaze_shop().unwrap().train().unwrap();
     assert_eq!(initial.base_multiplier(), 2.5);
     assert_eq!(initial.speed, None);
     assert!(!run.required_battle_stats().train_strikes);
@@ -117,19 +123,25 @@ fn reward_battle_pays_once_after_retry() {
     }
     for (index, definition) in (353203..=353206).enumerate() {
         let gear = run.add_equipment(definition);
-        assert!(run.equip_from_bag(gear, run.field()[index].unwrap()));
+        assert!(run.equip_from_bag(gear, run.board.field()[index].unwrap()));
     }
     let mut game = MatchSession::new(run, RouteProgress::default()).unwrap();
     let old = game.start_battle(|| 1).unwrap();
-    assert!(!game.run().trailblaze_shop().unwrap().is_open());
+    assert!(!game.run().traits.trailblaze_shop().unwrap().is_open());
     let last = game.restart_battle().unwrap();
     assert_eq!(
         game.finish_battle(old.id, NodeResult::Win, 100.0, &mut vec![], |_| 0),
         Err(FinishNodeError::StaleAttempt)
     );
-    assert_eq!(game.run().trailblaze_shop().unwrap().power(), 0);
+    assert_eq!(game.run().traits.trailblaze_shop().unwrap().power(), 0);
     assert_eq!(old.investment, last.investment);
-    let train = game.run().trailblaze_shop().unwrap().train().unwrap();
+    let train = game
+        .run()
+        .traits
+        .trailblaze_shop()
+        .unwrap()
+        .train()
+        .unwrap();
     assert_eq!(last.investment.traits.train_multiplier(&train), 7.5);
     assert_eq!((train.speed, train.spent), (Some(500), 140));
     assert_eq!(
@@ -155,7 +167,7 @@ fn reward_battle_pays_once_after_retry() {
         game.finish_battle(last.id, NodeResult::Win, 100., &mut vec![], |_| 0),
         Err(FinishNodeError::MissingBattleStats(last.required_stats))
     );
-    assert_eq!(game.run().trailblaze_shop().unwrap().power(), 0);
+    assert_eq!(game.run().traits.trailblaze_shop().unwrap().power(), 0);
     let report = BattleReport {
         stats: Some(BattleStats {
             train_strikes: 3,
@@ -167,12 +179,12 @@ fn reward_battle_pays_once_after_retry() {
         .finish_battle_with_report(last.id, NodeResult::Win, 100., report, &mut vec![], |_| 0)
         .unwrap();
     assert_eq!(paid.trailblaze_power, 90);
-    assert_eq!(game.run().trailblaze_shop().unwrap().power(), 90);
+    assert_eq!(game.run().traits.trailblaze_shop().unwrap().power(), 90);
     assert_eq!(
         game.finish_battle(last.id, NodeResult::Win, 100.0, &mut vec![], |_| 0),
         Err(FinishNodeError::StaleAttempt)
     );
-    assert_eq!(game.run().trailblaze_shop().unwrap().power(), 90);
+    assert_eq!(game.run().traits.trailblaze_shop().unwrap().power(), 90);
 }
 
 #[test]
@@ -182,25 +194,29 @@ fn stock_and_balance_survive_closing_and_losing_the_trait() {
     assert!(!run.enable_trailblaze_shop(id, [offer(4, 100, 1, Attachment(115))]));
     assert!(run.enable_trailblaze_shop(id, [offer(2, 30, 2, product), offer(2, 1, 1, Power(60))]));
     run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
-    let gold = run.coins();
+    let gold = run.economy.coins();
     assert!(!run.buy_trailblaze_offer(1));
-    assert!(run.open_trailblaze_shop());
+    assert!(run.traits.open_trailblaze_shop());
     assert!(!run.buy_trailblaze_offer(0));
     assert!(!run.buy_trailblaze_offer(2));
-    assert_eq!(run.employee_projector_uses(), 0);
+    assert_eq!(
+        run.items
+            .projector_uses(crate::items::ProjectorKind::Employee),
+        0
+    );
     assert!(run.buy_trailblaze_offer(1));
     assert!(!run.buy_trailblaze_offer(1));
     assert!(run.buy_trailblaze_offer(0));
-    run.close_trailblaze_shop();
+    run.traits.close_trailblaze_shop();
     assert!(!run.buy_trailblaze_offer(0));
-    assert!(run.open_trailblaze_shop());
+    assert!(run.traits.open_trailblaze_shop());
     run.swap_positions(Field(1), Bench(0)).unwrap();
-    assert!(!run.open_trailblaze_shop());
+    assert!(!run.traits.open_trailblaze_shop());
     assert!(!run.buy_trailblaze_offer(0));
     run.swap_positions(Field(1), Bench(0)).unwrap();
     assert!(!run.enable_trailblaze_shop(id, []));
-    assert!(run.open_trailblaze_shop());
-    let shop = run.trailblaze_shop().unwrap();
+    assert!(run.traits.open_trailblaze_shop());
+    let shop = run.traits.trailblaze_shop().unwrap();
     assert_eq!((shop.power(), shop.spent()), (49, 31));
     assert_eq!(
         shop.offers().collect::<Vec<_>>(),
@@ -208,9 +224,13 @@ fn stock_and_balance_survive_closing_and_losing_the_trait() {
     );
     assert!(run.buy_trailblaze_offer(0));
     assert!(!run.buy_trailblaze_offer(0));
-    assert_eq!(run.employee_projector_uses(), 2);
-    assert_eq!(run.coins(), gold);
-    assert_eq!(run.trailblaze_shop().unwrap().offers().count(), 0);
+    assert_eq!(
+        run.items
+            .projector_uses(crate::items::ProjectorKind::Employee),
+        2
+    );
+    assert_eq!(run.economy.coins(), gold);
+    assert_eq!(run.traits.trailblaze_shop().unwrap().offers().count(), 0);
 }
 
 #[test]
@@ -227,11 +247,11 @@ fn changing_tiers_gates_mods_and_keeps_upgrade_history() {
     for _ in 0..2 {
         run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
     }
-    assert!(run.open_trailblaze_shop());
+    assert!(run.traits.open_trailblaze_shop());
     run.swap_positions(Field(5), Bench(0)).unwrap();
     assert!(!run.buy_trailblaze_offer(0));
-    assert_eq!(run.trailblaze_shop().unwrap().offers().count(), 2);
-    assert!(run.equipment().is_empty());
+    assert_eq!(run.traits.trailblaze_shop().unwrap().offers().count(), 2);
+    assert!(run.items.equipment().is_empty());
     assert!(run.buy_trailblaze_offer(1));
     assert!(run.buy_trailblaze_offer(2));
     let extra = run.catalog().character_id(1, 10);
@@ -246,8 +266,9 @@ fn changing_tiers_gates_mods_and_keeps_upgrade_history() {
     assert_eq!(power(&run), 10);
     assert_eq!(run.investment_bonuses().front_power, 0);
     let handle = run
-        .effect_records()
-        .find(|r| r.source == crate::EffectSource::TrailblazeGood(404))
+        .effects
+        .records()
+        .find(|r| r.source == crate::effect::EffectSource::TrailblazeGood(404))
         .unwrap()
         .handle;
     assert!(run.set_effect_active(handle, false));
@@ -259,8 +280,8 @@ fn changing_tiers_gates_mods_and_keeps_upgrade_history() {
     assert!(!run.buy_trailblaze_offer(0));
     run.add_extra_trait(extra, id);
     assert!(run.buy_trailblaze_offer(0));
-    assert_eq!(run.equipment()[0].definition_id, 115);
-    let shop = run.trailblaze_shop().unwrap();
+    assert_eq!(run.items.equipment()[0].definition_id, 115);
+    let shop = run.traits.trailblaze_shop().unwrap();
     assert_eq!(shop.upgrades(), [StatBonus(404), TrainUpgrade(201)]);
     assert_eq!((shop.power(), shop.spent()), (10, 140));
 }
@@ -269,18 +290,18 @@ fn changing_tiers_gates_mods_and_keeps_upgrade_history() {
 fn character_purchase_reserves_copies_and_promotes_through_overflow() {
     let (mut run, id) = setup(4);
     let ch = run.catalog().character_id(1, 0);
-    let original = run.field()[0].unwrap();
+    let original = run.board.field()[0].unwrap();
     let before = run.card_pool().unwrap().remaining(ch);
     assert!(run.enable_trailblaze_shop(id, [offer(2, 15, 2, Character(ch))]));
     run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
-    assert!(run.open_trailblaze_shop());
+    assert!(run.traits.open_trailblaze_shop());
     assert!(run.buy_trailblaze_offer(0));
-    assert!(run.bench()[0].is_some());
+    assert!(run.board.bench()[0].is_some());
     assert!(run.buy_trailblaze_offer(0));
     assert_eq!(run.unit(original).stars, 2);
     assert!(!run.has_overflow_occupants());
     assert_eq!(run.card_pool().unwrap().remaining(ch), before - 2);
-    assert_eq!(run.trailblaze_shop().unwrap().spent(), 30);
+    assert_eq!(run.traits.trailblaze_shop().unwrap().spent(), 30);
 }
 
 #[test]
@@ -289,14 +310,14 @@ fn full_bench_without_a_merge_keeps_the_purchase_in_overflow() {
     let character = run.catalog().character_id(1, 7);
     assert!(run.enable_trailblaze_shop(id, [offer(2, 15, 2, Character(character))]));
     run.settle_node(CompletedNode::Battle(NodeResult::Win), 0);
-    assert!(run.open_trailblaze_shop());
+    assert!(run.traits.open_trailblaze_shop());
     assert!(run.buy_trailblaze_offer(0));
     assert!(run.buy_trailblaze_offer(0));
-    let unit = run.overflow()[0].unwrap().unit().unwrap();
+    let unit = run.board.overflow()[0].unwrap().unit().unwrap();
     assert_eq!(run.unit(unit).character, character);
     assert_eq!(run.unit(unit).stars, 1);
-    assert_eq!(run.trailblaze_shop().unwrap().power(), 15);
-    assert_eq!(run.trailblaze_shop().unwrap().offers().count(), 0);
+    assert_eq!(run.traits.trailblaze_shop().unwrap().power(), 15);
+    assert_eq!(run.traits.trailblaze_shop().unwrap().offers().count(), 0);
 }
 
 fn rail(count: usize) -> RunState {
@@ -314,13 +335,14 @@ fn rail(count: usize) -> RunState {
         });
         run.set_position(Field(slot), Some(id)).unwrap();
     }
-    run.grant_trailblaze_power(1200);
+    run.traits.grant_trailblaze_power(1200);
     assert!(run.show_trailblaze_shop(&mut |_| 0));
     run
 }
 
 fn goods_on_display(run: &RunState) -> Vec<(usize, TrailblazeProduct, u32)> {
-    run.trailblaze_shop()
+    run.traits
+        .trailblaze_shop()
         .unwrap()
         .offers()
         .map(|(i, g)| (i, g.product, g.price))
@@ -347,7 +369,8 @@ fn repeating_character_offer_only_replaces_its_own_slot_and_refresh_is_a_purchas
     let himeko = run.catalog().s2_character(151002).unwrap();
     let mut stock = run.card_pool().unwrap().remaining(ch);
     assert!(
-        !run.trailblaze_shop()
+        !run.traits
+            .trailblaze_shop()
             .unwrap()
             .offers
             .iter()
@@ -355,6 +378,7 @@ fn repeating_character_offer_only_replaces_its_own_slot_and_refresh_is_a_purchas
     );
     assert!(
         rail(4)
+            .traits
             .trailblaze_shop()
             .unwrap()
             .offers
@@ -366,7 +390,7 @@ fn repeating_character_offer_only_replaces_its_own_slot_and_refresh_is_a_purchas
     assert_eq!(original[0].2, 50);
     for _ in 0..2 {
         // 开拓者是该档最后一个普通候选。再选中同一件，证明购买后没有整局售罄。
-        let shop = run.trailblaze_shop().unwrap();
+        let shop = run.traits.trailblaze_shop().unwrap();
         let rank = shop
             .offers
             .iter()
@@ -384,21 +408,24 @@ fn repeating_character_offer_only_replaces_its_own_slot_and_refresh_is_a_purchas
     }
     let refresh = force_first(&mut run, Refresh);
     let mut calls = 0;
-    let coins = run.coins();
+    let coins = run.economy.coins();
     assert!(run.buy_trailblaze_offer_with(refresh, |_| {
         calls += 1;
         0
     }));
     assert_eq!(calls, 4);
-    assert_eq!(run.coins(), coins);
-    assert_eq!(run.trailblaze_shop().unwrap().spent(), 101);
-    assert_eq!(run.trailblaze_shop().unwrap().power(), 1099);
-    assert_eq!(run.trailblaze_shop().unwrap().pam_remaining(), Some(399));
+    assert_eq!(run.economy.coins(), coins);
+    assert_eq!(run.traits.trailblaze_shop().unwrap().spent(), 101);
+    assert_eq!(run.traits.trailblaze_shop().unwrap().power(), 1099);
+    assert_eq!(
+        run.traits.trailblaze_shop().unwrap().pam_remaining(),
+        Some(399)
+    );
     let after = goods_on_display(&run);
     assert_eq!(after.len(), 4);
     assert!(!after.iter().any(|(_, p, _)| *p == Refresh));
     assert!(!run.buy_trailblaze_offer_with(refresh, |_| panic!()));
-    run.close_trailblaze_shop();
+    run.traits.close_trailblaze_shop();
     assert!(run.show_trailblaze_shop(&mut |_| panic!()));
     assert_eq!(goods_on_display(&run), after);
 }
@@ -418,7 +445,7 @@ fn crossing_nodes_keeps_all_four_goods_and_the_unlocking_sale_refills_one() {
     shop.train.spent = 475;
     let before = goods_on_display(&run);
     assert_eq!(before.iter().map(|v| v.1).collect::<Vec<_>>(), original);
-    run.close_trailblaze_shop();
+    run.traits.close_trailblaze_shop();
     run.enter_trailblaze_node();
     assert!(run.show_trailblaze_shop(&mut |_| panic!("unexpected redraw")));
     assert_eq!(goods_on_display(&run), before);
@@ -432,14 +459,15 @@ fn crossing_nodes_keeps_all_four_goods_and_the_unlocking_sale_refills_one() {
     for i in [0, 1, 3] {
         assert_eq!(after[i], before[i]);
     }
-    let shop = run.trailblaze_shop().unwrap();
+    let shop = run.traits.trailblaze_shop().unwrap();
     assert_eq!(
         (shop.spent(), shop.power(), shop.pam_remaining()),
         (505, 35, Some(0))
     );
     let pam = run.catalog().s2_character(crate::items::PAM).unwrap();
     assert!(
-        run.bench()
+        run.board
+            .bench()
             .iter()
             .flatten()
             .any(|s| s.unit().is_some_and(|id| run.unit(id).character == pam))
@@ -459,6 +487,7 @@ fn a_purchased_implant_stops_contributing_after_the_emblem_is_removed() {
     let offer = force_first(&mut run, Attachment(353206));
     assert!(run.buy_trailblaze_offer_with(offer, |_| 0));
     let implant = run
+        .items
         .equipment()
         .iter()
         .find(|p| p.definition_id == 353206)
@@ -513,7 +542,7 @@ fn a_purchase_reprices_the_other_attachment_in_place() {
         }
         before = current;
     }
-    assert_eq!(run.trailblaze_shop().unwrap().power(), 1692);
+    assert_eq!(run.traits.trailblaze_shop().unwrap().power(), 1692);
 }
 
 #[test]
@@ -523,9 +552,12 @@ fn purchases_unlock_pam_exactly_once_and_keep_the_regular_card_pool_consistent()
     let pool = run.card_pool().unwrap();
     let copies = pool.capacity(pam);
     assert_eq!((pool.remaining(pam), pool.drawable(pam)), (copies, 0));
-    assert_eq!(run.trailblaze_shop().unwrap().pam_remaining(), Some(500));
+    assert_eq!(
+        run.traits.trailblaze_shop().unwrap().pam_remaining(),
+        Some(500)
+    );
     let can_offer = |run: &RunState| {
-        let shop = run.trailblaze_shop().unwrap();
+        let shop = run.traits.trailblaze_shop().unwrap();
         shop.offers
             .iter()
             .any(|o| o.product == Character(pam) && shop.eligible(o))
@@ -533,7 +565,10 @@ fn purchases_unlock_pam_exactly_once_and_keep_the_regular_card_pool_consistent()
     assert!(!can_offer(&run));
     let i = force_first(&mut run, Attachment(353203));
     assert!(run.buy_trailblaze_offer_with(i, |_| 0));
-    assert_eq!(run.trailblaze_shop().unwrap().attachment_price(), Some(160));
+    assert_eq!(
+        run.traits.trailblaze_shop().unwrap().attachment_price(),
+        Some(160)
+    );
     let next = force_first(&mut run, Attachment(353204));
     assert_eq!(goods_on_display(&run)[0].2, 160);
     assert!(run.buy_trailblaze_offer_with(next, |_| 0));
@@ -542,12 +577,18 @@ fn purchases_unlock_pam_exactly_once_and_keep_the_regular_card_pool_consistent()
         assert!(run.buy_trailblaze_offer_with(i, |_| 0));
     }
     let one = force_first(&mut run, TrainUpgrade(203));
-    assert_eq!(run.trailblaze_shop().unwrap().pam_remaining(), Some(40));
+    assert_eq!(
+        run.traits.trailblaze_shop().unwrap().pam_remaining(),
+        Some(40)
+    );
     assert_eq!(run.card_pool().unwrap().drawable(pam), 0);
     let mut fork = run.clone();
     assert!(run.buy_trailblaze_offer_with(one, |_| 0));
     assert!(can_offer(&run));
-    assert_eq!(run.trailblaze_shop().unwrap().pam_remaining(), Some(0));
+    assert_eq!(
+        run.traits.trailblaze_shop().unwrap().pam_remaining(),
+        Some(0)
+    );
     assert_eq!(run.card_pool().unwrap().drawable(pam), copies - 1);
     let item = force_first(&mut run, StatBonus(406));
     assert!(run.buy_trailblaze_offer_with(item, |_| 0));
@@ -566,14 +607,14 @@ fn purchases_unlock_pam_exactly_once_and_keep_the_regular_card_pool_consistent()
     let over = force_first(&mut fork, Character(dan_heng));
     assert!(fork.buy_trailblaze_offer_with(over, |_| 0));
     assert_eq!(fork.card_pool().unwrap().drawable(pam), copies - 1);
-    assert_eq!(fork.trailblaze_shop().unwrap().spent(), 560);
+    assert_eq!(fork.traits.trailblaze_shop().unwrap().spent(), 560);
 }
 
 #[test]
 fn fixed_catalog_cannot_charge_for_a_random_refresh() {
     let (mut run, id) = setup(2);
     assert!(!run.enable_trailblaze_shop(id, [offer(2, 1, 1, Refresh)]));
-    assert!(run.trailblaze_shop().is_none());
+    assert!(run.traits.trailblaze_shop().is_none());
 }
 
 #[test]
@@ -581,12 +622,12 @@ fn train_refunds_never_repeat_and_an_unaffordable_refresh_preserves_the_shelf() 
     let mut run = rail(2);
     let i = force_first(&mut run, Power(30));
     assert!(run.buy_trailblaze_offer_with(i, |_| 0));
-    assert_eq!(run.trailblaze_shop().unwrap().power(), 1229);
-    assert_eq!(run.trailblaze_shop().unwrap().offers[i].stock, 0);
+    assert_eq!(run.traits.trailblaze_shop().unwrap().power(), 1229);
+    assert_eq!(run.traits.trailblaze_shop().unwrap().offers[i].stock, 0);
     let i = force_first(&mut run, Refresh);
     run.traits.trailblaze.as_mut().unwrap().power = 0;
     let before = goods_on_display(&run);
     assert!(!run.buy_trailblaze_offer_with(i, |_| panic!()));
     assert_eq!(goods_on_display(&run), before);
-    assert_eq!(run.trailblaze_shop().unwrap().spent(), 1);
+    assert_eq!(run.traits.trailblaze_shop().unwrap().spent(), 1);
 }

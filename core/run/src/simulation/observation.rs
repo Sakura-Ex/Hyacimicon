@@ -12,13 +12,13 @@ pub use traits::{Garden, Synergy, Traits};
 
 use super::{EnemyPreview, LegalActions, RunAccount, RunSession};
 use crate::{
-    CharacterId, DifficultyStage, EffectHandle, EffectStatus, Health, InvestmentId, MemberTarget,
-    UnitId,
+    CharacterId, Health, UnitId,
     companion::{Companion, Contract, TeaOption, Treasury},
+    effect::{EffectHandle, EffectStatus, MemberTarget},
     environment::{DisabledAffix, EnvironmentId, Peppy},
     opponents::Rival,
-    route::{NodeFury, NodeId, NodeKind},
-    session::MatchSession,
+    route::{InvestmentId, NodeFury, NodeId, NodeKind, session::MatchSession},
+    shop::DifficultyStage,
     spotlight::SpotlightOption,
 };
 
@@ -134,7 +134,7 @@ pub struct Run {
     /// 遭遇待选时为分支加成前的难度，开战和暂离时沿用签发值。
     pub enemy_difficulty: u64,
     /// 当前节点的削弱与替换概率，实际替换由战斗驱动判定。
-    pub silver_wolf: crate::session::SilverWolfEffects,
+    pub silver_wolf: crate::route::session::SilverWolfEffects,
     pub affixes: Vec<u32>,
     pub absorbed: Vec<u32>,
     pub disabled: Option<DisabledAffix>,
@@ -171,6 +171,7 @@ impl Run {
         let route = game.route();
         let node = route.current();
         let run = game.run();
+        let environment = run.environment();
         Self {
             node: node.key,
             kind: node.kind,
@@ -181,57 +182,61 @@ impl Run {
             insurance_available: run.insurance_available(),
             claims_paid: run.claims_paid,
             cumulative_health_loss: run.cumulative_health_loss,
-            coins: run.coins(),
-            interest: run.interest_for(run.coins()),
-            interest_cap: run.interest_cap(),
+            coins: run.economy.coins(),
+            interest: run.effects.interest_for(run.economy.coins()),
+            interest_cap: run.effects.interest_cap(),
             win_streak: run.win_streak(),
             pending_champagne_gold: run.pending_champagne_gold(),
             enemy_difficulty: game.visible_enemy_difficulty(),
-            silver_wolf: crate::session::SilverWolfEffects::at(run, node),
+            silver_wolf: crate::route::session::SilverWolfEffects::at(run, node),
             affixes: run.enemy_affixes().unwrap_or_default().to_vec(),
-            absorbed: run.absorbed_enemy_affixes().to_vec(),
-            disabled: run.disabled_enemy_affix(),
+            absorbed: environment
+                .map(|env| env.absorbed_enemy_affixes())
+                .unwrap_or_default()
+                .to_vec(),
+            disabled: environment.and_then(|env| env.disabled_enemy_affix()),
             board: Board::from(run),
             inventory: Inventory::from(run),
             shop: Shop::from(run),
             traits: Traits::visible(run, menu),
-            selected_environment: run.selected_environment(),
-            environment: run.environment(),
-            rotation_cost: run.rotation_cost(),
-            gift_wait: run.gift_wait(),
+            selected_environment: environment.map(|env| env.selected),
+            environment: environment.map(|env| env.id),
+            rotation_cost: environment.and_then(|env| env.rotation_cost()),
+            gift_wait: environment.and_then(|env| env.gift_wait()),
             hero_wait: run.hero_wait(),
             peppy: run.peppy(),
-            refreshes_until_reward: run.refreshes_until_reward(),
+            refreshes_until_reward: run.effects.refreshes_until_reward(),
             investments: run.investments().to_vec(),
             network_progress: run.network_progress(),
             spotlights: run
-                .owned_spotlights()
+                .spotlights
+                .owned()
                 .map(|record| Spotlight {
                     handle: record.handle,
                     plane: record.plane,
                     target: record.target,
                     selected: record.selected,
-                    status: run.effect_status(record.handle).expect("owned spotlight"),
+                    status: run.effects.status(record.handle).expect("owned spotlight"),
                     mentor: record.mentor,
                     progress: record.progress,
                     refresh_stacks: record.refresh_stacks,
                 })
                 .collect(),
-            spotlight_vacancies: run.spotlight_vacancies(),
-            free_spotlight_refreshes: run.free_spotlight_refreshes(),
-            extra_spotlight_changes: run.extra_spotlight_changes(),
+            spotlight_vacancies: run.spotlights.vacancies(),
+            free_spotlight_refreshes: run.spotlights.free_refreshes(),
+            extra_spotlight_changes: run.spotlights.extra_changes(),
             tea: if route.tea_due() {
                 run.tea_options()
             } else {
                 Vec::new()
             },
-            chosen_tea_event: run.chosen_tea_event(),
-            tea_mimic: run.tea_mimic(),
-            investment_refresh_upgrade: run.investment_refresh_upgrade(),
-            treasury: run.treasury(),
-            contract: run.companion_contract(),
-            black_hole_slot: run.black_hole_slot(),
-            turbulent_bench: run.turbulent_bench(),
+            chosen_tea_event: run.companion.chosen_tea_event(),
+            tea_mimic: run.companion.tea_mimic(),
+            investment_refresh_upgrade: run.companion.investment_refresh_upgrade(),
+            treasury: run.companion.treasury(),
+            contract: run.companion.contract(),
+            black_hole_slot: run.companion.black_hole_slot(),
+            turbulent_bench: run.companion.turbulent_bench(),
             singularity: run.singularity(),
         }
     }

@@ -1,6 +1,6 @@
 use crate::{
-    CharacterId, Chimera, ChimeraId, MoonLordProgress, RunState, TraitId, TraitKind, TraitStatus,
-    WishProgress,
+    CharacterId, RunState,
+    traits::{Chimera, ChimeraId, MoonLordProgress, TraitId, TraitKind, TraitStatus, WishProgress},
 };
 
 /// 羁绊按定义表下标排列，保留尚未激活的羁绊，便于比较换人前后的门槛。
@@ -29,10 +29,10 @@ pub struct Garden {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Traits {
     pub synergies: Vec<Synergy>,
-    pub equipment: Option<crate::TraitEquipment>,
+    pub equipment: Option<crate::items::TraitEquipment>,
     pub moon_lord: Option<MoonLordProgress>,
-    pub chamber: crate::Chamber,
-    pub moon_game: Option<crate::MoonGame>,
+    pub chamber: crate::traits::Chamber,
+    pub moon_game: Option<crate::traits::MoonGame>,
     pub wish: Option<WishProgress>,
     pub phainon_flame: u32,
     pub phainon_sacrifice_used: bool,
@@ -41,7 +41,7 @@ pub struct Traits {
     pub feixiao_merit: u32,
     pub cipher_coins: u32,
     /// 已结算的波提欧、巡猎三月七、海瑟音、那刻夏和绯英成长。
-    pub growth: crate::session::CharacterGrowth,
+    pub growth: crate::route::session::CharacterGrowth,
     pub imbibitor_options: Vec<TraitId>,
     pub imbibitor_traits: Vec<TraitId>,
     pub pending_silver_wolf_star: Option<u8>,
@@ -63,13 +63,13 @@ impl Traits {
                     s2_id: def.s2_id,
                     kind: def.kind,
                     thresholds: def.thresholds.clone(),
-                    status: run.trait_status(id),
-                    targets: run.trait_targets(id).to_vec(),
+                    status: run.traits.status(id),
+                    targets: run.traits.targets(id).to_vec(),
                     active_targets: run.active_trait_targets(id).to_vec(),
                 }
             })
             .collect();
-        let garden = run.garden().map(|g| {
+        let garden = run.traits.garden().map(|g| {
             // 招聘可能已抽取，当前决策仍在处理改装或换位。
             let candidates = match menu {
                 super::Menu::Chimeras(offer) => &offer.choices[..],
@@ -100,23 +100,23 @@ impl Traits {
             synergies,
             equipment: run.trait_equipment(),
             garden,
-            moon_lord: run.moon_lord_progress(),
+            moon_lord: run.traits.moon_lord_progress(),
             chamber: run.chamber(),
             moon_game: run.moon_game(),
-            wish: run.wish_progress(),
-            phainon_flame: run.phainon_flame(),
-            phainon_sacrifice_used: run.phainon_sacrifice_used(),
-            svarog_active: run.svarog_progress().active,
-            svarog_entered_nodes: run.svarog_progress().entered_nodes,
+            wish: run.traits.wish_progress(),
+            phainon_flame: run.traits.phainon_flame(),
+            phainon_sacrifice_used: run.traits.phainon_sacrifice_used(),
+            svarog_active: run.traits.svarog_progress().active,
+            svarog_entered_nodes: run.traits.svarog_progress().entered_nodes,
             feixiao_merit: run.feixiao_merit(),
             cipher_coins: run.cipher_coins(),
             growth: run.battle_counters().growth,
             imbibitor_options: run.imbibitor_options().to_vec(),
             imbibitor_traits: run.imbibitor_traits().to_vec(),
             pending_silver_wolf_star: run.pending_silver_wolf_star(),
-            silver_wolf_console: run.silver_wolf_console().to_vec(),
-            svarog_pending: run.svarog_progress().pending,
-            svarog_enhancements: run.svarog_progress().enhancements.clone(),
+            silver_wolf_console: run.traits.silver_wolf_console().to_vec(),
+            svarog_pending: run.traits.svarog_progress().pending,
+            svarog_enhancements: run.traits.svarog_progress().enhancements.clone(),
         }
     }
 }

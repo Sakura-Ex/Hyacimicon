@@ -1,4 +1,4 @@
-use crate::{CharacterId, RunState, TraitId, UnitId};
+use crate::{CharacterId, RunState, UnitId, traits::TraitId};
 
 // GridFightTraitBasicInfo，4.8 S2。
 pub(crate) const DANCE: u32 = 101002;
@@ -24,17 +24,28 @@ impl Selection {
     }
 }
 
+impl super::Traits {
+    /// 保留仍在场的指定对象，包含暂时失效的目标。
+    pub fn targets(&self, id: TraitId) -> &[CharacterId] {
+        self.targets
+            .iter()
+            .find(|entry| entry.id == id)
+            .map_or(&[], |entry| &entry.characters)
+    }
+}
+
 impl RunState {
     fn valid_targets(&self, id: TraitId, targets: &[CharacterId]) -> bool {
         let Some(rule) = self.catalog.target_rule(id) else {
             return false;
         };
-        if self.trait_status(id).active_threshold == 0 {
+        if self.traits.status(id).active_threshold == 0 {
             return false;
         }
         match (rule, targets) {
             (TargetRule::Front, [target]) => {
-                self.front()
+                self.board
+                    .front()
                     .iter()
                     .flatten()
                     .any(|&unit| self.unit(unit).character == *target)
@@ -66,7 +77,7 @@ impl RunState {
         let Some(id) = self.catalog.s2_trait(number) else {
             return false;
         };
-        if !units.iter().all(|u| self.field().contains(&Some(*u))) {
+        if !units.iter().all(|u| self.board.field().contains(&Some(*u))) {
             return false;
         }
         let targets = units.map(|unit| self.unit(unit).character);
@@ -78,10 +89,8 @@ impl RunState {
         let id = self.catalog.s2_trait(number)?;
         let targets: &[CharacterId; N] = self.active_trait_targets(id).try_into().ok()?;
         Some(targets.map(|target| {
-            self.field()
-                .iter()
-                .flatten()
-                .copied()
+            self.board
+                .fielded_units()
                 .find(|&unit| self.unit(unit).character == target)
                 .expect("active targets are on the field")
         }))
@@ -103,17 +112,8 @@ impl RunState {
         true
     }
 
-    /// 保留仍在场的指定对象，包含暂时失效的目标。
-    pub fn trait_targets(&self, id: TraitId) -> &[CharacterId] {
-        self.traits
-            .targets
-            .iter()
-            .find(|entry| entry.id == id)
-            .map_or(&[], |entry| &entry.characters)
-    }
-
     pub fn active_trait_targets(&self, id: TraitId) -> &[CharacterId] {
-        let targets = self.trait_targets(id);
+        let targets = self.traits.targets(id);
         if self.valid_targets(id, targets) {
             targets
         } else {
@@ -125,6 +125,10 @@ impl RunState {
 #[cfg(test)]
 mod tests {
     use crate::*;
+    use crate::{
+        board::{CharacterCatalog, CharacterSpec},
+        traits::{TargetRule, TraitKind},
+    };
     use Position::*;
 
     #[test]
@@ -176,23 +180,23 @@ mod tests {
             assert_eq!(run.active_trait_targets(front), [a]);
         }
         run.swap_positions(Field(0), Field(4)).unwrap();
-        assert_eq!(run.trait_targets(front), [a]);
+        assert_eq!(run.traits.targets(front), [a]);
         assert!(run.active_trait_targets(front).is_empty());
         assert!(!run.select_trait_targets(front, &[a]));
         run.swap_positions(Field(4), Field(0)).unwrap();
         run.swap_positions(Field(1), Bench(1)).unwrap();
         assert!(run.active_trait_targets(front).is_empty());
-        assert_eq!(run.trait_targets(mentor), [a]);
+        assert_eq!(run.traits.targets(mentor), [a]);
         run.swap_positions(Field(1), Bench(1)).unwrap();
         assert_eq!(run.active_trait_targets(front), [a]);
         assert_eq!(run.active_trait_targets(mentor), [a]);
         run.swap_positions(Field(0), Bench(1)).unwrap();
         run.swap_positions(Field(0), Bench(1)).unwrap();
-        assert!(run.trait_targets(front).is_empty());
-        assert_eq!(run.trait_targets(pair), [c]);
+        assert!(run.traits.targets(front).is_empty());
+        assert_eq!(run.traits.targets(pair), [c]);
         assert!(run.active_trait_targets(pair).is_empty());
         assert!(run.select_trait_targets(front, &[a]));
-        run.sell_unit(run.field()[0].unwrap());
-        assert!(run.trait_targets(front).is_empty());
+        run.sell_unit(run.board.field()[0].unwrap());
+        assert!(run.traits.targets(front).is_empty());
     }
 }

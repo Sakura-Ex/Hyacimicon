@@ -1,11 +1,10 @@
 use super::*;
 use crate::{
-    EquipmentBoxKind, NodeResult,
     Position::{Bench, Field},
     Unit,
     companion::CompanionRoll,
-    route::{ROUTE, RouteProgress},
-    session::MatchSession,
+    items::EquipmentBoxKind,
+    route::{NodeResult, ROUTE, RouteProgress, session::MatchSession},
     simulation::s2_fixture,
 };
 
@@ -88,10 +87,10 @@ fn turbulence_marks_a_slot_not_a_unit_and_exchanges_stock_at_the_same_cost() {
         stars: 2,
     });
     r.swap_positions(Bench(0), Bench(1)).unwrap();
-    assert_eq!(r.turbulent_bench(), Some(0));
-    let size = r.bench().len();
+    assert_eq!(r.companion.turbulent_bench(), Some(0));
+    let size = r.board.bench().len();
     r.enter_companion(ROUTE[1], &mut |n| if n == size { n - 1 } else { 0 });
-    assert_eq!(r.turbulent_bench(), Some(size - 1));
+    assert_eq!(r.companion.turbulent_bench(), Some(size - 1));
     assert_eq!(r.board.unit_at(Bench(0)), Some(b));
     assert_eq!(r.unit(b).character, target);
     assert_eq!(r.unit(b).stars, 2);
@@ -108,12 +107,12 @@ fn turbulence_marks_a_slot_not_a_unit_and_exchanges_stock_at_the_same_cost() {
 fn boxes_and_empty_slots_survive_while_eligible_copies_merge() {
     let mut r = start(105002);
     r.enter_companion(ROUTE[1], &mut |_| 0);
-    assert_eq!(r.bench()[0], None);
+    assert_eq!(r.board.bench()[0], None);
     r.grant_reward_box(EquipmentBoxKind::Basic);
-    let before = r.bench()[0];
+    let before = r.board.bench()[0];
     assert!(before.is_some());
     r.enter_companion(ROUTE[2], &mut |_| 0);
-    assert_eq!(r.bench()[0], before);
+    assert_eq!(r.board.bench()[0], before);
     let mut r = start(105002);
     let a = r.catalog().character_id(2, 1);
     let b = r.catalog().character_id(2, 0);
@@ -122,6 +121,7 @@ fn boxes_and_empty_slots_survive_while_eligible_copies_merge() {
     }
     r.enter_companion(ROUTE[1], &mut |_| 0);
     let units: Vec<_> = r
+        .board
         .bench()
         .iter()
         .filter_map(|b| b.and_then(|v| v.unit()))
@@ -145,7 +145,7 @@ fn only_robot_variant_has_a_battle_action_and_the_others_deliver_cards() {
         r.swap_positions(Bench(0), Field(0)).unwrap();
         r.enter_companion(ROUTE[3], &mut |_| 0);
         assert_eq!(
-            r.bench().iter().flatten().count(),
+            r.board.bench().iter().flatten().count(),
             usize::from(effect != 105005)
         );
         let mut g = MatchSession::new(r, RouteProgress::default()).unwrap();
@@ -153,7 +153,7 @@ fn only_robot_variant_has_a_battle_action_and_the_others_deliver_cards() {
         let input = g.battle_input(start.id).unwrap();
         assert_eq!(input.roster.npcs.len(), 1);
         let support = input.roster.npcs[0];
-        assert!(support.field >= crate::FRONT_SLOTS);
+        assert!(support.field >= crate::board::FRONT_SLOTS);
         assert_eq!(support.npc_id, npc);
         assert_eq!(
             support.robot_support(),

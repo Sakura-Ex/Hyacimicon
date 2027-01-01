@@ -1,4 +1,4 @@
-use crate::{AhaShopWeights, CharacterId, RunState, TraitId, UnitId};
+use crate::{CharacterId, RunState, UnitId, shop::AhaShopWeights, traits::TraitId};
 
 const FULL_POWER: u8 = 5;
 
@@ -66,6 +66,57 @@ impl super::Traits {
     }
 }
 
+impl super::Traits {
+    pub fn moon_lord_progress(&self) -> Option<MoonLordProgress> {
+        self.moon_lord.as_ref().map(|s| s.progress)
+    }
+
+    pub(crate) fn moon_lord_body(&self, ch: CharacterId) -> Option<UnitId> {
+        let lord = self.moon_lord.as_ref()?;
+        if lord.rules.aha == ch && lord.progress.cost < 7 {
+            lord.body
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn track_moon_lord(&mut self, ch: CharacterId, id: UnitId) {
+        let Some(lord) = &mut self.moon_lord else {
+            return;
+        };
+        if lord.rules.aha != ch || lord.progress.cost == 7 {
+            return;
+        }
+        debug_assert!(lord.body.is_none());
+        lord.body = Some(id);
+        lord.progress.power = lord.progress.power.max(1);
+    }
+
+    pub(crate) fn forget_moon_lord(&mut self, id: UnitId) {
+        if let Some(lord) = &mut self.moon_lord
+            && lord.body == Some(id)
+        {
+            lord.body = None;
+        }
+    }
+
+    pub(crate) fn cost(
+        &self,
+        catalog: &crate::board::CharacterCatalog,
+        character: CharacterId,
+    ) -> crate::board::CharacterCost {
+        let cost = self
+            .moon_lord
+            .as_ref()
+            .filter(|lord| lord.rules.aha == character)
+            .map_or_else(
+                || catalog.get(character).base_cost,
+                |lord| lord.progress.cost,
+            );
+        crate::board::CharacterCost::new(cost).expect("catalog and Moon Lord costs are valid")
+    }
+}
+
 impl RunState {
     /// 开局绑定四费阿哈及两组羁绊，允许局面中已有一名一星阿哈。
     pub fn enable_moon_lord(&mut self, rules: MoonLordRules) -> bool {
@@ -103,24 +154,6 @@ impl RunState {
         true
     }
 
-    pub fn moon_lord_progress(&self) -> Option<MoonLordProgress> {
-        self.traits.moon_lord.as_ref().map(|s| s.progress)
-    }
-
-    /// 含幻乐之主升费的实际费用。涉及发牌概率时再取 [crate::CharacterCost::shop_tier]。
-    pub fn actual_cost(&self, character: CharacterId) -> crate::CharacterCost {
-        let cost = self
-            .traits
-            .moon_lord
-            .as_ref()
-            .filter(|lord| lord.rules.aha == character)
-            .map_or_else(
-                || self.catalog.get(character).base_cost,
-                |lord| lord.progress.cost,
-            );
-        crate::CharacterCost::new(cost).expect("catalog and Moon Lord costs are valid")
-    }
-
     /// 兼容使用数值费用的配置和计数规则。
     pub fn character_cost(&self, character: CharacterId) -> u8 {
         self.actual_cost(character).number()
@@ -132,16 +165,16 @@ impl RunState {
         cost: u8,
     ) -> impl Iterator<Item = CharacterId> + Clone + '_ {
         let aha = self.traits.moon_lord.as_ref().map(|lord| lord.rules.aha);
-        let cost = crate::CharacterCost::new(cost);
+        let cost = crate::board::CharacterCost::new(cost);
         let range = cost
-            .filter(|&c| c != crate::CharacterCost::SEVEN)
+            .filter(|&c| c != crate::board::CharacterCost::SEVEN)
             .map_or(0..0, |c| self.catalog.tier_range(c.shop_tier().index()));
         range
             .map(|i| self.catalog.id_at(i))
             .chain(aha.filter(move |_| {
                 matches!(
                     cost,
-                    Some(crate::CharacterCost::FIVE | crate::CharacterCost::SEVEN)
+                    Some(crate::board::CharacterCost::FIVE | crate::board::CharacterCost::SEVEN)
                 )
             }))
             .filter(move |&ch| Some(ch) != aha || Some(self.actual_cost(ch)) == cost)
@@ -177,7 +210,7 @@ impl RunState {
         progress.active = false;
         progress.elation_stars = 0;
         progress.moon_stars = 0;
-        for &unit in self.field().iter().flatten() {
+        for unit in self.board.fielded_units() {
             let unit = self.unit(unit);
             let ch = unit.character;
             progress.active |= ch == rules.aha;
@@ -201,41 +234,12 @@ impl RunState {
         self.traits.moon_lord.as_mut().unwrap().progress = progress;
     }
 
-    pub(crate) fn moon_lord_body(&self, ch: CharacterId) -> Option<UnitId> {
-        let lord = self.traits.moon_lord.as_ref()?;
-        if lord.rules.aha == ch && lord.progress.cost < 7 {
-            lord.body
-        } else {
-            None
-        }
-    }
-
-    pub(crate) fn track_moon_lord(&mut self, ch: CharacterId, id: UnitId) {
-        let Some(lord) = &mut self.traits.moon_lord else {
-            return;
-        };
-        if lord.rules.aha != ch || lord.progress.cost == 7 {
-            return;
-        }
-        debug_assert!(lord.body.is_none());
-        lord.body = Some(id);
-        lord.progress.power = lord.progress.power.max(1);
-    }
-
-    pub(crate) fn forget_moon_lord(&mut self, id: UnitId) {
-        if let Some(lord) = &mut self.traits.moon_lord
-            && lord.body == Some(id)
-        {
-            lord.body = None;
-        }
-    }
-
     /// 已有本体时，额外获取不占站位。只有商店货位已经从牌库预留了这张牌。
     pub(crate) fn absorb_moon_lord(&mut self) {
         let lord = self.traits.moon_lord.as_mut().unwrap();
         debug_assert!(lord.body.is_some() && lord.progress.cost < 7);
         if lord.progress.cost == 5 {
-            self.credit(5);
+            self.economy.credit(5);
             return;
         }
         lord.progress.power = lord.progress.power.saturating_add(1);
@@ -246,6 +250,22 @@ impl RunState {
             }
             self.sync_moon_lord();
         }
+    }
+
+    /// 按角色原卡和当前费用确定战斗形态。升费保留光环和计数所用的 [CharacterId]。
+    pub fn character_form(&self, character: CharacterId) -> crate::board::CharacterForm {
+        crate::board::CharacterForm::current(&self.catalog, character, self.actual_cost(character))
+    }
+    /// 幻乐之主升费沿用原卡牌，参战和薪火转化按当前形态结算。
+    pub(crate) fn battle_role(&self, character: CharacterId) -> Option<u32> {
+        self.character_form(character)
+            .role
+            .map(crate::board::S2RoleId::number)
+    }
+
+    /// 含幻乐之主升费的实际费用。涉及发牌概率时再取 [crate::board::CharacterCost::shop_tier]。
+    pub fn actual_cost(&self, character: CharacterId) -> crate::board::CharacterCost {
+        self.traits.cost(&self.catalog, character)
     }
 }
 

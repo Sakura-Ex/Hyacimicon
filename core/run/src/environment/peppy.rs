@@ -1,7 +1,7 @@
-use super::{Effect, EnvironmentError, EnvironmentInputs};
+use super::{Effect, EnvironmentError, EnvironmentInputs, ReplayError, RequiredInput};
 use crate::{
-    EquipmentKind, RunState,
-    items::Items,
+    RunState,
+    items::{EquipmentKind, Items},
     route::{NodeKind, ROUTE},
 };
 use std::fmt;
@@ -41,7 +41,7 @@ pub struct Peppy {
 #[derive(Clone)]
 pub(super) struct Companion {
     npc_id: u32,
-    unit: Option<crate::NpcId>,
+    unit: Option<crate::board::NpcId>,
     emblems: [u32; 3],
     transferred: [Option<PeppyEmblem>; 3],
     random: bool,
@@ -64,25 +64,25 @@ impl Companion {
         random: bool,
     ) -> Result<Box<Self>, EnvironmentError> {
         use EnvironmentError::*;
-        let replay = inputs.peppy.ok_or(MissingPeppyReplay)?;
+        let replay = inputs.peppy.ok_or(Missing(RequiredInput::PeppyReplay))?;
         let entries = ROUTE
             .iter()
             .filter(|node| node.kind != NodeKind::Supply)
             .count();
         for (slot, definition) in replay.emblems.into_iter().enumerate() {
             if crate::generated_run_catalog::star_emblem(definition).is_none() {
-                return Err(InvalidPeppyEmblem(definition));
+                return Err(Replay(ReplayError::PeppyEmblem(definition)));
             }
             if inputs.equipment.kind(definition) != Some(EquipmentKind::StarEmblem) {
-                return Err(MissingEquipment {
+                return Err(Missing(RequiredInput::Equipment {
                     definition,
                     expected: EquipmentKind::StarEmblem,
-                });
+                }));
             }
             if let Some(entry) = replay.transfer_on_entry[slot]
                 && (npc_id != 7 || !(1..=entries).contains(&entry))
             {
-                return Err(InvalidPeppyTransfer(slot));
+                return Err(Replay(ReplayError::PeppyTransfer(slot)));
             }
         }
         Ok(Box::new(Self {
@@ -105,7 +105,7 @@ impl Companion {
         below: &mut impl FnMut(usize) -> usize,
         board: &mut crate::board::Board,
         items: &mut Items,
-    ) -> Option<crate::NpcId> {
+    ) -> Option<crate::board::NpcId> {
         let id = self.unit?;
         if self.random {
             let mut remaining = self
@@ -136,24 +136,18 @@ impl Companion {
     }
 }
 
-impl RunState {
+impl super::ActiveEnvironment {
     pub(crate) fn stop_peppy_transfers(&mut self) {
-        if let Some(environment) = &mut self.environment
-            && let Effect::Peppy(companion) = &mut environment.effect
-        {
+        if let Effect::Peppy(companion) = &mut self.effect {
             companion.unit = None;
         }
     }
 
-    /// 开局环境 115、116 的佩佩和已经发生的星徽转移。所有特殊单位的站位见 [Self::npcs]。
-    pub fn peppy(&self) -> Option<Peppy> {
-        let Effect::Peppy(companion) = &self.environment.as_ref()?.effect else {
+    pub(super) fn peppy(&self, npcs: &[crate::board::Npc]) -> Option<Peppy> {
+        let Effect::Peppy(companion) = &self.effect else {
             return None;
         };
-        let npc = self
-            .npcs()
-            .iter()
-            .find(|npc| Some(npc.id) == companion.unit)?;
+        let npc = npcs.iter().find(|npc| Some(npc.id) == companion.unit)?;
         Some(Peppy {
             npc_id: npc.npc_id,
             slots: std::array::from_fn(|i| {

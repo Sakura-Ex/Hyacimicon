@@ -73,6 +73,29 @@ impl Board {
     pub(crate) fn transfer_npc_equipment(&mut self, id: NpcId, slot: usize) -> Option<u32> {
         self.npcs.iter_mut().find(|npc| npc.id == id)?.equipment[slot].take()
     }
+
+    /// 按获得顺序列出特殊单位。换位只更新 [Npc::field]，每个实例持有自己的固定装备。
+    pub fn npcs(&self) -> &[Npc] {
+        &self.npcs
+    }
+
+    /// 按实际站位读取角色和特殊单位，空格或越界返回 None。
+    pub fn field_occupant(&self, field: usize) -> Option<FieldOccupant> {
+        match self.field().get(field)? {
+            Some(id) => Some(FieldOccupant::Unit(*id)),
+            None => self.npc_at(field).map(FieldOccupant::Npc),
+        }
+    }
+
+    /// 从前台第一格到后台末格依次读取占用情况，包含空格。
+    pub fn field_slots(&self) -> impl ExactSizeIterator<Item = Option<FieldOccupant>> + '_ {
+        (0..self.field().len()).map(|i| self.field_occupant(i))
+    }
+
+    /// 所有来源的佩佩数量，包括仍在场的孪生副本。
+    pub fn peppy_count(&self) -> u32 {
+        self.npcs().iter().filter(|npc| npc.is_peppy()).count() as u32
+    }
 }
 
 impl RunState {
@@ -82,7 +105,7 @@ impl RunState {
         let id = NpcId(self.board.next_npc);
         self.board.next_npc += 1;
         let index = self.board.npcs.len();
-        let field = self.field().len();
+        let field = self.board().field().len();
         // 已有溢出占位时，也给新来的单位追加一格，保留现有成员的站位。
         self.board.field.push(None);
         self.board.npcs.push(Npc {
@@ -98,7 +121,7 @@ impl RunState {
             }
         }
         self.sync_field_slots();
-        self.board.npcs[index].field = self.field().len() - 1;
+        self.board.npcs[index].field = self.board.field().len() - 1;
         self.sync_emblems(FieldOccupant::Npc(id));
         id
     }
@@ -112,17 +135,24 @@ impl RunState {
     }
 
     pub(crate) fn equip_random_peppy(&mut self, draw: crate::effect::Draw<'_>) {
-        let eligible = self.npcs().iter().enumerate().filter_map(|(index, npc)| {
-            if !npc.is_peppy() {
-                return None;
-            }
-            npc.equipment
-                .iter()
-                .position(Option::is_none)
-                .map(|slot| (index, slot))
-        });
+        let eligible = self
+            .board
+            .npcs()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, npc)| {
+                if !npc.is_peppy() {
+                    return None;
+                }
+                npc.equipment
+                    .iter()
+                    .position(Option::is_none)
+                    .map(|slot| (index, slot))
+            });
         if let Some((index, slot)) = crate::sampling::pick(eligible, draw) {
-            let pool = self.items.aha_definitions(crate::EquipmentKind::Advanced);
+            let pool = self
+                .items
+                .aha_definitions(crate::items::EquipmentKind::Advanced);
             self.board.npcs[index].equipment[slot] =
                 Some(self.convert_equipment(pool[draw(pool.len())]));
         }
@@ -130,7 +160,9 @@ impl RunState {
 
     /// 阿兰带走全部佩佩。保留其他特殊单位的编号，归还物品沿用穿戴前的定义。
     pub(crate) fn dismiss_peppies(&mut self) {
-        self.stop_peppy_transfers();
+        if let Some(env) = &mut self.environment {
+            env.stop_peppy_transfers();
+        }
         for i in 0..self.board.npcs.len() {
             let npc = &mut self.board.npcs[i];
             if !npc.is_peppy() {
@@ -145,28 +177,5 @@ impl RunState {
         }
         self.board.npcs.retain(|npc| !npc.is_peppy());
         self.sync_field_slots();
-    }
-
-    /// 按获得顺序列出特殊单位。换位只更新 [Npc::field]，每个实例持有自己的固定装备。
-    pub fn npcs(&self) -> &[Npc] {
-        &self.board.npcs
-    }
-
-    /// 按实际站位读取角色和特殊单位，空格或越界返回 None。
-    pub fn field_occupant(&self, field: usize) -> Option<FieldOccupant> {
-        match self.field().get(field)? {
-            Some(id) => Some(FieldOccupant::Unit(*id)),
-            None => self.board.npc_at(field).map(FieldOccupant::Npc),
-        }
-    }
-
-    /// 从前台第一格到后台末格依次读取占用情况，包含空格。
-    pub fn field_slots(&self) -> impl ExactSizeIterator<Item = Option<FieldOccupant>> + '_ {
-        (0..self.field().len()).map(|i| self.field_occupant(i))
-    }
-
-    /// 所有来源的佩佩数量，包括仍在场的孪生副本。
-    pub fn peppy_count(&self) -> u32 {
-        self.npcs().iter().filter(|npc| npc.is_peppy()).count() as u32
     }
 }
