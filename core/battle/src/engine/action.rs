@@ -12,7 +12,7 @@ use std::{
 
 use super::operations::ActionProfile;
 use crate::entries::Entries;
-use crate::model::{ActionTargets, EnemyTargets, TargetSide};
+use crate::model::{EnemyTargets, TargetSide};
 use crate::model::{
     InputPermission, InsertAbilityRule, InsertActionRule, Lifecycle, RequestKind, SkillAudience,
 };
@@ -319,7 +319,10 @@ impl<'a> ActionTable<'a> {
                 .or_else(|| action_rule(owner, id, &m.enemy_target_modifiers))
                 .and_then(|name| modifiers.resolve(name));
             let heal = action_rule(owner, id, &m.auto_healing);
-            let declared = ActionTargets::analyze(&a.effects);
+            if let Some(selection) = a.preselection {
+                selection.validate()?;
+            }
+            let declared = a.declared_targets();
             let center = declared
                 .primary_side()
                 .map_err(|reason| format!("{reason} {owner:?}/{id}"))?;

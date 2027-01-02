@@ -128,9 +128,32 @@ pub(crate) struct ActionTargets {
 }
 
 impl Action {
+    pub(crate) fn declared_targets(&self) -> ActionTargets {
+        let mut result = ActionTargets::analyze(&self.effects);
+        if let Some(selection) = self.preselection {
+            let node = Node::Selection {
+                selection: &selection,
+                effects: &[],
+                filter: None,
+            };
+            if let Some(side) = node.primary_side() {
+                result.center.merge(Declared::Known(side));
+                if side == TargetSide::Opposing {
+                    let required = if selection.area == TargetArea::Primary {
+                        Primary::Tauntable
+                    } else {
+                        Primary::Center
+                    };
+                    result.enemy.primary = result.enemy.primary.max(required);
+                }
+            }
+        }
+        result
+    }
+
     /// 声明用友方主目标定位的动作。校验显式配置时还需合并所属单位的选友名单。
     pub(crate) fn targets_friendly_primary(&self) -> bool {
-        ActionTargets::analyze(&self.effects).center == Declared::Known(TargetSide::Friendly)
+        self.declared_targets().center == Declared::Known(TargetSide::Friendly)
     }
     /// 强制标记只约束施放时绑定的敌方主目标。分段重选由各自的窗口处理。
     pub(crate) fn binds_enemy_at_cast(&self) -> bool {
@@ -144,7 +167,7 @@ impl Action {
         {
             return false;
         }
-        let targets = ActionTargets::analyze(&self.effects);
+        let targets = self.declared_targets();
         targets.enemy.requires_primary()
             && matches!(
                 targets.center,
@@ -176,7 +199,7 @@ impl Action {
     /// assert_eq!(action.target_pattern(), None);
     /// ```
     pub fn target_pattern(&self) -> Option<TargetPattern> {
-        let mut summary = ActionTargets::analyze(&self.effects);
+        let mut summary = self.declared_targets();
         match summary.center {
             Declared::Mixed => return None,
             Declared::Known(TargetSide::Friendly) => summary.support.merge(summary.primary_range),

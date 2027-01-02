@@ -44,6 +44,7 @@ fn unit(id: UnitId, attack: f64, speed: f64) -> Unit {
             sp_gain: 0,
             energy_cost: 0.0,
             energy_gain: 0.0,
+            preselection: None,
             effects: vec![Effect::Damage {
                 scale: Scale::Attack,
                 ratio: 1.0,

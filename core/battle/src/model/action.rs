@@ -319,7 +319,7 @@ define_effects! {
 /// #     },
 /// #     actions: vec![Action {
 /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
-/// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+/// #         energy_cost: 0., energy_gain: 0., preselection: None, effects: vec![],
 /// #     }],
 /// # };
 /// # let mut scene = Scenario {
@@ -1002,7 +1002,7 @@ pub enum Effect {
     /// #     },
     /// #     actions: vec![Action {
     /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
-    /// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+    /// #         energy_cost: 0., energy_gain: 0., preselection: None, effects: vec![],
     /// #     }],
     /// # };
     /// # let mut scene = Scenario {
@@ -2009,7 +2009,7 @@ impl Comparison {
 /// #     },
 /// #     actions: vec![Action {
 /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
-/// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+/// #         energy_cost: 0., energy_gain: 0., preselection: None, effects: vec![],
 /// #     }],
 /// # };
 /// # let mut scene = Scenario {
@@ -2569,7 +2569,7 @@ pub struct BreakDamage {
 ///
 /// let basic = Action {
 ///     id: "strike".into(), kind: ActionKind::Basic,
-///     sp_cost: 0, sp_gain: 1, energy_cost: 0., energy_gain: 0.,
+///     sp_cost: 0, sp_gain: 1, energy_cost: 0., energy_gain: 0., preselection: None,
 ///     effects: vec![Effect::Damage {
 ///         scale: Scale::Attack, ratio: 0.5, flat: 0., hits: 2,
 ///         can_crit: true, target: Target::AbilityTarget,
@@ -2591,6 +2591,13 @@ pub struct Action {
     pub energy_cost: f64,
     /// 动作完成且执行者存活时的常规回能基础量。
     pub energy_gain: f64,
+    /// 主目标绑定后、动作开始通知前冻结的初选。缺省时先记录中心，首次实际选区补齐名单。
+    /// 正文可用 [Effect::CaptureSkillTargets] 覆盖。纯插入效果没有独立施放，须留空。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub preselection: Option<TargetSelection>,
     /// 依次执行的子效果。
     pub effects: Vec<Effect>,
 }
@@ -2627,6 +2634,7 @@ impl Action {
             sp_gain: 0,
             energy_cost: 0.,
             energy_gain: 0.,
+            preselection: None,
             effects,
         }
     }
@@ -2641,7 +2649,9 @@ impl Action {
     }
     /// 纯插入效果使用具名的专用动作。
     pub(crate) fn valid_insert_effects(&self) -> bool {
-        !self.id.trim().is_empty() && self.resource_free_as(ActionKind::InsertEffects)
+        self.preselection.is_none()
+            && !self.id.trim().is_empty()
+            && self.resource_free_as(ActionKind::InsertEffects)
     }
 
     pub(crate) fn next_target_segment(&self, from: usize) -> Option<usize> {
@@ -2688,7 +2698,7 @@ impl Effect {
     /// #     },
     /// #     actions: vec![Action {
     /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
-    /// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+    /// #         energy_cost: 0., energy_gain: 0., preselection: None, effects: vec![],
     /// #     }],
     /// # };
     /// # let mut scene = Scenario {

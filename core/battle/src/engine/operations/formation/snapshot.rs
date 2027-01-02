@@ -53,7 +53,11 @@ impl<F: DamageFormula> State<'_, F> {
         }
     }
 
-    fn freeze_group(&mut self, targets: &[UnitId], frame: state::TargetFrame) {
+    pub(in crate::engine) fn freeze_group(
+        &mut self,
+        targets: &[UnitId],
+        frame: state::TargetFrame,
+    ) {
         let primary = frame
             .primary
             .filter(|i| frame.from_primary || targets.contains(i))

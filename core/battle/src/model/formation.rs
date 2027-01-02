@@ -378,6 +378,28 @@ pub enum TargetOrder {
     HighestFrontPowerScore,
     /// 按非负目标分数抽取一人，全部为零时等概率选择。
     WeightedScore,
+    /// 按 [Mechanics](crate::model::Mechanics::target_orders) 中指定编号的键依次比较，最后按阵位裁决。
+    Stable(u16),
+}
+
+/// 稳定排序的一项。按声明顺序比较，只有前项相等时才比较下一项。
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "diagnostics",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(rename_all = "snake_case")
+)]
+pub enum TargetSortKey {
+    /// 指定状态在各来源的总层数降序。无状态按零层。
+    MostStacks(String),
+    /// 当前生命点数降序。
+    HighestHp,
+    /// 当前生命点数升序。
+    LowestHp,
+    /// 单位等级降序。
+    HighestLevel,
+    /// 敌人阶位降序，首领、精英、普通依次排列。
+    HighestRank,
 }
 
 impl TargetOrder {
@@ -442,7 +464,7 @@ impl TargetOrder {
 /// #     },
 /// #     actions: vec![Action {
 /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
-/// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+/// #         energy_cost: 0., energy_gain: 0., preselection: None, effects: vec![],
 /// #     }],
 /// # };
 /// # let mut scene = Scenario {

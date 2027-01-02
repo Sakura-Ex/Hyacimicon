@@ -1561,6 +1561,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.cast_serial += 1;
         self.open_skill_snapshot(actor, opening.origin.clone());
         self.attack.begin_cast(actor);
+        if let Some(selection) = action.preselection {
+            let (targets, frame) =
+                self.select_group(actor, action.lifecycle_name().into(), selection)?;
+            self.freeze_group(targets.as_slice(), frame);
+        }
         let receipt = self.settle_payment(actor, action, mode, opening.assist)?;
         opening.record_start(self, actor);
         if let Some(active) = &mut self.current_action {

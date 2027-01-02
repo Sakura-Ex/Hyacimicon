@@ -612,6 +612,55 @@ impl<'a, F: DamageFormula> State<'a, F> {
         area: &Area,
         candidates: impl Iterator<Item = (UnitId, BattlePosition)>,
     ) -> Result<Targets, String> {
+        if let TargetOrder::Stable(order) = q.order {
+            use crate::model::TargetSortKey::*;
+            let keys = self
+                .rules()
+                .target_orders
+                .get(&order)
+                .filter(|keys| !keys.is_empty())
+                .ok_or_else(|| format!("missing or empty target order {order}"))?;
+            let mut ids: Vec<_> = candidates.collect();
+            ids.sort_by_key(|&(id, pos)| formation_key(pos, self.observed_actor_index(id)));
+            // 从末键开始稳定排序，同分者保留上一轮次序。全部键比较完才能截断。
+            for key in keys.iter().rev() {
+                match key {
+                    MostStacks(name) => {
+                        let modifier = self
+                            .modifier_index
+                            .resolve(name)
+                            .ok_or_else(|| format!("unknown target order modifier {name}"))?;
+                        ids.sort_by_cached_key(|&(id, _)| {
+                            std::cmp::Reverse(
+                                self.units[id]
+                                    .modifiers
+                                    .instances
+                                    .iter()
+                                    .filter(|m| m.state.id == modifier)
+                                    .map(|m| u64::from(m.state.stacks))
+                                    .sum::<u64>(),
+                            )
+                        });
+                    }
+                    HighestHp => {
+                        ids.sort_by(|a, b| self.units[b.0].hp.total_cmp(&self.units[a.0].hp))
+                    }
+                    LowestHp => {
+                        ids.sort_by(|a, b| self.units[a.0].hp.total_cmp(&self.units[b.0].hp))
+                    }
+                    HighestLevel => ids
+                        .sort_by_key(|&(id, _)| std::cmp::Reverse(self.units[id].spec.stats.level)),
+                    HighestRank => {
+                        ids.sort_by_key(|&(id, _)| std::cmp::Reverse(self.enemy_rank(id)))
+                    }
+                }
+            }
+            return Ok(ids
+                .into_iter()
+                .take(q.count.map_or(usize::MAX, usize::from))
+                .map(|(id, _)| id)
+                .collect());
+        }
         // 随机抽取要保留完整候选顺序。按属性取少数目标时只排序入选的前缀。
         let limit = if q.order.may_draw() {
             usize::MAX

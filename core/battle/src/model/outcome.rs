@@ -69,7 +69,7 @@ impl OutcomeField {
     /// #     },
     /// #     actions: vec![Action {
     /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
-    /// #         energy_cost: 0., energy_gain: 0., effects: vec![],
+    /// #         energy_cost: 0., energy_gain: 0., preselection: None, effects: vec![],
     /// #     }],
     /// # };
     /// # let mut scene = Scenario {

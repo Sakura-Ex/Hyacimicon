@@ -674,6 +674,9 @@ define_mechanics! {
         /// 登记后由 [`Effect::AddAbility`] 选择实际持有者，初始均未挂载。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         pub ability_lifecycles: BTreeMap<String, AbilityLifecycle>,
+        /// [稳定排序](crate::model::TargetOrder::Stable) 的非空键列表，编号由场景分配。
+        #[serde(skip_serializing_if="BTreeMap::is_empty")]
+        pub target_orders:BTreeMap<u16,Vec<crate::model::TargetSortKey>>,
         /// 按状态 ID 登记[状态定义](crate::modifiers::ModifierDefinition)，供 [`Effect::AddModifier`] 和 [`Effect::ApplyModifier`] 引用。
         pub modifier_definitions: BTreeMap<String, crate::modifiers::ModifierDefinition>,
         /// 按状态 ID 选择免疫、命中与驱散规则。

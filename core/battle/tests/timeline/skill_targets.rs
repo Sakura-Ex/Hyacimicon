@@ -318,3 +318,94 @@ fn a_direct_area_hit_saves_its_recipients_without_a_separate_selector() {
     close(stored(&r, CASTER, "center"), 4.);
     close(stored(&r, CASTER, "saved"), 435.);
 }
+
+#[test]
+fn preselection_is_visible_before_use_and_explicit_capture_replaces_it() {
+    for preselect in [false, true] {
+        let count = E::Field {
+            field: FieldValue::SkillTargetCount,
+        };
+        let mut s = scene(vec![
+            capture(),
+            write("body", count.clone()),
+            Effect::CaptureSkillTargets {
+                selection: selection(TargetArea::Primary),
+                trigger: None,
+                flags: 0,
+            },
+        ]);
+        s.allies[0].actions[0].preselection = preselect.then(|| selection(TargetArea::Blast));
+        s.mechanics.register_trigger(Trigger::new(
+            CASTER,
+            BattleEvent::BeforeSkillUse,
+            vec![
+                write("before", count.clone()),
+                group(TargetArea::SkillTargets, vec![append("initial")]),
+            ],
+        ));
+        s.mechanics.register_trigger(Trigger::new(
+            CASTER,
+            BattleEvent::ActionEnd,
+            vec![write("after", count)],
+        ));
+        let r = simulate(&s, 53).unwrap();
+        close(
+            stored(&r, CASTER, "before"),
+            if preselect { 3. } else { 1. },
+        );
+        close(
+            stored(&r, CASTER, "initial"),
+            if preselect { 435. } else { 4. },
+        );
+        close(stored(&r, CASTER, "body"), 3.);
+        close(stored(&r, CASTER, "after"), 1.);
+    }
+}
+
+#[test]
+fn stable_keys_break_ties_before_formation_and_truncation() {
+    use TargetSortKey::*;
+    let mut s = scene(vec![]);
+    s.mechanics.triggers.clear();
+    s.mechanics.enemy_reserves.clear();
+    s.mechanics.queue_capacity = Some(5);
+    s.waves[0].push(unit(UnitId(6), 1.));
+    war_buff(&mut s, "mark", &[]);
+    for (u, (hp, level, stacks)) in s.waves[0].iter_mut().zip([
+        (900., 90, 1),
+        (400., 90, 2),
+        (500., 40, 2),
+        (500., 60, 2),
+        (500., 60, 2),
+    ]) {
+        u.initial_hp = hp;
+        u.stats.level = level;
+        s.mechanics.register_trigger(Trigger::new(
+            u.id,
+            BattleEvent::BattleStart,
+            vec![Effect::ApplyModifier {
+                id: "mark".into(),
+                target: Target::SelfUnit,
+                stacks: E::Constant {
+                    value: stacks as f64,
+                },
+                options: Default::default(),
+            }],
+        ));
+    }
+    s.mechanics
+        .target_orders
+        .insert(1, vec![MostStacks("mark".into()), HighestHp, HighestLevel]);
+    for (count, expected) in [(None, 67543.), (Some(1), 6.)] {
+        s.allies[0].actions[0].effects = vec![Effect::WithTargets {
+            selection: TargetSelection {
+                order: TargetOrder::Stable(1),
+                count,
+                ..selection(TargetArea::All)
+            },
+            effects: vec![append("initial")],
+        }];
+        let r = simulate(&s, 53).unwrap();
+        close(stored(&r, CASTER, "initial"), expected);
+    }
+}

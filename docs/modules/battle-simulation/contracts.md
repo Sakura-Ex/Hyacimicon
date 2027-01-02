@@ -49,7 +49,11 @@
 
 ## 复用一次技能选区
 
-起手保存主目标，首次展开选区时记录实际入选的生命实例。扩散先列中心，再按阵位列邻位。可在攻击前用 `CaptureSkillTargets { selection, trigger, flags }` 显式取样，指定触发者和行为标记。再次捕获会替换当前名单，已排队的插入保留入队时的名单。
+设置 `Action::preselection` 后，引擎在绑定中心后、动作开始通知前冻结初选。`BeforeSkillUse` 可通过 `SkillTargets` 和 `SkillTargetCount` 读取名单和人数。例如中心左右各有一人时，预选扩散读到 3 人。省略预选时起手仅记录中心，此时读到 1 人，首次展开选区才补齐名单。
+
+`TargetOrder::Stable(n)` 使用 `Mechanics::target_orders[n]` 的非空键列表。按 `MostStacks`、`HighestHp`、`HighestLevel` 排列时，先比较各来源总层数，再比较当前生命，最后比较等级。全同按阵位和入场顺序决定，排序后再截取人数。
+
+扩散先列中心，再按阵位列邻位。可在攻击前用 `CaptureSkillTargets { selection, trigger, flags }` 显式取样，指定触发者和行为标记。再次捕获会替换当前名单，已排队的插入保留入队时的名单。
 
 - `TargetArea::SkillTargets` 从原名单过滤离场、阵亡和换命者，再应用 `exclude_self`、条件、排序和人数限制。`TargetOrder::Random` 使用会话的目标随机流。
 - 直接使用 `Blast` 等普通范围会按当前阵位重选，可以选中新入场的单位。仅遍历一次新范围时保留已冻结的旧名单。

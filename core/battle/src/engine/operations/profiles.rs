@@ -66,7 +66,8 @@ impl ActionProfile {
     fn unbound(
         action: &Action,
     ) -> Result<impl Fn(Option<&BattleProfile>, u32) -> Self + '_, String> {
-        let center = ActionTargets::analyze(&action.effects)
+        let center = action
+            .declared_targets()
             .primary_side()
             .map_err(|reason| format!("{reason} {}", action.id))?;
         let friendly = center == Some(TargetSide::Friendly);

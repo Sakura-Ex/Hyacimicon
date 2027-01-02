@@ -53,6 +53,7 @@ pub fn action(id: &str, effects: Vec<Effect>) -> Action {
         sp_gain: 0,
         energy_cost: 0.0,
         energy_gain: 0.0,
+        preselection: None,
         effects,
     }
 }
