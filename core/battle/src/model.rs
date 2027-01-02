@@ -47,6 +47,8 @@ mod resource;
 pub use resource::*;
 mod result;
 mod scenario;
+mod scheduled;
+pub use scheduled::{EventActors, EventInstance, EventRetiming, EventSelector};
 mod skill;
 pub use skill::SkillOverride;
 pub mod script;

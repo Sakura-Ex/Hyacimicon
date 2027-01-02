@@ -186,12 +186,12 @@ impl<F: DamageFormula> State<'_, F> {
         Ok(result)
     }
 
-    /// 时刻由独立事件轴执行。它与立即行动共用就绪提交，免去战斗单位的目标校验。
-    pub(in crate::engine) fn advance_moment_axis(&mut self, index: usize, fraction: f64) {
+    /// 独立事件与立即行动共用就绪提交，免去战斗单位的目标校验。
+    pub(in crate::engine) fn advance_event_axis(&mut self, index: usize, fraction: f64) {
         if fraction > 0. {
             let before = self.advance_position(index);
             let axis = &mut self.axes[index];
-            axis.remaining = (axis.remaining - DISTANCE * fraction).max(0.);
+            axis.advance_event_distance(fraction);
             let mut order = AdvanceOrder::default();
             order.record(before.map(|before| Movement {
                 before,

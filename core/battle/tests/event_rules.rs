@@ -1,6 +1,7 @@
 use crate::common::*;
 use battle_core::{engine::simulate, model::*};
 mod battle_event_id;
+mod instances;
 
 fn scene() -> Scenario {
     scenario(

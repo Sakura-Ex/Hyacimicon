@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod phase;
+mod scheduled;
+pub(super) use scheduled::EventSlot;
 
 /// 固定声明地址供绑定和登记共用。
 pub(super) static COUNTDOWN_NAME: &str = "$countdown";
@@ -26,6 +28,7 @@ impl<'a> AxisDefinitions<'a> {
             .scheduled_events
             .iter()
             .map(|e| e.id.as_str())
+            .chain(rules.event_instances.iter().map(|e| e.id.as_str()))
             .chain(rules.starskiff.iter().map(|e| e.id.as_str()))
             .chain(rules.aha_moment.iter().map(|_| MOMENT_AXIS))
             .chain(rules.traditional_summons.iter().map(|s| s.id.as_str()))
@@ -70,7 +73,7 @@ impl IndependentId {
 pub(super) enum IndependentAction {
     Starskiff(StarskiffState),
     Moment,
-    Scheduled(usize, bool, Option<UnitId>),
+    Scheduled(EventSlot),
     SharedPhase(usize, bool),
     RevivalCountdown(currency_wars::revival::RevivalCountdown),
 }
@@ -80,6 +83,7 @@ pub(super) struct Independents<'a> {
     entries: Vec<IndependentAction>,
     /// 开场监听可以改写排期。轴位在召唤物和其他独立实体之后加入时间线，保留同刻顺序。
     opening_axes: Vec<Axis>,
+    event_panel: Option<(UnitId, state::UnitLife)>,
     phases: Vec<phase::Phase<'a>>,
     /// 轴位只追加，额外时刻和常规时刻共用登记时的槽位。
     pub(super) moment_axis: Option<usize>,
@@ -98,6 +102,7 @@ pub(super) struct Independents<'a> {
 impl Independents<'_> {
     pub(super) fn capacity_for(input: &Scenario) -> usize {
         input.mechanics.scheduled_events.len()
+            + input.mechanics.event_instances.len()
             + input.mechanics.shared_phases.len()
             + usize::from(input.mechanics.starskiff.is_some())
             + usize::from(input.mechanics.aha_moment.is_some())
@@ -108,7 +113,8 @@ impl Independents<'_> {
             self.entries.len(),
             matches!(
                 action,
-                IndependentAction::SharedPhase(_, true) | IndependentAction::Scheduled(_, true, _)
+                IndependentAction::SharedPhase(_, true)
+                    | IndependentAction::Scheduled(EventSlot { enemy: true, .. })
             ),
         );
         self.entries.push(action);
@@ -125,26 +131,6 @@ impl Independents<'_> {
 }
 
 impl<'a, F: DamageFormula> State<'a, F> {
-    /// 在开场扣血等效果派发事件前，登记可排期的独立事件。
-    pub(super) fn prepare_scheduled_events(&mut self) -> Result<(), String> {
-        for (i, e) in self.rules().scheduled_events.iter().enumerate() {
-            if e.id.is_empty()
-                || e.speed <= 0.
-                || !e.speed.is_finite()
-                || !(DISTANCE / e.speed).is_finite()
-            {
-                return Err(format!("invalid independent event {}", e.id));
-            }
-            let action = IndependentAction::Scheduled(i, e.enemy, None);
-            let id = self.independents.register(action);
-            let axis = id
-                .axis(&e.id, &self.axis_definitions, e.speed)
-                .initially_dormant(true);
-            self.independents.opening_axes.push(axis);
-        }
-        Ok(())
-    }
-
     pub(super) fn spawn_independents(&mut self) -> Result<(), String> {
         self.spawn_starskiff()?;
         self.spawn_moment()?;
@@ -196,32 +182,6 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.close_action_events(source, action)
     }
 
-    /// 原声明定位事件，开场暂存和正式登记共用排期校验。
-    pub(super) fn schedule_event(
-        &mut self,
-        actor: UnitId,
-        name: &str,
-        delay: Option<f64>,
-    ) -> Result<(), String> {
-        let missing = || format!("unknown event {name}");
-        let key = self.listeners.names.lookup(name).ok_or_else(missing)?;
-        let axis = self
-            .axes
-            .iter_mut()
-            .chain(&mut self.independents.opening_axes)
-            .find(|a| a.name() == Some(key))
-            .ok_or_else(missing)?;
-        let AxisKind::Independent(id) = axis.kind() else {
-            return Err("expected independent axis".into());
-        };
-        let IndependentAction::Scheduled(_, _, source) = &mut self.independents.entries[id.0]
-        else {
-            return Err("expected scheduled event".into());
-        };
-        axis.schedule_event(delay)?;
-        *source = delay.map(|_| actor);
-        Ok(())
-    }
     pub(super) fn act_independent(
         &mut self,
         turn: timeline::IndependentTurn,
@@ -236,11 +196,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 self.finish_independent_turn(turn)
             }
             IndependentStep::PhaseExpired(i) => self.expire_phase(i),
-            IndependentStep::Scheduled(index, actor) => {
-                let event = &self.rules().scheduled_events[index];
-                self.run_axis_action(turn.axis(), &event.id, |state, _, action| {
-                    state.apply_effects(actor, action, &event.effects)
-                })
+            IndependentStep::Scheduled(slot, actors) => {
+                self.run_scheduled(turn.axis(), slot, actors)
             }
             IndependentStep::Moment => self.act_moment(turn),
         }

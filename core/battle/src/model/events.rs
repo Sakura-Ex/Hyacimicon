@@ -253,6 +253,9 @@ pub enum BattleEvent {
     /// 本次效果及子任务已正常返回。抵抗、无目标和空分支也能正常结束。
     /// 执行错误会中止分派。用 [Lifecycle::on_end] 筛选类型。
     EffectEnd,
+    /// 独立事件的该次排期已结束。主体为最后的主人，动作名为实例名。
+    /// 由 [EventInstance::notify_removal] 启用，每次到期或主动撤销最多一次。
+    EventRetired,
     /// 当前倒计时轮次收尾时分派的全局事件。
     CycleEnd,
 }

@@ -1,6 +1,8 @@
 //! 入场、轮次和独立事件的排期。开场事件尚未加入登记表时也使用相同的校验。
 use super::axis::DueAxis;
+use crate::engine::independent::EventSlot;
 use crate::engine::*;
+use crate::model::EventActors;
 
 /// 同一事件的连续排期可以共用轴位和事件名。暂停、恢复和收尾持有原排期。
 #[derive(Clone, Copy)]
@@ -26,9 +28,9 @@ impl IndependentTurn {
     pub(in crate::engine) fn has_cast<F>(self, state: &State<'_, F>) -> bool {
         self.current(state)
             && match state.independents.get(self.id) {
-                IndependentAction::Scheduled(_, _, source) => {
-                    source.is_some_and(|actor| state.units[actor].alive())
-                }
+                IndependentAction::Scheduled(slot) => slot
+                    .actors
+                    .is_some_and(|a| state.units[a.owner].alive() && state.units[a.panel].alive()),
                 IndependentAction::Starskiff(_) | IndependentAction::Moment => true,
                 IndependentAction::SharedPhase(..) | IndependentAction::RevivalCountdown(_) => {
                     false
@@ -39,13 +41,42 @@ impl IndependentTurn {
 
 /// 一次性排期在返回动作前消费。循环排期保留到最后一段动作结束。
 pub(in crate::engine) enum IndependentStep {
-    Scheduled(usize, UnitId),
+    Scheduled(EventSlot, EventActors),
     PhaseExpired(usize),
     Starskiff(IndependentId),
     Moment,
 }
 
 impl Axis {
+    pub(in crate::engine) fn advance_event_distance(&mut self, fraction: f64) {
+        self.remaining = (self.remaining - DISTANCE * fraction).max(0.);
+    }
+
+    /// 保留等待时只换算一次距离。就绪轴保持零距离和原同刻顺序。
+    pub(in crate::engine) fn retime_event(
+        &mut self,
+        speed: f64,
+        keep_deadline: bool,
+    ) -> Result<(), String> {
+        if self.speed == speed {
+            return Ok(());
+        }
+        let distance = if keep_deadline {
+            self.remaining / self.speed * speed
+        } else {
+            self.remaining
+        };
+        if !state::has_finite_wait(DISTANCE, speed)
+            || !state::has_finite_wait(distance, speed)
+            || (self.remaining > 0. && distance == 0.)
+        {
+            return Err("invalid scheduled event speed".into());
+        }
+        self.remaining = distance;
+        self.speed = speed;
+        Ok(())
+    }
+
     pub(in crate::engine) fn schedule_event(&mut self, delay: Option<f64>) -> Result<(), String> {
         if !matches!(self.kind, AxisKind::Independent(_)) {
             return Err("expected independent axis".into());
@@ -109,15 +140,15 @@ impl<F: DamageFormula> State<'_, F> {
         };
         let has_cast = turn.has_cast(self);
         Ok(Some(match self.independents.get_mut(turn.id) {
-            IndependentAction::Scheduled(i, _, source) => {
-                let actor = source.take().ok_or("event has no source")?;
+            IndependentAction::Scheduled(slot) => {
+                let actors = slot.actors.take().ok_or("event has no source")?;
                 self.axes[axis].invalidate_ready_position()?;
                 self.timeline.forget_ready(axis);
                 self.axes[axis].dormant = true;
                 if !has_cast {
                     return Ok(None);
                 }
-                IndependentStep::Scheduled(*i, actor)
+                IndependentStep::Scheduled(*slot, actors)
             }
             IndependentAction::SharedPhase(i, _) => {
                 let phase = *i;

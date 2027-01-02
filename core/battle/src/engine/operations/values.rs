@@ -124,7 +124,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         })
     }
 
-    pub(super) fn effect_binding(
+    pub(in crate::engine) fn effect_binding(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,

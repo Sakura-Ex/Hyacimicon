@@ -151,6 +151,12 @@ impl<'a, 'i> References<'a, 'i> {
         for table in tables {
             refs.actions(table)?;
         }
+        for instance in &m.event_instances {
+            refs.names.bind(&instance.id);
+            if let Some(speed) = &instance.speed {
+                refs.expression(speed);
+            }
+        }
         for event in &m.scheduled_events {
             refs.names.bind(&event.id);
             refs.effects(&event.effects);

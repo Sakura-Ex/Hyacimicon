@@ -696,7 +696,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     return Ok(());
                 }
                 let index = self.moment_axis().ok_or("missing moment axis")?;
-                self.advance_moment_axis(index, fraction);
+                self.advance_event_axis(index, fraction);
                 #[cfg(feature = "diagnostics")]
                 self.emit(
                     "advance",
@@ -1051,7 +1051,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 check_nonnegative(ratio, "invalid critical additional damage")?;
                 check_nonnegative(crit_damage, "invalid critical additional damage")?;
                 self.with_damage_element(actor, action, element, AttackType::Pursued, |state| {
-                    let base = finite(state.scale(actor, Scale::Attack)? * ratio, "base damage")?;
+                    let base = finite(
+                        state.scale(state.unit_participants(actor).panel(), Scale::Attack)? * ratio,
+                        "base damage",
+                    )?;
                     let roll = DamageRoll::Critical(crit_damage);
                     let hit = DamageSequence::Additional {
                         target: Target::ContextTarget,
@@ -1653,6 +1656,16 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 )?;
             }
             ScheduleEvent { ref id, delay } => self.schedule_event(actor, id, delay)?,
+            AdvanceEvent {
+                ref event,
+                fraction,
+            } => self.advance_event(actor, action, event, fraction)?,
+            TransferEvent {
+                ref event,
+                owner,
+                panel,
+            } => self.transfer_event(actor, action, event, owner, panel)?,
+            RetireEvent { ref event, silent } => self.retire_event(actor, action, event, silent)?,
             SetTimer {
                 ref key,
                 speed,
@@ -1722,10 +1735,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if hits != 0 && !self.begin_effect_attack(actor, action)? {
                     return Ok(());
                 }
-                let base = self.scaled_damage_base(actor, scale, ratio, flat)?;
+                let source = self.unit_participants(actor);
+                let base = self.scaled_damage_base(source.panel(), scale, ratio, flat)?;
                 let roll = DamageRoll::Normal { can_crit };
                 let sequence = DamageSequence::Attack(target, hits);
-                self.damage_hits(self.unit_participants(actor), action, base, roll, sequence)?;
+                self.damage_hits(source, action, base, roll, sequence)?;
             }
             ResetHpLoss { target } => {
                 let recipients = self.targets(actor, action, target)?;
@@ -1779,8 +1793,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 flat,
                 target,
             } => {
-                let base = finite(self.scale(actor, scale)? * ratio + flat, "base healing")?;
-                self.heal_targets(self.unit_participants(actor), action, target, base)?;
+                let source = self.unit_participants(actor);
+                let base = finite(
+                    self.scale(source.panel(), scale)? * ratio + flat,
+                    "base healing",
+                )?;
+                self.heal_targets(source, action, target, base)?;
             }
             SetMemospriteHp { ref amount, target } => {
                 let points = self.effect_value(actor, action, amount)?;
@@ -1819,7 +1837,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 duration_turns,
                 target,
             } => {
-                let base = finite(self.scale(actor, scale)? * ratio + flat, "base shield")?;
+                let base = finite(
+                    self.scale(self.unit_participants(actor).panel(), scale)? * ratio + flat,
+                    "base shield",
+                )?;
                 self.grant_shield(
                     action,
                     target,

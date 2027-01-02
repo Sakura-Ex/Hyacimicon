@@ -52,6 +52,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.sync_sprite_hp(pool);
         }
         self.resolve_limits(changes.hp)?;
+        self.refresh_event_speeds()?;
         self.refresh_ordered(SettledPanel(()))?;
         Ok(StatusPanel(&self.units))
     }

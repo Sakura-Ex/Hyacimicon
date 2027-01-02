@@ -153,10 +153,16 @@ impl<F: DamageFormula> operations::ValueContext<'_, '_, F> {
 impl<F: DamageFormula> State<'_, F> {
     /// 自身出手与面板共用同一生命。亡语、反伤和周期伤害可从已归零的单位发出。
     pub(in crate::engine) fn unit_participants(&self, actor: UnitId) -> Participants {
-        Participants::event(
-            self.execution_actor(actor),
-            self.attack_identity(actor).source,
-        )
+        let source = self.attack_identity(actor).source;
+        let mut roles = Participants::event(self.execution_actor(actor), source);
+        if let Some(life) = self.scheduled_panel(actor) {
+            roles.panel = Panel {
+                life,
+                deployment: None,
+            };
+            roles.binding = Binding::Panel(source);
+        }
+        roles
     }
 
     pub(super) fn delegated_participants(&self, caster: UnitId, actor: UnitId) -> Participants {

@@ -1206,6 +1206,13 @@ pub enum Effect {
         /// 标准距离的倍数。零表示就绪，None 表示取消。
         delay: Option<f64>,
     },
+    /// 把指定或最早到期的一个事件提前标准距离的给定倍数，最低归零。
+    AdvanceEvent { event: EventSelector, fraction: f64 },
+    /// 把一个已排期的事件交给新主人。面板省略时随新主人转移，显式指定时向该单位借用。
+    TransferEvent { event: EventSelector, owner: Target, panel: Option<Target> },
+    /// 先撤销排期，再按 [EventInstance::notify_removal] 决定是否通知。
+    /// 静默撤销跳过通知，重复撤销保持原状。
+    RetireEvent { event: EventSelector, silent: bool },
     /// 创建或重设执行者的关联计时条。相同实例、相同键始终复用一个轴位。
     ///
     /// `remaining_av` 在执行效果时求值。正值从现在重新计时，零值取消且不触发到期。

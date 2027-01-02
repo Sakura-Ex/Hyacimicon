@@ -218,6 +218,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             axis.push(AxisPosition {
                 id: self.public_ids.axis(&id),
                 summon_owner: Some(self.public_ids.unit(form.owner)),
+                event: None,
                 remaining_distance: form.schedule.distance(),
                 speed,
                 waiting_av: Some(waiting_av),

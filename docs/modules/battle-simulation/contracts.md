@@ -33,3 +33,16 @@
 - 实例退场通知结束后释放对应的场景监听绑定和时钟。重召取得新实例的计数，复活、转阶段与暂离沿用旧计数。
 
 [跨段测试](../../../core/battle/tests/session/segmented_turn/death_window.rs) 覆盖会话分叉、补结算、救援和嵌套插入。[锁定目标测试](../../../core/battle/tests/session/charge_sequence.rs) 覆盖连击选段。
+
+## 同一模板的多个独立事件
+
+在 `scheduled_events` 声明动作、速度与阵营。在 `event_instances` 用 `EventInstance::new(实例名, 模板名)` 预留独立轴。模板同名轴仍可使用。按实例名发送 `ScheduleEvent` 激活排期，初始主人与面板来源均为发起者。再次排期覆盖该实例，`delay: None` 静默撤销。可见轴的 `AxisPosition::event` 提供两项公开编号。
+
+| 操作 | 结算 |
+| --- | --- |
+| `AdvanceEvent` | 用 `EventSelector::Instance` 指定一条轴，或用 `Earliest` 在同模板内按等待时间选择一个，可限定主人。同刻按登记顺序。 |
+| `TransferEvent` | 用目标绑定选择新主人和可选面板。动作事件匹配实例轴，命中与击杀归当前主人。 |
+| `EventInstance::speed` | 表达式以主人为求值者，在部署、改主和面板提交时读取。`KeepProgress` 保持已走距离，`KeepDeadline` 按新旧速度比换算剩余距离。 |
+| `RetireEvent` | 先撤销本次排期。开启 `notify_removal` 时，正常退场或到期动作结束后向最后的主人派发一次 `EventRetired`，动作名为实例名。`silent` 跳过通知。 |
+
+可以在到期动作或退场监听中撤销形态状态。[独立事件测试](../../../core/battle/tests/event_rules/instances.rs) 核对主人与面板分离、改速、同刻推进、过期排期和静默退场。

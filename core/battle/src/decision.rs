@@ -46,6 +46,12 @@ pub struct AxisPosition {
         serde(skip_serializing_if = "Option::is_none")
     )]
     pub summon_owner: Option<UnitId>,
+    /// 已排期独立事件的主人和面板来源。其他行动轴留空。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "Option::is_none")
+    )]
+    pub event: Option<EventActors>,
     /// 所属对象的稳定标识。
     pub id: EventId,
     /// 到达行动点的剩余距离。暂停期间自然推进量为零。

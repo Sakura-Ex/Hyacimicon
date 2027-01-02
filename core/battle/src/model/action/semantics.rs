@@ -438,6 +438,9 @@ impl Effect {
             | SetSharedPhaseThreshold { .. }
             | SetSharedPhase { .. }
             | ScheduleEvent { .. }
+            | AdvanceEvent { .. }
+            | TransferEvent { .. }
+            | RetireEvent { .. }
             | SetTimer { .. }
             | SetTimerSpeed { .. }
             | ActImmediately

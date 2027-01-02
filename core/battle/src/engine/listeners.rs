@@ -404,6 +404,7 @@ impl<'a, F> Registry<'a, F> {
                 .scheduled_events
                 .iter()
                 .map(|e| e.id.as_str())
+                .chain(mechanics.event_instances.iter().map(|e| e.id.as_str()))
                 .chain(
                     mechanics
                         .opening_battle_event

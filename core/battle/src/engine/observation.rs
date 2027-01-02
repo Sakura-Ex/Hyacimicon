@@ -137,6 +137,7 @@ impl<F: DamageFormula> State<'_, F> {
             };
             axis.push(AxisPosition {
                 id,
+                event: self.visible_event(index),
                 summon_owner: match u.kind() {
                     AxisKind::Summon { owner, .. } => Some(self.public_ids.unit(owner)),
                     _ => None,

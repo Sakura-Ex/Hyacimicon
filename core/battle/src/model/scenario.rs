@@ -580,6 +580,9 @@ define_mechanics! {
         pub skill_overrides: BTreeMap<UnitId, Vec<SkillOverride>>,
         /// 初始待命的独立行动事件。
         pub scheduled_events: Vec<ScheduledEvent>,
+        /// 使用相同动作定义的独立排期，按声明顺序登记在原始事件之后。
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub event_instances: Vec<EventInstance>,
         /// 按 [`EventId::Axis`] 的实例名登记战斗事件配置编号。多个实例可共享编号。
         /// 建场校验名称唯一且已声明。未登记的实例沿用原有监听规则，编号查询返回空。
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
