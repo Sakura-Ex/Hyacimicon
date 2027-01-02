@@ -292,3 +292,50 @@ fn a_named_request_binds_the_form_at_registration_and_rechecks_it_at_delivery() 
         assert_eq!(r.ally_skill_points, if reverted { 4 } else { 3 });
     }
 }
+
+#[test]
+fn ultimate_cost_and_dynamic_payment_are_exclusive_at_setup() {
+    use battle_core::engine::BattleSession;
+    let mut s = charged();
+    s.mechanics
+        .dynamic_values
+        .entry(OWNER)
+        .or_default()
+        .insert("balance".into(), 6.);
+    let mut rule = ResourceDefinition {
+        initial: 0.,
+        dynamic_key: Some("balance".into()),
+        ..s.mechanics.resources[&OWNER].clone()
+    };
+    s.mechanics.resources.insert(OWNER, rule.clone());
+    assert!(
+        matches!(BattleSession::new(&s,1),Err(e) if e.contains("cost")&&e.contains("dynamic_key"))
+    );
+    rule.cost = None;
+    for invalid in [
+        ResourceDefinition {
+            initial: 1.,
+            ..rule.clone()
+        },
+        ResourceDefinition {
+            dynamic_key: Some("absent".into()),
+            ..rule.clone()
+        },
+    ] {
+        s.mechanics.resources.insert(OWNER, invalid);
+        assert!(BattleSession::new(&s, 1).is_err());
+    }
+    s.mechanics.resources.insert(OWNER, rule);
+    s.allies[0]
+        .actions
+        .last_mut()
+        .unwrap()
+        .effects
+        .insert(0, charge(-4.));
+    at_start(&mut s, vec![queue()]);
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, OWNER);
+    assert_eq!(u.ultimate_resource, Some(2.));
+    close(u.dynamic_values[&"balance".into()], 2.);
+    close(state(&r, UnitId(1)).hp, 970.);
+}

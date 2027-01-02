@@ -314,7 +314,8 @@ pub enum TargetArea {
     Splash,
     /// 当前 ContextTarget 及其左右各一格。弹射内可跟随每段落点。
     ContextBlast,
-    /// 仅当前 ContextTarget 左右各一格。
+    /// 仅当前 ContextTarget 左右各一格。归零邻位须在同一延迟死亡窗口中登记才能继续命中。
+    /// 插入动作和独立监听使用自己的窗口。
     ContextSplash,
     /// 事件目标左右相邻的敌人，中心归零时仍按其原格定位。
     EventSplash,

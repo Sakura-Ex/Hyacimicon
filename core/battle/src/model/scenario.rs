@@ -986,7 +986,8 @@ pub struct ResourceDefinition {
     pub promoted_maximum: Option<f64>,
     /// 施放所需余额，须为正数且不超过普通上限。
     pub threshold: f64,
-    /// 施放时支付的点数，须为正数且不超过门槛。无费用时免费施放仍须达到门槛。
+    /// 施放时支付的点数，须为正数且不超过门槛。与 [Self::dynamic_key] 同时设置时建场报错。
+    /// 留空仍检查门槛，动态账户的实际扣款由正文提交。
     pub cost: Option<f64>,
     /// 绑定持有者已声明的动态变量。变量初值须在零至普通上限之间。
     /// 绑定时 `cost` 须为 `None`，扣减由角色效果结算，所有读写共用该变量。
@@ -1033,6 +1034,11 @@ impl Scenario {
 
     pub(crate) fn validate_ultimate_resources(&self) -> Result<(), String> {
         for (id, rule) in &self.mechanics.resources {
+            if rule.cost.is_some() && rule.dynamic_key.is_some() {
+                return Err(format!(
+                    "ultimate resource cost and dynamic_key are mutually exclusive for {id:?}"
+                ));
+            }
             if !rule.maximum.is_finite()
                 || !(0.0..=rule.maximum).contains(&rule.initial)
                 || !(rule.threshold > 0. && rule.threshold <= rule.maximum)
@@ -1048,7 +1054,6 @@ impl Scenario {
             if let Some(key) = &rule.dynamic_key {
                 if key.is_empty()
                     || rule.initial != 0.
-                    || rule.cost.is_some()
                     || !self
                         .mechanics
                         .dynamic_values

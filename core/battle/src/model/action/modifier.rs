@@ -87,6 +87,58 @@ impl Effect {
 /// };
 /// assert!(matches!(mark, Effect::ApplyModifier { target: Target::AllEnemies, .. }));
 /// ```
+///
+/// # 按余量重建并恢复叠层通知
+///
+/// ```
+/// use battle_core::{engine::simulate, model::*};
+/// # let unit = |id, speed| Unit {
+/// #     id: UnitId(id), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+/// #     stats: Stats {
+/// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
+/// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+/// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0., vulnerability: 0.,
+/// #         damage_reduction: 0., independent_multiplier: 1., toughness_broken: true,
+/// #         healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+/// #     },
+/// #     actions: vec![Action {
+/// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+/// #         energy_cost: 0., energy_gain: 0., preselection: None, effects: vec![],
+/// #     }],
+/// # };
+/// # let mut scene = Scenario {
+/// #     mechanics: Mechanics::default(), max_av: 500., max_actions: 1,
+/// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+/// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+/// #     allies: vec![unit(0, 100.), unit(1, 50.)],
+/// #     waves: vec![vec![unit(2, 50.)]],
+/// # };
+/// use battle_core::{expression::Expression, modifiers::{ModifierDefinition, StackMode}};
+/// scene.mechanics.modifier_definitions.insert("mark".into(), ModifierDefinition {
+///     stack_mode: StackMode::AddBySource, max_stacks: 4, lifetime: None, properties: vec![],
+/// });
+/// let apply = |options| Effect::apply_modifier("mark", Target::SelfUnit, options);
+/// for value in [0., -2.] {
+///     scene.allies[0].actions[0].effects = vec![apply(ModifierOptions {
+///         initial_stacks: InitialStacks::Increment, skip_nonpositive_initial: true,
+///         stack_increment: Some(Expression::Constant { value }), ..Default::default()
+///     })];
+///     assert!(simulate(&scene, 1)?.units[0].modifiers.is_empty());
+/// }
+/// let mark = ModifierKey::new("mark");
+/// for event in [mark.on_add(), mark.on_stack()] {
+///     scene.mechanics.register_trigger(Trigger::new(UnitId(0), event, vec![
+///         Effect::Energy { target: Target::SelfUnit, amount: 1. },
+///     ]));
+/// }
+/// scene.allies[0].actions[0].effects = vec![
+///     apply(ModifierOptions { silent: true, ..Default::default() }), apply(Default::default()),
+/// ];
+/// let result = simulate(&scene, 1)?;
+/// assert_eq!(result.units[0].modifiers[0].stacks, 2);
+/// assert_eq!(result.units[0].energy, 1.);
+/// # Ok::<(), String>(())
+/// ```
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "diagnostics", serde(default, deny_unknown_fields))]

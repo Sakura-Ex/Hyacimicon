@@ -39,6 +39,50 @@ pub enum Permission {
     NaturalTurn,
     /// 同时暂停自然计时并拒绝行动提前。状态按施加来源分别登记，最后一项移除后从原距离继续。
     /// 保留场上响应与附伤。有限寿命可按施加者回合或其他仍会发生的事件计时。
+    ///
+    /// # 撤销一个来源后仍暂停
+    ///
+    /// ```
+    /// use battle_core::{engine::simulate, model::*};
+    /// # let unit = |id, speed| Unit {
+    /// #     id: UnitId(id), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+    /// #     stats: Stats {
+    /// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
+    /// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+    /// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0., vulnerability: 0.,
+    /// #         damage_reduction: 0., independent_multiplier: 1., toughness_broken: true,
+    /// #         healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+    /// #     },
+    /// #     actions: vec![Action {
+    /// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+    /// #         energy_cost: 0., energy_gain: 0., preselection: None, effects: vec![],
+    /// #     }],
+    /// # };
+    /// # let mut scene = Scenario {
+    /// #     mechanics: Mechanics::default(), max_av: 500., max_actions: 1,
+    /// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+    /// #     allies: vec![unit(0, 100.), unit(1, 50.)],
+    /// #     waves: vec![vec![unit(2, 50.)]],
+    /// # };
+    /// use battle_core::{expression::Expression, modifiers::{ModifierDefinition, Property, PropertyChange, StackMode}};
+    /// scene.allies[1].initial_hp = 500.;
+    /// scene.mechanics.modifier_definitions.insert("pause".into(), ModifierDefinition {
+    ///     stack_mode: StackMode::AddBySource, max_stacks: 1, lifetime: None,
+    ///     properties: vec![PropertyChange { property: Property::Restrict(Permission::ActionBar),
+    ///         value: Expression::Constant { value: 1. } }],
+    /// });
+    /// for source in [UnitId(0), UnitId(1)] {
+    ///     scene.mechanics.register_trigger(Trigger::new(source, BattleEvent::BattleStart, vec![
+    ///         Effect::apply_modifier("pause", Target::AllyLowestHp, Default::default()),
+    ///     ]));
+    /// }
+    /// scene.allies[0].actions[0].effects = vec![Effect::RevokeModifier { id: "pause".into() }];
+    /// let r = simulate(&scene, 1)?;
+    /// assert_eq!(r.units[1].modifiers.len(), 1);
+    /// assert_eq!(r.units[1].remaining_distance, 10_000.);
+    /// # Ok::<(), String>(())
+    /// ```
     ActionBar,
     /// 禁止持有者与其召唤物拉动其他友方的行动条，仍可拉动自身。
     AdvanceOthers,

@@ -30,6 +30,63 @@ pub struct EventActors {
 /// };
 /// assert_eq!(rules.event_instances.len(), 2);
 /// ```
+///
+/// # 改主后到期或静默撤销
+///
+/// ```
+/// use battle_core::{engine::simulate, model::*};
+/// # let unit = |id, speed| Unit {
+/// #     id: UnitId(id), initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
+/// #     stats: Stats {
+/// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
+/// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
+/// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0., vulnerability: 0.,
+/// #         damage_reduction: 0., independent_multiplier: 1., toughness_broken: true,
+/// #         healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
+/// #     },
+/// #     actions: vec![Action {
+/// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
+/// #         energy_cost: 0., energy_gain: 0., preselection: None, effects: vec![],
+/// #     }],
+/// # };
+/// # let mut scene = Scenario {
+/// #     mechanics: Mechanics::default(), max_av: 500., max_actions: 1,
+/// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
+/// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
+/// #     allies: vec![unit(0, 100.), unit(1, 50.)],
+/// #     waves: vec![vec![unit(2, 50.)]],
+/// # };
+/// let gain = |amount| Effect::Energy { target: Target::SelfUnit, amount };
+/// scene.mechanics.scheduled_events.push(ScheduledEvent {
+///     id: "timer".into(), enemy: false, speed: 100., effects: vec![gain(3.)],
+/// });
+/// scene.mechanics.event_instances.push(EventInstance {
+///     notify_removal: true, ..EventInstance::new("one", "timer")
+/// });
+/// scene.mechanics.register_trigger(Trigger {
+///     subject: Some(UnitId(1).into()), action: Some("one".into()),
+///     ..Trigger::new(UnitId(1), BattleEvent::EventRetired, vec![gain(5.)])
+/// });
+/// let event = EventSelector::Instance("one".into());
+/// for silent in [false, true] {
+///     let mut trial = scene.clone();
+///     trial.mechanics.register_trigger(Trigger::new(UnitId(0), BattleEvent::BattleStart, vec![
+///         Effect::ScheduleEvent { id: "one".into(), delay: Some(0.2) },
+///     ]));
+///     let mut effects = vec![
+///         Effect::TransferEvent { event: event.clone(), owner: Target::SelfUnit, panel: None },
+///     ];
+///     if silent {
+///         effects.push(Effect::RetireEvent { event: event.clone(), silent: true });
+///         effects.push(Effect::RetireEvent { event: event.clone(), silent: false });
+///     }
+///     trial.mechanics.register_trigger(Trigger::new(UnitId(1), BattleEvent::BattleStart, effects));
+///     let r = simulate(&trial, 1)?;
+///     assert_eq!(r.units[0].energy, 0.);
+///     assert_eq!(r.units[1].energy, if silent { 0. } else { 8. });
+/// }
+/// # Ok::<(), String>(())
+/// ```
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "diagnostics", serde(deny_unknown_fields))]

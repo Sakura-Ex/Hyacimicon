@@ -27,6 +27,8 @@
 
 独立充能沿用 `Mechanics::resources` 和 `Effect::UltimateResource`。可用 `Condition::UltimateChargeReady` 检查门槛，`UltimateQueued` 检查付费终结技是否占用名额。入队时核对门槛，出队后复查并按 `ResourceDefinition::cost` 付款一次。`CancelUltimate` 先撤销请求，再发送中止事件。独立余额的写入和扣款均跳过普通能量通知。
 
+固定费用账户设置 `cost`，留空 `dynamic_key`。正文扣款账户设置 `dynamic_key`、`initial: 0`、`cost: None`，变量须已声明且初值在普通上限以内。两项同时设置会在建场时报错。例如门槛 6、正文扣 4，余额从 6 变到 2。
+
 [技能槽与充能测试](../../../core/battle/tests/session/skill_overrides.rs) 逐项核对选招、查价、付款、中断和回退。
 
 ## 跨选段保留待死亡者
@@ -34,6 +36,7 @@
 在施放正文放置 `OpenDeathWindow`，再执行致死攻击。开闭操作可以跨条件分支、临时作用域和连击选段。窗口按本次施放编号和事件深度绑定。后续选段沿用致死帧，插入和独立监听各用自己的判定范围。同一生命池只保留致死的一击，恢复正生命后撤销该记录。单个子列表可继续用 `DeferDeathSettlement`。
 
 - 用 `Condition::TargetLife` 匹配 `UnitLifeState::PendingDeath`。群体遍历时可用 `TargetArea::AllIncludingPendingDeath`，施加标记时打开 `ModifierOptions::include_pending_death`。普通效果仍要求目标存活。
+- `ContextSplash` 取当前中心两侧的邻格。归零邻位仅在登记致死命中的同一窗口内可继续命中，插入动作、独立监听和关闭后的新窗口不能借用该资格。开启待死亡选项仍保留 `HpLost` 自救和变身暂离时的自身状态写入。
 - `CloseDeathWindow` 先取出名单，再按顺序处理救援、保护、死亡和击杀。重复关闭保持原状，中断或收尾时自动补结算。
 - 在 `BeforeIncapacitation` 登记 `AvertDeath { hp }`，按表达式保留正生命，受可回复上限约束。首次救援成功后，后续豁免跳过该次死亡。次数由监听或状态寿命控制。
 - 实例退场通知结束后释放对应的场景监听绑定和时钟。重召取得新实例的计数，复活、转阶段与暂离沿用旧计数。
@@ -47,9 +50,9 @@
 | 操作 | 结算 |
 | --- | --- |
 | `AdvanceEvent` | 用 `EventSelector::Instance` 指定一条轴，或用 `Earliest` 在同模板内按等待时间选择一个，可限定主人。同刻按登记顺序。 |
-| `TransferEvent` | 用目标绑定选择新主人和可选面板。动作事件匹配实例轴，命中与击杀归当前主人。 |
+| `TransferEvent` | 用目标绑定选择新主人和可选面板。动作事件匹配实例轴，命中与击杀归当前主人。省略面板时随新主人切换，其他实例保留原绑定。 |
 | `EventInstance::speed` | 表达式以主人为求值者，在部署、改主和面板提交时读取。`KeepProgress` 保持已走距离，`KeepDeadline` 按新旧速度比换算剩余距离。 |
-| `RetireEvent` | 先撤销本次排期。开启 `notify_removal` 时，正常退场或到期动作结束后向最后的主人派发一次 `EventRetired`，动作名为实例名。`silent` 跳过通知。 |
+| `RetireEvent` | 先撤销本次排期。开启 `notify_removal` 时，正常退场或到期动作结束后向最后的主人派发一次 `EventRetired`，动作名为实例名。`silent: true` 跳过通知，随后重复撤销也不会补发。 |
 
 可以在到期动作或退场监听中撤销形态状态。[独立事件测试](../../../core/battle/tests/event_rules/instances.rs) 核对主人与面板分离、改速、同刻推进、过期排期和静默退场。
 
@@ -73,6 +76,8 @@
 
 要按余量重建，先读出并保存原层数减消耗量的结果，按来源移除，再设置 `initial_stacks: InitialStacks::Increment`、`stack_increment` 和 `skip_nonpositive_initial: true`。同次施加共用一次增量求值，每个持有者分别匹配来源。余量为正时依次通知移除、新建，余量为零或负整数时止于移除，跳过命中判定和结果分支。对已有实例的负增量仍须保留至少一层。
 
+例如从 7 层扣 7 或 9 层后，余量为 0 或 −2，均不新建实例。
+
 [重建测试](../../../core/battle/tests/effects/status_events/rebuild.rs) 覆盖扣减、独立来源、上限、混合接收者和通知顺序。
 
 ## 按来源暂停行动和联动推进
@@ -81,11 +86,13 @@
 
 主人和召唤物同步就绪使用 `Effect::AdvanceWithSummons`。选中主人后，按主人、传统召唤物、在场忆灵的顺序排入同一组。重复选中的轴只入队一次，其他主人的召唤物维持原排期。单独调整传统召唤轴的距离可用 `AdvanceAxes`。
 
+两名来源同时暂停同一单位时，撤销其中一份后仍拒绝提前，期间被拒绝的提前量不累计。
+
 [行动条测试](../../../core/battle/tests/timeline/advance_order/action_bar.rs) 检查双来源撤销、六种全队提前、暂停时附伤、归零后暂停、定时恢复和两组主从的独立排期。
 
 ## 单次静默和按来源撤盾
 
-`ModifierOptions::silent` 仅影响本次成功写入，跳过新增、刷新、叠层、分类和成功通知。写入数值、结果分支、即时寿命步进和真实移除仍按原顺序执行。下一次普通施加恢复通知。通过 `ApplyModifier` 和 `stack_increment` 指定本次静默叠层。
+`ModifierOptions::silent` 仅影响本次成功写入，跳过新增、刷新、叠层、分类和成功通知。写入数值、结果分支、即时寿命步进和真实移除仍按原顺序执行。静默新建一层，下一次普通施加后为两层，派发正常叠层通知。通过 `ApplyModifier` 和 `stack_increment` 指定本次静默叠层。
 
 `Effect::ClearShieldLayers { source, layer_key, target }` 先解析施加者身份，再从各持盾者的个人盾层移除匹配项。`Some(key)` 匹配 `LayeredShield` 的同源同键层，`None` 还包括该来源的普通盾。保留其他来源的余额、开场盾和队伍共享盾。提前撤回会同步面板，破盾和到期事件分别留给伤害耗尽与自然计时。
 

@@ -961,7 +961,8 @@ pub enum Effect {
     },
     /// 保存本次实际选中的中心与按阵位排列的副目标。再次调用会重新选人。
     /// 使用 [TargetArea::SkillTargets] 遍历原名单，不消耗额外的初选随机数。
-    /// 省略此步骤时取起手主目标及首次实际展开的选区。
+    /// [Action::preselection] 在 [BattleEvent::BeforeSkillUse] 前冻结，正文执行此效果后才覆盖名单。
+    /// 两者均省略时取起手主目标及首次实际展开的选区。
     CaptureSkillTargets {
         /// 依当前场上单位和本场随机流选取。
         selection: TargetSelection,
