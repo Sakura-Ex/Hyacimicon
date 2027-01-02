@@ -54,11 +54,15 @@ pub(in crate::engine) struct Pending {
 /// 一条请求独享入队时的身份和目标。恢复点只引用施放编号，脚本游标始终由调用者持有。
 #[derive(Clone)]
 pub(in crate::engine) struct InsertOrigin {
-    pub(in crate::engine) requester: UnitId,
-    pub(in crate::engine) attacker: Option<UnitId>,
+    pub(in crate::engine) requester: UnitLife,
+    pub(in crate::engine) performer: Option<UnitLife>,
+    pub(in crate::engine) selected: Option<UnitLife>,
+    pub(in crate::engine) rescue: Option<u64>,
+    pub(in crate::engine) arguments: Vec<(crate::variables::VariableId, f64)>,
+    pub(in crate::engine) attacker: Option<UnitLife>,
     pub(in crate::engine) attack: Option<u64>,
     pub(in crate::engine) resume: Option<u64>,
-    pub(in crate::engine) primary: Option<UnitId>,
+    pub(in crate::engine) primary: Option<UnitLife>,
     pub(in crate::engine) targets: Arc<[UnitLife]>,
 }
 
@@ -128,16 +132,25 @@ impl<F: DamageFormula> State<'_, F> {
                 .collect()
         });
         Arc::new(InsertOrigin {
-            requester,
-            primary,
+            requester: self.unit_life(requester),
+            performer: None,
+            selected: None,
+            rescue: None,
+            arguments: vec![],
+            primary: bound
+                .map(|i| self.unit_life(i))
+                .or_else(|| skill.and_then(|s| s.primary))
+                .or_else(|| primary.map(|i| self.unit_life(i))),
             targets,
             resume: self.cast.id,
             attack: attack.map(|a| a.id),
-            attacker: attack.and_then(|_| {
-                self.attack
-                    .owner()
-                    .or_else(|| self.event.source.and_then(Source::unit))
-            }),
+            attacker: attack
+                .and_then(|_| {
+                    self.attack
+                        .owner()
+                        .or_else(|| self.event.source.and_then(Source::unit))
+                })
+                .map(|i| self.unit_life(i)),
         })
     }
 

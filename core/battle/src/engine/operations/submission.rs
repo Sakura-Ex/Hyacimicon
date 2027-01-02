@@ -72,7 +72,13 @@ impl<'a> PlannedAction<'a> {
         } else {
             state.opening_window(actor, action)
         };
-        if window.retains(target) {
+        if window.retains(target)
+            && self
+                .insert_origin
+                .as_ref()
+                .and_then(|i| i.selected)
+                .is_none_or(|life| life.same_life(state))
+        {
             return Ok(Some(target));
         }
         match self.origin {
@@ -259,6 +265,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
         plan: PlannedAction<'a>,
     ) -> Result<Delivery<'a>, String> {
         let BoundOperation { actor, action } = plan.op;
+        if plan
+            .insert_origin
+            .as_ref()
+            .and_then(|o| o.performer)
+            .is_some_and(|life| !life.living(self))
+        {
+            return Ok(Delivery::Cancelled);
+        }
         if !self.available_slot(&plan)? {
             if matches!(
                 plan.origin,
@@ -346,11 +360,29 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 if let Some(i) = watch {
                     self.listeners.persistent[i].running = true;
                 }
-                let result = self.cast_slot(cast);
+                let result = self.with_insert_context(actor, cast.opening.origin.clone(), |s| {
+                    if plan.definition.kind == ActionKind::FollowUp {
+                        if let Some(condition) = s
+                            .selection(actor, action)
+                            .ability
+                            .and_then(|rule| rule.condition.as_ref())
+                        {
+                            if !s.with_bound_target(cast.primary, |s| {
+                                s.condition(actor, condition)
+                            })? {
+                                return Ok(None);
+                            }
+                        }
+                    }
+                    s.cast_slot(cast).map(Some)
+                });
                 if let Some(i) = watch {
                     self.listeners.persistent[i].running = false;
                 }
-                result?
+                let Some(start) = result? else {
+                    return Ok(Delivery::Cancelled);
+                };
+                start
             }
         };
         Ok(Delivery::Cast {

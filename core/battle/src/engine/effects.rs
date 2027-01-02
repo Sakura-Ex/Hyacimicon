@@ -2266,7 +2266,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 action: ref id,
                 target,
             } => self.request_operation(actor, action, kind, id.as_deref(), target)?,
-            RequestAttackInsert { action: ref id } => self.request_attack_insert(actor, id)?,
+            RequestAttackInsert {
+                action: ref id,
+                performer,
+                primary,
+                ref arguments,
+            } => self.request_attack_insert(actor, action, id, performer, primary, arguments)?,
             ResolveAttackInserts => self.resolve_attack_inserts(actor)?,
             RequestLinkedFollowUp {
                 memosprite,

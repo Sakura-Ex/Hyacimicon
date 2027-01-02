@@ -149,9 +149,7 @@ fn an_insert_cannot_borrow_the_parents_pending_targets() {
         ..Trigger::new(
             UnitId(0),
             BattleEvent::Hit,
-            vec![Effect::RequestAttackInsert {
-                action: "another".into(),
-            }],
+            vec![Effect::request_attack_insert("another")],
         )
     });
     s.mechanics.triggers.push(Trigger {

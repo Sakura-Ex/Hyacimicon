@@ -44,11 +44,12 @@ impl InsertActionRule {
 }
 
 impl InsertAbilityRule {
-    /// 带独立条件的能力只适用于纯效果。其余能力档位也供追击和额外战技使用。
+    /// 救援使用纯效果。追击和纯效果均支持出队条件。
     pub(super) fn accepts(&self, kind: ActionKind) -> bool {
         kind == ActionKind::InsertEffects
-            || (self.condition.is_none()
-                && matches!(kind, ActionKind::FollowUp | ActionKind::Skill))
+            || (self.priority != crate::model::InsertAbilityPriority::ReviveAlly
+                && (kind == ActionKind::FollowUp
+                    || self.condition.is_none() && kind == ActionKind::Skill))
     }
 }
 

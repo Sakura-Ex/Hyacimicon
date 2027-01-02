@@ -407,7 +407,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | RequestOrdered { action, .. }
                 | CancelOrdered { action }
                 | RequestAreaSkill { action }
-                | RequestAttackInsert { action }
+                | RequestAttackInsert { action, .. }
                 | RequestUniqueFollowUp { action, .. }
                 | RequestLinkedFollowUp { action, .. }
                 | RequestFollowUpOnAllyAttack { action }
@@ -426,6 +426,11 @@ impl<'a, 'i> References<'a, 'i> {
                 _ => {}
             }
             match e {
+                RequestAttackInsert { arguments, .. } => {
+                    for value in arguments.values() {
+                        self.expression(value);
+                    }
+                }
                 WithCommittedHit { effect, .. }
                     if effect.outcome_kind() != Some(crate::model::OutcomeKind::Damage) =>
                 {

@@ -774,7 +774,9 @@ pub enum InsertAbilityPriority {
     RecoverSelf = super::priority::InsertAbility::RecoverSelf as u32,
     /// 自身生命回复。
     HealSelf = super::priority::InsertAbility::HealSelf as u32,
-    /// 救援队友，包括群体治疗。
+    /// 纯效果在待死亡窗口内救援原队友，先于 [Self::HealAlly]。用 [Effect::AvertDeath] 恢复生命。
+    ReviveAlly = super::priority::InsertAbility::ReviveAlly as u32,
+    /// 队友治疗，包括群体治疗。
     HealAlly = super::priority::InsertAbility::HealAlly as u32,
     /// 敌人入场战吼。
     EnemyBattleCry = super::priority::InsertAbility::EnemyBattleCry as u32,
@@ -818,7 +820,7 @@ pub struct InsertAbilityRule {
     /// 纯效果检查施放者的方式，默认要求可以行动。
     #[cfg_attr(feature = "diagnostics", serde(default))]
     pub permission: InsertPermission,
-    /// 纯效果在出队和开始通知后复查的条件。持续监听还在申请时检查，届时可能尚未选人。
+    /// 追击在出队绑定实际中心后复查，纯效果在出队和开始通知后复查。持续监听还在申请时检查，届时可能尚未选人。
     #[cfg_attr(
         feature = "diagnostics",
         serde(default, skip_serializing_if = "Option::is_none")

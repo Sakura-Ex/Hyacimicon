@@ -421,6 +421,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if !self.can_insert_effects(actor, index)? {
             return Ok(());
         }
+        if self.rescue_ability(actor, index) {
+            let primary =
+                self.effect_values(actor, id.into())
+                    .unit_binding(actor, target, Some("rescue"))?;
+            return self.enqueue(Pending::for_action(
+                actor,
+                RequestKind::InsertEffects,
+                index,
+                primary,
+            ));
+        }
         let mut targets = self.targets(actor, id.into(), target)?;
         let primary = match targets.as_mut_slice() {
             [] => return Ok(()),

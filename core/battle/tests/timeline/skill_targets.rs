@@ -215,9 +215,7 @@ fn the_first_hit_already_carries_both_ordered_neighbors_into_the_queue() {
         ..Trigger::new(
             OBSERVER,
             BattleEvent::Hit,
-            vec![Effect::RequestAttackInsert {
-                action: "inspect".into(),
-            }],
+            vec![Effect::request_attack_insert("inspect")],
         )
     });
     let r = simulate(&s, 53).unwrap();

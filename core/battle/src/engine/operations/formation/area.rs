@@ -259,7 +259,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .insert
                         .as_ref()
                         .ok_or("missing insert targets")?
-                        .primary,
+                        .primary
+                        .map(state::UnitLife::id),
                     1,
                 );
                 C::InsertList

@@ -208,6 +208,9 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
             )?;
         }
         let zero = loss > 0. && after == 0.;
+        if zero {
+            unit.zero_serial += 1;
+        }
         unit.pending_zero |= zero;
         self.changed_pool(pool);
         Ok(zero)

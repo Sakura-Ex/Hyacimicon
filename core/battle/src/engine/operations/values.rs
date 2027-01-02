@@ -190,9 +190,27 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
                 .and_then(|s| s.primary)
                 .filter(|life| life.same_life(self))
                 .map(state::UnitLife::id),
-            Target::InsertRequester => self.cast.insert.as_ref().map(|i| i.requester),
-            Target::InsertAttacker => self.cast.insert.as_ref().and_then(|i| i.attacker),
-            Target::InsertPrimary => self.cast.insert.as_ref().and_then(|i| i.primary),
+            Target::InsertRequester => self
+                .cast
+                .insert
+                .as_ref()
+                .map(|i| i.requester)
+                .filter(|life| life.same_life(self))
+                .map(state::UnitLife::id),
+            Target::InsertAttacker => self
+                .cast
+                .insert
+                .as_ref()
+                .and_then(|i| i.attacker)
+                .filter(|life| life.same_life(self))
+                .map(state::UnitLife::id),
+            Target::InsertPrimary => self
+                .cast
+                .insert
+                .as_ref()
+                .and_then(|i| i.primary)
+                .filter(|life| life.same_life(self))
+                .map(state::UnitLife::id),
             Target::AbilityTarget | Target::AbilityTargetMemosprite => {
                 let bound = self.ability_target()?;
                 // 先核对技能选中的主人，再取其当前忆灵。

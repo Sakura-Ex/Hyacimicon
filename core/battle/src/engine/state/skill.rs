@@ -27,7 +27,9 @@ impl<F: DamageFormula> State<'_, F> {
         let primary = self.bound_target();
         let skill = SkillSnapshot {
             attacker: actor,
-            trigger: insert.as_ref().map_or(actor, |origin| origin.requester),
+            trigger: insert
+                .as_ref()
+                .map_or(actor, |origin| origin.requester.id()),
             flags: 0,
             attack: None,
             primary: primary.map(|i| self.unit_life(i)),

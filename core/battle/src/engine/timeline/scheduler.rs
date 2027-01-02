@@ -612,6 +612,14 @@ impl<F: DamageFormula> State<'_, F> {
         if request.origin.is_none() {
             request.origin = Some(self.capture_insert(actor, target));
         }
+        if request.kind == RequestKind::InsertEffects
+            && request
+                .action
+                .is_some_and(|id| self.rescue_ability(actor, id))
+            && !self.bind_rescue(&mut request)
+        {
+            return Ok(false);
+        }
         self.queue_pending(request, turn);
         if let Some(id) = queued {
             self.dispatch_action_event(event, actor.into(), id.into(), target)?;

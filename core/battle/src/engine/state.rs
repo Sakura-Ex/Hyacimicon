@@ -383,6 +383,7 @@ pub(super) struct CombatUnit<'a> {
     pub(super) absent: bool,
     /// 归零后等待保命结算。恢复或进入无法战斗即清除，避免嵌套伤害重复结算。
     pub(super) pending_zero: bool,
+    pub(super) zero_serial: u64,
     /// Most recent photo mark, stored by runtime instance.
     pub(super) reporter_killer: Option<UnitId>,
     /// 公开战斗记录中的入场位置，退场后仍保留。待入场单位和独立事件没有位置。
@@ -613,6 +614,7 @@ impl<'a> CombatUnit<'a> {
             spec,
             absent: false,
             pending_zero: false,
+            zero_serial: 0,
             reporter_killer: None,
             entry: None,
         }

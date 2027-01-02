@@ -39,9 +39,7 @@ fn queue(scene: &mut Scenario, event: BattleEvent, action: &str, uses: u32) {
         ..Trigger::new(
             UnitId(1),
             event,
-            vec![Effect::RequestAttackInsert {
-                action: action.into(),
-            }],
+            vec![Effect::request_attack_insert(action)],
         )
     });
 }
@@ -409,4 +407,221 @@ fn inline_ability_keeps_one_attack_across_repeated_target_lists() {
         close(target.hp, hp);
         close(target.energy, 2.);
     }
+}
+
+#[test]
+fn delegated_requests_keep_each_center_and_argument_in_both_windows() {
+    use battle_core::{dynamic_scope::DynamicScope, variables::VariableId};
+    for checkpoint in [true, false] {
+        for pure in [false, true] {
+            let mut body = vec![damage(1., Target::AbilityTarget)];
+            if checkpoint {
+                body.push(Effect::ResolveAttackInserts);
+            }
+            let mut s = battle(body);
+            let owner = UnitId(0);
+            let target = Target::ContextTarget;
+            let request = |value| Effect::WithTargets {
+                selection: TargetSelection {
+                    area: TargetArea::Slot {
+                        row: BattleRow::Front,
+                        slot: 1,
+                    },
+                    ..TargetSelection::new(TargetSide::Opposing)
+                },
+                effects: vec![Effect::RequestAttackInsert {
+                    action: "relay".into(),
+                    performer: Some(Target::ActionCaster),
+                    primary: Some(target),
+                    arguments: [(0, E::Constant { value })].into(),
+                }],
+            };
+            s.mechanics.register_trigger(Trigger {
+                action: Some("series".into()),
+                ..Trigger::new(UnitId(1), BattleEvent::Hit, vec![request(2.), request(7.)])
+            });
+            s.mechanics
+                .dynamic_values
+                .entry(owner)
+                .or_default()
+                .insert("digits".into(), 0.);
+            let mut relay = Action::insert_effects(
+                "relay",
+                vec![
+                    write(
+                        "digits",
+                        E::Add {
+                            left: E::Multiply {
+                                left: E::Variable {
+                                    key: "digits".into(),
+                                }
+                                .into(),
+                                right: E::Constant { value: 10. }.into(),
+                            }
+                            .into(),
+                            right: E::ScopedVariable {
+                                scope: DynamicScope::Ability,
+                                id: VariableId::new(0),
+                            }
+                            .into(),
+                        },
+                    ),
+                    write(
+                        "old",
+                        E::Instance {
+                            target: Target::InsertPrimary,
+                        },
+                    ),
+                    write(
+                        "requester",
+                        E::Instance {
+                            target: Target::InsertRequester,
+                        },
+                    ),
+                    damage(3., Target::AbilityTarget),
+                ],
+            );
+            if !pure {
+                relay.kind = ActionKind::FollowUp;
+            }
+            s.allies[0].actions.push(relay);
+            let r = simulate(&s, 17).unwrap();
+            let v = &state(&r, owner).dynamic_values;
+            close(v[&"digits".into()], 27.);
+            close(v[&"old".into()], 3.);
+            close(v[&"requester".into()], 2.);
+            close(state(&r, UnitId(3)).hp, 994.);
+        }
+    }
+}
+
+#[test]
+fn failed_compound_check_aborts_then_releases_the_slot() {
+    for pure in [false, true] {
+        for checkpoint in [false, true] {
+            let mut body = vec![damage(1., Target::AbilityTarget)];
+            if checkpoint {
+                body.push(Effect::ResolveAttackInserts);
+            }
+            let mut s = battle(body);
+            let owner = UnitId(1);
+            let mut reply = Action::insert_effects(
+                "reply",
+                vec![append(2.), damage(3., Target::AbilityTarget)],
+            );
+            if !pure {
+                reply.kind = ActionKind::FollowUp;
+            }
+            s.allies[1].actions.push(reply);
+            let buff = war_buff(&mut s, "ready", &[]);
+            s.mechanics
+                .set_insert_ability_priority(owner, "reply", InsertAbilityPriority::Attack)
+                .condition = Some(Condition::All {
+                conditions: vec![
+                    Condition::TargetLife {
+                        target: Target::AbilityTarget,
+                        state: UnitLifeState::Alive,
+                    },
+                    Condition::HasModifier {
+                        target: Target::SelfUnit,
+                        id: "ready".into(),
+                    },
+                ],
+            });
+            queue(&mut s, BattleEvent::Hit, "reply", 1);
+            let abort = if pure {
+                BattleEvent::InsertEffectsAbort
+            } else {
+                BattleEvent::InsertActionAbort
+            };
+            s.mechanics.register_trigger(Trigger {
+                uses: 1,
+                ..Trigger::new(
+                    owner,
+                    abort,
+                    vec![
+                        append(1.),
+                        buff,
+                        Effect::Request {
+                            kind: if pure {
+                                RequestKind::InsertEffects
+                            } else {
+                                RequestKind::FollowUp
+                            },
+                            action: Some("reply".into()),
+                            target: if pure {
+                                Target::EventTarget
+                            } else {
+                                Target::SelfUnit
+                            },
+                        },
+                    ],
+                )
+            });
+            let r = simulate(&s, 17).unwrap();
+            close(state(&r, owner).dynamic_values[&"order".into()], 12.);
+            close(state(&r, UnitId(2)).hp, 26.);
+        }
+    }
+}
+
+#[test]
+fn rescue_precedes_healing_and_requires_a_pending_ally() {
+    let mut s = battle(vec![
+        Effect::OpenDeathWindow,
+        damage(1200., Target::AbilityTarget),
+        Effect::ResolveAttackInserts,
+        Effect::CloseDeathWindow,
+    ]);
+    let owner = UnitId(3);
+    s.mechanics
+        .dynamic_values
+        .entry(owner)
+        .or_default()
+        .insert("order".into(), 0.);
+    for (id, priority, effects) in [
+        ("heal", InsertAbilityPriority::HealAlly, vec![append(8.)]),
+        (
+            "rescue",
+            InsertAbilityPriority::ReviveAlly,
+            vec![
+                append(5.),
+                Effect::AvertDeath {
+                    hp: E::Constant { value: 100. },
+                },
+            ],
+        ),
+    ] {
+        s.waves[0][1]
+            .actions
+            .push(Action::insert_effects(id, effects));
+        s.mechanics.set_insert_ability_priority(owner, id, priority);
+        s.mechanics.register_trigger(Trigger {
+            action: Some("series".into()),
+            ..Trigger::new(
+                owner,
+                BattleEvent::Hit,
+                vec![Effect::request_attack_insert(id)],
+            )
+        });
+    }
+    let r = simulate(&s, 17).unwrap();
+    close(state(&r, owner).dynamic_values[&"order".into()], 58.);
+    close(state(&r, UnitId(2)).hp, 100.);
+    // 已经恢复的同一条生命不能再次领取第二次救援。
+    s.mechanics.register_trigger(Trigger {
+        action: Some("series".into()),
+        ..Trigger::new(
+            owner,
+            BattleEvent::Hit,
+            vec![Effect::request_attack_insert("rescue")],
+        )
+    });
+    s.mechanics.register_trigger(Trigger::new(
+        owner,
+        BattleEvent::InsertEffectsAbort,
+        vec![append(1.)],
+    ));
+    let r = simulate(&s, 17).unwrap();
+    close(state(&r, owner).dynamic_values[&"order".into()], 518.);
 }

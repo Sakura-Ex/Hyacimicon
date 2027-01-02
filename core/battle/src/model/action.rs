@@ -1839,8 +1839,17 @@ pub enum Effect {
     /// 出队时按该动作的选人规则复查主目标，失效时重新选择，无合法目标时取消。
     /// 使用 [BattleEvent::Hit] 逐击响应，使用 [BattleEvent::AttackCompleted] 每次攻击响应一次。
     RequestAttackInsert {
-        /// 本人动作表中唯一的追击或纯效果标识。
+        /// 执行者动作表中唯一的追击或纯效果标识。
         action: String,
+        /// 入队时解析单个存活执行者，默认由申请者执行。缺席时跳过。
+        #[cfg_attr(feature="diagnostics",serde(default))]
+        performer:Option<Target>,
+        /// 入队时另选实际中心，原中心仍由 [Target::InsertPrimary] 引用。
+        #[cfg_attr(feature="diagnostics",serde(default))]
+        primary:Option<Target>,
+        /// 在申请者上下文求值，按槽号注入执行者本次 Ability 临时帧。
+        #[cfg_attr(feature="diagnostics",serde(default))]
+        arguments:std::collections::BTreeMap<u16,Expression>,
     },
     /// 在施放正文按插入能力优先级结清本次施放登记的 [Self::RequestAttackInsert]。
     /// 可放在临时作用域、内联能力和条件分支中。结算点位于各次完整命中段之间。
@@ -1850,7 +1859,7 @@ pub enum Effect {
     /// ```
     /// use battle_core::model::{BattleEvent, Effect, Trigger, UnitId};
     /// let on_end = Trigger::new(UnitId(1), BattleEvent::AttackCompleted,
-    ///     vec![Effect::RequestAttackInsert { action: "reply".into() }]);
+    ///     vec![Effect::request_attack_insert("reply")]);
     /// assert_eq!(on_end.event, BattleEvent::AttackCompleted);
     /// ```
     #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
@@ -2666,6 +2675,16 @@ impl Action {
 }
 
 impl Effect {
+    /// 用申请者和原中心登记无参数的攻击插入。自定义落点和实参见 [Self::RequestAttackInsert]。
+    pub fn request_attack_insert(action: impl Into<String>) -> Self {
+        Self::RequestAttackInsert {
+            action: action.into(),
+            performer: None,
+            primary: None,
+            arguments: Default::default(),
+        }
+    }
+
     /// 构造以执行者本人为主目标的纯效果请求。
     ///
     /// `action` 填写本人动作表中 [`Action::insert_effects`] 创建的能力标识。

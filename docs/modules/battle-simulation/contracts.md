@@ -13,6 +13,12 @@
 
 [插入测试](../../../core/battle/tests/timeline/attack_inserts.rs) 覆盖三段命中、次数限制、优先级、死亡后重选、内联能力、跨层恢复和动作间执行。
 
+用 `Effect::request_attack_insert(name)` 沿用本人和原中心。`RequestAttackInsert` 的 `performer` 和 `primary` 可分别指定一个执行者和新中心。入队时在申请者上下文解析，缺席时跳过，执行者使用自己的动作表和优先级。原中心仍可通过 `InsertPrimary` 查询。执行者换命后原请求失效，普通中心失效时按动作规则重选。
+
+`arguments` 在申请时求值，按槽号写入本次执行者的 `DynamicScope::Ability` 帧。两次入队各自保存数值，返回时释放。`InsertAbilityRule::condition` 在实际中心绑定后检查，纯效果在开始通知后再检查。失败时先释放名额，再发 `InsertActionAbort` 或 `InsertEffectsAbort`。
+
+`ReviveAlly`（55）供纯效果在同一次归零期间救援队友，排在 `HealAlly`（58）之前。受击一方可在 `Hit` 申请，由攻击者在延迟死亡窗口关闭前执行 `ResolveAttackInserts`。用 `AvertDeath` 恢复生命。患者已恢复、退场或再次归零时，旧请求中止。该档位沿用执行者权限，不延长待死亡窗口。
+
 ## 按状态切换技能和费用
 
 在 `Mechanics::skill_overrides` 按单位登记 `SkillOverride`。用原动作名指定 `slot`，用 `modifier` 指定持有者身上的状态。替代动作 `replacement` 必须是同类的另一项唯一主动技能。每个替代项归属一个原槽，建场时拒绝链式替换。菜单沿用原槽次序，命名查询和申请解析到当前形态。排队后形态失效会中止已绑定动作。

@@ -13,7 +13,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
         primary: Option<UnitId>,
     ) -> Result<bool, String> {
         let skill = self.units[actor].spec.actions.get(action);
-        if primary
+        if self.rescue_ability(actor, action) {
+            let Some(life) = self.cast.insert.as_ref().and_then(|i| i.selected) else {
+                return Ok(false);
+            };
+            let patient = &self.units[life.pool()];
+            if primary != Some(life.id())
+                || !life.same_life(self)
+                || patient.ally != self.units[actor].ally
+                || !self.pending_target_on_field(life.id())
+                || self.cast.insert.as_ref().and_then(|i| i.rescue) != Some(patient.zero_serial)
+            {
+                return Ok(false);
+            }
+        } else if primary
             .is_some_and(|i| i != actor && !self.can_use_bound_target(actor, (&skill.id).into(), i))
         {
             return Ok(false);
@@ -34,8 +47,62 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         request: Pending,
     ) -> Result<(), String> {
-        let outer = std::mem::replace(&mut self.cast.insert, request.origin.clone());
-        let result = self.run_insert_effects(request);
+        self.with_insert_context(request.actor, request.origin.clone(), |s| {
+            s.run_insert_effects(request)
+        })
+    }
+
+    pub(in crate::engine) fn rescue_ability(&self, actor: UnitId, action: ActionId) -> bool {
+        self.selection(actor, action)
+            .ability
+            .is_some_and(|rule| rule.priority == crate::model::InsertAbilityPriority::ReviveAlly)
+    }
+
+    /// 救援只绑定本次归零。即使同一条生命再次归零，也要重新申请。
+    pub(in crate::engine) fn bind_rescue(&self, request: &mut Pending) -> bool {
+        let Some(target) = request.primary_target else {
+            return false;
+        };
+        let Some(origin) = request.origin.as_mut() else {
+            return false;
+        };
+        let snapshot = std::sync::Arc::make_mut(origin);
+        let life = snapshot.selected.unwrap_or_else(|| self.unit_life(target));
+        if life.id() != target
+            || !life.same_life(self)
+            || !self.pending_target_on_field(target)
+            || self.units[life.pool()].ally != self.units[request.actor].ally
+        {
+            return false;
+        }
+        snapshot.selected = Some(life);
+        snapshot.rescue = Some(self.units[life.pool()].zero_serial);
+        true
+    }
+
+    pub(super) fn with_insert_context<T>(
+        &mut self,
+        actor: UnitId,
+        origin: Option<std::sync::Arc<state::InsertOrigin>>,
+        run: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let Some(origin) = origin else {
+            return run(self);
+        };
+        let outer = self.cast.insert.replace(origin.clone());
+        let scoped = !origin.arguments.is_empty();
+        let scope = crate::dynamic_scope::DynamicScope::Ability;
+        if scoped {
+            self.dynamic_scopes.push(actor, scope);
+        }
+        let result = origin
+            .arguments
+            .iter()
+            .try_for_each(|&(id, value)| self.dynamic_scopes.set(actor, scope, id, value))
+            .and_then(|()| run(self));
+        if scoped {
+            self.dynamic_scopes.pop();
+        }
         self.cast.insert = outer;
         result
     }
@@ -45,11 +112,26 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let action = request.action.ok_or("missing inserted effect action")?;
         let skill = self.units[actor].spec.actions.get(action);
         let watched = self.request_watch(&request);
+        let rescue = self.rescue_ability(actor, action);
+        if request
+            .origin
+            .as_ref()
+            .and_then(|o| o.performer)
+            .is_some_and(|life| !life.living(self))
+        {
+            return self.dispatch_action_event(
+                BattleEvent::InsertEffectsAbort,
+                actor.into(),
+                (&skill.id).into(),
+                request.primary_target,
+            );
+        }
         // 预先绑定的实例也传给中止监听。名单型请求到出队时才选人。
         let primary = match (
             request.primary_target,
             watched.and_then(|w| self.listeners.persistent[w].ordered),
         ) {
+            (target, _) if rescue => target,
             (None, Some(i)) => self.ordered_target(i, None)?,
             (target, None) if request.target_policy == TargetPolicy::FromAttack => {
                 if !self.can_insert_effects(actor, action)?
@@ -62,7 +144,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         target,
                     );
                 }
-                let retained = target.filter(|&i| self.opening_window(actor, action).retains(i));
+                let retained = target.filter(|&i| {
+                    request
+                        .origin
+                        .as_ref()
+                        .and_then(|o| o.selected)
+                        .is_none_or(|life| life.living(self))
+                        && self.opening_window(actor, action).retains(i)
+                });
                 self.bind_opening(actor, action, retained)?.0
             }
             (target, _) => target,
@@ -89,7 +178,19 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 state.record_resolution(Some(actor), &skill.id)?;
                 state.listeners.persistent[index].running = true;
             }
-            state.apply_effects(actor, (&skill.id).into(), &skill.effects)?;
+            let outer = if rescue { state.reaction.take() } else { None };
+            if rescue {
+                let recipient = state.hp_recipient(primary.ok_or("missing rescue recipient")?);
+                state.reaction = Some(Reaction::Prevention {
+                    recipient,
+                    form_heal: None,
+                });
+            }
+            let applied = state.apply_effects(actor, (&skill.id).into(), &skill.effects);
+            if rescue {
+                state.reaction = outer;
+            }
+            applied?;
             Ok::<_, String>(BattleEvent::InsertEffectsFinish)
         });
         if let Some(index) = watched {
@@ -117,13 +218,32 @@ impl<'a, F: DamageFormula> State<'a, F> {
 impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn request_attack_insert(
         &mut self,
-        actor: UnitId,
+        requester: UnitId,
+        source: EffectOrigin<'_>,
         name: &str,
+        performer: Option<Target>,
+        primary: Option<Target>,
+        arguments: &std::collections::BTreeMap<u16, crate::expression::Expression>,
     ) -> Result<(), String> {
-        let origin = self.capture_insert(actor, None);
+        let mut origin = self.capture_insert(requester, None);
         if origin.attack.is_none() {
             return Err("attack insert requires an attack instance".into());
         }
+        let single = |state: &mut Self, target| -> Result<Option<UnitId>, String> {
+            match state.targets(requester, source, target)?.as_slice() {
+                [] => Ok(None),
+                [i] => Ok(Some(*i)),
+                _ => Err("attack insert needs one unit".into()),
+            }
+        };
+        let actor = if let Some(target) = performer {
+            let Some(id) = single(self, target)? else {
+                return Ok(());
+            };
+            id
+        } else {
+            requester
+        };
         let table = self.action_table(actor);
         let action = Self::request_action_index(
             table,
@@ -137,7 +257,31 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             RequestKind::FollowUp
         };
-        let primary = origin.primary;
+        let rescue = self.rescue_ability(actor, action);
+        let snapshot = std::sync::Arc::make_mut(&mut origin);
+        snapshot.performer = Some(self.unit_life(actor));
+        snapshot.selected = if let Some(target) = primary {
+            let selected = if rescue {
+                self.effect_values(requester, source).unit_binding(
+                    requester,
+                    target,
+                    Some("rescue"),
+                )?
+            } else {
+                single(self, target)?
+            };
+            let Some(id) = selected else { return Ok(()) };
+            Some(self.unit_life(id))
+        } else {
+            snapshot.primary
+        };
+        let primary = snapshot.selected.map(state::UnitLife::id);
+        for (&slot, value) in arguments {
+            snapshot.arguments.push((
+                crate::variables::VariableId::new(slot),
+                self.effect_value(requester, source, value)?,
+            ));
+        }
         self.enqueue(Pending {
             origin: Some(origin),
             target_policy: TargetPolicy::FromAttack,
