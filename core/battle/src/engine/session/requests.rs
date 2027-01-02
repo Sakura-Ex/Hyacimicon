@@ -67,26 +67,6 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         self.decide_or_pause(Some(turn), automatic)
     }
 
-    /// 已出队的请求失效后允许监听清理准备状态。保留原动作名，避免开始监听换表后误认新技能。
-    fn abort_insert_action(
-        &mut self,
-        actor: UnitId,
-        skill: Option<&Action>,
-        target: Option<UnitId>,
-    ) -> Result<(), String> {
-        let event = BattleEvent::InsertActionAbort;
-        if !self.state.listeners.observes(event) {
-            return Ok(());
-        }
-        match skill {
-            Some(action) => {
-                self.state
-                    .dispatch_action_event(event, actor.into(), (&action.id).into(), target)
-            }
-            None => self.state.dispatch(event, Some(actor), None),
-        }
-    }
-
     /// 预选和现场选招共用开始事件。开始后失去行动资格的回合仍需配对收尾。
     fn begin_extra_turn(
         &mut self,
@@ -111,7 +91,7 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             trace!(self.state, "request_invalid", actor, None);
         }
         if self.state.can_start_action() && policy != TargetPolicy::ResumeTurn {
-            self.abort_insert_action(
+            self.state.abort_insert_action(
                 actor,
                 selected.map(PlannedAction::definition),
                 selected.and_then(PlannedAction::target),
@@ -157,7 +137,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             let skill = request
                 .action
                 .map(|slot| self.state.action_table(actor).get(slot));
-            return self.abort_insert_action(actor, skill, request.primary_target);
+            return self
+                .state
+                .abort_insert_action(actor, skill, request.primary_target);
         }
 
         let Some(action) = request.action else {
@@ -175,7 +157,9 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
         }
         let Some(plan) = self.state.plan_request(&request)? else {
             let skill = self.state.action_table(actor).get(action);
-            return self.abort_insert_action(actor, Some(skill), request.primary_target);
+            return self
+                .state
+                .abort_insert_action(actor, Some(skill), request.primary_target);
         };
         if kind == RequestKind::ExtraTurn {
             let Some(turn) = self.begin_extra_turn(actor, policy, Some(&plan), cancel)? else {
@@ -211,7 +195,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
             } => {
                 if turn.is_none() {
                     if let CastStart::Invalidated(target) = start {
-                        self.abort_insert_action(actor, Some(skill), primary.or(target))?;
+                        self.state
+                            .abort_insert_action(actor, Some(skill), primary.or(target))?;
                     }
                 }
                 let Some(finish) = finish else {
@@ -232,7 +217,8 @@ impl<'input, F: DamageFormula> SessionCore<'input, F> {
                     self.state
                         .record_insert_start(actor, RequestKind::ExtraTurn, true);
                 }
-                self.abort_insert_action(actor, Some(skill), primary)?;
+                self.state
+                    .abort_insert_action(actor, Some(skill), primary)?;
                 if extra {
                     self.close_extra_turn()?;
                 }

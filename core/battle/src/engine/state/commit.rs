@@ -179,6 +179,7 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
         &mut self,
         actor: UnitId,
         action: &Action,
+        cost: f64,
     ) -> Option<(&'static str, ValueChange)> {
         let unit = &mut self.state.units[actor];
         match (action.kind, &mut unit.balances.ultimate_resource) {
@@ -186,7 +187,7 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
                 .spend()
                 .map(|change| ("ultimate_resource_cost", change)),
             _ => {
-                let change = ValueChange::payment(unit.energy, action.energy_cost);
+                let change = ValueChange::payment(unit.energy, cost);
                 self.energy(actor, change);
                 Some(("energy_cost", change))
             }

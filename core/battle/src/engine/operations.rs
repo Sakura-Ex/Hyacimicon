@@ -19,6 +19,8 @@ mod mind_control;
 pub(super) use mind_control::{ControlActions, ControlledAction, ControlledHits};
 mod profiles;
 pub(super) use profiles::{ActionProfile, ActionProfiles};
+mod overrides;
+pub(super) use overrides::BoundOverride;
 mod payment;
 mod sequence;
 mod submission;
@@ -93,14 +95,14 @@ impl CastMode {
         matches!(self, Self::ExtraSkill { .. })
     }
 
-    pub(super) fn sp_cost(self, action: &Action) -> u8 {
+    pub(super) fn sp_cost(self, price: u8) -> u8 {
         match self {
             Self::DeathRattle
             | Self::FreeUltimate
             | Self::Copy
             | Self::ExtraSkill { .. }
             | Self::Controlled(_) => 0,
-            Self::Normal | Self::ExtraTurn | Self::Moment => action.sp_cost,
+            Self::Normal | Self::ExtraTurn | Self::Moment => price,
         }
     }
 }
@@ -454,10 +456,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let name = requested
                 .filter(|id| !self.listeners.names.blank(id))
                 .ok_or("missing ally skill action")?;
-            match actions.unique_request(name, RequestKind::ExtraSkill.action_kinds()) {
+            match actions
+                .unique_request(name, RequestKind::ExtraSkill.action_kinds())
+                .map(|id| self.units[actor].mapped_slot(id))
+            {
                 Err(RequestError::Unknown) => return Err(format!("unknown ally skill {name:?}")),
                 Ok(index)
-                    if actions.get(index).energy_cost == 0.
+                    if self.units[actor].price(actions.get(index)).energy == 0.
                         && self.targets_allies(actor, index)
                         && self.opening_window(actor, index).contains(primary) =>
                 {
@@ -578,9 +583,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
             [index] if !id.is_empty() => index,
             _ => return Err(invalid()),
         };
+        let index = self.units[actor].mapped_slot(index);
         let skill = actions.get(index);
         if !RequestKind::ExtraSkill.action_kinds().contains(&skill.kind)
-            || skill.energy_cost != 0.
+            || self.units[actor].price(skill).energy != 0.
             || !matches!(
                 self.selection(actor, index).opening,
                 action::Opening::Unbound | action::Opening::ImplicitEnemy
@@ -717,7 +723,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         request: &str,
     ) -> Result<ActionId, String> {
         let actions = self.action_table(actor);
-        match actions.unique_request(id, kind.action_kinds()) {
+        match actions
+            .unique_request(id, kind.action_kinds())
+            .map(|id| self.units[actor].mapped_slot(id))
+        {
             Err(RequestError::Unknown) => Err(format!("unknown {request} action {id:?}")),
             Ok(index) if !id.is_empty() && self.selection(actor, index).opening.accepts_enemy() => {
                 Ok(index)
@@ -908,6 +917,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actions
             .entries()
             .filter(move |(id, _)| !actions.choices.selections[id.0].request_only)
+            .filter_map(move |(id, _)| {
+                let selected = self.units[actor].menu_slot(id)?;
+                Some((selected, actions.get(selected)))
+            })
     }
 
     /// 按交权、本人招式的顺序列出本档动作槽。恢复已选动作时先按槽位定位，再复查资格。
@@ -1049,7 +1062,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             let op = BoundOperation {
                 actor,
-                action: op.action,
+                action: self.units[actor].menu_slot(op.action)?,
             };
             op.eligible(self.affordable(actor, op.action, CastMode::Normal))
         })

@@ -290,12 +290,15 @@ impl<'a> UltimateBalance<'a> {
         }
     }
 
+    pub(super) fn charged(&self, unit: &CombatUnit<'_>) -> bool {
+        self.amount(unit) >= self.threshold(unit)
+    }
+
     /// 专属余额决定施放门槛和形态许可。免费终结技免除显式费用，纯门槛仍需满足。
     pub(super) fn allows_cast(&self, unit: &CombatUnit<'_>, id: ActionId, mode: CastMode) -> bool {
         match unit.spec.actions.get(id).kind {
             ActionKind::Ultimate => {
-                (mode == CastMode::FreeUltimate && self.rule.cost.is_some())
-                    || self.amount(unit) >= self.threshold(unit)
+                (mode == CastMode::FreeUltimate && self.rule.cost.is_some()) || self.charged(unit)
             }
             _ if self.form.is_none() => true,
             ActionKind::Basic => {

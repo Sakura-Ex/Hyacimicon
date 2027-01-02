@@ -2,6 +2,21 @@
 use super::*;
 
 impl<F: DamageFormula> State<'_, F> {
+    pub(super) fn cancel_ultimate(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        target: Target,
+    ) -> Result<(), String> {
+        for owner in self.targets(actor, action, target)? {
+            if let Some(request) = self.pending.take_ultimate(owner) {
+                let skill = request.action.map(|id| self.action_table(owner).get(id));
+                self.abort_insert_action(owner, skill, request.primary_target)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn request_operation(
         &mut self,
         actor: UnitId,
@@ -30,7 +45,8 @@ impl<F: DamageFormula> State<'_, F> {
                             Some(ActionId(0))
                         }
                         (Some(name), None) => {
-                            Some(self.action_table(recipient).requested(name, kind)?)
+                            let id = self.action_table(recipient).requested(name, kind)?;
+                            Some(self.units[recipient].mapped_slot(id))
                         }
                     };
                     self.enqueue(Pending {

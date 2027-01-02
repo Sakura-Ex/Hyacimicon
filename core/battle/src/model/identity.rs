@@ -15,6 +15,7 @@ macro_rules! unit_rule_fields {
             basic_enhancements,
             skill_point_substitutes,
             free_skill_modifiers,
+            skill_overrides,
             enemy_phases,
             detached_formations,
             mind_control_hits,

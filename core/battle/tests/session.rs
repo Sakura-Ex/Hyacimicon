@@ -21,6 +21,7 @@ mod registration;
 mod runtime_control;
 mod segmented_turn;
 mod shared_hp;
+mod skill_overrides;
 #[cfg(feature = "diagnostics")]
 mod stepping;
 mod wave_queue;

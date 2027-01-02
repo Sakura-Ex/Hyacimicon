@@ -87,7 +87,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Ok(false);
             }
         }
-        let allowed = self.action_modifier_allows(actor, id)
+        let allowed = unit.active_slot(id)
+            && self.action_modifier_allows(actor, id)
             && self
                 .listeners
                 .performers

@@ -12,3 +12,13 @@
 `Target::InsertRequester`、`InsertAttacker`、`InsertPrimary` 分别指申请者、关联攻击者和原中心。`TargetArea::InsertTargets` 按原名单筛选仍在场的可选实例，`AbilityTarget` 指本次实际落点。通过 `Expression::Field` 读取 `FieldValue::CastId`、`InsertCastId` 和 `InsertAttackId`，分别取得本次施放、上级施放和关联攻击的编号。缺少对应上下文时数值读取报错。
 
 [插入测试](../../../core/battle/tests/timeline/attack_inserts.rs) 覆盖三段命中、次数限制、优先级、死亡后重选、中途恢复和动作间执行。
+
+## 按状态切换技能和费用
+
+在 `Mechanics::skill_overrides` 按单位登记 `SkillOverride`。用原动作名指定 `slot`，用 `modifier` 指定持有者身上的状态。替代动作 `replacement` 必须是同类的另一项唯一主动技能。每个替代项归属一个原槽，建场时拒绝链式替换。菜单沿用原槽次序，命名查询和申请解析到当前形态。排队后形态失效会中止已绑定动作。
+
+状态安装时生效。形态、战技点和普通能量标价分别采用最近安装且仍有效的覆盖。移除后重读外层或当前动作定义，叠层保持安装顺序。付款前按最新状态试算，付款后的回调读取已结清的数额。准备输入、免费施放和强化档位沿用各自的规则。
+
+独立充能沿用 `Mechanics::resources` 和 `Effect::UltimateResource`。可用 `Condition::UltimateChargeReady` 检查门槛，`UltimateQueued` 检查付费终结技是否占用名额。入队时核对门槛，出队后复查并按 `ResourceDefinition::cost` 付款一次。`CancelUltimate` 先撤销请求，再发送中止事件。独立余额的写入和扣款均跳过普通能量通知。
+
+[技能槽与充能测试](../../../core/battle/tests/session/skill_overrides.rs) 逐项核对选招、查价、付款、中断和回退。

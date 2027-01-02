@@ -155,6 +155,7 @@ pub(super) struct Choices<'a> {
     pub substitute: Option<ModifierId>,
     pub assist: Option<ActionId>,
     pub enhancement: Option<[ActionId; 2]>,
+    pub overrides: Vec<super::operations::BoundOverride>,
     pub selections: Vec<Selection<'a>>,
     pub priority: Vec<(ActionId, &'a [Condition])>,
     pub elation: Option<ActionId>,
@@ -205,6 +206,7 @@ impl<'a> ActionTable<'a> {
         let optional_modifier = |name: Option<&String>| name.map(modifier).transpose();
         let mut choices = Choices {
             selections: Vec::with_capacity(self.definitions.len()),
+            overrides: self.bind_overrides(owner, m, modifiers)?,
             free_skill: optional_modifier(m.free_skill_modifiers.get(&owner))?,
             substitute: optional_modifier(m.skill_point_substitutes.get(&owner))?,
             ..Choices::default()

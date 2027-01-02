@@ -169,6 +169,25 @@ impl<F: DamageFormula> State<'_, F> {
         })
     }
 
+    /// 已出队的请求失效后允许监听清理准备状态。保留原动作名，避免开始监听换表后误认新技能。
+    pub(in crate::engine) fn abort_insert_action(
+        &mut self,
+        actor: UnitId,
+        skill: Option<&Action>,
+        target: Option<UnitId>,
+    ) -> Result<(), String> {
+        let event = BattleEvent::InsertActionAbort;
+        if !self.listeners.observes(event) {
+            return Ok(());
+        }
+        match skill {
+            Some(action) => {
+                self.dispatch_action_event(event, actor.into(), (&action.id).into(), target)
+            }
+            None => self.dispatch(event, Some(actor), None),
+        }
+    }
+
     /// 只交付无需选招的追击。沿用动作间窗口的授权、付款与中止事件。
     fn deliver_attack_insert(&mut self, request: Pending) -> Result<(), String> {
         let actor = request.actor;
@@ -189,11 +208,6 @@ impl<F: DamageFormula> State<'_, F> {
         let action = self
             .action_table(actor)
             .get(request.action.ok_or("missing attack insert action")?);
-        self.dispatch_action_event(
-            BattleEvent::InsertActionAbort,
-            actor.into(),
-            (&action.id).into(),
-            target,
-        )
+        self.abort_insert_action(actor, Some(action), target)
     }
 }

@@ -94,7 +94,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 }
                 let table = self.action_table(actor);
                 match *table.named(name) {
-                    [slot] => (slot, table.get(slot)),
+                    [slot] => {
+                        let selected = self.units[actor].mapped_slot(slot);
+                        (selected, table.get(selected))
+                    }
                     [] => return Err(format!("missing skill {name:?} on {actor}")),
                     _ => return Err(format!("ambiguous skill {name:?} on {actor}")),
                 }
@@ -110,12 +113,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 (slot, active.definition)
             }
         };
+        let price = self.units[actor].price(action);
         Ok(match property {
             SkillProperty::SlotIndex => slot.0 as f64,
-            SkillProperty::SkillPointCost => {
-                f64::from(self.sp_payment(actor, action, CastMode::Normal).0)
-            }
-            SkillProperty::EnergyCost => action.energy_cost,
+            SkillProperty::SkillPointCost => f64::from(
+                self.sp_payment(actor, action, CastMode::Normal, price.points)
+                    .0,
+            ),
+            SkillProperty::EnergyCost => price.energy,
         })
     }
 

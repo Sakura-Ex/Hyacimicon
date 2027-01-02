@@ -2270,6 +2270,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 self.request_extra_turn(actor, priority, policy)?;
             }
+            CancelUltimate { target } => self.cancel_ultimate(actor, action, target)?,
             RequestAreaSkill { action: ref id } => self.request_area_skill(actor, id)?,
             RequestExtraSkillFromCopy => self.request_extra_skill_from_copy(actor)?,
             CancelOrdered { action: ref id } => self.cancel_ordered(actor, id)?,

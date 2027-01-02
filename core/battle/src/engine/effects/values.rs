@@ -587,6 +587,20 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             HasElationSkill { target } => self.any_status_target(actor, target, |state, u| {
                 state.elation_skill(u.spec.rule_id).is_some()
             })?,
+            UltimateChargeReady { target } => {
+                match self.condition_unit(actor, target, "ultimate_charge_ready")? {
+                    Some(id) => {
+                        let unit = &self.units[id];
+                        unit.ultimate_resource
+                            .ok_or("missing ultimate resource")?
+                            .charged(unit)
+                    }
+                    None => false,
+                }
+            }
+            UltimateQueued { target } => self
+                .condition_unit(actor, target, "ultimate_queued")?
+                .is_some_and(|id| self.pending.has_ultimate(id)),
             IsFreeUltimate => self
                 .current_action
                 .is_some_and(|a| a.mode == CastMode::FreeUltimate),

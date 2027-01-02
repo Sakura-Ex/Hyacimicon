@@ -1830,6 +1830,9 @@ pub enum Effect {
         /// 后者用 [`Target::SelfUnit`] 或 [`Target::ContextTarget`] 指定选人方式。
         target: Target,
     },
+    /// 撤销尚在排队的付费终结技。先释放登记，再通知一次 [BattleEvent::InsertActionAbort]。
+    /// 已开始施放或没有请求时保持原状。
+    CancelUltimate { target: Target },
     /// 本人施放对敌额外战技的副本时，再申请一次同一战技，优先攻击当前主目标。
     /// 每个副本限一次。再次申请的战技仍可被复制，其副本不能继续申请。
     #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
@@ -2317,6 +2320,10 @@ pub enum Condition {
     /// 主目标是当前在场的忆灵。
     #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AbilityTargetIsMemosprite,
+    /// 已登记的独立终结技余额达到本形态的门槛。未登记独立余额时返回错误。
+    UltimateChargeReady { target: Target },
+    /// 此单位已有付费终结技排队。出队或显式撤销时立即释放名额。
+    UltimateQueued { target: Target },
     /// 当前动作是免除消耗的终结技。
     #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     IsFreeUltimate,

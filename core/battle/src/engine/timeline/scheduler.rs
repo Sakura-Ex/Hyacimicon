@@ -244,6 +244,14 @@ impl PendingQueue {
         self.has_turn(actor, |p| p.kind == RequestKind::Ultimate)
     }
 
+    pub(in crate::engine) fn take_ultimate(&mut self, actor: UnitId) -> Option<Pending> {
+        let i = self
+            .turns
+            .iter()
+            .position(|(_, p)| p.actor == actor && p.kind == RequestKind::Ultimate)?;
+        self.turns.remove(i).map(|(_, p)| p)
+    }
+
     fn unit_abilities(&self) -> impl Iterator<Item = &Pending> {
         self.abilities.iter().filter_map(|(_, p)| p.unit())
     }
@@ -547,6 +555,14 @@ impl<F: DamageFormula> State<'_, F> {
             return Err("traditional summons cannot request selectable turns".into());
         }
         if !self.bind_request_owner(&mut request) {
+            return Ok(false);
+        }
+        let unit = &self.units[request.actor];
+        if request.kind == RequestKind::Ultimate
+            && unit
+                .ultimate_resource
+                .is_some_and(|balance| !balance.charged(unit))
+        {
             return Ok(false);
         }
         if (request.kind == RequestKind::InsertEffects

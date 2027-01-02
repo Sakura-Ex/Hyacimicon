@@ -5,6 +5,7 @@ use resources::{EnergyChange, ValueChange};
 
 /// 完整校验后的本次写入。选招时丢弃，正式施放在最后一个可重入窗口结束后重新计算。
 struct Payment<'k> {
+    price: overrides::Price,
     points: ValueChange<u8>,
     substitute: Option<state::Substitute>,
     markers: Option<state::PaymentFields<'k>>,
@@ -15,6 +16,7 @@ struct Payment<'k> {
 pub(super) struct Receipt<'k> {
     actor: UnitId,
     action: &'k Action,
+    quoted: u8,
     pub(super) points: u8,
     energy: Option<EnergyChange>,
 }
@@ -29,15 +31,12 @@ impl<'a> Receipt<'a> {
         let Self {
             actor,
             action,
+            quoted,
             points,
             energy,
         } = self;
         // 准备输入可以按标价触发耗点事件，回合累计始终使用实扣。
-        let reported = if count_free_sp {
-            action.sp_cost
-        } else {
-            points
-        };
+        let reported = if count_free_sp { quoted } else { points };
         let origin = (&action.id).into();
         state.record_spent(actor, u32::from(points));
         state.notify_points(
@@ -64,8 +63,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         actor: UnitId,
         action: &Action,
         mode: CastMode,
+        price: u8,
     ) -> (u8, Option<state::Substitute>) {
-        let cost = mode.sp_cost(action);
+        let cost = mode.sp_cost(price);
         if cost == 0 {
             return (0, None);
         }
@@ -102,16 +102,18 @@ impl<'a, F: DamageFormula> State<'a, F> {
         ) {
             return Ok(None);
         }
-        if action.energy_cost > self.units[actor].energy {
+        let price = self.units[actor].price(action);
+        if price.energy > self.units[actor].energy {
             return Err("insufficient energy".into());
         }
-        let (spent, substitute) = self.sp_payment(actor, action, mode);
+        let (spent, substitute) = self.sp_payment(actor, action, mode, price.points);
         let side = self.side(actor);
         let points = ValueChange::point_payment(self.skill_points()[side], spent)?;
         let markers = assist
             .map(|cast| self.assist_payment(cast, mode))
             .transpose()?;
         Ok(Some(Payment {
+            price,
             points,
             substitute,
             markers,
@@ -192,6 +194,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         assist: Option<assist::AssistCast<'_>>,
     ) -> Result<Receipt<'k>, String> {
         let Some(Payment {
+            price,
             points,
             substitute,
             markers,
@@ -200,6 +203,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             return Ok(Receipt {
                 actor,
                 action,
+                quoted: 0,
                 points: 0,
                 energy: None,
             });
@@ -209,7 +213,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let (debit, exhausted) = self.write_values(|write| {
             let exhausted = write.spend_substitute(substitute)?;
             write.points(side, points);
-            let debit = write.spend_energy(actor, action);
+            let debit = write.spend_energy(actor, action, price.energy);
             if let Some(fields) = markers {
                 fields.stage(write);
             }
@@ -247,11 +251,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
         }
         // 专属终结技消耗独立余额。建场已排除它与普通能量的双重费用。
         let energy = debit
-            .filter(|_| action.energy_cost > 0.)
+            .filter(|_| price.energy > 0.)
             .map(|(_, change)| EnergyChange::from_change(change));
         Ok(Receipt {
             actor,
             action,
+            quoted: price.points,
             points: spent,
             energy,
         })

@@ -168,12 +168,12 @@ impl<F: DamageFormula> State<'_, F> {
             for (old, action) in actions.iter_mut().zip(&mut current) {
                 old.id.clone_from(&action.id);
                 old.kind = action.kind;
-                old.energy_cost = action.energy_cost;
+                old.energy_cost = unit.energy_cost(action);
             }
             actions.extend(current.map(|action| ActionInfo {
                 id: action.id.clone(),
                 kind: action.kind,
-                energy_cost: action.energy_cost,
+                energy_cost: unit.energy_cost(action),
             }));
             let detail = UnitDetails {
                 position: unit.position,

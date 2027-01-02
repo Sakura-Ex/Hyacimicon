@@ -575,6 +575,9 @@ define_mechanics! {
         pub control_basics: BTreeSet<String>,
         /// 按状态登记替代普攻或战技的动作名。动作与原招一起装配，状态消失后恢复原招。
         pub action_replacements: BTreeMap<String, Vec<String>>,
+        /// 按单位逐槽登记 [SkillOverride]。每个状态对一个原槽最多声明一次。
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        pub skill_overrides: BTreeMap<UnitId, Vec<SkillOverride>>,
         /// 初始待命的独立行动事件。
         pub scheduled_events: Vec<ScheduledEvent>,
         /// 按 [`EventId::Axis`] 的实例名登记战斗事件配置编号。多个实例可共享编号。

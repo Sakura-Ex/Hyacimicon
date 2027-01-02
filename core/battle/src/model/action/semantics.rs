@@ -460,6 +460,7 @@ impl Effect {
             | SupplyMemospriteHp { .. }
             | ContinueTurn
             | Request { .. }
+            | CancelUltimate { .. }
             | RequestExtraSkillFromCopy
             | RequestExtraTurn { .. }
             | RequestExtraTurnOrSave { .. }
