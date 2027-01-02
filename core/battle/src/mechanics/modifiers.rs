@@ -1407,6 +1407,11 @@ impl<'a> ModifierBook<'a> {
         self.refresh_position(mode, source, |m| m.state.id == id && m.link.is_none())
     }
 
+    /// 用与安装相同的来源和共享规则判断是否可沿用旧层数。
+    pub(crate) fn can_accumulate(&self, id: ModifierId, source: UnitId, mode: StackMode) -> bool {
+        mode.accumulates() && self.local_position(mode, source, id).is_some()
+    }
+
     /// 负增量必须对应已有实例，并为该实例保留至少一层。清除由显式移除效果处理。
     pub(crate) fn check_stack_decrease(
         &self,

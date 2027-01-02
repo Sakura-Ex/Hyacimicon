@@ -18,6 +18,50 @@ pub enum LifetimeStep {
     ResolvePeriodic,
 }
 
+/// 需要新层数时读取哪个值。重施已有加层状态仍按 [ModifierOptions::stack_increment] 处理。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "diagnostics", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
+pub enum InitialStacks {
+    /// 读取 [Effect::ApplyModifier] 的 `stacks`。[Effect::apply_modifier] 默认提供一层。
+    #[default]
+    Declared,
+    /// 使用本次动态增量作为新建层数。需要加层模式和显式增量，表达式只求值一次。
+    Increment,
+}
+
+#[cfg(feature = "diagnostics")]
+fn uses_declared_stacks(initial: &InitialStacks) -> bool {
+    *initial == InitialStacks::Declared
+}
+
+pub(super) fn one_stack() -> Expression {
+    Expression::Constant { value: 1. }
+}
+
+impl Effect {
+    /// 按默认一层构造 [Effect::ApplyModifier]。重建剩余层数时可改用动态增量。
+    ///
+    /// ```
+    /// use battle_core::{expression::Expression, model::*};
+    /// let rebuild = Effect::apply_modifier("mark", Target::SelfUnit, ModifierOptions {
+    ///     initial_stacks: InitialStacks::Increment,
+    ///     stack_increment: Some(Expression::Variable { key: "remaining".into() }),
+    ///     skip_nonpositive_initial: true,
+    ///     ..Default::default()
+    /// });
+    /// assert_eq!(rebuild.kind(), EffectKind::ApplyModifier);
+    /// ```
+    pub fn apply_modifier(id: impl Into<String>, target: Target, options: ModifierOptions) -> Self {
+        Self::ApplyModifier {
+            id: id.into(),
+            stacks: one_stack(),
+            target,
+            options: Box::new(options),
+        }
+    }
+}
+
 /// 在一次状态施加中，给各接收者传参并按实际判定选择后续效果。
 ///
 /// 面板、计时和层数的长期规则由 [`crate::modifiers::ModifierDefinition`] 提供。
@@ -58,6 +102,19 @@ pub struct ModifierOptions {
         serde(skip_serializing_if = "std::ops::Not::not")
     )]
     pub include_pending_death: bool,
+    /// 新建或替换实例使用的初始层数来源。默认读效果声明的层数。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "uses_declared_stacks")
+    )]
+    pub initial_stacks: InitialStacks,
+    /// 首次层数为非正整数时跳过新建、替换和本次判定分支，保留已有实例。
+    /// 已有加层或续期实例仍按自身规则处理。默认拒绝非正的初值。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub skip_nonpositive_initial: bool,
     /// 实例层数上限，须为正整数。省略时从状态定义读取。
     pub max_stacks: Option<Expression>,
     /// 加层模式重施时的整数增量，范围为 -10 000 至 10 000。省略时按初始层数增加。

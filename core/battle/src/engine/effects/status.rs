@@ -15,63 +15,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-impl ModifierOptions {
-    fn amounts(
-        &self,
-        stacks: &Expression,
-        definition: &ModifierDefinition,
-        mut value: impl FnMut(&Expression) -> Result<f64, String>,
-    ) -> Result<ModifierAmounts, String> {
-        let count = value(stacks)?;
-        if !(1.0..=10_000.0).contains(&count) || count.fract() != 0.0 {
-            return Err("modifier stacks must be an integer in 1..10000".into());
-        }
-        if self.stack_increment.is_some() && !definition.stack_mode.accumulates() {
-            return Err("modifier stack increment requires an accumulating stack mode".into());
-        }
-        if self.duration_ticks.is_some() && definition.lifetime.is_none() {
-            return Err("modifier duration requires a lifetime event".into());
-        }
-        if self.lifetime_step.is_some() && definition.lifetime.is_none() {
-            return Err("modifier lifetime step requires a lifetime event".into());
-        }
-        let positive = |n: f64, name: &str| {
-            if !(1.0..=f64::from(u32::MAX)).contains(&n) || n.fract() != 0.0 {
-                return Err(format!("modifier {name} must be a positive u32 integer"));
-            }
-            Ok(n as u32)
-        };
-        let max_stacks = self
-            .max_stacks
-            .as_ref()
-            .map(|e| positive(value(e)?, "stack cap"))
-            .transpose()?;
-        let stack_increment = self
-            .stack_increment
-            .as_ref()
-            .map(|e| {
-                let n = value(e)?;
-                if !(-10_000.0..=10_000.0).contains(&n) || n.fract() != 0.0 {
-                    return Err(String::from(
-                        "modifier stack increment must be an integer in -10000..10000",
-                    ));
-                }
-                Ok(n as i32)
-            })
-            .transpose()?;
-        let duration_ticks = self
-            .duration_ticks
-            .as_ref()
-            .map(|e| positive(value(e)?, "duration"))
-            .transpose()?;
-        Ok(ModifierAmounts {
-            stacks: count as u32,
-            max_stacks,
-            stack_increment,
-            duration_ticks,
-        })
-    }
-}
+mod amounts;
 
 #[derive(Clone, Copy)]
 pub(in crate::engine) enum Removal<'r> {
@@ -469,6 +413,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } else {
                 None
             };
+            if amounts.stacks == 0
+                && extend.is_none()
+                && !self.modifier_book(recipient, summon).can_accumulate(
+                    key,
+                    actor,
+                    definition.stack_mode,
+                )
+            {
+                if !options.skip_nonpositive_initial {
+                    return Err("modifier stacks must be positive on creation".into());
+                }
+                record(self, EffectStatus::Skipped, uncommitted);
+                continue;
+            }
             if extend.is_none() {
                 let check = |state: &mut Self| {
                     state.check_modifier(

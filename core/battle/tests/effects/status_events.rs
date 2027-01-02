@@ -385,6 +385,7 @@ mod inputs;
 mod lifetime;
 mod outcome;
 mod parameters;
+mod rebuild;
 mod removal;
 mod remove_self;
 mod source_filter;

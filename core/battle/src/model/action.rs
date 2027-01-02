@@ -235,7 +235,7 @@ pub enum EnemyPlacement {
 }
 
 mod modifier;
-pub use modifier::{LifetimeStep, ModifierOptions};
+pub use modifier::{InitialStacks, LifetimeStep, ModifierOptions};
 
 // 同一份变体声明生成可订阅的类型。新增效果时不用同步维护名字表或处理分派分支。
 macro_rules! define_effects {
@@ -1117,7 +1117,8 @@ pub enum Effect {
     ApplyModifier {
         /// 已登记的状态名。
         id: String,
-        /// 选人前读取一次的施加层数。
+        /// 首次层数，省略时按一层处理。[InitialStacks::Increment] 改用叠层增量。
+        #[cfg_attr(feature = "diagnostics", serde(default = "modifier::one_stack"))]
         stacks: Expression,
         /// 本次施加的目标。
         target: Target,

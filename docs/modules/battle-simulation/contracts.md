@@ -56,3 +56,11 @@
 - `Target::SkillPrimary`、`SkillTrigger`、`SkillAttacker` 保留中心、触发者与攻击者。`FieldValue::SkillTargetCount` 是原人数，`SkillFlags` 与 `Condition::SkillHasFlags` 用于读取或匹配标记。首次出手后用 `SkillAttackId` 读取快照关联的攻击编号，当前事件编号用 `EventValue::AttackId`。
 
 [选区测试](../../../core/battle/tests/timeline/skill_targets.rs) 同时检查中途补位、即时复活、带种子的抽取、首次命中入队及回调归属。
+
+## 首次层数和重建
+
+`Effect::apply_modifier` 默认新建一层。需要指定首层表达式时使用 `Effect::ApplyModifier.stacks`。已有加层实例使用 `ModifierOptions::stack_increment`，省略时按声明层数增加。新建和叠层均以本次 `max_stacks` 或定义上限封顶。
+
+要按余量重建，先读出并保存原层数减消耗量的结果，按来源移除，再设置 `initial_stacks: InitialStacks::Increment`、`stack_increment` 和 `skip_nonpositive_initial: true`。同次施加共用一次增量求值，每个持有者分别匹配来源。余量为正时依次通知移除、新建，余量为零或负整数时止于移除，跳过命中判定和结果分支。对已有实例的负增量仍须保留至少一层。
+
+[重建测试](../../../core/battle/tests/effects/status_events/rebuild.rs) 覆盖扣减、独立来源、上限、混合接收者和通知顺序。
