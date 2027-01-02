@@ -1,5 +1,6 @@
 mod action_distance;
 mod advance_order;
+mod attack_inserts;
 mod attack_instances;
 mod enemy_spawn_delay;
 mod memosprites;

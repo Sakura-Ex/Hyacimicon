@@ -123,6 +123,9 @@ impl<'a> TurnStack<'a> {
     pub(in crate::engine) fn request_reselection(&mut self) {
         self.current_mut().reselect = true;
     }
+    pub(in crate::engine) fn take_reselection(&mut self) -> bool {
+        std::mem::take(&mut self.current_mut().reselect)
+    }
     pub(in crate::engine) fn clear_reselection(&mut self) {
         self.current_mut().reselect = false;
     }
@@ -136,7 +139,7 @@ impl<'a> TurnStack<'a> {
     }
 
     pub(in crate::engine) fn finish_cast(&mut self, turn: TurnSelection) -> bool {
-        let again = std::mem::take(&mut self.current_mut().reselect);
+        let again = self.take_reselection();
         if again {
             self.save_selection(turn);
         }

@@ -65,6 +65,7 @@ impl PrimaryBinding {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine) enum QueuedTarget {
     CancelOnInvalid,
+    Reselect,
     Replay,
     ReselectEnemy,
 }
@@ -79,6 +80,7 @@ impl From<TargetPolicy> for QueuedTarget {
                 ..
             } => Self::ReselectEnemy,
             TargetPolicy::ReplayUltimate => Self::Replay,
+            TargetPolicy::FromAttack => Self::Reselect,
             _ => Self::CancelOnInvalid,
         }
     }

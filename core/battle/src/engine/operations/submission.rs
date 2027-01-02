@@ -8,6 +8,7 @@ pub(in crate::engine) struct PlannedAction<'a> {
     definition: &'a Action,
     target: Option<UnitId>,
     origin: Origin,
+    insert_origin: Option<std::sync::Arc<state::InsertOrigin>>,
 }
 
 #[derive(Clone, Copy)]
@@ -76,7 +77,7 @@ impl<'a> PlannedAction<'a> {
         }
         match self.origin {
             Origin::Request {
-                binding: QueuedTarget::Replay | QueuedTarget::ReselectEnemy,
+                binding: QueuedTarget::Replay | QueuedTarget::ReselectEnemy | QueuedTarget::Reselect,
                 ..
             } => Ok(None),
             _ => Err(()),
@@ -115,6 +116,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             target,
             definition: self.action_table(op.actor).get(op.action),
             origin: Origin::Turn { user, point },
+            insert_origin: None,
         }
     }
 
@@ -184,6 +186,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             op: BoundOperation { actor, action },
             definition,
             target,
+            insert_origin: request.origin.clone(),
             origin: Origin::Request {
                 kind,
                 binding: policy.into(),
@@ -319,9 +322,23 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 return Ok(Delivery::Cancelled);
             }
         }
+        if matches!(
+            plan.origin,
+            Origin::Request {
+                binding: QueuedTarget::Reselect,
+                ..
+            }
+        ) && !self.opening_targets_available(actor, action)
+        {
+            return Ok(Delivery::Cancelled);
+        }
         let mut cast = self.authorize_slot(plan.op, mode, target)?;
         let assist = self.assist_cast(actor, action, user);
-        cast.opening = CastOpening { insert, assist };
+        cast.opening = CastOpening {
+            insert,
+            assist,
+            origin: plan.insert_origin,
+        };
         let start = match point {
             Some(DecisionPoint::Insert) => self.cast_ultimate(cast)?,
             Some(_) => self.cast_turn(cast)?,
@@ -352,6 +369,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
 pub(super) struct CastOpening<'a> {
     pub(super) assist: Option<assist::AssistCast<'a>>,
     insert: Option<RequestKind>,
+    pub(super) origin: Option<std::sync::Arc<state::InsertOrigin>>,
 }
 
 impl CastOpening<'_> {

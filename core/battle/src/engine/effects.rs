@@ -33,6 +33,7 @@ mod expiry;
 mod notifications;
 pub(super) use notifications::StatusWrite;
 mod removal;
+mod requests;
 pub(super) use removal::{Removals, SettledRemovals, StatusBatch};
 mod unit_actions;
 pub(super) use unit_actions::SkillAttack;
@@ -2280,44 +2281,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 kind,
                 action: ref id,
                 target,
-            } => match kind {
-                RequestKind::InsertEffects => {
-                    self.request_insert_effects(actor, id.as_deref(), target)?
-                }
-                RequestKind::ExtraSkill => {
-                    self.request_extra_skill(actor, id.as_deref(), target)?
-                }
-                _ => {
-                    for recipient in self.targets(actor, action, target)? {
-                        let summon = self
-                            .summon_source(target)
-                            .map(timeline::SummonCast::request);
-                        let selected = match (id.as_deref(), summon) {
-                            (None, _) => None,
-                            (Some(name), Some(axis)) => {
-                                // 传统召唤轴只持有自己的追击，槽位与主人的动作表独立。
-                                if Some(self.summons[axis.id().0].action_name)
-                                    != self.listeners.names.lookup(name)
-                                {
-                                    return Err(format!("unknown requested action {name}"));
-                                }
-                                Some(ActionId(0))
-                            }
-                            (Some(name), None) => {
-                                Some(self.action_table(recipient).requested(name, kind)?)
-                            }
-                        };
-                        self.enqueue(Pending {
-                            summon,
-                            actor: recipient,
-                            kind,
-                            action: selected,
-                            primary_target: None,
-                            target_policy: state::TargetPolicy::Normal,
-                        })?;
-                    }
-                }
-            },
+            } => self.request_operation(actor, action, kind, id.as_deref(), target)?,
+            RequestAttackInsert { action: ref id } => self.request_attack_insert(actor, id)?,
+            ResolveAttackInserts => self.resolve_attack_inserts(actor)?,
             RequestLinkedFollowUp {
                 memosprite,
                 action: ref id,

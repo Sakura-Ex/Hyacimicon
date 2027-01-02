@@ -41,107 +41,8 @@ pub enum Scale {
     MaxHp,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "diagnostics", derive(serde::Deserialize, serde::Serialize))]
-#[cfg_attr(feature = "diagnostics", serde(rename_all = "snake_case"))]
-/// 效果选择接收者的规则。
-///
-/// [`Self::AbilityTarget`] 沿用技能主目标。[`Effect::WithTargets`] 依次把选区成员绑定到
-/// [`Self::ContextTarget`]，同一人的所有子效果共享该绑定。两个效果分别使用随机选择器时会各自选人。
-///
-/// 在队友命中的回调里，[`Self::EventSource`] 可指这次出手的队友，
-/// [`Self::EventTarget`] 指本击受击者，[`Self::SelfUnit`] 指执行回调的单位。
-/// 连携攻击期间，可用 [`Self::ActionCaster`] 引用发起完整动作的单位。
-///
-/// # 示例
-///
-/// 给两名敌人各扣除一次当前生命的四分之一。将子效果移出选人范围后，模拟返回错误。
-///
-/// ```
-/// use battle_core::{engine::simulate, model::*};
-/// # let unit = |id: battle_core::model::UnitId, speed: f64| Unit {
-/// #     id, initial_hp: 1000., initial_energy: 0., max_energy: 100., revival: None,
-/// #     stats: Stats {
-/// #         level: 1, max_hp: 1000., attack: 10., defense: 0., speed, taunt: 1.,
-/// #         crit_rate: 0., crit_damage: 1., damage_bonus: 0., defense_reduction: 0.,
-/// #         defense_ignore: 0., resistance: 0., resistance_penetration: 0.,
-/// #         vulnerability: 0., damage_reduction: 0., independent_multiplier: 1.,
-/// #         toughness_broken: true, healing_bonus: 0., incoming_healing_bonus: 0., shield_bonus: 0.,
-/// #     },
-/// #     actions: vec![Action {
-/// #         id: "basic".into(), kind: ActionKind::Basic, sp_cost: 0, sp_gain: 0,
-/// #         energy_cost: 0., energy_gain: 0., effects: vec![],
-/// #     }],
-/// # };
-/// # let mut scene = Scenario {
-/// #     mechanics: Mechanics::default(), max_av: 125., max_actions: 10,
-/// #     ally_skill_points: SkillPoints { initial: 0, maximum: 5 },
-/// #     enemy_skill_points: SkillPoints { initial: 0, maximum: 5 },
-/// #     allies: vec![unit(battle_core::model::UnitId(0), 100.)], waves: vec![vec![unit(battle_core::model::UnitId(1), 50.)]],
-/// # };
-/// # scene.waves[0].push(unit(battle_core::model::UnitId(2), 50.));
-/// let cost = Effect::ConsumeHp {
-///     cost: HpCost::Current { ratio: 0.25 }, minimum_hp: 1., target: Target::ContextTarget,
-/// };
-/// scene.allies[0].actions[0].effects = vec![Effect::WithEnemyTargets {
-///     selection: EnemyTargetSelection::All, effects: vec![cost.clone()],
-/// }];
-/// let result = simulate(&scene, 7).unwrap();
-/// assert_eq!(result.units.iter().filter(|u| u.hp == 750.).count(), 2);
-///
-/// scene.allies[0].actions[0].effects = vec![cost];
-/// assert!(simulate(&scene, 7).unwrap_err().contains("context target"));
-/// ```
-pub enum Target {
-    /// 主人当前在场的存活忆灵。
-    OwnedMemosprite,
-    /// 动作主目标当前在场的存活忆灵。施加状态时只选取这一次召唤的实例。
-    AbilityTargetMemosprite,
-    /// 当前忆灵所属的存活初始队员。
-    MemospriteOwner,
-    /// 当前敌方预留单位在本波的存活召唤者。取直接召唤者，与共享生命或是否继承弱点无关。
-    /// 普通敌人、我方单位和已失去召唤者的部下没有对应目标。
-    EnemySummoner,
-    /// 事件来源对应的单位。可控召唤物攻击时取当前主人，忆灵攻击时取忆灵自身。
-    /// 一次性召唤物的攻击来源是独立轴。它与计时条、倒计时一样，没有对应的战斗单位。
-    /// 来源缺失或已倒下时，普通效果选不到目标。
-    EventSource,
-    /// 事件实际影响的单位。普通效果要求目标存活，退场清理按状态效果的约定处理。
-    EventTarget,
-    /// 当前完整动作的施放者。连携攻击切换实际出手者时仍指向原实例。
-    ActionCaster,
-    /// 逐目标执行时当前绑定的单位。离开选人范围后恢复外层绑定，普通效果缺少绑定时返回错误。
-    ContextTarget,
-    /// 读取动作或插入请求绑定的主目标。由 [`Effect::SelectNextEnemy`] 更新，
-    /// [`Effect::ChoosePartyMember`] 只在子效果内绑定 [`Self::ContextTarget`]。
-    /// 在扩散选区内仍指主目标，逐一作用于中心和邻位时用 [`Self::ContextTarget`]。
-    AbilityTarget,
-    /// 优先选择强制嘲讽来源，否则选择生命比例最低的可选敌人。
-    EnemyLowestHp,
-    /// 优先选择强制嘲讽来源，否则按嘲讽权重随机选敌。
-    EnemyRandomTaunt,
-    /// 优先选择强制嘲讽来源，否则等概率选择可选敌人。
-    EnemyRandomUniform,
-    /// 按阵位选择全部可选敌人，同排从左到右。状态条件检查其中任意一个。
-    AllEnemies,
-    /// 选择生命比例最低的存活友方，包含自身。
-    AllyLowestHp,
-    /// 按阵位选择全部可选友方，包含自身。同排从左到右。
-    AllAllies,
-    /// 仅用于添加和移除状态，覆盖初始参战队员，包含不可选及倒下者。
-    ParticipantRoster,
-    /// 仅用于施加我方全队光环。覆盖初始参战队员和在场友方实体，含界外忆灵，排除战斗事件。
-    /// 光环结束时用 RevokeModifier 按来源撤销，避免遗漏暂离或倒下的持有者。
-    TeamAuraRecipients,
-    /// 仅用于写入敌方状态变量，包含当前在场的不可选敌人和等待转阶段的实例。
-    EnemyField,
-    /// 查询和施加时覆盖在场存活的敌人，包含不可选者。移除时还覆盖等待转阶段的敌人。
-    EnemyAuraRecipients,
-    /// 仅用于移除死亡事件目标自身的状态。
-    DefeatedSelf,
-    /// 选择当前效果执行者自身。
-    SelfUnit,
-}
+mod target;
+pub use target::Target;
 
 /// 指向一个状态实例的具名变量。每次读写都按当前绑定的来源和持有者查找。
 ///
@@ -1966,6 +1867,25 @@ pub enum Effect {
     /// 顶层给 [`Target::AllAllies`] 或 [`Target::TeamAuraRecipients`] 施加状态也符合范围要求。
     /// 单凭 [`Action::target_pattern`] 返回群体无法确定资格，例如仅有全体 [`Self::TrueDamage`] 时会被拒绝。
     RequestAreaSkill { action: String },
+    /// 在逐击或整次攻击回调中登记一次追击或纯效果。保留本次攻击、主副目标和施放编号。
+    /// 出队时按该动作的选人规则复查主目标，失效时重新选择，无合法目标时取消。
+    /// 使用 [BattleEvent::Hit] 逐击响应，使用 [BattleEvent::AttackCompleted] 每次攻击响应一次。
+    RequestAttackInsert {
+        /// 本人动作表中唯一的追击或纯效果标识。
+        action: String,
+    },
+    /// 在动作顶层按插入能力优先级结清本次施放登记的 [Self::RequestAttackInsert]。
+    /// 后续节点均可离开攻击帧执行时先派发攻击完成事件。同档先到先执行，返回后继续下一项。
+    /// 插入期间的子请求留到动作间调度。省略结算点时全部留到动作间调度。
+    ///
+    /// ```
+    /// use battle_core::model::{BattleEvent, Effect, Trigger, UnitId};
+    /// let on_end = Trigger::new(UnitId(1), BattleEvent::AttackCompleted,
+    ///     vec![Effect::RequestAttackInsert { action: "reply".into() }]);
+    /// assert_eq!(on_end.event, BattleEvent::AttackCompleted);
+    /// ```
+    #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
+    ResolveAttackInserts,
     /// 本人同名追击最多保留一个待执行请求。
     RequestUniqueFollowUp {
         action: String,

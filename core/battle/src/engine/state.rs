@@ -682,52 +682,8 @@ impl<'a> CombatUnit<'a> {
         );
     }
 }
-/// 选敌规则与动作的支付方式相互独立。
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum TargetPolicy {
-    Normal,
-    /// 出队时无法执行的额外回合改为给持有者添加状态。
-    SaveTurn(ModifierId),
-    /// 队伍和行动者在本次额外回合内使用的暂借资源。
-    ElationTurn {
-        source: UnitId,
-        bonus: ElationTurnBonus,
-    },
-    /// 复用终结技原主目标，目标失效时重新选取。
-    ReplayUltimate,
-    /// 交权者获得的可插入额外回合，恢复选招时保留来源。
-    AssistTurn,
-    /// 接续已开始的攻击。同一执行者只保留一个续放回合，普通额外回合独立排队。
-    ResumeTurn,
-    /// 按召唤物实例合并尚未执行的续击，保留首次请求的队列位置。
-    ResumeSummon,
-    /// 同一反击在队列中去重，原攻击者失效时取消。
-    Counter,
-    /// 同一代反击按攻击实例去重，保留同一动作内的不同攻击。
-    AllyCounter {
-        attack: u64,
-        on_invalid: CounterFallback,
-    },
-    /// 优先使用原主目标，缺失或失效时从当前可选敌人中等概率重选。
-    EnemyOrRandom,
-    /// 副本派生的额外战技可重选敌人，不能再次派生。
-    ExtraSkillFromCopy,
-}
-
-#[derive(Clone)]
-/// 完整动作结束后等待调度的插入请求。
-pub(super) struct Pending {
-    /// 本场执行者索引或回放中的执行者 ID。
-    pub(super) actor: UnitId,
-    /// 本次请求的调度方式。
-    pub(super) kind: RequestKind,
-    pub(super) summon: Option<timeline::SummonRequest>,
-    /// 登记时选定的当前动作表槽位。未选招的额外回合留空，传统召唤轴使用自己的零号槽。
-    pub(super) action: Option<ActionId>,
-    /// 登记时的主目标实例，可能已经退场。
-    pub(super) primary_target: Option<UnitId>,
-    pub(super) target_policy: TargetPolicy,
-}
+mod requests;
+pub(super) use requests::{CastContext, InsertOrigin, Pending, TargetPolicy};
 
 /// 退场者的免费追击。仅定向亡语保留击杀者作为主目标。
 #[derive(Clone)]
@@ -897,6 +853,8 @@ pub(super) struct State<'a, F> {
     pub(super) spent_death_guards: Vec<(UnitId, ModifierId)>,
     /// 从 ActionStart 到 ActionEnd 保留施放者、动作定义和执行方式。
     pub(super) current_action: Option<operations::ActiveAction<'a>>,
+    pub(super) cast: CastContext,
+    pub(super) cast_serial: u64,
     /// 最终 Cycle 已结束且额度耗尽的标记。
     pub(super) exhausted: bool,
     /// 已启动终结技的下一段执行位置。
@@ -1404,6 +1362,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             protected_allies: Vec::new(),
             spent_death_guards: Vec::new(),
             current_action: None,
+            cast: CastContext::default(),
+            cast_serial: 0,
             exhausted: false,
             segment: None,
             execution: Default::default(),

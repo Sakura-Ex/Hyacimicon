@@ -301,6 +301,8 @@ pub enum TargetArea {
     AbilitySplash,
     /// 本人或队友的直接 AfterAttack 回调中，本次攻击实际命中的可选敌人。
     AttackTargets,
+    /// 排队时冻结的原主目标和副目标。使用时按指定阵营和在场资格过滤。
+    InsertTargets,
     /// 同 [`Self::AttackTargets`]，并保留命中名单内仍在场且等待死亡判定的单位。
     AttackTargetsIncludingPendingDeath,
     /// 敌方主目标及左右各一格。

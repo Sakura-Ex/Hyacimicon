@@ -194,6 +194,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             kind: RequestKind::FollowUp,
             action: Some(ActionId(0)),
             primary_target: None,
+            origin: None,
             target_policy,
         })
     }

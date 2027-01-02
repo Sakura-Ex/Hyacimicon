@@ -401,6 +401,7 @@ impl<'a, 'i> References<'a, 'i> {
                 | RequestOrdered { action, .. }
                 | CancelOrdered { action }
                 | RequestAreaSkill { action }
+                | RequestAttackInsert { action }
                 | RequestUniqueFollowUp { action, .. }
                 | RequestLinkedFollowUp { action, .. }
                 | RequestFollowUpOnAllyAttack { action }

@@ -239,6 +239,13 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
+    pub(in crate::engine) fn with_fresh_attack<T>(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.with_attack_frame(AttackFrame::new(self.attack.track_groups), run)
+    }
+
     /// 任务只切换活动槽位，后续同帧任务能读到本次新增的累计。
     pub(in crate::engine) fn with_captured_attack<T>(
         &mut self,
@@ -246,7 +253,7 @@ impl<F: DamageFormula> State<'_, F> {
         run: impl FnOnce(&mut Self) -> T,
     ) -> T {
         let Some(slot) = attack.0 else {
-            return self.with_attack_frame(AttackFrame::new(self.attack.track_groups), run);
+            return self.with_fresh_attack(run);
         };
         let outer = std::mem::replace(&mut self.attack.active, slot);
         let result = run(self);

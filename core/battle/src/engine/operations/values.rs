@@ -176,6 +176,9 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             Target::MemospriteOwner => self.memosprite_owner(owner),
             Target::EnemySummoner => self.enemy_summoner(owner),
             Target::ActionCaster => self.action_caster(),
+            Target::InsertRequester => self.cast.insert.as_ref().map(|i| i.requester),
+            Target::InsertAttacker => self.cast.insert.as_ref().and_then(|i| i.attacker),
+            Target::InsertPrimary => self.cast.insert.as_ref().and_then(|i| i.primary),
             Target::AbilityTarget | Target::AbilityTargetMemosprite => {
                 let bound = self.ability_target()?;
                 // 先核对技能选中的主人，再取其当前忆灵。

@@ -1,4 +1,4 @@
-//! 纯插入效果在完整动作之间执行。登记、初检、开始、结算和中止共用一份请求。
+//! 纯效果和追击在动作边界或指定的结算点执行。登记、初检和中止共用一份请求。
 //! 普通施放、追击和回合的事件与计数仍由行动入口维护。
 use super::*;
 
@@ -34,6 +34,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
         &mut self,
         request: Pending,
     ) -> Result<(), String> {
+        let outer = std::mem::replace(&mut self.cast.insert, request.origin.clone());
+        let result = self.run_insert_effects(request);
+        self.cast.insert = outer;
+        result
+    }
+
+    fn run_insert_effects(&mut self, request: Pending) -> Result<(), String> {
         let actor = request.actor;
         let action = request.action.ok_or("missing inserted effect action")?;
         let skill = self.units[actor].spec.actions.get(action);
@@ -44,6 +51,20 @@ impl<'a, F: DamageFormula> State<'a, F> {
             watched.and_then(|w| self.listeners.persistent[w].ordered),
         ) {
             (None, Some(i)) => self.ordered_target(i, None)?,
+            (target, None) if request.target_policy == TargetPolicy::FromAttack => {
+                if !self.can_insert_effects(actor, action)?
+                    || !self.opening_targets_available(actor, action)
+                {
+                    return self.dispatch_action_event(
+                        BattleEvent::InsertEffectsAbort,
+                        actor.into(),
+                        (&skill.id).into(),
+                        target,
+                    );
+                }
+                let retained = target.filter(|&i| self.opening_window(actor, action).retains(i));
+                self.bind_opening(actor, action, retained)?.0
+            }
             (target, _) => target,
         };
         let result = self.with_active_effect(actor, action, primary, |state| {
@@ -90,5 +111,89 @@ impl<'a, F: DamageFormula> State<'a, F> {
             self.dispatch_action_event(event, actor.into(), (&skill.id).into(), primary)?;
         }
         Ok(())
+    }
+}
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn request_attack_insert(
+        &mut self,
+        actor: UnitId,
+        name: &str,
+    ) -> Result<(), String> {
+        let origin = self.capture_insert(actor, None);
+        if origin.attack.is_none() {
+            return Err("attack insert requires an attack instance".into());
+        }
+        let table = self.action_table(actor);
+        let action = Self::request_action_index(
+            table,
+            actor,
+            name,
+            &[ActionKind::FollowUp, ActionKind::InsertEffects],
+            "attack insert",
+        )?;
+        let kind = if table.get(action).kind == ActionKind::InsertEffects {
+            RequestKind::InsertEffects
+        } else {
+            RequestKind::FollowUp
+        };
+        let primary = origin.primary;
+        self.enqueue(Pending {
+            origin: Some(origin),
+            target_policy: TargetPolicy::FromAttack,
+            ..Pending::for_action(actor, kind, action, primary)
+        })
+    }
+
+    pub(in crate::engine) fn resolve_attack_inserts(
+        &mut self,
+        actor: UnitId,
+    ) -> Result<(), String> {
+        if self.effect_depth != 1 || self.event_depth != 0 || self.action_caster() != Some(actor) {
+            return Err("attack inserts require a top-level action checkpoint".into());
+        }
+        let cast = self.cast.id.ok_or("missing active cast")?;
+        self.suspend_cast(|state| {
+            while state.cycle_allows_insert() {
+                let Some(request) = state.pending.pop_for_cast(cast, state.can_start_action())
+                else {
+                    break;
+                };
+                if request.kind == RequestKind::InsertEffects {
+                    state.execute_insert_effects(request)?;
+                } else {
+                    state.deliver_attack_insert(request)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// 只交付无需选招的追击。沿用动作间窗口的授权、付款与中止事件。
+    fn deliver_attack_insert(&mut self, request: Pending) -> Result<(), String> {
+        let actor = request.actor;
+        let mut target = request.primary_target;
+        if self.can_execute_request(actor) {
+            if let Some(plan) = self.plan_request(&request)? {
+                match self.deliver(plan)? {
+                    Delivery::Cast {
+                        start: CastStart::Invalidated(locked),
+                        ..
+                    } => target = target.or(locked),
+                    Delivery::Cancelled => {}
+                    Delivery::Cast { .. } => return Ok(()),
+                    _ => return Err("attack insert cannot select another turn".into()),
+                }
+            }
+        }
+        let action = self
+            .action_table(actor)
+            .get(request.action.ok_or("missing attack insert action")?);
+        self.dispatch_action_event(
+            BattleEvent::InsertActionAbort,
+            actor.into(),
+            (&action.id).into(),
+            target,
+        )
     }
 }

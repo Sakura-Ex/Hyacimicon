@@ -38,7 +38,7 @@ impl<'a> ActionTail<'a> {
         }
     }
 
-    /// 已收组时才检查剩余任务。遇到要沿用当前帧的节点，等它实际返回再看后续工作。
+    /// 在收组后或插入结算点检查余下任务。仍有命中时沿用当前帧到后续节点。
     /// 跨决策的任务只参与尾段判定，选人和随机抽取仍由提交后的执行器负责。
     pub(super) fn arrive<F: DamageFormula>(
         &mut self,
@@ -47,7 +47,9 @@ impl<'a> ActionTail<'a> {
         action: EffectOrigin<'_>,
         index: usize,
     ) -> Result<(), String> {
-        if index < self.next_check || !state.attack.between_groups() {
+        let checkpoint = matches!(self.effects.get(index), Some(Effect::ResolveAttackInserts))
+            && state.attack.snapshot().is_some();
+        if index < self.next_check || (!state.attack.between_groups() && !checkpoint) {
             return Ok(());
         }
         let mut pending = self.effects[index..].iter().chain(self.following);

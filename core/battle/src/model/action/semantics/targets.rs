@@ -245,6 +245,9 @@ impl Binding {
             | EnemySummoner
             | EventSource
             | EventTarget
+            | InsertRequester
+            | InsertAttacker
+            | InsertPrimary
             | ActionCaster
             | AllyLowestHp
             | DefeatedSelf

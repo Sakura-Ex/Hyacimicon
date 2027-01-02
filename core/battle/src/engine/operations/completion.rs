@@ -107,6 +107,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.resisted_controls.clear();
         self.protected_allies.clear();
         self.current_action = None;
+        self.cast = Default::default();
         self.attack.clear_action();
         // 欢愉时刻先记录下一位施放者，再把转阶段交给战场边界。
         if self.independents.moment_damage.is_some() {

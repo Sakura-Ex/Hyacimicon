@@ -282,6 +282,7 @@ impl Pending {
             summon: None,
             action: Some(action),
             primary_target,
+            origin: None,
             target_policy: TargetPolicy::Normal,
         }
     }
@@ -384,6 +385,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 kind: RequestKind::ExtraTurn,
                 summon: None,
                 action: None,
+                origin: None,
                 primary_target: None,
                 target_policy,
             },
@@ -1541,6 +1543,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
         let mode = active.payment_mode();
         self.turns.clear_reselection();
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
+        self.cast_serial += 1;
+        self.cast = state::CastContext {
+            id: Some(self.cast_serial),
+            insert: opening.origin.clone(),
+        };
         self.attack.begin_cast(actor);
         let receipt = self.settle_payment(actor, action, mode, opening.assist)?;
         opening.record_start(self, actor);

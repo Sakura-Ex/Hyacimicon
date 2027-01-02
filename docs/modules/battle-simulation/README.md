@@ -12,6 +12,7 @@ cargo doc --locked --no-deps --lib -p battle-core --all-features --open
 
 | 要解决的问题 | 推荐起点 |
 | --- | --- |
+| 组装跨动作的通用效果 | [施放与事件契约](contracts.md) |
 | 运行一场战斗或比较两种操作 | [运行示例](#运行示例)、[Rust 接口](#rust-接口)、[分步示例](../../../core/battle/examples/step_battle.rs) |
 | 配置技能和选人规则 | [动作范围](effects.md#查询范围与施放对象)、[自动选招](automatic.md)、[提交主目标](effects.md#提交主目标)、[分段选择与预告](effects.md#预告与实际命中) |
 | 核对命中和结算 | [执行者、出手者与面板](effects.md#执行者出手者与面板)、[逐命中条件](#逐命中条件)、[攻击收尾](#攻击收尾与触发次数)、[最终伤害公式](#最终伤害公式)、[命中结束时的子效果](#在命中结束时执行子效果) |

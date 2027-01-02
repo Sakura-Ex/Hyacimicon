@@ -73,6 +73,9 @@ impl<'q> TargetPlan<'q> {
             | OwnedMemosprite
             | MemospriteOwner
             | EnemySummoner
+            | InsertRequester
+            | InsertAttacker
+            | InsertPrimary
             | ActionCaster
             | EventSource
             | EventTarget => Self::Reference(target, validity),

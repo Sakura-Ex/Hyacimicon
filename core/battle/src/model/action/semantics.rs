@@ -467,6 +467,8 @@ impl Effect {
             | RequestOrdered { .. }
             | CancelOrdered { .. }
             | RequestAreaSkill { .. }
+            | RequestAttackInsert { .. }
+            | ResolveAttackInserts
             | RequestUniqueFollowUp { .. }
             | RequestLinkedFollowUp { .. }
             | RequestFollowUpOnAllyAttack { .. }

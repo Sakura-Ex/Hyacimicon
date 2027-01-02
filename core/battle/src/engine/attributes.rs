@@ -194,6 +194,19 @@ impl<F: DamageFormula> State<'_, F> {
             Banger => self.banger(owner),
             Punchlines => self.punchlines(),
             ActionIdentity => self.current_action_identity(),
+            CastId => self.cast.id.ok_or("missing active cast")? as f64,
+            InsertCastId => self
+                .cast
+                .insert
+                .as_ref()
+                .and_then(|i| i.resume)
+                .ok_or("missing parent cast")? as f64,
+            InsertAttackId => self
+                .cast
+                .insert
+                .as_ref()
+                .and_then(|i| i.attack)
+                .ok_or("missing insert attack")? as f64,
             InMoment => f64::from(self.independents.moment_damage.is_some()),
             PathCount(path) => self.path_count(owner, path) as f64,
             AttributePeak(stat) => self
@@ -527,6 +540,9 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                 Target::EventSource => "missing event source unit",
                 Target::EventTarget => "missing event target",
                 Target::ActionCaster => "missing action caster",
+                Target::InsertAttacker | Target::InsertRequester | Target::InsertPrimary => {
+                    "missing insert binding"
+                }
                 Target::AbilityTarget => "missing ability target",
                 Target::ContextTarget => "missing context target",
                 _ => return format!("unsupported expression target {target:?}"),

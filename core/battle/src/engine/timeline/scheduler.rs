@@ -97,6 +97,27 @@ impl Pending {
 }
 
 impl PendingQueue {
+    /// 只交付在本次施放内登记、允许在动作中间结算的能力。其余窗口保留原排位。
+    pub(in crate::engine) fn pop_for_cast(
+        &mut self,
+        cast: u64,
+        can_start: bool,
+    ) -> Option<Pending> {
+        let index = self.abilities.iter().position(|(_, ability)| {
+            ability.unit().is_some_and(|p| {
+                p.target_policy == TargetPolicy::FromAttack
+                    && p.origin.as_ref().is_some_and(|o| o.resume == Some(cast))
+            })
+        })?;
+        if !can_start && !self.abilities[index].1.effect() {
+            return None;
+        }
+        let Ability::Unit(request) = self.abilities.remove(index)?.1 else {
+            unreachable!("matched a unit request")
+        };
+        Some(request)
+    }
+
     fn retain_units(&mut self, keep: impl Fn(&Pending) -> bool) {
         self.abilities.retain(|(_, p)| p.unit().is_none_or(&keep))
     }
@@ -141,7 +162,9 @@ impl PendingQueue {
         self.clear_active_effect(actor);
         self.retain_units(|p| {
             p.actor != actor
-                && (p.kind != RequestKind::InsertEffects || p.primary_target != Some(actor))
+                && (p.kind != RequestKind::InsertEffects
+                    || p.target_policy == TargetPolicy::FromAttack
+                    || p.primary_target != Some(actor))
         });
     }
 
@@ -200,7 +223,9 @@ impl PendingQueue {
         self.clear_active_effect(actor);
         self.retain_units(|p| {
             p.kind != RequestKind::InsertEffects
-                || (p.actor != actor && p.primary_target != Some(actor))
+                || (p.actor != actor
+                    && (p.target_policy == TargetPolicy::FromAttack
+                        || p.primary_target != Some(actor)))
         });
     }
 
@@ -248,6 +273,7 @@ impl PendingQueue {
         use TargetPolicy::{AllyCounter, Counter, ResumeSummon, ResumeTurn};
         let same_action = |p: &Pending| p.actor == request.actor && p.action == request.action;
         match request.target_policy {
+            TargetPolicy::FromAttack => false,
             ResumeTurn => self.has_turn(request.actor, |p| p.target_policy == ResumeTurn),
             ResumeSummon => self
                 .unit_abilities()
@@ -567,6 +593,9 @@ impl<F: DamageFormula> State<'_, F> {
         } else {
             None
         };
+        if request.origin.is_none() {
+            request.origin = Some(self.capture_insert(actor, target));
+        }
         self.queue_pending(request, turn);
         if let Some(id) = queued {
             self.dispatch_action_event(event, actor.into(), id.into(), target)?;
@@ -607,6 +636,7 @@ mod tests {
                     summon: None,
                     action: None,
                     primary_target: None,
+                    origin: None,
                     target_policy: TargetPolicy::Normal,
                 })
                 .unwrap();
