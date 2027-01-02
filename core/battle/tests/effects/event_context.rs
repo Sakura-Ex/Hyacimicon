@@ -595,3 +595,69 @@ fn completed_attack_checks_only_hit_enemies_once() {
         );
     }
 }
+
+#[test]
+fn pending_option_preserves_zero_self_writes() {
+    for include in [false, true] {
+        let mut s = lethal_case(1200.);
+        war_buff(&mut s, "saved", &[]);
+        s.mechanics.triggers.push(hook(
+            UnitId(0),
+            BattleEvent::HpLost,
+            vec![
+                Effect::ApplyModifier {
+                    id: "saved".into(),
+                    target: Target::SelfUnit,
+                    stacks: Expression::Constant { value: 1. },
+                    options: Box::new(ModifierOptions {
+                        include_pending_death: include,
+                        ..Default::default()
+                    }),
+                },
+                Effect::RestoreEventHp { fraction: 0.3 },
+            ],
+        ));
+        let r = simulate(&s, 42).unwrap();
+        let u = state(&r, UnitId(0));
+        close(u.hp, 300.);
+        assert_eq!(
+            u.modifiers.iter().map(|m| m.stacks).collect::<Vec<_>>(),
+            [1],
+            "include={include}"
+        );
+    }
+}
+
+#[test]
+fn pending_modifier_batch_skips_defeated_and_replaced_lives() {
+    for revive in [false, true] {
+        let mut s = lethal_case(0.);
+        s.allies.swap(0, 1);
+        for (n, u) in s.allies.iter_mut().enumerate() {
+            u.id = UnitId(n);
+        }
+        if !revive {
+            s.allies[1].revival = None;
+        }
+        war_buff(&mut s, "saved", &[]);
+        s.mechanics.triggers = vec![hook(
+            UnitId(2),
+            BattleEvent::BattleStart,
+            vec![Effect::ApplyModifier {
+                id: "saved".into(),
+                target: Target::AllEnemies,
+                stacks: Expression::Constant { value: 1. },
+                options: Box::new(ModifierOptions {
+                    include_pending_death: true,
+                    on_success: vec![damage(1200., Target::AllEnemies)],
+                    ..Default::default()
+                }),
+            }],
+        )];
+        let r = simulate(&s, 42).unwrap();
+        let u = state(&r, UnitId(1));
+        assert_eq!(u.alive, revive);
+        assert!(u.modifiers.is_empty());
+        assert_eq!(state(&r, UnitId(0)).modifiers.len(), 1);
+    }
+}

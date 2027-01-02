@@ -306,3 +306,79 @@ fn check_required_fields(
         _ => Ok(()),
     }
 }
+
+#[cfg(all(test, feature = "diagnostics"))]
+#[test]
+fn pending_option_preserves_away_self_writes() -> Result<(), String> {
+    use crate::{
+        expression::Expression,
+        modifiers::{ModifierDefinition, StackMode},
+    };
+    let mut scene =
+        crate::diagnostics::ScenarioFile::from_slice(include_bytes!("../../../examples/duel.json"))
+            .unwrap()
+            .battle;
+    let mut strike = scene.allies[0].actions[0].clone();
+    strike.id = "strike".into();
+    let owner = UnitId(0);
+    scene.mechanics.transformations.insert(
+        owner,
+        Transformation {
+            entity_id: UnitId(2),
+            entity_actions: vec![
+                strike.clone(),
+                Action {
+                    kind: ActionKind::FollowUp,
+                    id: "exit".into(),
+                    ..strike
+                },
+            ],
+            enter_effects: vec![],
+            returned_values: vec![],
+            turns: 1,
+            speed: 100.,
+            speed_increment: 0.,
+            speed_cap: 100.,
+            speed_bonus_ratio: 0.,
+            weakness: crate::elements::Element::Physical,
+            actions: vec![("strike".into(), vec![])],
+            required: Default::default(),
+            finisher: "exit".into(),
+            end_effects: vec![],
+            renew_after_finisher: None,
+            remaining_resource: "remaining".into(),
+        },
+    );
+    scene.mechanics.modifier_definitions.insert(
+        "saved".into(),
+        ModifierDefinition {
+            max_stacks: 2,
+            stack_mode: StackMode::AddBySource,
+            lifetime: None,
+            properties: vec![],
+        },
+    );
+    let mut state = State::new(State::prepare(&scene, StandardDamage)?, 1, false);
+    state.enter_form(owner, "enter")?;
+    assert!(state.away_during_form(owner));
+    for include in [false, true] {
+        state.apply_effect(
+            owner,
+            "enter".into(),
+            &Effect::ApplyModifier {
+                id: "saved".into(),
+                target: Target::SelfUnit,
+                stacks: Expression::Constant { value: 1. },
+                options: Box::new(ModifierOptions {
+                    include_pending_death: include,
+                    ..Default::default()
+                }),
+            },
+        )?;
+        assert_eq!(
+            state.units[owner].modifiers.instances[0].state.stacks,
+            1 + u32::from(include)
+        );
+    }
+    Ok(())
+}

@@ -96,6 +96,7 @@ pub struct ModifierOptions {
     /// 目标、层数、概率表达式、变量初值和后续分支仍以本次效果执行者为准。
     pub source: Option<Target>,
     /// 允许写入场上待判死的接收者。使用原绑定或显式群体，跳过已结清死亡的实例。
+    /// 两种取值均保留归零损血响应和变身暂离期间的自身写入。名单中已换命者跳过。
     /// 例如在 [Effect::OpenDeathWindow] 与 [Effect::CloseDeathWindow] 之间给原目标添加标记。
     #[cfg_attr(
         feature = "diagnostics",

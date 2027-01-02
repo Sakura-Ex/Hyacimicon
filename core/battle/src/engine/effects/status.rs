@@ -326,6 +326,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
             Target::EnemyAuraRecipients => (self.enemy_field(caster, false), false),
             Target::TeamAuraRecipients => (self.team_aura_recipients(), true),
             Target::ParticipantRoster => (self.participant_ids().collect(), true),
+            Target::SelfUnit if self.keeps_self_state(caster) => (Targets::one(caster), false),
             _ if options.include_pending_death => (
                 TargetPlan::effect(target, TargetValidity::IncludingPending)?
                     .select(self, caster, action)?
@@ -335,11 +336,17 @@ impl<'a, F: DamageFormula> State<'a, F> {
             _ => (self.state_targets(caster, action, target)?, false),
         };
         let base = self.selected_frame(target, self.bound_target(), 1);
+        // 前一人的成功回调可能让后续接收者换命。保留名单建立时的生命池绑定。
+        let lives: crate::entries::Entries<_, 8> = recipients
+            .as_slice()
+            .iter()
+            .map(|&id| self.unit_life(id))
+            .collect();
         for (index, occurrence) in recipients.effect_occurrences(target, base).enumerate() {
             let recipient = occurrence.target;
             let mut frame = occurrence.frame;
             frame.include_pending_death |= options.include_pending_death;
-            let life = self.unit_life(recipient);
+            let life = lives.as_slice()[index];
             let record = |state: &mut Self, status, amounts| {
                 state.record_outcome(OutcomeKind::Modifier, Some((life, frame)), status, amounts);
             };
@@ -360,7 +367,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             let roster_member = includes_roster && recipient.index() < self.input.allies.len();
             let keeps_self = target == Target::SelfUnit && self.keeps_self_state(caster);
             let pending = options.include_pending_death && self.pending_target_on_field(recipient);
-            if !roster_member && !keeps_self && !pending && !self.units[recipient].alive() {
+            if !life.same_life(self)
+                || (!roster_member && !keeps_self && !pending && !self.units[recipient].alive())
+            {
                 record(self, EffectStatus::Skipped, uncommitted);
                 continue;
             }
