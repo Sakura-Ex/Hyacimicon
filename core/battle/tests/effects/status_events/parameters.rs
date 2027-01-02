@@ -355,3 +355,73 @@ fn missing_modifier_source_skips_the_whole_application_and_group_sources_error()
         .unwrap_err()
         .contains("unsupported modifier source"));
 }
+
+#[test]
+fn silent_writes_affect_only_the_current_application_and_keep_branch_effects() {
+    for silence_first in [true, false] {
+        let (mut s, _) = setup();
+        let grant = |silent| {
+            apply(ModifierOptions {
+                silent,
+                max_stacks: Some(number(4.)),
+                on_success: vec![count(10.)],
+                ..Default::default()
+            })
+        };
+        let mut sequence = vec![grant(true), grant(false)];
+        if !silence_first {
+            sequence.insert(0, grant(false));
+        }
+        s.allies[0].actions = vec![action("charge", sequence)];
+        let key = ModifierKey::new(ID);
+        for (point, amount) in [
+            (key.on_add(), 1.),
+            (key.on_refresh(), 2.),
+            (key.on_stack(), 4.),
+            (key.on_success(), 8.),
+        ] {
+            s.mechanics
+                .register_trigger(Trigger::new(OWNER, point, vec![count(amount)]));
+        }
+        s.mechanics.register_trigger(Trigger::new(
+            OWNER,
+            BattleEvent::BuffApplied,
+            vec![count(16.)],
+        ));
+        let result = simulate(&s, 1).unwrap();
+        assert_eq!(
+            state(&result, TARGET).modifiers[0].stacks,
+            if silence_first { 2 } else { 3 }
+        );
+        // 正常首次通知合计 25，正常叠层合计 30，每次成功分支另记 10。
+        close(
+            state(&result, OWNER).energy,
+            if silence_first { 50. } else { 85. },
+        );
+    }
+}
+
+#[test]
+fn silent_application_still_ticks_and_removes_the_exact_instance() {
+    let (mut s, _) = setup();
+    let grant = apply(ModifierOptions {
+        silent: true,
+        lifetime_step: Some(LifetimeStep::ClockOnly),
+        duration_ticks: Some(number(1.)),
+        on_success: vec![count(1.)],
+        ..Default::default()
+    });
+    s.allies[0].actions = vec![action("temporary", vec![grant])];
+    let key = ModifierKey::new(ID);
+    for (point, amount) in [
+        (key.on_add(), 10.),
+        (key.on_success(), 20.),
+        (key.on_remove(), 3.),
+    ] {
+        s.mechanics
+            .register_trigger(Trigger::new(OWNER, point, vec![count(amount)]));
+    }
+    let result = simulate(&s, 1).unwrap();
+    assert!(state(&result, TARGET).modifiers.is_empty());
+    close(state(&result, OWNER).energy, 4.);
+}

@@ -1560,6 +1560,17 @@ pub enum Effect {
         duration_turns: u16,
         target: Target,
     },
+    /// 提前撤下指定来源的个人盾。保留其他盾层的实际余额、期限和免控冷却。
+    /// 同一层重复撤下时跳过。开场盾与队伍共享盾独立结算。主动撤下不触发破盾或自然到期事件。
+    ClearShieldLayers {
+        /// 在选择持盾者前解析一次的来源身份，可用 [Target::SelfUnit] 或 [Target::EventSource]。
+        source: Target,
+        /// 指定 [Self::LayeredShield] 的编号。省略时撤下同一来源的全部个人盾，含普通盾。
+        #[cfg_attr(feature = "diagnostics", serde(default, skip_serializing_if = "Option::is_none"))]
+        layer_key: Option<u32>,
+        /// 此次撤盾的持有者。
+        target: Target,
+    },
     /// 按固定点数增减能量，余额限制在零与目标的能量上限之间。
     /// 非零请求即使没有改变余额也会派发 [`BattleEvent::EnergyChanged`]。
     /// 用 [`EventValue::RequestedEnergy`]、[`EventValue::EnergyDelta`] 和 [`EventValue::EnergyOverflowAmount`]

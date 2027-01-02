@@ -102,6 +102,13 @@ pub struct ModifierOptions {
         serde(skip_serializing_if = "std::ops::Not::not")
     )]
     pub include_pending_death: bool,
+    /// 跳过本次成功写入的新增、刷新、叠层、分类与成功通知。
+    /// 仍执行即时寿命步进、实际移除通知和本次 `on_success`。后续施加独立选择。
+    #[cfg_attr(
+        feature = "diagnostics",
+        serde(skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub silent: bool,
     /// 新建或替换实例使用的初始层数来源。默认读效果声明的层数。
     #[cfg_attr(
         feature = "diagnostics",

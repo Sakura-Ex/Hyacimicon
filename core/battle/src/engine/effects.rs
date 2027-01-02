@@ -34,6 +34,7 @@ mod notifications;
 pub(super) use notifications::StatusWrite;
 mod removal;
 mod requests;
+mod shields;
 pub(super) use removal::{Removals, SettledRemovals, StatusBatch};
 mod unit_actions;
 pub(super) use unit_actions::SkillAttack;
@@ -1836,57 +1837,8 @@ impl<'a, F: DamageFormula> State<'a, F> {
             } => {
                 self.consume_hp(actor, action, target, cost, minimum_hp)?;
             }
-            Shield {
-                scale,
-                ratio,
-                flat,
-                max_total,
-                duration_turns,
-                target,
-            } => {
-                let base = finite(
-                    self.scale(self.unit_participants(actor).panel(), scale)? * ratio + flat,
-                    "base shield",
-                )?;
-                self.grant_shield(
-                    action,
-                    target,
-                    shield::Layer {
-                        source: Some(actor),
-                        key: None,
-                        amount: base,
-                        turns: duration_turns,
-                    },
-                    max_total,
-                    ShieldMode::Stack,
-                )?;
-            }
-            TeamShield { key, ref amount } => {
-                let base = self.effect_value(actor, action, amount)?;
-                self.grant_team_shield(actor, action, key, base)?;
-            }
-            LayeredShield {
-                key,
-                mode,
-                ref amount,
-                ref max_total,
-                duration_turns,
-                target,
-            } => {
-                let amount = self.effect_value(actor, action, amount)?;
-                let max_total = self.effect_value(actor, action, max_total)?;
-                self.grant_shield(
-                    action,
-                    target,
-                    shield::Layer {
-                        source: Some(actor),
-                        key: Some(key),
-                        amount,
-                        turns: duration_turns,
-                    },
-                    max_total,
-                    mode,
-                )?;
+            Shield { .. } | TeamShield { .. } | LayeredShield { .. } | ClearShieldLayers { .. } => {
+                self.apply_shield_effect(actor, action, effect)?;
             }
             Energy { amount, target } => {
                 self.energy_targets(actor, action, target, amount, FixedEffect)?;

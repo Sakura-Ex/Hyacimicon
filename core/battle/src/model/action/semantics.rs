@@ -303,6 +303,7 @@ impl Effect {
             } => S::Modifier(*target, Some(options)),
             AddAbility { target, .. } | RemoveAbility { target, .. } => S::AbilityCallback(*target),
             BindNamedTarget { target, .. }
+            | ClearShieldLayers { target, .. }
             | RemoveDots { target }
             | SetHiddenWeakness { target, .. }
             | ExitBreakState { target }

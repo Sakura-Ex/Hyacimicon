@@ -80,9 +80,10 @@ impl ShieldBook {
         self.control_cooldowns.push(entry);
     }
 
-    pub(super) fn remove_sources(&mut self, remove: impl Fn(UnitId) -> bool) {
-        self.layers
-            .retain(|layer| !layer.source.is_some_and(&remove));
+    pub(super) fn remove_layers(&mut self, source: impl Fn(UnitId) -> bool, key: Option<u32>) {
+        self.layers.retain(|layer| {
+            !(layer.source.is_some_and(&source) && key.is_none_or(|k| layer.key == Some(k)))
+        });
     }
 
     pub fn total(&self) -> f64 {

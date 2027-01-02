@@ -371,3 +371,94 @@ fn team_shield_requires_a_finite_non_negative_amount() {
         assert!(simulate(&s, 1).is_err());
     }
 }
+
+#[test]
+fn revoking_one_source_after_a_hit_preserves_the_other_sources_exact_balance() {
+    for (layer_key, expected) in [(None, 39.5), (Some(2), 56.5), (Some(9), 96.5)] {
+        let mut s = scenario(
+            vec![unit(UnitId(0), 10.), unit(UnitId(1), 20.)],
+            vec![vec![unit(UnitId(2), 100.)]],
+        );
+        s.max_actions = 1;
+        s.waves[0][0].actions = vec![action("impact", vec![damage(35.5, Target::AllEnemies)])];
+        let clear = Effect::ClearShieldLayers {
+            source: Target::SelfUnit,
+            layer_key,
+            target: Target::AllAllies,
+        };
+        s.mechanics.triggers = vec![
+            hook(
+                UnitId(0),
+                BattleEvent::BattleStart,
+                vec![
+                    shield(1, 10., 1, ShieldMode::Stack),
+                    shield(2, 40., 4, ShieldMode::Stack),
+                    Effect::Shield {
+                        scale: Scale::Attack,
+                        ratio: 0.,
+                        flat: 17.,
+                        max_total: 500.,
+                        duration_turns: 5,
+                        target: Target::AllAllies,
+                    },
+                ],
+            ),
+            hook(
+                UnitId(1),
+                BattleEvent::BattleStart,
+                vec![
+                    shield(2, 40., 3, ShieldMode::Stack),
+                    shield(2, 25., 3, ShieldMode::Stack),
+                ],
+            ),
+            hook(
+                UnitId(0),
+                BattleEvent::AttackCompleted,
+                vec![clear.clone(), clear],
+            ),
+            hook(UnitId(0), BattleEvent::ShieldBroken, vec![reward(1.)]),
+            hook(UnitId(0), BattleEvent::ShieldExpired, vec![reward(10.)]),
+        ];
+        let r = simulate(&s, 42).unwrap();
+        // 每个持有者先耗尽第一源的短盾，再从第二源的同键盾扣 25.5。
+        for id in [0, 1] {
+            assert_eq!(state(&r, UnitId(id)).shield, expected);
+        }
+        close(state(&r, UnitId(0)).energy, 2.);
+    }
+}
+
+#[test]
+fn clear_by_event_source_preserves_opening_and_shared_shields() {
+    let mut s = scenario(
+        vec![unit(UnitId(0), 100.), unit(UnitId(1), 1.)],
+        vec![vec![unit(UnitId(2), 2.)]],
+    );
+    s.max_actions = 1;
+    s.mechanics.opening_ally_shield_percent = vec![10, 10];
+    s.allies[0].actions = vec![action(
+        "protect",
+        vec![
+            Effect::TeamShield {
+                key: 5,
+                amount: Expression::Constant { value: 20. },
+            },
+            shield(5, 40., 2, ShieldMode::Stack),
+        ],
+    )];
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(1).into()),
+        ..Trigger::new(
+            UnitId(1),
+            BattleEvent::ShieldGained,
+            vec![Effect::ClearShieldLayers {
+                source: Target::EventSource,
+                layer_key: None,
+                target: Target::SelfUnit,
+            }],
+        )
+    });
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(0)).shield, 160.);
+    close(state(&r, UnitId(1)).shield, 120.);
+}

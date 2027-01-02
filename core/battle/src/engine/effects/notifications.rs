@@ -64,7 +64,7 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         write: StatusWrite,
         operation: WriteKind,
-        step: Option<LifetimeStep>,
+        options: Option<&ModifierOptions>,
     ) -> Result<(), String> {
         let StatusWrite {
             reference,
@@ -74,9 +74,9 @@ impl<F: DamageFormula> State<'_, F> {
             defense_down,
         } = write;
         let recipient = reference.id().holder;
-        let unit = reference.id().summon.is_none();
+        let notify = reference.id().summon.is_none() && !options.is_some_and(|o| o.silent);
         let context = EventContext::modifier_write(recipient, state, before);
-        if unit {
+        if notify {
             if let Some(old) = before {
                 self.modifier_event(ModifierMoment::Refreshed, Some(action), context)?;
                 if state.stacks > old {
@@ -114,10 +114,10 @@ impl<F: DamageFormula> State<'_, F> {
                 }
             }
         }
-        if let Some(step) = step {
+        if let Some(step) = options.and_then(|o| o.lifetime_step) {
             self.step_applied_lifetime(reference, step)?;
         }
-        if unit && operation != WriteKind::Transfer {
+        if notify && operation != WriteKind::Transfer {
             self.modifier_event(ModifierMoment::Succeeded, Some(action), context)?;
         }
         Ok(())

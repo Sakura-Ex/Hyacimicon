@@ -282,3 +282,35 @@ fn losing_the_team_shield_source_refreshes_surviving_allies() {
         (0., 100., 1000., 1000.)
     );
 }
+
+#[test]
+fn revoking_a_layer_updates_the_live_panel_before_the_next_effect() {
+    let mut s = shield_scene();
+    s.allies[0].actions = vec![action(
+        "release",
+        vec![
+            layer(100., 2),
+            fill(),
+            save("before", E::MaxHp),
+            Effect::ClearShieldLayers {
+                source: OWN,
+                layer_key: Some(1),
+                target: OWN,
+            },
+            save("after", E::MaxHp),
+        ],
+    )];
+    let r = simulate(&s, 1).unwrap();
+    let u = state(&r, HERO);
+    assert_eq!(
+        (
+            u.dynamic_values[&"before".into()],
+            u.dynamic_values[&"after".into()]
+        ),
+        (1500., 1000.)
+    );
+    assert_eq!(
+        (u.shield, u.speed, u.max_hp, u.hp),
+        (0., 100., 1000., 1000.)
+    );
+}

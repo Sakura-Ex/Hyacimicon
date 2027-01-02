@@ -72,3 +72,11 @@
 主人和召唤物同步就绪使用 `Effect::AdvanceWithSummons`。选中主人后，按主人、传统召唤物、在场忆灵的顺序排入同一组。重复选中的轴只入队一次，其他主人的召唤物维持原排期。单独调整传统召唤轴的距离可用 `AdvanceAxes`。
 
 [行动条测试](../../../core/battle/tests/timeline/advance_order/action_bar.rs) 检查双来源撤销、六种全队提前、暂停时附伤、归零后暂停、定时恢复和两组主从的独立排期。
+
+## 单次静默和按来源撤盾
+
+`ModifierOptions::silent` 仅影响本次成功写入，跳过新增、刷新、叠层、分类和成功通知。写入数值、结果分支、即时寿命步进和真实移除仍按原顺序执行。下一次普通施加恢复通知。通过 `ApplyModifier` 和 `stack_increment` 指定本次静默叠层。
+
+`Effect::ClearShieldLayers { source, layer_key, target }` 先解析施加者身份，再从各持盾者的个人盾层移除匹配项。`Some(key)` 匹配 `LayeredShield` 的同源同键层，`None` 还包括该来源的普通盾。保留其他来源的余额、开场盾和队伍共享盾。提前撤回会同步面板，破盾和到期事件分别留给伤害耗尽与自然计时。
+
+[静默测试](../../../core/battle/tests/effects/status_events/parameters.rs) 与[盾层测试](../../../core/battle/tests/effects/event_context/shields.rs) 验证后续叠层、到期移除、同键异源、重复撤盾和受击余量。

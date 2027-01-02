@@ -401,7 +401,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         ..Default::default()
                     },
                 );
-                state.publish_write(action, write, operation, options.lifetime_step)?;
+                state.publish_write(action, write, operation, Some(options))?;
                 run(state, &options.on_success)
             };
             let extend = if definition.stack_mode == StackMode::ExtendBySource {

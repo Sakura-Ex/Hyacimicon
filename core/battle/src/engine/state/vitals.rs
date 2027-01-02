@@ -166,8 +166,10 @@ impl<F: DamageFormula> State<'_, F> {
     /// 退场时与字段解绑、状态链接的注销在同一批内提交。
     pub(super) fn clear_team_shields(&mut self, source: UnitId) {
         let side = usize::from(self.units[source].ally);
-        self.team_shields[side]
-            .remove_sources(|id| id == source || self.units[id].hp_owner() == Some(source));
+        self.team_shields[side].remove_layers(
+            |id| id == source || self.units[id].hp_owner() == Some(source),
+            None,
+        );
     }
 
     /// 恢复后的实际生命为正才撤销待判死。部位单独复活时接回主体的实时余额。
@@ -305,6 +307,18 @@ impl<F: DamageFormula> Writes<'_, '_, F> {
             )?;
         }
         Ok(actual)
+    }
+
+    pub(in crate::engine) fn clear_shield_layers(
+        &mut self,
+        recipient: UnitId,
+        source: UnitId,
+        key: Option<u32>,
+    ) {
+        self.state.units[recipient]
+            .balances
+            .shields
+            .remove_layers(|id| id == source, key);
     }
 
     pub(in crate::engine) fn tick_shields(&mut self, actor: UnitId) -> Entries<Layer> {
