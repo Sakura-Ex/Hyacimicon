@@ -16,14 +16,9 @@ core/account/
 │   │   ├── character.rs  # 角色、行迹与装备引用
 │   │   ├── equipment.rs  # 光锥、遗器实例和部位
 │   │   └── stats.rs    # 遗器主副词条键
-│   ├── playable/       # 实际配置与静态计算
-│   │   ├── mod.rs      # 生效配置、面板及共用规则常量
-│   │   ├── selection.rs  # 内部资源检查与本体索引
-│   │   ├── attributes.rs  # 静态属性键与单位
-│   │   ├── traces.rs   # 按试用基础行迹补齐
-│   │   ├── conversion.rs  # 完整配置转换入口
-│   │   └── panel.rs    # 共用静态属性计算
-│   ├── reference/      # 文档数据类型及 JSON 载入
+│   ├── calculation/    # 通用属性、面板类型和静态计算
+│   ├── currency_wars/  # 试用、保底、行迹补齐、装备映射与生效配置
+│   ├── reference/      # 角色、光锥、行迹基础资料
 │   └── import/reliquary/  # 来源字段、行迹与装备转换
 ├── examples/           # 统一格式读取与实际文件导入
 └── tests/
@@ -37,7 +32,7 @@ core/account/
 
 Rust crate 通过根 `Cargo.toml` 的 workspace 管理。`research/account_generation/` 通过路径依赖使用账号核心。后续训练绑定位于 `research/sim_native/`。
 
-原始账号类型继续通过 `account_core::RawAccount` 等根入口使用。实际配置类型位于 `account_core::playable`，转换入口位于 `account_core::playable::conversion`，计算资料位于 `account_core::reference`。真实参考文件由[运行数据仓库](../../development/runtime-data.md)提供。
+原始账号类型继续通过 `account_core::RawAccount` 等根入口使用。实际配置类型位于 `account_core::currency_wars`，转换入口位于 `account_core::currency_wars::conversion`，原 `playable` 路径保留兼容，计算资料位于 `account_core::reference`。真实参考文件由[运行数据仓库](../../development/runtime-data.md)提供。
 
 `account_core::raw::validate_raw_account` 检查统一账号格式版本、原始练度和完整库存引用。读取原始账号 JSON 后可调用该入口；角色映射和生效面板计算由玩法转换按对应资料处理。
 

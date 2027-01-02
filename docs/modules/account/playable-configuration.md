@@ -10,7 +10,7 @@
 
 ## 数据结构
 
-类型位于 `core/account/src/playable/`。格式版本 `PLAYABLE_ACCOUNT_SCHEMA_VERSION` 当前为 3。
+类型位于 `core/account/src/currency_wars/`。格式版本 `PLAYABLE_ACCOUNT_SCHEMA_VERSION` 当前为 3。
 
 | 类型 | 保存内容 |
 | --- | --- |
@@ -78,3 +78,13 @@ cargo clippy --locked -p account-core --all-targets -- -D warnings
 ```
 
 测试直接检查完整转换结果，覆盖本体与试用来源、逐技能星魂加级、静态面板、角色 ID 对照、每个遗器部位的缺件或等级不足、内外圈独立映射及资源引用冲突。
+
+## 为整局模拟绑定账号
+
+`account_core::currency_wars::CurrencyWarsAccount::from_raw(&raw, &data, &request, operations)` 对导入和生成的原始账号执行相同转换。已有生效配置可以直接构造 `CurrencyWarsAccount { playable, operations }`。旧版 `PlayableAccount` 及其 JSON 格式保持不变。
+
+- `playable` 保存试用、本体、映射装备和静态面板，由战斗组装和策略共享。通用计算见 [calculation](../../../core/account/src/calculation/mod.rs)。现有静态资料仍用 4.7 S2 快照。
+- `operations` 保存已确认的运营优势与上一局记录。原始角色和背包数据不足以推断这些解锁，创建账号时显式绑定。账号转换和整局模拟共用 [RunAccount](../../../core/rules/src/account.rs)。
+- 训练调用方可复用转换结果，用 `RunSession::with_account(seed, account.operations)` 发起多局。变更上一局通关记录时更新下一局输入。局内分叉复用已冻结的运营配置。
+
+运营规则与试算条件见[整局模拟](../run/simulation.md#账号开局)。

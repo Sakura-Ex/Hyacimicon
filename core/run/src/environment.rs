@@ -1,0 +1,591 @@
+//! S2 开局投资环境。调用方提供本局实际出现的三个候选与整组刷新结果。
+//! 环境选择在路线开始前结束，和后续节点的投资策略待选分开。
+//!
+//! 还原一局记录时，将菜单输入 [`EnvironmentSelection`]，用 [`EnvironmentAction`] 指定
+//! 本次选择、版本和候选。确认前准备 [`crate::route::StandardOpening`] 和 [`EnvironmentInputs`]。
+//! 确认后通过 [`crate::RunState::environment`] 查询生效环境。固定种子试算可从 [`crate::simulation::RunSession`] 开始。
+mod concept;
+mod contract;
+mod growth;
+mod investment;
+mod peppy;
+
+pub use concept::{ConceptBalance, ConceptPack};
+pub use contract::ContractDraws;
+pub use growth::{GrowthGain, GrowthProperty, GrowthReplay, GrowthStart};
+pub use investment::{InvestmentChoiceError, InvestmentQuality, InvestmentRequirements};
+pub use peppy::{Peppy, PeppyEmblem, PeppyReplay};
+
+pub(crate) use growth::DPS;
+pub(crate) use investment::QualityRule;
+
+use crate::{
+    CharacterId, RunState, UnitId,
+    choice::{ChoiceError, ChoiceState, RefreshRule, RefreshTarget},
+    items::{
+        Consumable, CrystalQuality, CrystalReward, EquipmentBoxKind, EquipmentCatalog,
+        EquipmentKind,
+    },
+    route::{EnvironmentRoute, OpeningError, RouteProgress, StandardOpening},
+};
+use std::sync::Arc;
+
+/// 106 的两种手动刷新口径，均不计入场自动发牌。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountedRefreshes {
+    /// 仅统计实际扣除金币的手动刷新。
+    PaidOnly,
+    /// 统计所有手动刷新，包括免费和零价刷新。
+    AllManual,
+}
+
+mod two_star;
+pub use two_star::{TwoStarTrial, TwoStarTrials};
+
+/// 赛季与环境配置编号的组合。构建候选时按赛季关联表检查。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvironmentId {
+    /// 赛季编号，S2 传 `2`。
+    pub season: u32,
+    /// 该赛季关联的 `PortalID`。蓝海揭晓前保留蓝海本身的编号。
+    pub portal_id: u32,
+}
+
+impl EnvironmentId {
+    // GridFightSeasonPortal 的关联范围。关联不代表指定玩法下一定可以抽到。
+    fn check_season(self) -> Result<(), EnvironmentError> {
+        match (self.season, self.portal_id) {
+            (
+                2,
+                101..=124
+                | 131..=138
+                | 144..=147
+                | 149..=152
+                | 1015
+                | 2101..=2105
+                | 2107..=2119
+                | 2201..=2214,
+            ) => Ok(()),
+            _ => Err(EnvironmentError::Selection(SelectionError::OutsideSeason(
+                self,
+            ))),
+        }
+    }
+}
+
+mod resolve;
+mod selection;
+pub use selection::{EnvironmentAction, EnvironmentOption, EnvironmentSelection};
+
+mod error;
+pub use error::{AffixError, EnvironmentError, ReplayError, RequiredInput, SelectionError};
+
+/// 150 的剩余次数在固定模拟中跨位面保留。回放可指定过期。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnusedRefreshes {
+    /// 进入下一位面时保留余下次数。
+    Carry,
+    /// 位面结束时清除该来源剩余次数。
+    Expire,
+}
+
+/// 环境指定的奖励战扑满类别，供战斗侧选择对应敌人。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrotterTheme {
+    /// 105「经济过热」的次元扑满。
+    Normal,
+    /// 119「经济严重过热」的超级次元扑满，文案提示掉落更多、逃离更快。
+    Super,
+}
+
+/// 奖励战的主题与原节点模板参数。掉落由本次战斗的实际结果提供。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrotterEncounter {
+    /// 本场替换使用的扑满种类。
+    pub theme: TrotterTheme,
+    /// 原节点模板中的参数值，留给战斗侧解释。
+    pub parameter: u32,
+}
+
+/// 146 已失效的词缀及其在原展示列表中的位置，slot 从 0 起算。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisabledAffix {
+    /// 本次失效的敌人词缀配置编号。
+    pub id: u32,
+    /// 原展示顺序中的零基位置，含已被吸收的前置项。
+    pub slot: usize,
+}
+
+/// 回放一次环境开局所需的目录和已确定抽取结果。先用 `Default` 构建，再补齐所选环境要求的字段。缺项时 [`EnvironmentError::Missing`] 指出要补充的输入。
+#[derive(Debug, Default)]
+pub struct EnvironmentInputs {
+    /// 仅供 113 回放或试算，传入已揭晓的目标 PortalID，不从已支持集合抽样。
+    pub blue_ocean_result: Option<u32>,
+    /// 114 按正式入场顺序给出本局 20 次选中的费用档，每项为 1 至 5。
+    pub rotation_trial_costs: Option<[u8; 20]>,
+    /// 121 按实际发牌号和货位给出二星机会。显式空表表示全部按一星发牌。
+    pub two_star_trials: Option<TwoStarTrials>,
+    /// 115、116 已揭晓的三枚星徽和按槽位预置的转移记录。
+    pub peppy: Option<PeppyReplay>,
+    /// 环境 150 在换位面时如何处理剩余免费次数。
+    pub unused_refreshes: Option<UnusedRefreshes>,
+    /// 用于校验开局装备、星徽与箱子候选的共享目录。
+    pub equipment: Arc<EquipmentCatalog>,
+    /// 103 在三个正式位面依次发放的晶矿品质。金币数不决定品质。
+    pub crystal_qualities: Option<[CrystalQuality; 3]>,
+    /// 2201–2214 回放开局礼包时须说明初始余额口径。
+    pub concept_balance: Option<ConceptBalance>,
+    /// 118 开局星徽与三次进入首领节点的角色奖励。
+    pub contract: Option<ContractDraws>,
+    /// 134 的预置礼物内容，归零时发放。
+    pub gift_contents: Option<Box<[CrystalReward]>>,
+    /// 136 和 137 已抽取的角色及逐次属性增量，仅供完整记录回放。
+    pub growth_replay: Option<GrowthReplay>,
+    /// 133 已抽出的五费角色。
+    pub hero: Option<CharacterId>,
+    /// 109 已经抽到的四费角色。编号由本局角色目录签发。
+    pub recruit: Option<CharacterId>,
+    /// 各环境共用的已生成敌人词缀 ID，按开局展示顺序传入。
+    pub enemy_affixes: Option<Box<[u32]>>,
+    /// 仅当 146 生效时读取，指定本局实际失效的词缀 ID。
+    pub disabled_affix: Option<u32>,
+}
+
+/// 吸星魔王只在开局吞掉左边的词缀。后续禁用它时保留这次结果。
+pub(crate) const ABSORBER: u32 = 4041;
+
+pub(crate) fn absorbed_prefix(ids: &[u32]) -> usize {
+    ids.iter().position(|&id| id == ABSORBER).unwrap_or(0)
+}
+
+// 4.8 GridFightAffixConfig.ID，兼容旧回放的 2004。RuleParamList 可能相同或为空。
+pub(crate) fn check_enemy_affix(id: u32) -> Result<(), EnvironmentError> {
+    match id {
+        1001..=1009
+        | 2002..=2006
+        | 3001..=3008
+        | 4001..=4003
+        | 4005
+        | 4006
+        | 4008..=4013
+        | 4015..=4020
+        | 4024
+        | 4026
+        | 4029..=4037
+        | 4039..=4041 => Ok(()),
+        _ => Err(EnvironmentError::Affix(AffixError::UnknownEnemyAffix(id))),
+    }
+}
+
+impl EnvironmentInputs {
+    fn checked_enemy_affixes(&self) -> Result<Option<Vec<u32>>, EnvironmentError> {
+        let Some(ids) = &self.enemy_affixes else {
+            return Ok(None);
+        };
+        for (i, &id) in ids.iter().enumerate() {
+            check_enemy_affix(id)?;
+            if ids[..i].contains(&id) {
+                return Err(EnvironmentError::Affix(AffixError::DuplicateEnemyAffix(id)));
+            }
+        }
+        Ok(Some(ids.to_vec()))
+    }
+}
+
+#[derive(Clone)]
+/// 开局选定的环境与当前生效规则。只读查询保留原始词缀及已经发生的进度。
+pub struct ActiveEnvironment {
+    /// 玩家确认的环境。113 转入其他环境后仍保留 113。
+    pub selected: EnvironmentId,
+    /// 处理跳转后作用于本局的环境。
+    pub id: EnvironmentId,
+    effect: Effect,
+    original_affixes: Option<Arc<[u32]>>,
+    affixes: Option<Arc<[u32]>>,
+}
+
+// 诊断只显示礼物剩余步数。晶矿品质由已发放的待开列表提供。
+impl std::fmt::Debug for ActiveEnvironment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut state = f.debug_struct("ActiveEnvironment");
+        state
+            .field("selected", &self.selected)
+            .field("id", &self.id);
+        if let Effect::Gift { remaining, .. } = &self.effect {
+            state.field("gift_wait", remaining);
+        } else if !matches!(self.effect, Effect::CoinCrystals(_)) {
+            state.field("effect", &self.effect);
+        }
+        state.finish()
+    }
+}
+
+impl ActiveEnvironment {
+    pub(crate) fn advance_countdown(&mut self, steps: u8) -> Option<Box<[CrystalReward]>> {
+        match &mut self.effect {
+            Effect::Gift {
+                remaining,
+                contents,
+            } if *remaining > 0 && *remaining <= steps => {
+                *remaining = 0;
+                Some(std::mem::take(contents))
+            }
+            Effect::Hero { remaining, .. } | Effect::Gift { remaining, .. } => {
+                *remaining = remaining.saturating_sub(steps);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn enter(
+        &mut self,
+        entry: usize,
+        board: &mut crate::board::Board,
+        items: &mut crate::items::Items,
+        below: &mut impl FnMut(usize) -> usize,
+    ) -> Option<crate::board::NpcId> {
+        match &mut self.effect {
+            Effect::Growth { replay, count, .. } => {
+                // 以正式入场序号露出已发生的增量。策略待选、补给和重开不推进。
+                *count = entry.saturating_sub(replay.start.skipped_entries());
+            }
+            Effect::Evolution(stacks) => {
+                for unit in board.fielded_units() {
+                    let count = stacks.entry(unit).or_default();
+                    *count = count.saturating_add(1);
+                }
+            }
+            Effect::Peppy(companion) => return companion.enter(entry, below, board, items),
+            Effect::Rotation(rotation) => {
+                rotation.current = rotation
+                    .costs
+                    .as_ref()
+                    .map_or_else(|| below(5) as u8 + 1, |c| c[entry - 1])
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// 按开局展示顺序返回全部词缀，包含后来失效的项。
+    pub fn original_enemy_affixes(&self) -> Option<&[u32]> {
+        self.original_affixes.as_deref()
+    }
+
+    /// 吸星魔王在开局禁用的左侧词缀。本人失效后这些词缀仍保持禁用。
+    pub fn absorbed_enemy_affixes(&self) -> &[u32] {
+        let original = self.original_enemy_affixes().unwrap_or_default();
+        &original[..absorbed_prefix(original)]
+    }
+
+    pub(crate) fn remove_companion_affix(&mut self, index: usize) {
+        let mut values = self.affixes.as_ref().expect("issued affixes").to_vec();
+        values.remove(index);
+        self.affixes = Some(values.into());
+    }
+
+    /// 返回环境 146 实际禁用的词缀及原位置。没有禁用目标时返回 `None`。
+    pub fn disabled_enemy_affix(&self) -> Option<DisabledAffix> {
+        match self.effect {
+            Effect::DisableAffix(affix) => Some(affix),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn spotlight(&self) -> Option<crate::spotlight::Environment> {
+        match self.effect {
+            Effect::Spotlight(policy) => Some(policy),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn route(&self) -> EnvironmentRoute {
+        match &self.effect {
+            Effect::Route(route) => *route,
+            _ => EnvironmentRoute::Standard,
+        }
+    }
+
+    /// 114 本次备战阶段选中的费用，手刷或升级时保持不变。
+    pub fn rotation_cost(&self) -> Option<u8> {
+        match &self.effect {
+            Effect::Rotation(rotation) => Some(rotation.current),
+            _ => None,
+        }
+    }
+
+    /// 命运礼物的剩余节点数，0 表示已发放。
+    pub fn gift_wait(&self) -> Option<u8> {
+        match self.effect {
+            Effect::Gift { remaining, .. } => Some(remaining),
+            _ => None,
+        }
+    }
+
+    /// 121 已实际发牌的次数。锁店跳过的入场和付款失败均不计。
+    pub fn two_star_deals(&self) -> Option<u64> {
+        match &self.effect {
+            Effect::TwoStar(shelf) => Some(shelf.deals),
+            _ => None,
+        }
+    }
+
+    // 吸星魔王先吞掉左侧词缀。敌后破坏和局中禁用均保留开局已经发生的结果。
+    pub(crate) fn opening_affix(&self, id: crate::affix::AffixId) -> bool {
+        self.original_enemy_affixes()
+            .is_some_and(|ids| ids[absorbed_prefix(ids)..].contains(&id.0))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Rotation {
+    costs: Option<[u8; 20]>,
+    current: u8,
+}
+
+// 局面和对局的调试输出也只显示当前费用。
+impl std::fmt::Debug for Rotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rotation")
+            .field("current", &self.current)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Effect {
+    Gift {
+        remaining: u8,
+        contents: Box<[CrystalReward]>,
+    },
+    Concept(ConceptPack, ConceptBalance),
+    Contract(ContractDraws),
+    Peppy(Box<peppy::Companion>),
+    Route(EnvironmentRoute),
+    Spotlight(crate::spotlight::Environment),
+    Rotation(Rotation),
+    TwoStar(Box<two_star::TwoStarShelf>),
+    DisableAffix(DisabledAffix),
+    NoAffixes,
+    SecondHand {
+        scope: CountedRefreshes,
+    },
+    LongTerm,
+    CoinCrystals([CrystalQuality; 3]),
+    Arena,
+    Experience,
+    RookieVeterans,
+    Recruit(CharacterId),
+    Hero {
+        unit: Option<UnitId>,
+        remaining: u8,
+    },
+    TalentReserve,
+    Growth {
+        unit: Option<UnitId>,
+        replay: Arc<GrowthReplay>,
+        count: usize,
+    },
+    Evolution(std::collections::HashMap<UnitId, u8>),
+    Diamond(u32),
+    Emblem(u32),
+    FreeRefreshes {
+        policy: UnusedRefreshes,
+    },
+    Boxes {
+        plane: usize,
+        kind: EquipmentBoxKind,
+        count: u8,
+    },
+}
+
+impl ActiveEnvironment {
+    fn install(&self, run: &mut RunState) {
+        use crate::effect::{Effect::On, Reward, Trigger::*};
+        let at_opening = |definition| On(PlaneItems(0, Reward::Equipment(definition, 1)));
+        let effects: &[_] = match &self.effect {
+            Effect::SecondHand { scope } => &[On(ManualRefresh(crate::effect::RefreshGoal {
+                scope: *scope,
+                count: 20,
+                gold: 30,
+                projector: true,
+                price_after: None,
+            }))],
+            Effect::LongTerm => &[On(ManualRefresh(crate::effect::RefreshGoal {
+                scope: CountedRefreshes::PaidOnly,
+                count: 30,
+                gold: 20,
+                projector: false,
+                price_after: Some(1),
+            }))],
+            Effect::FreeRefreshes { policy } => &[On(PlaneRefreshes {
+                grants: [2, 3, 4],
+                policy: *policy,
+            })],
+            Effect::CoinCrystals([first, second, third]) => &[
+                On(PlaneItems(0, Reward::coin_crystal(*first, 6))),
+                On(PlaneItems(1, Reward::coin_crystal(*second, 8))),
+                On(PlaneItems(2, Reward::coin_crystal(*third, 12))),
+            ],
+            Effect::Recruit(character) => &[On(PlaneItems(0, Reward::Character(*character)))],
+            Effect::Arena => &[On(StreakEquipment {
+                wins: 5,
+                item: crate::items::WEALTH_DIAMOND,
+            })],
+            Effect::Experience => &[On(LevelEntryXp {
+                minimum: 8,
+                entries: 3,
+                xp: 12,
+            })],
+            Effect::RookieVeterans => &[
+                On(PlaneItems(0, Reward::Item(Consumable::InternProjector, 2))),
+                On(PromotionPair {
+                    cost: 1,
+                    stars: 3,
+                    reward: Consumable::PerfectProjector,
+                }),
+            ],
+            Effect::Concept(pack, _) => &[at_opening(pack.equipment)],
+            Effect::Contract(ContractDraws { emblem, .. }) | Effect::Emblem(emblem) => {
+                &[at_opening(*emblem)]
+            }
+            Effect::Diamond(item) => &[
+                at_opening(*item),
+                On(PlaneItems(0, Reward::Boxes(EquipmentBoxKind::Basic, 1))),
+            ],
+            Effect::Boxes { plane, kind, count } => {
+                &[On(PlaneItems(*plane, Reward::Boxes(*kind, *count)))]
+            }
+            _ => return,
+        };
+        run.bind_effects(crate::effect::EffectSource::Environment(self.id), effects);
+    }
+}
+
+/// 145 按单个在场实例累计的环境修正。百分数以整数百分点表示，尚未计入战斗面板。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EvolutionBoost {
+    /// 该角色实例至今取得的成长层数。
+    pub stacks: u8,
+    /// 当前层数提供的前台和后台强度加成，各以百分点表示。
+    pub front_and_back_percent: u16,
+    /// 当前层数合计的减伤百分点。
+    pub damage_reduction_percent: u16,
+}
+
+/// 144 的三费角色升星修正。读取当前星级，升到三星时替换二星的数值。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReserveBoost {
+    /// 当前星级对应的速度加成百分点。
+    pub speed_percent: u8,
+    /// 当前星级对应的伤害加成百分点。
+    pub damage_percent: u8,
+}
+
+impl RunState {
+    /// 返回当前持有的实例自入场以来累计的层数。离场停加，重新上场后延续。
+    pub fn evolution_boost(&self, unit: UnitId) -> Option<EvolutionBoost> {
+        let Effect::Evolution(stacks) = &self.environment.as_ref()?.effect else {
+            return None;
+        };
+        if !self.units.contains(unit) {
+            return None;
+        }
+        let stacks = stacks.get(&unit).copied().unwrap_or(0);
+        Some(EvolutionBoost {
+            stacks,
+            front_and_back_percent: 4 * u16::from(stacks),
+            damage_reduction_percent: 2 * u16::from(stacks),
+        })
+    }
+
+    /// 查询人才储备对该实例当前星级的加成。仅在环境生效且本局仍持有该二星或三星的原始三费角色时返回值。
+    pub fn reserve_boost(&self, unit: UnitId) -> Option<ReserveBoost> {
+        if !matches!(self.environment.as_ref()?.effect, Effect::TalentReserve)
+            || !self.units.contains(unit)
+        {
+            return None;
+        }
+        let unit = self.unit(unit);
+        if self.catalog.get(unit.character).base_cost != 3 {
+            return None;
+        }
+        let (speed_percent, damage_percent) = match unit.stars {
+            2 => (11, 22),
+            3 => (33, 66),
+            _ => return None,
+        };
+        Some(ReserveBoost {
+            speed_percent,
+            damage_percent,
+        })
+    }
+
+    /// 仍生效的敌人词缀，保持原顺序。未提供返回 None，已知无生效项返回空切片。
+    pub fn enemy_affixes(&self) -> Option<&[u32]> {
+        let active = self.environment.as_ref()?.affixes.as_deref()?;
+        let end = active
+            .len()
+            .saturating_sub(usize::from(self.effects.node().disable_right_affix));
+        Some(&active[..end])
+    }
+
+    /// 返回英雄登场的原始持有者及剩余等待节点数，已离局的实例不再限制其他角色。
+    pub fn hero_wait(&self) -> Option<(UnitId, u8)> {
+        match self.environment.as_ref()?.effect {
+            Effect::Hero {
+                unit: Some(id),
+                remaining,
+            } if self.units.contains(id) => Some((id, remaining)),
+            _ => None,
+        }
+    }
+
+    /// 当前获赠实例与生效次数。若已被消耗或售出，后来的同名角色不继承。
+    pub fn growth_triggers(&self) -> Option<(UnitId, usize)> {
+        match self.environment.as_ref()?.effect {
+            Effect::Growth {
+                unit: Some(unit),
+                count,
+                ..
+            } if self.units.contains(unit) => Some((unit, count)),
+            _ => None,
+        }
+    }
+
+    /// 只读当前已生效的增量。其他实例和已离局的角色返回 None。
+    pub fn growth_gains(&self, unit: UnitId) -> Option<&[GrowthGain]> {
+        let (holder, count) = self.growth_triggers()?;
+        if holder != unit {
+            return None;
+        }
+        let Effect::Growth { replay: record, .. } = &self.environment.as_ref()?.effect else {
+            return None;
+        };
+        Some(&record.gains[..count])
+    }
+
+    /// 相同属性按原始单位累计，最多 20 个 u32 增量。属性之间的换算由战斗侧负责。
+    pub fn growth_bonus_micros(&self, unit: UnitId, property: GrowthProperty) -> Option<u64> {
+        Some(
+            self.growth_gains(unit)?
+                .iter()
+                .filter(|gain| gain.property == property)
+                .map(|gain| u64::from(gain.micros))
+                .sum(),
+        )
+    }
+
+    /// 返回 115、116 的佩佩及已发生的星徽转移。全部特殊单位的站位见 [crate::board::Board::npcs]。
+    pub fn peppy(&self) -> Option<Peppy> {
+        self.environment.as_ref()?.peppy(self.board.npcs())
+    }
+
+    pub(crate) fn has_affix(&self, id: crate::affix::AffixId) -> bool {
+        self.enemy_affixes().is_some_and(|ids| ids.contains(&id.0))
+    }
+}
+
+#[cfg(test)]
+mod shop_tests;

@@ -1,0 +1,384 @@
+//! 最后五项。角色的原始羁绊、有效人数与仅供战斗借用的效果分别核对。
+use super::*;
+use crate::{
+    route::session::LineupAction,
+    spotlight::{BattleSpotlight, SitUpEffect},
+};
+
+fn sign(id: u32) -> (MemberBonuses, BattleSpotlight) {
+    let (mut g, [one, ..]) = setup();
+    choose(&mut g, SpotlightMode::Boss, id, one);
+    let roster = signed_roster(&mut g);
+    let m = &roster.members[0];
+    assert_eq!(m.spotlight_id.unwrap().number(), id);
+    (m.investment, m.spotlight.unwrap())
+}
+
+#[test]
+fn soul_strike_and_wind_eye_apply_once_and_handle_large_values() {
+    let (_, soul) = sign(120401);
+    assert_eq!(soul.extra_true_damage(101, false), 50);
+    assert_eq!(soul.extra_true_damage(u64::MAX, false), u64::MAX / 2);
+    assert_eq!(soul.extra_true_damage(99, true), 0);
+    assert_eq!(soul.turn_start_wind_damage(10_000), 0);
+    let (b, wind) = sign(120901);
+    assert_eq!(b.speed, 120);
+    assert_eq!(wind.turn_start_wind_damage(10_001), 6000);
+    assert_eq!(wind.turn_start_wind_damage(u64::MAX), u64::MAX / 5 * 3);
+    assert_eq!(wind.extra_true_damage(100, false), 0);
+}
+
+#[test]
+fn sit_ups_are_strictly_below_threshold_and_reset_with_attempt() {
+    let (_, rule) = sign(130501);
+    assert_eq!(rule.sit_up(30, 100, 0), None);
+    assert_eq!(rule.sit_up(0, 0, 0), None);
+    for previous in 0..3 {
+        assert_eq!(
+            rule.sit_up(29, 100, previous),
+            Some(SitUpEffect {
+                triggers: previous + 1,
+                restore_hp_to: 100,
+                activate_ultimate: true,
+                extra_turns: 1,
+                total_damage_bonus: 30 * u16::from(previous + 1)
+            })
+        );
+    }
+    assert_eq!(rule.sit_up(0, 100, 3), None);
+    assert_eq!(rule.sit_up(0, 100, 0).unwrap().triggers, 1);
+    assert_eq!(rule.sit_up(30, 101, 0).unwrap().restore_hp_to, 101);
+    assert_eq!(rule.sit_up(u64::MAX, u64::MAX, 0), None);
+}
+
+#[test]
+fn savior_removes_memberships_and_borrows_only_active_front_groups() {
+    let (mut g, [one, two, _, _, five]) = setup();
+    let r = &mut g.session.run;
+    let [a, b, hero] = [100502, 200202, 400402].map(|n| r.catalog.s2_trait(n).unwrap());
+    let ch = r.unit(one).character;
+    let implant = r.add_equipment(353203);
+    assert!(r.equip_from_bag(implant, one));
+    r.drain_trait_changes().for_each(drop);
+    choose(&mut g, SpotlightMode::Boss, 120902, one);
+    let r = &mut g.session.run;
+    assert_eq!(r.battle_trait_ids(ch), [400402]);
+    assert!(r.items.equipped_implant(one).is_none());
+    assert_eq!(
+        (
+            r.traits.status(a).members,
+            r.traits.status(b).members,
+            r.traits.status(hero).members
+        ),
+        (4, 1, 1)
+    );
+    assert_eq!(r.traits.status(a).active_threshold, 2);
+    assert!(!r.has_active_group(ch));
+    assert_eq!(r.largest_shared_trait(ch, r.unit(two).character), None);
+    assert_eq!(r.borrowed_traits(one), [100502]);
+    let changes: Vec<_> = r.drain_trait_changes().collect();
+    for (id, previous, current) in [(a, 5, 2), (b, 2, 0), (hero, 0, 1)] {
+        assert!(
+            changes
+                .iter()
+                .any(|c| (c.id, c.previous, c.current) == (id, previous, current))
+        );
+    }
+    r.add_extra_trait(r.unit(five).character, b);
+    assert_eq!(r.borrowed_traits(one), [100502, 200202]);
+    r.swap_positions(Position::Field(1), Position::Field(5))
+        .unwrap();
+    assert_eq!(r.traits.status(b).active_threshold, 2);
+    assert_eq!(r.borrowed_traits(one), [100502]);
+    r.swap_positions(Position::Field(1), Position::Field(5))
+        .unwrap();
+    let follow = r.catalog.s2_trait(200102).unwrap();
+    for i in 1..=3 {
+        r.add_extra_trait(r.unit(r.board.field()[i].unwrap()).character, follow);
+    }
+    let roster = signed_roster(&mut g);
+    assert_eq!(roster.members[0].trait_ids, [400402]);
+    assert_eq!(
+        roster.members[0].borrowed_traits(),
+        [100502, 200202, 200102]
+    );
+    assert_eq!(roster.members[0].trait_bonuses.front_power, 20);
+    assert_eq!(roster.members[4].trait_bonuses.front_power, 0);
+    assert!(roster.members[1].borrowed_traits().is_empty());
+    assert_eq!(roster.members[0].spotlight, Some(BattleSpotlight::Savior));
+}
+
+#[test]
+fn destiny_doubles_each_eligible_trait_once_across_equipment_and_other_sources() {
+    let (mut g, [one, _, _, _, five]) = setup_with_first(1);
+    let r = &mut g.session.run;
+    let [a, b, extra] = [100502, 200202, 200102].map(|n| r.catalog.s2_trait(n).unwrap());
+    let ch = r.unit(one).character;
+    let unique = r.catalog.get(ch).innate_traits[2];
+    let emblem = r.add_equipment(355200102);
+    assert!(r.equip_from_bag(emblem, one));
+    r.swap_positions(Position::Field(4), Position::Bench(0))
+        .unwrap();
+    assert_eq!(r.traits.status(a).members, 4);
+    choose(&mut g, SpotlightMode::Boss, 130101, one);
+    let r = &mut g.session.run;
+    assert_eq!(r.traits.status(a).members, 5);
+    assert_eq!(r.traits.status(a).active_threshold, 5);
+    assert_eq!(r.traits.status(b).members, 3);
+    assert_eq!(r.traits.status(unique).members, 2);
+    assert_eq!(r.traits.status(extra).members, 2);
+    assert_eq!(r.battle_trait_ids(ch), [100502, 200202, 200102]);
+    let first = r.spotlights.history()[0].handle;
+    crate::tests::place_unit(r, Position::Bench(1), ch, 1);
+    r.swap_positions(Position::Field(0), Position::Bench(1))
+        .unwrap();
+    assert_eq!(r.traits.status(a).members, 5);
+    assert_eq!(r.traits.status(extra).members, 0);
+    r.swap_positions(Position::Field(0), Position::Bench(1))
+        .unwrap();
+    assert_eq!(r.traits.status(extra).members, 2);
+    r.add_extra_trait(ch, extra);
+    assert_eq!(r.traits.status(extra).members, 2);
+    assert!(
+        r.items
+            .equipment()
+            .iter()
+            .any(|e| e.instance_id == emblem && e.location == crate::items::EquipmentLocation::Bag)
+    );
+    r.add_extra_trait(ch, a);
+    assert_eq!(r.traits.status(a).members, 5);
+    r.remove_extra_trait(ch, a);
+    r.remove_extra_trait(ch, extra);
+    assert_eq!(r.traits.status(extra).members, 0);
+    assert!(r.equip_from_bag(emblem, one));
+    assert_eq!(r.traits.status(extra).members, 2);
+    r.swap_positions(Position::Field(0), Position::Bench(0))
+        .unwrap();
+    assert_eq!(r.board.field()[0], Some(five));
+    assert_eq!(r.traits.status(a).members, 4);
+    assert_eq!(r.traits.status(extra).members, 0);
+    assert!(r.set_effect_active(first, false));
+    r.swap_positions(Position::Field(0), Position::Bench(0))
+        .unwrap();
+    assert_eq!(r.traits.status(extra).members, 1);
+    assert!(r.set_effect_active(first, true));
+    assert_eq!(r.traits.status(extra).members, 2);
+    assert_eq!(r.spotlight_difficulty(), 8);
+}
+
+#[test]
+fn overlapping_savior_and_destiny_restore_exact_counts_after_reselection() {
+    for (early, late) in [(130101, 120902), (120902, 130101)] {
+        let (mut g, [one, two, ..]) = setup();
+        choose(&mut g, SpotlightMode::Boss, early, one);
+        let ch = g.session.run.unit(one).character;
+        let [a, b, c] =
+            [100502, 200102, 400402].map(|id| g.session.run.catalog.s2_trait(id).unwrap());
+        let counts = |r: &crate::RunState| [a, b, c].map(|t| r.traits.status(t).members);
+        let expected = |n| if n == 130101 { [6, 2, 0] } else { [4, 0, 1] };
+        g.session.run.add_extra_trait(ch, b);
+        assert_eq!(counts(&g.session.run), expected(early));
+        g.session.route.index = 15;
+        choose(&mut g, SpotlightMode::Boss, late, one);
+        assert_eq!(counts(&g.session.run), expected(late));
+        assert_eq!(g.session.run.spotlight_difficulty(), 13);
+        let fork = g.clone();
+        let later = g.session.run.spotlights.history()[1].handle;
+        choose(&mut g, SpotlightMode::Reselect(later), 100900, two);
+        assert_eq!(counts(&g.session.run), expected(early));
+        assert_eq!(counts(&fork.session.run), expected(late));
+        let first = fork.session.run.spotlights.history()[0].handle;
+        assert!(!fork.can_offer_spotlights(SpotlightMode::Reselect(first)));
+        assert_eq!(counts(&fork.session.run), expected(late));
+    }
+}
+
+fn dragons() -> (
+    DecisionSession,
+    UnitId,
+    crate::CharacterId,
+    [crate::traits::TraitId; 4],
+) {
+    let mut catalog = CharacterCatalog::new([
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        vec![CharacterSpec { max_stars: 3 }; 2],
+    ]);
+    catalog.bind_s2_roles(&[121302, 141402]).unwrap();
+    let source = catalog.character_id(5, 0);
+    let other = catalog.character_id(5, 1);
+    let options = [200602, 200402, 201002, 200802].map(|n| {
+        catalog
+            .define_s2_trait(n, TraitKind::Style, [1, 2])
+            .unwrap()
+    });
+    catalog
+        .define_s2_trait(400402, TraitKind::Spotlight, [1])
+        .unwrap();
+    catalog.set_innate_traits(other, [options[2]]);
+    let mut run = crate::RunState::empty(
+        Layout {
+            field: 6,
+            bench: 4,
+            offers: 1,
+        },
+        catalog.into(),
+    );
+    assert!(run.set_shop_progress(6, 0));
+    assert!(run.enable_imbibitor(source, options));
+    run.set_health(Health {
+        current: 100,
+        maximum: 100,
+    });
+    let unit = crate::tests::place_unit(&mut run, Position::Field(0), source, 1);
+    run.enable_spotlights(SpotlightRules {
+        reselection: true,
+        ..Default::default()
+    });
+    let route = RouteProgress {
+        index: 8,
+        ..Default::default()
+    };
+    (
+        MatchSession::new(run, route).unwrap().into_decisions(|_| 0),
+        unit,
+        other,
+        options,
+    )
+}
+
+#[test]
+fn savior_suppresses_imbibitor_choice_and_restores_selected_path_on_retirement() {
+    let (mut g, unit, _, options) = dragons();
+    let mut no_choice = g.clone();
+    choose(&mut no_choice, SpotlightMode::Boss, 120902, unit);
+    assert!(no_choice.session.run.imbibitor_paths().unwrap().is_empty());
+    start(&mut no_choice);
+    assert!(g.session.run.choose_imbibitor_trait(options[0]));
+    choose(&mut g, SpotlightMode::Boss, 120902, unit);
+    let r = &mut g.session.run;
+    assert!(r.imbibitor_options().is_empty());
+    assert!(r.imbibitor_traits().is_empty());
+    assert!(!r.choose_imbibitor_trait(options[1]));
+    assert_eq!(r.traits.status(options[0]).members, 0);
+    assert_eq!(r.traits.status(options[2]).members, 1);
+    g.session.route.index = 15;
+    let h = g.session.run.spotlights.history()[0].handle;
+    choose(&mut g, SpotlightMode::Reselect(h), 130101, unit);
+    let r = &mut g.session.run;
+    assert_eq!(r.imbibitor_traits(), [options[0]]);
+    assert_eq!(r.traits.status(options[0]).members, 2);
+    assert!(r.choose_imbibitor_trait(options[1]));
+    assert_eq!(r.traits.status(options[0]).members, 0);
+    assert_eq!(r.traits.status(options[1]).members, 2);
+    r.swap_positions(Position::Field(0), Position::Bench(0))
+        .unwrap();
+    assert!(options.iter().all(|&id| r.traits.status(id).members == 0));
+    r.swap_positions(Position::Field(0), Position::Bench(0))
+        .unwrap();
+    assert_eq!(r.traits.status(options[1]).members, 2);
+}
+
+#[test]
+fn summoned_twin_never_inherits_regular_copies_contribution_or_battle_rule() {
+    for light in [120902, 130101, 120901, 100203, 100110] {
+        let (mut g, _, other, options) = dragons();
+        let r = &mut g.session.run;
+        r.swap_positions(Position::Field(0), Position::Bench(0))
+            .unwrap();
+        let standin = crate::tests::place_unit(r, Position::Field(4), other, 1);
+        choose(&mut g, SpotlightMode::Boss, light, standin);
+        let r = &mut g.session.run;
+        let target = options[2];
+        let own = match light {
+            120902 => 0,
+            130101 => 2,
+            _ => 1,
+        };
+        assert_eq!(r.traits.status(target).members, own);
+        r.swap_positions(Position::Field(4), Position::Bench(1))
+            .unwrap();
+        r.swap_positions(Position::Field(0), Position::Bench(0))
+            .unwrap();
+        let (_, summon) = r.twin_dragons().unwrap();
+        assert_eq!(r.traits.status(target).members, 1);
+        assert_eq!(r.battle_trait_ids(other), [201002]);
+        assert!(r.holder_spotlight(summon).is_none());
+        assert_eq!(
+            r.member_investment_bonuses(summon),
+            Some(MemberBonuses::ZERO)
+        );
+        assert!(r.suit_instances(summon).is_none());
+        assert_eq!(r.spotlight_population(summon), 1);
+        assert_eq!(
+            r.traits.status(r.catalog.s2_trait(400402).unwrap()).members,
+            0
+        );
+        r.swap_positions(Position::Field(0), Position::Bench(0))
+            .unwrap();
+        r.swap_positions(Position::Field(4), Position::Bench(1))
+            .unwrap();
+        assert_eq!(r.traits.status(target).members, own);
+        assert!(r.twin_dragons().is_none());
+    }
+}
+
+#[test]
+fn all_s2_lights_can_be_selected_and_issued_on_a_valid_lineup() {
+    let (mut base, [one, two, _, four, ..]) = setup_with_first(1);
+    let r = &mut base.session.run;
+    let follow = r.catalog.s2_trait(200102).unwrap();
+    r.add_extra_trait(r.unit(one).character, follow);
+    let mut issued = 0;
+    for (opt, _) in crate::spotlight::lights() {
+        let mut g = base.clone();
+        let hero = match opt.id {
+            110801 => four,
+            100002 | 110001 => two,
+            110002 => {
+                submit(
+                    &mut g,
+                    Action::Lineup(LineupAction::Swap(Position::Field(1), Position::Bench(0))),
+                );
+                one
+            }
+            _ => one,
+        };
+        assert_eq!(
+            g.session.run.validate_spotlight_pick(opt, hero),
+            Ok(()),
+            "{opt:?}"
+        );
+        choose(&mut g, SpotlightMode::Boss, opt.id, hero);
+        let r = &g.session.run;
+        assert_eq!(r.spotlights.owned().count(), 1);
+        assert_eq!(r.spotlight_difficulty(), i16::from(opt.difficulty));
+        assert!(r.effects.active(r.spotlights.history()[0].handle));
+        let battle = start(&mut g);
+        let roster = g.session().battle_roster(battle.id).unwrap();
+        assert!(!roster.members.is_empty());
+        for member in roster.members {
+            if let Some(payload) = member.spotlight_payload() {
+                assert_eq!(payload.source.number(), opt.id);
+                assert_eq!(payload.holder, hero);
+            }
+        }
+        submit(
+            &mut g,
+            Action::Finish {
+                attempt: battle.id,
+                result: NodeResult::Win,
+                progress: 100.,
+                report: BattleReport {
+                    stats: Some(Default::default()),
+                    ..Default::default()
+                },
+                drops: &mut vec![],
+            },
+        );
+        issued += 1;
+    }
+    assert_eq!(issued, 82);
+}
