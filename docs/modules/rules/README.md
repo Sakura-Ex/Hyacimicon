@@ -25,7 +25,7 @@
 - 规则 PR 合入后，从最新 `main` 创建短期分支进行扩展。多模块共用的新接口宜先单独合入，再由各调用方同步。若仅涉及少量配套类型，可在功能 PR 中以独立提交一并交付。
 - 基础 PR 通过 squash 合入后，按[协作规范](../../development/git-workflow.md)同步目标分支，并确认 PR 差异中仅保留当前功能的相关改动。
 
-接入 `battle-core` 时，在战斗 PR 的根清单中声明该包继承的 `sha2` 和 `rand_core`，将战斗包加入工作区后运行 `cargo test --locked -p battle-core --all-features`。
+[战斗引擎](../battle-simulation/README.md)从工作区继承 `sha2` 和 `rand_core`。修改共用输入类型后运行 `cargo test --locked -p battle-core --all-features`。
 
 ### 本地验证
 

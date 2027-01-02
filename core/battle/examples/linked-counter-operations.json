@@ -1,0 +1,64 @@
+{
+  "schema_version": 1, "random_outcomes": [],
+  "expect_opening": {
+    "ally_skill_points": 2,
+    "units": [{"id": 1, "energy": 0, "ultimate_resource": 4}, {"id": 6, "alive": true}]
+  },
+  "steps": [
+    {"point": "insert", "choice": {"kind": "skip"}},
+    {
+      "point": "normal_turn",
+      "choice": {"kind": "action", "actor": 3, "action": "sweep"},
+      "expect_after": {
+        "elapsed_av": 50,
+        "units": [{"id": 0, "hp": 80}, {"id": 1, "hp": 60}, {"id": 2, "hp": 100}]
+      }
+    },
+    {
+      "point": "insert",
+      "choice": {"kind": "skip"},
+      "expect_after": {
+        "units": [
+          {"id": 3, "hp": 90},
+          {"id": 4, "hp": 70},
+          {"id": 1, "energy": 100, "ultimate_resource": 5}
+        ]
+      }
+    },
+    {"point": "insert", "choice": {"kind": "skip"}},
+    {"point": "insert", "choice": {"kind": "skip"}},
+    {
+      "point": "normal_turn",
+      "choice": {"kind": "action", "actor": 0, "action": "joint", "target": 3},
+      "expect": [{"offset": 0, "kind": "energy_cost", "actor": 0, "target": 0, "action": "joint", "amount": 10}],
+      "expect_after": {
+        "elapsed_av": 80, "ally_skill_points": 1,
+        "units": [
+          {"id": 0, "energy": 10},
+          {"id": 3, "hp": 50, "energy": 0},
+          {"id": 4, "hp": 65, "energy": 5},
+          {"id": 5, "hp": 120, "energy": 0}
+        ]
+      }
+    },
+    {
+      "point": "insert",
+      "choice": {"kind": "action", "actor": 1, "action": "finish"},
+      "expect": [
+        {"offset": 0, "kind": "request_queued", "actor": 1, "amount": 6},
+        {
+          "offset": 1, "kind": "ultimate_resource_cost", "actor": 1, "target": 1,
+          "action": "finish", "amount": 6
+        }
+      ]
+    }
+  ],
+  "expect_result": {
+    "outcome": "victory", "termination": "enemies_defeated",
+    "actions": 4, "waves_cleared": 1,
+    "state": {
+      "elapsed_av": 80, "remaining_av": 10, "ally_skill_points": 1,
+      "units": [{"id": 1, "energy": 100, "ultimate_resource": 0}]
+    }
+  }
+}
