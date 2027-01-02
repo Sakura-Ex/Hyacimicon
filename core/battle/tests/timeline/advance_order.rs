@@ -1,4 +1,5 @@
 //! 一批同时就绪的行动轴保留拉条前的排期，后一次操作排在前一批之前。
+mod action_bar;
 mod moment;
 mod summons;
 

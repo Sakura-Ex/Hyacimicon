@@ -645,6 +645,11 @@ impl Property {
         self == Self::Restrict(permission)
             || (self == Self::Restrict(Permission::Timeline)
                 && matches!(permission, Permission::Action | Permission::NaturalTurn))
+            || (self == Self::Restrict(Permission::ActionBar)
+                && matches!(
+                    permission,
+                    Permission::NaturalTurn | Permission::ReceiveAdvance
+                ))
     }
 
     fn hp_threshold_met(self, speed: f64) -> bool {

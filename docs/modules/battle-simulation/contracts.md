@@ -64,3 +64,11 @@
 要按余量重建，先读出并保存原层数减消耗量的结果，按来源移除，再设置 `initial_stacks: InitialStacks::Increment`、`stack_increment` 和 `skip_nonpositive_initial: true`。同次施加共用一次增量求值，每个持有者分别匹配来源。余量为正时依次通知移除、新建，余量为零或负整数时止于移除，跳过命中判定和结果分支。对已有实例的负增量仍须保留至少一层。
 
 [重建测试](../../../core/battle/tests/effects/status_events/rebuild.rs) 覆盖扣减、独立来源、上限、混合接收者和通知顺序。
+
+## 按来源暂停行动和联动推进
+
+在按来源保存的状态上登记 `Property::Restrict(Permission::ActionBar)`，值为正时暂停持有者的自然行动条，同时拒绝提前和立即就绪。持有者仍可响应队友命中并追加伤害。用 `RevokeModifier` 或同源 `RemoveModifier` 撤销一份限制。要按时间恢复，可按施加者回合计时。最后一份限制消失后，持有者按原距离恢复排期。
+
+主人和召唤物同步就绪使用 `Effect::AdvanceWithSummons`。选中主人后，按主人、传统召唤物、在场忆灵的顺序排入同一组。重复选中的轴只入队一次，其他主人的召唤物维持原排期。单独调整传统召唤轴的距离可用 `AdvanceAxes`。
+
+[行动条测试](../../../core/battle/tests/timeline/advance_order/action_bar.rs) 检查双来源撤销、六种全队提前、暂停时附伤、归零后暂停、定时恢复和两组主从的独立排期。
