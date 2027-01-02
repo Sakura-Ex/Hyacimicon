@@ -228,15 +228,23 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         run: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        if std::mem::replace(&mut self.attack.retaining, true) {
-            return run(self);
-        }
-        let start = self.attack.frames.len();
+        let start = self.retain_attacks();
         let result = run(self);
-        self.attack.frames.truncate(start);
-        self.attack.retained = 0;
-        self.attack.retaining = false;
+        self.release_attacks(start);
         result
+    }
+
+    /// 最外层保留范围持有回收点。分段决策可在开闭之间归还控制权。
+    pub(in crate::engine) fn retain_attacks(&mut self) -> Option<usize> {
+        (!std::mem::replace(&mut self.attack.retaining, true)).then_some(self.attack.frames.len())
+    }
+
+    pub(in crate::engine) fn release_attacks(&mut self, start: Option<usize>) {
+        if let Some(start) = start {
+            self.attack.frames.truncate(start);
+            self.attack.retained = 0;
+            self.attack.retaining = false;
+        }
     }
 
     pub(in crate::engine) fn with_fresh_attack<T>(

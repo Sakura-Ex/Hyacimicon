@@ -42,6 +42,9 @@ impl LethalHit {
 #[derive(Clone)]
 pub(in crate::engine) struct DeferredDeaths {
     depth: u32,
+    cast: Option<u64>,
+    across_segments: bool,
+    release: Option<usize>,
     target_side: bool,
     hits: Vec<LethalHit>,
     parent: Option<Box<Self>>,
@@ -112,40 +115,95 @@ impl<F: DamageFormula> State<'_, F> {
         result
     }
 
-    /// 同层嵌套沿用最外层边界。监听器新开的范围独立结算。
+    fn current_death_window(&self) -> Option<&DeferredDeaths> {
+        self.deferred_deaths
+            .as_ref()
+            .filter(|d| d.depth == self.event_depth && d.cast == self.cast.id)
+    }
+
+    fn push_death_window(&mut self, actor: UnitId, across_segments: bool) {
+        let parent = self.deferred_deaths.take().map(Box::new);
+        self.deferred_deaths = Some(DeferredDeaths {
+            depth: self.event_depth,
+            cast: self.cast.id,
+            across_segments,
+            release: self.retain_attacks(),
+            target_side: !self.units[actor].ally,
+            hits: Vec::new(),
+            parent,
+        });
+    }
+
+    /// 先摘下整份名单，再执行可能引起嵌套救援和伤害的通知。
+    fn pop_death_window(&mut self, action: EffectOrigin<'_>, settle: bool) -> Result<(), String> {
+        let window = self.deferred_deaths.take().ok_or("missing death window")?;
+        self.deferred_deaths = window.parent.map(|parent| *parent);
+        let result = if settle && !window.hits.is_empty() {
+            self.settle_deaths(action, window.hits)
+        } else {
+            Ok(())
+        };
+        self.release_attacks(window.release);
+        result
+    }
+
+    /// 同层嵌套沿用最外层边界。响应和插入动作各自拥有独立的死亡窗口。
     pub(super) fn with_deferred_deaths(
         &mut self,
         actor: UnitId,
         action: EffectOrigin<'_>,
         effects: &[Effect],
     ) -> Result<(), String> {
-        if self
-            .deferred_deaths
-            .as_ref()
-            .is_some_and(|d| d.depth == self.event_depth)
-        {
+        if self.current_death_window().is_some() {
             return self.apply_effects(actor, action, effects);
         }
-        self.with_retained_attacks(|state| {
-            let parent = state.deferred_deaths.take().map(Box::new);
-            state.deferred_deaths = Some(DeferredDeaths {
-                depth: state.event_depth,
-                target_side: !state.units[actor].ally,
-                hits: Vec::new(),
-                parent,
-            });
-            let result = state.apply_effects(actor, action, effects);
-            let window = state
-                .deferred_deaths
-                .take()
-                .expect("death scope installed before running effects");
-            state.deferred_deaths = window.parent.map(|parent| *parent);
-            result?;
-            if window.hits.is_empty() {
-                return Ok(());
+        self.push_death_window(actor, false);
+        let result = self.apply_effects(actor, action, effects);
+        self.pop_death_window(action, result.is_ok())?;
+        result
+    }
+
+    pub(super) fn death_window(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        open: bool,
+    ) -> Result<(), String> {
+        if self.effect_depth != 1
+            || self.event_depth != 0
+            || self.action_caster() != Some(actor)
+            || self.cast.id.is_none()
+        {
+            return Err("death window requires a top-level cast".into());
+        }
+        if open {
+            if self.current_death_window().is_none() {
+                self.push_death_window(actor, true);
             }
-            state.settle_deaths(action, window.hits)
-        })
+            Ok(())
+        } else {
+            self.close_cast_deaths(action)
+        }
+    }
+
+    pub(in crate::engine) fn close_cast_deaths(
+        &mut self,
+        action: EffectOrigin<'_>,
+    ) -> Result<(), String> {
+        if self
+            .current_death_window()
+            .is_some_and(|d| d.across_segments)
+        {
+            self.pop_death_window(action, true)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn pending_in_cast(&self, id: UnitId) -> bool {
+        self.current_death_window()
+            .is_some_and(|d| d.across_segments)
+            && self.pending_target_on_field(id)
+            && self.can_hit(id)
     }
 
     /// 损血响应可以当场救援。仍在等待判死时，原命中的来源和读数随生命池一起交给后续阶段。
@@ -161,9 +219,9 @@ impl<F: DamageFormula> State<'_, F> {
             deferred: None,
         };
         if event.context.damage().is_some()
-            && self.deferred_deaths.as_ref().is_some_and(|window| {
-                window.depth == self.event_depth && unit.ally == window.target_side
-            })
+            && self
+                .current_death_window()
+                .is_some_and(|window| unit.ally == window.target_side)
         {
             hit.deferred = Some(self.capture_attack(event.context));
             self.deferred_deaths
@@ -192,10 +250,9 @@ impl<F: DamageFormula> State<'_, F> {
     pub(in crate::engine) fn can_hit(&self, id: UnitId) -> bool {
         let u = &self.units[id];
         u.alive()
-            || self.deferred_deaths.as_ref().is_some_and(|window| {
+            || self.current_death_window().is_some_and(|window| {
                 let pool = self.hp_recipient(id);
-                window.depth == self.event_depth
-                    && self.pending_target_on_field(id)
+                self.pending_target_on_field(id)
                     && window
                         .hits
                         .iter()

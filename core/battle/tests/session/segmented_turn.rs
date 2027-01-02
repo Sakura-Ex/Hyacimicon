@@ -1,4 +1,5 @@
 //! 初始主目标、当前段选敌和整次攻击完成分别结算。
+mod death_window;
 mod eligibility;
 
 use crate::common::*;

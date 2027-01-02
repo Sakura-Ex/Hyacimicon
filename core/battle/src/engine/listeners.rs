@@ -55,6 +55,8 @@ pub(super) enum HookOwner {
     Unit(UnitId),
     /// 按召唤轴独立计次，执行效果时通过主人读取属性。
     Summon(Option<SummonId>),
+    /// 实例已经退场，保留规则以便下一次入场重新绑定。
+    Retired,
 }
 
 /// 一条监听规则在本场的剩余次数与寿命。
@@ -563,6 +565,16 @@ impl<'a, F> Registry<'a, F> {
         }
     }
 
+    /// 退场通知可以重入召唤。只释放旧实例的时钟，保留已经移交的新绑定。
+    pub(super) fn retire_instance(&mut self, id: UnitId) {
+        for hook in &mut self.hooks {
+            hook.clocks.remove(&id);
+            if matches!(hook.owner, HookOwner::Unit(owner) if owner == id) {
+                hook.owner = HookOwner::Retired;
+            }
+        }
+    }
+
     /// 判断是否需要分派，包括仅用于推进寿命的事件。
     pub(super) fn observes(&self, event: BattleEvent) -> bool {
         self.by_event[event as usize].active()
@@ -636,7 +648,7 @@ impl<F> State<'_, F> {
                 continue;
             }
             match t.owner {
-                HookOwner::Summon(None) => {}
+                HookOwner::Summon(None) | HookOwner::Retired => {}
                 HookOwner::Summon(Some(i)) => {
                     let axis = self.summons[i.0].axis;
                     if (global || source == Some(Source::Axis(axis)))

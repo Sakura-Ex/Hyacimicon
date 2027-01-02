@@ -395,7 +395,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.remove_memosprite(actor)?;
         // 退场回调读取解绑后的属性和仍保留的独立副本。
         Links::dispatch(self, LinkEvent::Exit(actor))?;
-        self.dispatch_memosprite(BattleEvent::MemospriteExit, actor, owner_id)
+        let result = self.dispatch_memosprite(BattleEvent::MemospriteExit, actor, owner_id);
+        self.listeners.retire_instance(actor);
+        result
     }
 
     pub(in crate::engine) fn dismiss_memosprite(

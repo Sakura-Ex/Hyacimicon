@@ -402,6 +402,9 @@ impl Effect {
             | PreventDeathByHealer { .. }
             | PreventDeathHealBeforeDispel { .. }
             | PreventDeathHealPoints { .. }
+            | AvertDeath { .. }
+            | OpenDeathWindow
+            | CloseDeathWindow
             | DeploySingleUseSummon { .. }
             | ResumeSummon
             | DismissSummon

@@ -719,6 +719,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         for &id in self.field.side(false) {
             if !self.holds_enemy_instance(id) {
                 self.units[id].position = None;
+                self.listeners.retire_instance(id);
                 retired = true;
             }
         }

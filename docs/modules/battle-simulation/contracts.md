@@ -22,3 +22,14 @@
 独立充能沿用 `Mechanics::resources` 和 `Effect::UltimateResource`。可用 `Condition::UltimateChargeReady` 检查门槛，`UltimateQueued` 检查付费终结技是否占用名额。入队时核对门槛，出队后复查并按 `ResourceDefinition::cost` 付款一次。`CancelUltimate` 先撤销请求，再发送中止事件。独立余额的写入和扣款均跳过普通能量通知。
 
 [技能槽与充能测试](../../../core/battle/tests/session/skill_overrides.rs) 逐项核对选招、查价、付款、中断和回退。
+
+## 跨选段保留待死亡者
+
+在动作顶层放置 `OpenDeathWindow`，再执行致死攻击。窗口按本次施放编号和事件深度绑定。后续选段沿用致死帧，插入和独立监听各用自己的判定范围。同一生命池只保留致死的一击，恢复正生命后撤销该记录。单个子列表可继续用 `DeferDeathSettlement`。
+
+- 用 `Condition::TargetLife` 匹配 `UnitLifeState::PendingDeath`。群体遍历时可用 `TargetArea::AllIncludingPendingDeath`，施加标记时打开 `ModifierOptions::include_pending_death`。普通效果仍要求目标存活。
+- `CloseDeathWindow` 先取出名单，再按顺序处理救援、保护、死亡和击杀。重复关闭保持原状，中断或收尾时自动补结算。
+- 在 `BeforeIncapacitation` 登记 `AvertDeath { hp }`，按表达式保留正生命，受可回复上限约束。首次救援成功后，后续豁免跳过该次死亡。次数由监听或状态寿命控制。
+- 实例退场通知结束后释放对应的场景监听绑定和时钟。重召取得新实例的计数，复活、转阶段与暂离沿用旧计数。
+
+[跨段测试](../../../core/battle/tests/session/segmented_turn/death_window.rs) 覆盖会话分叉、补结算、救援和嵌套插入。[锁定目标测试](../../../core/battle/tests/session/charge_sequence.rs) 覆盖连击选段。

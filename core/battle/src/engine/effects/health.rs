@@ -446,6 +446,22 @@ impl<F: DamageFormula> State<'_, F> {
         Ok((self.units[recipient].pending_zero && available).then_some(recipient))
     }
 
+    pub(super) fn avert_death(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        hp: &crate::expression::Expression,
+    ) -> Result<(), String> {
+        if self.rescue_recipient(actor)?.is_none() {
+            return Ok(());
+        }
+        let amount = self.effect_value(actor, action, hp)?;
+        if !amount.is_finite() || amount <= 0. {
+            return Err("death exemption needs positive HP".into());
+        }
+        self.restore_event_hp(actor, action, |_| Ok(amount))
+    }
+
     /// 先读取当前治疗和受疗属性。需要驱散时，等治疗回调结束再清除负面。
     pub(super) fn prevent_death_heal_points(
         &mut self,

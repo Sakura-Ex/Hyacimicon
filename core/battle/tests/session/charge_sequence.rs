@@ -487,3 +487,54 @@ fn a_child_reselection_cannot_redirect_the_locked_combo_finish() {
     assert_eq!(state(&r, UnitId(1)).hp, 0.);
     assert_eq!(state(&r, UnitId(2)).hp, 1000.);
 }
+
+#[test]
+fn a_lethal_opening_keeps_the_combo_center_until_settlement() {
+    let mut s = locked_combo();
+    s.allies[0].actions[1].effects = vec![
+        Effect::OpenDeathWindow,
+        damage(1000., Target::AbilityTarget),
+    ];
+    war_buff(&mut s, "late", &[]);
+    let child = vec![
+        change("remaining", -1.),
+        Effect::ApplyModifier {
+            id: "late".into(),
+            target: Target::AbilityTarget,
+            stacks: Expression::Constant { value: 1. },
+            options: Box::new(ModifierOptions {
+                include_pending_death: true,
+                on_success: vec![Effect::Energy {
+                    target: Target::SelfUnit,
+                    amount: 3.,
+                }],
+                ..Default::default()
+            }),
+        },
+    ];
+    for action in &mut s.allies[0].actions[2..] {
+        action.effects = child.clone();
+    }
+    s.mechanics
+        .combo_sequences
+        .get_mut(&UnitId(0))
+        .unwrap()
+        .finish = vec![
+        Effect::CloseDeathWindow,
+        Effect::Energy {
+            target: Target::SelfUnit,
+            amount: 5.,
+        },
+    ];
+    s.mechanics.register_trigger(Trigger::new(
+        UnitId(0),
+        BattleEvent::Kill,
+        vec![Effect::Energy {
+            target: Target::SelfUnit,
+            amount: 7.,
+        }],
+    ));
+    let result = simulate(&s, 11).unwrap();
+    close(state(&result, UnitId(0)).energy, 15.);
+    assert!(!state(&result, UnitId(1)).alive);
+}

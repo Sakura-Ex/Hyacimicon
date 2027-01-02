@@ -1309,6 +1309,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             JointAttack { ref effects } => self.joint_attack(actor, action, effects)?,
             AtHitEnd { root, ref effects } => self.at_hit_end(actor, action, root, effects)?,
+            OpenDeathWindow => self.death_window(actor, action, true)?,
+            CloseDeathWindow => self.death_window(actor, action, false)?,
+            AvertDeath { ref hp } => self.avert_death(actor, action, hp)?,
             DeferDeathSettlement { ref effects } => {
                 self.with_deferred_deaths(actor, action, effects)?
             }

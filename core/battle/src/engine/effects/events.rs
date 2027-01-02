@@ -875,7 +875,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .unwrap_or_else(|| self.summon_listener(i));
                     (axis.unit(), Some(cast))
                 }
-                HookOwner::Summon(_) => continue,
+                HookOwner::Summon(_) | HookOwner::Retired => continue,
             };
             let listener = &self.units[owner];
             if listener.absent {

@@ -291,7 +291,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         if self.cast_owner_alive(actor)
             && self
                 .bound_target()
-                .is_some_and(|i| self.is_primary_enemy(actor, i))
+                .is_some_and(|i| self.is_primary_enemy(actor, i) || self.pending_in_cast(i))
         {
             if self.sequence_value(actor, rule.config.remaining)? > 0. {
                 return Ok(CastProgress::Waiting(segment));

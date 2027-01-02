@@ -157,3 +157,33 @@ fn linked_follow_up_rejects_unrelated_requesters_and_wrong_action_kinds() {
     let error = simulate(&s, 42).unwrap_err();
     assert!(error.contains("unique linked follow-up"), "{error}");
 }
+
+#[test]
+fn exit_releases_only_the_old_instances_limited_listener() {
+    let mut s = scene();
+    s.max_av = 110.;
+    let pulse = || damage(1., Target::AllEnemies);
+    s.allies[0].actions[0].effects = vec![
+        summon(),
+        pulse(),
+        pulse(),
+        dismiss(),
+        pulse(),
+        summon(),
+        pulse(),
+        pulse(),
+    ];
+    s.mechanics.register_trigger(Trigger {
+        subject: Some(UnitId(0).into()),
+        uses: 1,
+        ..Trigger::new(UnitId(2), Hit, vec![energy(7., Target::MemospriteOwner)])
+    });
+    s.mechanics.register_trigger(listen(
+        UnitId(2),
+        MemospriteExit,
+        vec![energy(1., Target::EventSource)],
+    ));
+    let r = simulate(&s, 42).unwrap();
+    close(state(&r, UnitId(0)).energy, 15.);
+    assert!(!r.units[2].alive && r.units[3].alive);
+}

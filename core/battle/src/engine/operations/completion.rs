@@ -78,6 +78,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         summon: Option<SummonId>,
     ) -> Result<(), String> {
         let origin = action.lifecycle_name().into();
+        self.close_cast_deaths(origin)?;
         self.finish_action_attack(actor, origin)?;
         self.resolve_action_targets(actor, origin)?;
         self.current_summon = None;
