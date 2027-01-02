@@ -62,7 +62,7 @@
 
 `TargetOrder::Stable(n)` 使用 `Mechanics::target_orders[n]` 的非空键列表。按 `MostStacks`、`HighestHp`、`HighestLevel` 排列时，先比较各来源总层数，再比较当前生命，最后比较等级。全同按阵位和入场顺序决定，排序后再截取人数。
 
-扩散先列中心，再按阵位列邻位。可在攻击前用 `CaptureSkillTargets { selection, trigger, flags }` 显式取样，指定触发者和行为标记。再次捕获会替换当前名单，已排队的插入保留入队时的名单。
+扩散先列中心，再按阵位列邻位。可在攻击前用 `CaptureSkillTargets { selection, trigger, flags }` 显式取样，指定触发者和行为标记。再次捕获会替换当前名单，已排队的插入保留入队时的名单。普通选区首次展开时沿用起手中心的原生命，只有显式重新取样才能更新该绑定。没有选区名单时，插入沿用原中心及各单位首次命中时的生命，攻击完成前复活的新生命会被跳过。
 
 - `TargetArea::SkillTargets` 从原名单过滤离场、阵亡和换命者，再应用 `exclude_self`、条件、排序和人数限制。`TargetOrder::Random` 使用会话的目标随机流。
 - 直接使用 `Blast` 等普通范围会按当前阵位重选，可以选中新入场的单位。仅遍历一次新范围时保留已冻结的旧名单。

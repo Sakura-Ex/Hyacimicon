@@ -21,6 +21,17 @@ impl<F: DamageFormula> State<'_, F> {
             })
             .transpose()?;
         let (targets, frame) = self.select_group(actor, action, selection)?;
+        // 只有显式重新取样才能用当前生命更新已绑定的中心。
+        if let Some(id) = frame
+            .primary
+            .filter(|i| frame.from_primary || targets.as_slice().contains(i))
+        {
+            let life = self.unit_life(id);
+            if let Some(skill) = self.cast.skill.as_mut() {
+                skill.primary = Some(life);
+                skill.anchor = frame.anchor;
+            }
+        }
         self.freeze_group(targets.as_slice(), frame);
         let attack = self.attack_snapshot().map(|a| a.id);
         let trigger = trigger.map(|id| self.unit_life(id));
@@ -60,27 +71,27 @@ impl<F: DamageFormula> State<'_, F> {
         targets: &[UnitId],
         frame: state::TargetFrame,
     ) {
-        let primary = frame
-            .primary
-            .filter(|i| frame.from_primary || targets.contains(i))
-            .map(|i| self.unit_life(i));
+        // 隐式展开只补名单。普通选区仍可遍历新生命，但快照保留起手中心及原阵位。
+        let primary = self.cast.skill.as_ref().and_then(|s| s.primary);
         let mut ordered = targets.to_vec();
         ordered.sort_unstable_by_key(|&i| {
             (
-                Some(i) != frame.primary,
+                Some(i) != primary.map(state::UnitLife::id).or(frame.primary),
                 formation_key(
                     self.units[i].position.unwrap_or(BattlePosition::Beyond),
                     self.observed_actor_index(i),
                 ),
             )
         });
-        let selected = ordered.into_iter().map(|i| self.unit_life(i)).collect();
+        let selected = ordered
+            .into_iter()
+            .map(|i| {
+                primary
+                    .filter(|life| life.id() == i)
+                    .unwrap_or_else(|| self.unit_life(i))
+            })
+            .collect();
         if let Some(skill) = &mut self.cast.skill {
-            // 固定阵位、空名单和排除中心的选区仍沿用起手绑定及其原生命。
-            if primary.is_some() {
-                skill.primary = primary;
-                skill.anchor = frame.anchor;
-            }
             skill.selected = Some(selected);
         }
     }

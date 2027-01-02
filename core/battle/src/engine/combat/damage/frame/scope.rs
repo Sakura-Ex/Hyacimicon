@@ -97,7 +97,7 @@ impl Attacks {
 
     fn start(
         &mut self,
-        original: Option<UnitId>,
+        original: Option<UnitLife>,
         identity: effects::AttackIdentity,
         life: UnitLife,
         started_alive: bool,
@@ -176,6 +176,7 @@ impl Attacks {
         frame.guard_candidate = None;
         frame.guard = FrontGuard::Available;
         frame.targets.clear();
+        frame.target_lives.clear();
         frame.responses.clear();
         frame.hp_loss_targets.clear();
         frame.announced_targets.clear();
@@ -194,7 +195,7 @@ impl<F: DamageFormula> State<'_, F> {
         let actor = self.attack.owner().ok_or("missing attack owner")?;
         let identity = self.attack_identity(actor);
         self.attack.start(
-            original,
+            original.map(|id| self.unit_life(id)),
             identity,
             self.unit_life(actor),
             self.units[actor].alive(),

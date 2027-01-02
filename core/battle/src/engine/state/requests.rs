@@ -113,22 +113,22 @@ impl<F: DamageFormula> State<'_, F> {
             .skill
             .as_ref()
             .filter(|s| s.attack.is_some() && s.attack == attack.map(|a| a.id));
+        // 名单和单独的中心引用沿用同一条生命。完成通知可能晚于复活或阶段切换。
         let primary = bound
-            .or_else(|| skill.and_then(|s| s.primary.map(UnitLife::id)))
-            .or(self.attack.original_target())
-            .or(self.bound_target());
-        let saved = skill.and_then(|s| s.selected.clone());
-        let targets = saved.unwrap_or_else(|| {
+            .map(|id| self.unit_life(id))
+            .or_else(|| skill.and_then(|s| s.primary))
+            .or(self.attack.original_life())
+            .or_else(|| self.bound_target().map(|id| self.unit_life(id)));
+        let targets = skill.and_then(|s| s.selected.clone()).unwrap_or_else(|| {
             primary
                 .into_iter()
                 .chain(
                     self.attack
-                        .targets()
+                        .target_lives()
                         .iter()
                         .copied()
-                        .filter(|&i| Some(i) != primary),
+                        .filter(|life| Some(life.id()) != primary.map(UnitLife::id)),
                 )
-                .map(|i| self.unit_life(i))
                 .collect()
         });
         Arc::new(InsertOrigin {
@@ -137,20 +137,18 @@ impl<F: DamageFormula> State<'_, F> {
             selected: None,
             rescue: None,
             arguments: vec![],
-            primary: bound
-                .map(|i| self.unit_life(i))
-                .or_else(|| skill.and_then(|s| s.primary))
-                .or_else(|| primary.map(|i| self.unit_life(i))),
+            primary,
             targets,
             resume: self.cast.id,
             attack: attack.map(|a| a.id),
-            attacker: attack
-                .and_then(|_| {
-                    self.attack
-                        .owner()
-                        .or_else(|| self.event.source.and_then(Source::unit))
+            attacker: attack.and_then(|_| {
+                self.attack.attacker_life().or_else(|| {
+                    self.event
+                        .source
+                        .and_then(Source::unit)
+                        .map(|id| self.unit_life(id))
                 })
-                .map(|i| self.unit_life(i)),
+            }),
         })
     }
 

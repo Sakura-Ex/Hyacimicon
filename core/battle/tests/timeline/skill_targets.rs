@@ -472,3 +472,142 @@ fn trigger_and_primary_skip_the_replacement_life() {
         close(state(&r, CENTER).hp, 500.);
     }
 }
+
+fn with_revival(effects: Vec<Effect>) -> Scenario {
+    let mut s = scene(effects);
+    s.waves[0][1].revival = Some(Revival {
+        charges: 1,
+        hp_fraction: 0.5,
+        av_penalty: 0.,
+    });
+    s
+}
+#[test]
+fn lazy_selection_cannot_rebind_the_original_center_after_revival() {
+    for area in [
+        TargetArea::All,
+        TargetArea::Blast,
+        TargetArea::Slot {
+            row: BattleRow::Front,
+            slot: 0,
+        },
+    ] {
+        let s = with_revival(vec![
+            damage(500., Target::AbilityTarget),
+            group(area, vec![append("fresh")]),
+            damage(7., Target::SkillPrimary),
+            group(TargetArea::SkillTargets, vec![append("saved")]),
+        ]);
+        let r = simulate(&s, 6).unwrap();
+        close(state(&r, CENTER).hp, 500.);
+        close(
+            stored(&r, CASTER, "saved"),
+            if area == TargetArea::All || area == TargetArea::Blast {
+                35.
+            } else {
+                3.
+            },
+        );
+    }
+}
+
+#[test]
+fn late_attack_inserts_use_the_same_life_for_center_and_list() {
+    for event in [BattleEvent::Hit, BattleEvent::AttackCompleted] {
+        for pre in [None, Some(selection(TargetArea::Primary))] {
+            let mut s = with_revival(vec![
+                damage(500., Target::AbilityTarget),
+                Effect::ResolveAttackInserts,
+            ]);
+            s.allies[0].actions[0].preselection = pre;
+            s.allies[1].actions.push(Action::insert_effects(
+                "reply",
+                vec![
+                    write("insert", E::Constant { value: 1. }),
+                    damage(11., Target::InsertPrimary),
+                    group(
+                        TargetArea::InsertTargets,
+                        vec![damage(7., Target::ContextTarget)],
+                    ),
+                ],
+            ));
+            s.mechanics.register_trigger(Trigger {
+                uses: 1,
+                action: Some("spread".into()),
+                ..Trigger::new(
+                    OBSERVER,
+                    event,
+                    vec![Effect::request_attack_insert("reply")],
+                )
+            });
+            let r = simulate(&s, 6).unwrap();
+            close(stored(&r, OBSERVER, "insert"), 1.);
+            close(state(&r, CENTER).hp, 500.);
+        }
+    }
+}
+
+#[test]
+fn explicit_recapture_can_bind_a_new_life() {
+    let s = with_revival(vec![
+        damage(500., Target::AbilityTarget),
+        capture(),
+        damage(7., Target::SkillPrimary),
+    ]);
+    let r = simulate(&s, 6).unwrap();
+    close(state(&r, CENTER).hp, 493.);
+}
+
+#[test]
+fn late_insert_does_not_rebuild_a_secondary_hit_from_its_unit_id() {
+    let mut s = with_revival(vec![
+        write(
+            "origin",
+            E::Instance {
+                target: Target::AbilityTarget,
+            },
+        ),
+        damage(1000., Target::EnemyRandomUniform),
+        Effect::ResolveAttackInserts,
+    ]);
+    for u in &mut s.waves[0] {
+        u.revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+    }
+    s.allies[1].actions.push(Action::insert_effects(
+        "reply",
+        vec![
+            write("insert", E::Constant { value: 1. }),
+            group(
+                TargetArea::InsertTargets,
+                vec![damage(7., Target::ContextTarget)],
+            ),
+        ],
+    ));
+    s.mechanics.register_trigger(Trigger {
+        uses: 1,
+        action: Some("spread".into()),
+        ..Trigger::new(
+            OBSERVER,
+            BattleEvent::AttackCompleted,
+            vec![Effect::request_attack_insert("reply")],
+        )
+    });
+    let mut secondary = false;
+    for seed in 0..16 {
+        let r = simulate(&s, seed).unwrap();
+        let first = (2..=4)
+            .map(UnitId)
+            .find(|&id| state(&r, id).revivals_left == 0)
+            .unwrap();
+        close(stored(&r, OBSERVER, "insert"), 1.);
+        if (first.0 + 1) as f64 != stored(&r, CASTER, "origin") {
+            secondary = true;
+        }
+        close(state(&r, first).hp, 500.);
+    }
+    assert!(secondary);
+}

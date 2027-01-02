@@ -183,11 +183,13 @@ pub(in crate::engine) struct AttackFrame {
     group: HitGroup,
     /// 整次攻击只按单位计数。首次前置响应在直接命中确认前按生命去重。
     targets: Vec<UnitId>,
+    /// 与 targets 同序。命中计数按编号去重，延后执行的插入绑定首次命中的生命。
+    target_lives: Vec<UnitLife>,
     responses: Vec<(UnitLife, BattleEvent)>,
     hp_loss_targets: Vec<UnitId>,
     prior_modifiers: Vec<ModifierId>,
     any_follow_up: bool,
-    original_target: Option<UnitId>,
+    original_target: Option<UnitLife>,
     original_hit: bool,
     opening_toughness_loss: f64,
     in_segment: bool,
@@ -283,7 +285,7 @@ impl AttackFrame {
 
     pub(in crate::engine) fn hit_primary(&self) -> Option<UnitId> {
         if self.completed() {
-            self.original_target.filter(|_| self.original_hit)
+            self.original_target().filter(|_| self.original_hit)
         } else {
             self.group.primary
         }
@@ -306,7 +308,19 @@ impl AttackFrame {
     }
 
     pub(in crate::engine) fn original_target(&self) -> Option<UnitId> {
+        self.original_target.map(UnitLife::id)
+    }
+
+    pub(in crate::engine) fn original_life(&self) -> Option<UnitLife> {
         self.original_target
+    }
+
+    pub(in crate::engine) fn attacker_life(&self) -> Option<UnitLife> {
+        self.unit.map(|unit| unit.life)
+    }
+
+    pub(in crate::engine) fn target_lives(&self) -> &[UnitLife] {
+        &self.target_lives
     }
 
     /// 只读投影已登记且仍有效的原命中。受击回调不传当前击，伤害预览才传入。
@@ -443,7 +457,7 @@ impl DamageSettlement {
         }
         if credit.primary {
             frame.group.primary = Some(victim);
-            frame.original_hit |= frame.original_target == Some(victim);
+            frame.original_hit |= frame.original_target == Some(life);
         }
         for id in credit.modifiers {
             frame.group.modifiers.record_once(id);
@@ -455,6 +469,7 @@ impl DamageSettlement {
         if let Some(unit) = &mut frame.unit {
             unit.commit_to_group();
             if count_hit(&mut unit.snapshot, &mut frame.targets, victim) {
+                frame.target_lives.push(life);
                 #[cfg(feature = "diagnostics")]
                 if state.interval_trace && state.trace {
                     self.trace_target(state, pending.source(), victim, credit.trace_position);
