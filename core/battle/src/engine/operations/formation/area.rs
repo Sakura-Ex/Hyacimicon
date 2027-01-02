@@ -249,7 +249,13 @@ impl<'a, F: DamageFormula> State<'a, F> {
             A::AttackTargets | A::AttackTargetsIncludingPendingDeath => C::AttackList,
             A::SkillTargets => {
                 let skill = self.skill_snapshot()?;
-                frame = self.target_scope(skill.primary.map(state::UnitLife::id), 1);
+                frame = self.target_scope(
+                    skill
+                        .primary
+                        .filter(|life| life.same_life(self))
+                        .map(state::UnitLife::id),
+                    1,
+                );
                 frame.anchor = skill.anchor;
                 C::SkillList
             }
@@ -260,6 +266,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                         .as_ref()
                         .ok_or("missing insert targets")?
                         .primary
+                        .filter(|life| life.same_life(self))
                         .map(state::UnitLife::id),
                     1,
                 );

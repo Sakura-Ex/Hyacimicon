@@ -23,13 +23,15 @@ impl<F: DamageFormula> State<'_, F> {
         let (targets, frame) = self.select_group(actor, action, selection)?;
         self.freeze_group(targets.as_slice(), frame);
         let attack = self.attack_snapshot().map(|a| a.id);
+        let trigger = trigger.map(|id| self.unit_life(id));
+        let attacker = self.unit_life(actor);
         let skill = self.cast.skill.as_mut().ok_or("missing skill snapshot")?;
         skill.flags = flags;
         if let Some(id) = trigger {
             skill.trigger = id;
         }
         if attack.is_some() {
-            skill.attacker = actor;
+            skill.attacker = attacker;
             skill.attack = attack;
         }
         Ok(())
@@ -74,8 +76,11 @@ impl<F: DamageFormula> State<'_, F> {
         });
         let selected = ordered.into_iter().map(|i| self.unit_life(i)).collect();
         if let Some(skill) = &mut self.cast.skill {
-            skill.primary = primary;
-            skill.anchor = primary.and(frame.anchor);
+            // 固定阵位、空名单和排除中心的选区仍沿用起手绑定及其原生命。
+            if primary.is_some() {
+                skill.primary = primary;
+                skill.anchor = frame.anchor;
+            }
             skill.selected = Some(selected);
         }
     }

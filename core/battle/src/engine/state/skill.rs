@@ -3,8 +3,8 @@ use super::*;
 
 #[derive(Clone)]
 pub(in crate::engine) struct SkillSnapshot {
-    pub(in crate::engine) attacker: UnitId,
-    pub(in crate::engine) trigger: UnitId,
+    pub(in crate::engine) attacker: UnitLife,
+    pub(in crate::engine) trigger: UnitLife,
     pub(in crate::engine) flags: u32,
     pub(in crate::engine) attack: Option<u64>,
     pub(in crate::engine) primary: Option<UnitLife>,
@@ -25,11 +25,10 @@ impl<F: DamageFormula> State<'_, F> {
         insert: Option<Arc<InsertOrigin>>,
     ) {
         let primary = self.bound_target();
+        let caster = self.unit_life(actor);
         let skill = SkillSnapshot {
-            attacker: actor,
-            trigger: insert
-                .as_ref()
-                .map_or(actor, |origin| origin.requester.id()),
+            attacker: caster,
+            trigger: insert.as_ref().map_or(caster, |origin| origin.requester),
             flags: 0,
             attack: None,
             primary: primary.map(|i| self.unit_life(i)),
@@ -69,8 +68,9 @@ impl<F: DamageFormula> State<'_, F> {
     /// 在首次攻击开始通知前绑定。嵌套响应和附伤不能覆盖当前施放的身份。
     pub(in crate::engine) fn bind_skill_attack(&mut self, actor: UnitId) {
         if self.event_depth == 0 {
+            let attacker = self.unit_life(actor);
             if let Some(skill) = self.cast.skill.as_mut().filter(|s| s.attack.is_none()) {
-                skill.attacker = actor;
+                skill.attacker = attacker;
                 skill.attack = self.attack.snapshot().map(|a| a.id);
             }
         }

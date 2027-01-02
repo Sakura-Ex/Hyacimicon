@@ -407,3 +407,68 @@ fn stable_keys_break_ties_before_formation_and_truncation() {
         close(stored(&r, CASTER, "initial"), expected);
     }
 }
+
+#[test]
+fn a_slot_excluding_the_center_keeps_the_original_primary() {
+    let slot = selection(TargetArea::Slot {
+        row: BattleRow::Front,
+        slot: 0,
+    });
+    let mut s = scene(vec![
+        write(
+            "current",
+            E::Instance {
+                target: Target::AbilityTarget,
+            },
+        ),
+        write(
+            "original",
+            E::Instance {
+                target: Target::SkillPrimary,
+            },
+        ),
+        write(
+            "count",
+            E::Field {
+                field: FieldValue::SkillTargetCount,
+            },
+        ),
+        group(TargetArea::SkillTargets, vec![append("saved")]),
+        Effect::CaptureSkillTargets {
+            selection: slot,
+            trigger: None,
+            flags: 0,
+        },
+        write(
+            "again",
+            E::Instance {
+                target: Target::SkillPrimary,
+            },
+        ),
+    ]);
+    s.allies[0].actions[0].preselection = Some(slot);
+    let r = simulate(&s, 6).unwrap();
+    for key in ["current", "original", "again"] {
+        close(stored(&r, CASTER, key), 4.);
+    }
+    close(stored(&r, CASTER, "count"), 1.);
+    close(stored(&r, CASTER, "saved"), 3.);
+}
+
+#[test]
+fn trigger_and_primary_skip_the_replacement_life() {
+    for target in [Target::SkillPrimary, Target::SkillTrigger] {
+        let mut s = scene(vec![
+            capture(),
+            damage(500., Target::AbilityTarget),
+            damage(7., target),
+        ]);
+        s.waves[0][1].revival = Some(Revival {
+            charges: 1,
+            hp_fraction: 0.5,
+            av_penalty: 0.,
+        });
+        let r = simulate(&s, 6).unwrap();
+        close(state(&r, CENTER).hp, 500.);
+    }
+}

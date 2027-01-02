@@ -66,7 +66,7 @@
 
 - `TargetArea::SkillTargets` 从原名单过滤离场、阵亡和换命者，再应用 `exclude_self`、条件、排序和人数限制。`TargetOrder::Random` 使用会话的目标随机流。
 - 直接使用 `Blast` 等普通范围会按当前阵位重选，可以选中新入场的单位。仅遍历一次新范围时保留已冻结的旧名单。
-- `Target::SkillPrimary`、`SkillTrigger`、`SkillAttacker` 保留中心、触发者与攻击者。`FieldValue::SkillTargetCount` 是原人数，`SkillFlags` 与 `Condition::SkillHasFlags` 用于读取或匹配标记。首次出手后用 `SkillAttackId` 读取快照关联的攻击编号，当前事件编号用 `EventValue::AttackId`。
+- `Target::SkillPrimary`、`SkillTrigger`、`SkillAttacker` 分别绑定中心、触发者和攻击者的生命。选区排除中心仍保留原中心，换命后旧引用失效。`FieldValue::SkillTargetCount` 是原人数，`SkillFlags` 与 `Condition::SkillHasFlags` 用于读取或匹配标记。首次出手后用 `SkillAttackId` 读取快照关联的攻击编号，当前事件编号用 `EventValue::AttackId`。
 
 [选区测试](../../../core/battle/tests/timeline/skill_targets.rs) 同时检查中途补位、即时复活、带种子的抽取、首次命中入队及回调归属。
 

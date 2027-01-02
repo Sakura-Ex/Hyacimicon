@@ -181,36 +181,25 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             Target::MemospriteOwner => self.memosprite_owner(owner),
             Target::EnemySummoner => self.enemy_summoner(owner),
             Target::ActionCaster => self.action_caster(),
-            Target::SkillTrigger => self.cast.skill.as_ref().map(|s| s.trigger),
-            Target::SkillAttacker => self.cast.skill.as_ref().map(|s| s.attacker),
-            Target::SkillPrimary => self
-                .cast
-                .skill
-                .as_ref()
-                .and_then(|s| s.primary)
-                .filter(|life| life.same_life(self))
-                .map(state::UnitLife::id),
-            Target::InsertRequester => self
-                .cast
-                .insert
-                .as_ref()
-                .map(|i| i.requester)
-                .filter(|life| life.same_life(self))
-                .map(state::UnitLife::id),
-            Target::InsertAttacker => self
-                .cast
-                .insert
-                .as_ref()
-                .and_then(|i| i.attacker)
-                .filter(|life| life.same_life(self))
-                .map(state::UnitLife::id),
-            Target::InsertPrimary => self
-                .cast
-                .insert
-                .as_ref()
-                .and_then(|i| i.primary)
-                .filter(|life| life.same_life(self))
-                .map(state::UnitLife::id),
+            Target::SkillTrigger
+            | Target::SkillAttacker
+            | Target::SkillPrimary
+            | Target::InsertRequester
+            | Target::InsertAttacker
+            | Target::InsertPrimary => {
+                let skill = self.cast.skill.as_ref();
+                let insert = self.cast.insert.as_ref();
+                let life = match target {
+                    Target::SkillTrigger => skill.map(|s| s.trigger),
+                    Target::SkillAttacker => skill.map(|s| s.attacker),
+                    Target::SkillPrimary => skill.and_then(|s| s.primary),
+                    Target::InsertRequester => insert.map(|s| s.requester),
+                    Target::InsertAttacker => insert.and_then(|s| s.attacker),
+                    _ => insert.and_then(|s| s.primary),
+                };
+                life.filter(|life| life.same_life(self))
+                    .map(state::UnitLife::id)
+            }
             Target::AbilityTarget | Target::AbilityTargetMemosprite => {
                 let bound = self.ability_target()?;
                 // 先核对技能选中的主人，再取其当前忆灵。
