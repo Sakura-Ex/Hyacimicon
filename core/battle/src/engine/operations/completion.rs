@@ -56,7 +56,10 @@ impl<'a, F: DamageFormula> State<'a, F> {
         body: impl FnOnce(&mut Self) -> Result<CastProgress, String>,
     ) -> Result<(), String> {
         let progress = if self.cast_is_current() {
-            body(self)?
+            self.cast.position = state::CastPosition::Body;
+            let result = body(self);
+            self.cast.position = state::CastPosition::Outside;
+            result?
         } else {
             CastProgress::Complete
         };

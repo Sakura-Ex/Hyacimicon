@@ -175,3 +175,51 @@ fn unrelated_event_cannot_close_the_suspended_cast_window() {
         .push(hook(BattleEvent::Hit, Effect::CloseDeathWindow));
     assert!(simulate(&s, 0).unwrap_err().contains("top-level cast"));
 }
+
+#[test]
+fn wrapped_window_spans_a_decision_and_settles_before_the_next_task() {
+    let mut s = split(true);
+    let effects = &mut s.allies[0].actions[0].effects;
+    for effect in effects {
+        if matches!(effect, Effect::OpenDeathWindow | Effect::CloseDeathWindow) {
+            *effect = ability_branch(vec![effect.clone()]);
+        }
+    }
+    s.allies[0].actions[0]
+        .effects
+        .push(Effect::SetDynamicValue {
+            target: Target::SelfUnit,
+            key: "settled".into(),
+            value: E::TargetEnergy {
+                target: Target::SelfUnit,
+            },
+        });
+    let mut session = BattleSession::new(&s, 11).unwrap();
+    let (id, op) = segment(&mut session);
+    session.submit_targeted(id, op, UnitId(2)).unwrap();
+    let result = done(session);
+    let caster = state(&result, UnitId(0));
+    close(caster.dynamic_values[&"settled".into()], 15.);
+    close(caster.energy, 15.);
+    close(caster.dynamic_values[&"lethal".into()], 1.);
+    assert!(!state(&result, UnitId(1)).alive);
+}
+
+#[test]
+fn nested_attack_frames_cannot_change_the_cast_death_window() {
+    for operation in [Effect::OpenDeathWindow, Effect::CloseDeathWindow] {
+        let effects = vec![ability_branch(vec![operation])];
+        for nested in [
+            Effect::AttackSegment {
+                effects: effects.clone(),
+            },
+            Effect::AttackInstance {
+                effects: effects.clone(),
+            },
+        ] {
+            let s = scene(vec![Effect::OpenDeathWindow, nested]);
+            let err = simulate(&s, 11).unwrap_err();
+            assert!(err.contains("cast"), "{err}");
+        }
+    }
+}

@@ -6,12 +6,12 @@
 
 1. 在响应者的动作表声明 `ActionKind::FollowUp` 或 `Action::insert_effects`。用 `Mechanics::set_insert_ability_priority` 指定档位。同档按入队顺序执行。
 2. 在 `Hit` 上登记 `Effect::RequestAttackInsert` 可以逐击申请。改用 `AttackCompleted` 时，同一次攻击的所有段和组只触发一次。每条请求保留自己的来源和名单。
-3. 在主动作顶层放置 `ResolveAttackInserts`。若余下节点都可独立执行，先通知攻击完成。若还有命中，插入后沿用原攻击帧。结算点取走本次施放已登记的攻击插入，返回后从下一项继续。其他请求按[原调度窗口](timing.md)执行。
+3. 在施放正文放置 `ResolveAttackInserts`，可嵌入 `WithDynamicScope`、`WithAttachedAbility` 和 `Conditional`。当前列表、外层后缀和后续选段都能独立执行时，先通知攻击完成。若还有命中，插入后沿用原攻击帧。结算点取走本次施放已登记的攻击插入，返回后从下一项继续。其他请求按[原调度窗口](timing.md)执行。
 4. 出队时先复查资格，再按插入动作的选人规则检查原主目标。失效时重新选取，必需的主目标缺失时取消。追击按一次独立动作付费和计数，纯效果沿用零收支约定。
 
 `Target::InsertRequester`、`InsertAttacker`、`InsertPrimary` 分别指申请者、关联攻击者和原中心。`TargetArea::InsertTargets` 按原名单筛选仍在场的可选实例，`AbilityTarget` 指本次实际落点。通过 `Expression::Field` 读取 `FieldValue::CastId`、`InsertCastId` 和 `InsertAttackId`，分别取得本次施放、上级施放和关联攻击的编号。缺少对应上下文时数值读取报错。
 
-[插入测试](../../../core/battle/tests/timeline/attack_inserts.rs) 覆盖三段命中、次数限制、优先级、死亡后重选、中途恢复和动作间执行。
+[插入测试](../../../core/battle/tests/timeline/attack_inserts.rs) 覆盖三段命中、次数限制、优先级、死亡后重选、内联能力、跨层恢复和动作间执行。
 
 ## 按状态切换技能和费用
 
@@ -25,7 +25,7 @@
 
 ## 跨选段保留待死亡者
 
-在动作顶层放置 `OpenDeathWindow`，再执行致死攻击。窗口按本次施放编号和事件深度绑定。后续选段沿用致死帧，插入和独立监听各用自己的判定范围。同一生命池只保留致死的一击，恢复正生命后撤销该记录。单个子列表可继续用 `DeferDeathSettlement`。
+在施放正文放置 `OpenDeathWindow`，再执行致死攻击。开闭操作可以跨条件分支、临时作用域和连击选段。窗口按本次施放编号和事件深度绑定。后续选段沿用致死帧，插入和独立监听各用自己的判定范围。同一生命池只保留致死的一击，恢复正生命后撤销该记录。单个子列表可继续用 `DeferDeathSettlement`。
 
 - 用 `Condition::TargetLife` 匹配 `UnitLifeState::PendingDeath`。群体遍历时可用 `TargetArea::AllIncludingPendingDeath`，施加标记时打开 `ModifierOptions::include_pending_death`。普通效果仍要求目标存活。
 - `CloseDeathWindow` 先取出名单，再按顺序处理救援、保护、死亡和击杀。重复关闭保持原状，中断或收尾时自动补结算。

@@ -38,6 +38,7 @@ impl<F: DamageFormula> State<'_, F> {
             id: Some(self.cast_serial),
             insert,
             skill: Some(skill),
+            ..Default::default()
         };
     }
 

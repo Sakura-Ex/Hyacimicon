@@ -149,10 +149,9 @@ impl<F: DamageFormula> State<'_, F> {
         &mut self,
         actor: UnitId,
     ) -> Result<(), String> {
-        if self.effect_depth != 1 || self.event_depth != 0 || self.action_caster() != Some(actor) {
-            return Err("attack inserts require a top-level action checkpoint".into());
-        }
-        let cast = self.cast.id.ok_or("missing active cast")?;
+        let cast = self
+            .checkpoint_cast(actor)
+            .ok_or("attack inserts require an active action checkpoint")?;
         self.suspend_cast(|state| {
             while state.cycle_allows_insert() {
                 let Some(request) = state.pending.pop_for_cast(cast, state.can_start_action())

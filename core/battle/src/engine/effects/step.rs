@@ -52,22 +52,38 @@ impl<'s> Script<'s> {
             _ => None,
         };
         let effects = cursor.effects();
+        use state::CastPosition::IndependentTail;
+        let outer = state.cast.position;
+        let root = matches!(self, Self::Action { .. });
         let mut tail = match self {
             Self::Action { following, .. } => Some(attack::ActionTail::new(effects, following)),
+            Self::Sequence
+            | Self::Iteration {
+                may_continue: false,
+            }
+            | Self::Selected([_])
+                if outer == IndependentTail =>
+            {
+                Some(attack::ActionTail::new(effects, &[]))
+            }
             _ => None,
         };
         state.for_each_active(actor, self.nodes(effects), |state, node| {
             if let Some(tail) = &mut tail {
-                tail.arrive(state, actor, action, node.index)?;
+                tail.arrive(state, actor, action, node.index, root)?;
                 if !state.can_resume_effects(actor) {
                     return Ok(());
                 }
             }
-            cursor.enter(state, node.remaining_from());
-            node.execute(state, actor, action)
+            let (from, position) = node.continuation(outer, tail.as_mut(), state.rules());
+            cursor.enter(state, from);
+            state.cast.position = position;
+            let result = node.execute(state, actor, action);
+            state.cast.position = outer;
+            result
         })?;
-        if let Some(mut tail) = tail {
-            tail.arrive(state, actor, action, effects.len())?;
+        if let Some(mut tail) = tail.filter(|_| root) {
+            tail.arrive(state, actor, action, effects.len(), true)?;
         }
         state.end_segment(segment, None)
     }
@@ -99,15 +115,41 @@ impl<'s> Script<'s> {
 }
 
 impl Node<'_> {
-    /// 直接开攻击的节点仍待命中。其他节点由已进入的子列表描述剩余工作。
-    fn remaining_from(&self) -> usize {
-        self.index
-            + match self.work {
-                Work::Joint(_) => 2,
-                Work::Controlled(effect, _) | Work::Effect(effect, _) => {
-                    usize::from(!effect.semantics().starts_attack())
-                }
+    /// 首击预告仍包含当前直接命中。施放可以交权的时点由所在攻击帧和返回后的任务决定。
+    fn continuation(
+        &self,
+        outer: state::CastPosition,
+        mut tail: Option<&mut attack::ActionTail<'_>>,
+        rules: &Mechanics,
+    ) -> (usize, state::CastPosition) {
+        use crate::model::EffectSemantics as S;
+        use state::CastPosition::{Body, IndependentTail, Outside};
+        let effect = match self.work {
+            Work::Joint(_) => return (self.index + 2, Outside),
+            Work::Controlled(effect, _) | Work::Effect(effect, _) => effect,
+        };
+        let node = effect.semantics();
+        let from = self.index + usize::from(!node.starts_attack());
+        // 连击选段本身是施放正文。显式嵌套段和逐击落点只能交还本段。
+        let position = match node {
+            _ if outer == Outside => Outside,
+            S::Segment(_) | S::Bounce(..) => Outside,
+            S::Sequence(_)
+            | S::OptionalSequence(_)
+            | S::Conditional(..)
+            | S::Repeat(..)
+            | S::Selection { .. }
+            | S::Enemies(..)
+            | S::TurnSelection(Some(_))
+                if tail
+                    .as_mut()
+                    .is_some_and(|tail| tail.independent_after(rules, self.index + 1)) =>
+            {
+                IndependentTail
             }
+            _ => Body,
+        };
+        (from, position)
     }
 
     fn execute<F: DamageFormula>(

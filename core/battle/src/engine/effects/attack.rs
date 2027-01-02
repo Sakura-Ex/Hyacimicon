@@ -22,11 +22,11 @@ pub(super) enum Scope<'a> {
     Listener(Entered<'a>),
 }
 
-/// 动作顶层的返回位置。子列表、联动和付款都须先返回，才能交付最后一组。
+/// 动作或顺序子列表的返回位置。首次检查后缓存最后一个依赖攻击帧的节点边界。
 pub(super) struct ActionTail<'a> {
     effects: &'a [Effect],
     following: &'a [Effect],
-    next_check: usize,
+    independent_from: Option<usize>,
 }
 
 impl<'a> ActionTail<'a> {
@@ -34,8 +34,23 @@ impl<'a> ActionTail<'a> {
         Self {
             effects,
             following,
-            next_check: 0,
+            independent_from: None,
         }
+    }
+
+    /// 游标只向前移动。外层还有命中时，任何子列表都不能先交付攻击完成事件。
+    pub(super) fn independent_after(&mut self, rules: &Mechanics, from: usize) -> bool {
+        let first = self.independent_from.get_or_insert_with(|| {
+            let needs_frame = |effect: &Effect| !effect.can_follow_attack(rules);
+            if self.following.iter().any(needs_frame) {
+                return self.effects.len() + 1;
+            }
+            self.effects[from..]
+                .iter()
+                .rposition(needs_frame)
+                .map_or(from, |last| from + last + 1)
+        });
+        from >= *first
     }
 
     /// 在收组后或插入结算点检查余下任务。仍有命中时沿用当前帧到后续节点。
@@ -46,18 +61,17 @@ impl<'a> ActionTail<'a> {
         actor: UnitId,
         action: EffectOrigin<'_>,
         index: usize,
+        root: bool,
     ) -> Result<(), String> {
         let checkpoint = matches!(self.effects.get(index), Some(Effect::ResolveAttackInserts))
-            && state.attack.snapshot().is_some();
-        if index < self.next_check || (!state.attack.between_groups() && !checkpoint) {
-            return Ok(());
+            && state.attack.snapshot().is_some()
+            && state.checkpoint_cast(actor).is_some();
+        if (checkpoint || (root && state.attack.between_groups()))
+            && self.independent_after(state.rules(), index)
+        {
+            state.finish_action_attack(actor, action)?;
         }
-        let mut pending = self.effects[index..].iter().chain(self.following);
-        if let Some(offset) = pending.position(|effect| !effect.can_follow_attack(state.rules())) {
-            self.next_check = index + offset + 1;
-            return Ok(());
-        }
-        state.finish_action_attack(actor, action)
+        Ok(())
     }
 }
 

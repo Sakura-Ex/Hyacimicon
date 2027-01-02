@@ -886,7 +886,8 @@ pub enum Effect {
     /// 击败归属取实际把生命扣至零的那一击。独立监听和自身耗血保持各自的结算时机。
     /// 需要跨攻击者累计伤害时，用 [`Self::JointAttack`] 明确声明攻击组。
     DeferDeathSettlement { effects: Vec<Effect> },
-    /// 在动作顶层按当前施放编号打开死亡窗口。保留跨选段的致死命中和目标顺序。
+    /// 在施放正文按当前编号打开死亡窗口。条件分支、临时作用域和内联能力沿用外层施放。
+    /// 保留跨选段的致死命中和目标顺序。事件响应与独立攻击不能改动外层窗口。
     /// 通过 [Condition::TargetLife] 与 [UnitLifeState::PendingDeath] 判断原实例。
     #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     OpenDeathWindow,
@@ -1841,7 +1842,8 @@ pub enum Effect {
         /// 本人动作表中唯一的追击或纯效果标识。
         action: String,
     },
-    /// 在动作顶层按插入能力优先级结清本次施放登记的 [Self::RequestAttackInsert]。
+    /// 在施放正文按插入能力优先级结清本次施放登记的 [Self::RequestAttackInsert]。
+    /// 可放在临时作用域、内联能力和条件分支中。结算点位于各次完整命中段之间。
     /// 后续节点均可离开攻击帧执行时先派发攻击完成事件。同档先到先执行，返回后继续下一项。
     /// 插入期间的子请求留到动作间调度。省略结算点时全部留到动作间调度。
     ///

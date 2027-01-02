@@ -256,3 +256,18 @@ pub fn damage_mark(s: &mut Scenario, id: &str, bonus: f64) -> Effect {
         stacks: Expression::Constant { value: 1. },
     }
 }
+
+#[cfg(test)]
+/// 在能力临时帧里进入一条确定采用的条件分支。
+pub fn ability_branch(effects: Vec<Effect>) -> Effect {
+    Effect::WithDynamicScope {
+        scope: battle_core::dynamic_scope::DynamicScope::Ability,
+        effects: vec![Effect::Conditional {
+            condition: Condition::All {
+                conditions: Vec::new(),
+            },
+            then_effects: effects,
+            else_effects: Vec::new(),
+        }],
+    }
+}

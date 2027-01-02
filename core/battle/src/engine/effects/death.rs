@@ -169,12 +169,8 @@ impl<F: DamageFormula> State<'_, F> {
         action: EffectOrigin<'_>,
         open: bool,
     ) -> Result<(), String> {
-        if self.effect_depth != 1
-            || self.event_depth != 0
-            || self.action_caster() != Some(actor)
-            || self.cast.id.is_none()
-        {
-            return Err("death window requires a top-level cast".into());
+        if self.checkpoint_cast(actor).is_none() {
+            return Err("death window requires a top-level cast body".into());
         }
         if open {
             if self.current_death_window().is_none() {

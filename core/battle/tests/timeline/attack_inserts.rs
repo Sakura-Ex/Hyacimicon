@@ -268,3 +268,145 @@ fn mid_attack_checkpoint_returns_to_the_same_implicit_attack() {
     close(values[&"attack".into()], 1.);
     close(state(&r, UnitId(2)).hp, 24.);
 }
+
+#[test]
+fn wrapped_checkpoints_keep_outer_hits_and_settle_completion_before_return() {
+    use battle_core::{dynamic_scope::DynamicScope, variables::VariableId};
+    let scope = DynamicScope::Ability;
+    let id = VariableId::new(0);
+    let checkpoint = |key| {
+        ability_branch(vec![
+            Effect::SetScopedDynamicValue {
+                scope,
+                id,
+                value: E::Constant { value: 7. },
+            },
+            Effect::ResolveAttackInserts,
+            write(
+                key,
+                E::TargetEnergy {
+                    target: Target::SelfUnit,
+                },
+            ),
+            write("saved", E::ScopedVariable { scope, id }),
+        ])
+    };
+    let mut scene = battle(vec![
+        damage(1., Target::AbilityTarget),
+        checkpoint("mid"),
+        ability_branch(vec![damage(1., Target::AbilityTarget), checkpoint("end")]),
+    ]);
+    for (event, name, amount) in [
+        (BattleEvent::Hit, "hit", 1.),
+        (BattleEvent::AttackCompleted, "complete", 10.),
+    ] {
+        queue(&mut scene, event, name, 0);
+        scene.allies[1].actions.push(Action::insert_effects(
+            name,
+            vec![
+                Effect::Energy {
+                    target: Target::InsertAttacker,
+                    amount,
+                },
+                write(
+                    "attack",
+                    E::Field {
+                        field: FieldValue::InsertAttackId,
+                    },
+                ),
+            ],
+        ));
+    }
+    let result = simulate(&scene, 17).unwrap();
+    let caster = state(&result, UnitId(0));
+    for (key, expected) in [("mid", 1.), ("end", 12.), ("saved", 7.)] {
+        assert_eq!(caster.dynamic_values[&key.into()], expected, "{key}");
+    }
+    close(caster.energy, 12.);
+    close(
+        state(&result, UnitId(1)).dynamic_values[&"attack".into()],
+        1.,
+    );
+    close(state(&result, UnitId(2)).hp, 28.);
+}
+
+#[test]
+fn nested_attacks_and_listeners_cannot_take_the_cast_checkpoint() {
+    let effects = vec![ability_branch(vec![Effect::ResolveAttackInserts])];
+    for body in [
+        Effect::AttackSegment {
+            effects: effects.clone(),
+        },
+        Effect::AttackInstance {
+            effects: effects.clone(),
+        },
+    ] {
+        let err = simulate(&battle(vec![body]), 17).unwrap_err();
+        assert!(err.contains("action checkpoint"), "{err}");
+    }
+    let mut scene = battle(vec![damage(1., Target::AbilityTarget)]);
+    scene
+        .mechanics
+        .register_trigger(Trigger::new(UnitId(0), BattleEvent::Hit, effects));
+    let err = simulate(&scene, 17).unwrap_err();
+    assert!(err.contains("action checkpoint"), "{err}");
+}
+
+#[test]
+fn inline_ability_keeps_one_attack_across_repeated_target_lists() {
+    let mut scene = battle(vec![
+        Effect::AddAbility {
+            id: "relay".into(),
+            variables: vec![],
+            target: Target::SelfUnit,
+        },
+        Effect::WithAttachedAbility {
+            id: "relay".into(),
+            effects: vec![
+                Effect::OpenDeathWindow,
+                Effect::Repeat {
+                    count: E::Constant { value: 2. },
+                    effects: vec![Effect::WithEnemyTargets {
+                        selection: EnemyTargetSelection::All,
+                        effects: vec![ability_branch(vec![
+                            damage(1., Target::ContextTarget),
+                            Effect::ResolveAttackInserts,
+                            Effect::Energy {
+                                target: Target::ContextTarget,
+                                amount: 1.,
+                            },
+                            write(
+                                "after",
+                                E::TargetEnergy {
+                                    target: Target::SelfUnit,
+                                },
+                            ),
+                        ])],
+                    }],
+                },
+                Effect::CloseDeathWindow,
+            ],
+        },
+    ]);
+    scene
+        .mechanics
+        .ability_lifecycles
+        .insert("relay".into(), AbilityLifecycle::default());
+    queue(&mut scene, BattleEvent::AttackCompleted, "done", 0);
+    scene.allies[1].actions.push(Action::insert_effects(
+        "done",
+        vec![Effect::Energy {
+            target: Target::InsertAttacker,
+            amount: 10.,
+        }],
+    ));
+    let r = simulate(&scene, 17).unwrap();
+    let caster = state(&r, UnitId(0));
+    close(caster.dynamic_values[&"after".into()], 10.);
+    close(caster.energy, 10.);
+    for (id, hp) in [(2, 28.), (3, 998.), (4, 498.)] {
+        let target = state(&r, UnitId(id));
+        close(target.hp, hp);
+        close(target.energy, 2.);
+    }
+}

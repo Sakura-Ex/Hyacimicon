@@ -240,6 +240,11 @@ impl AttackFrame {
             .is_some_and(|unit| unit.phase == AttackPhase::Completed)
     }
 
+    /// 主动作拥有连击的各个选段。独立攻击和响应各自收尾。
+    pub(in crate::engine) fn owns_cast(&self, actor: UnitId) -> bool {
+        self.boundary == AttackBoundary::Action && self.is_current(actor, 0) && !self.finishing()
+    }
+
     pub(in crate::engine) fn listener(&self) -> bool {
         self.boundary == AttackBoundary::Listener
     }

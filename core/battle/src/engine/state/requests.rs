@@ -62,14 +62,39 @@ pub(in crate::engine) struct InsertOrigin {
     pub(in crate::engine) targets: Arc<[UnitLife]>,
 }
 
+/// 施放交给脚本执行时，记录从当前子列表返回后是否还有攻击任务。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::engine) enum CastPosition {
+    #[default]
+    Outside,
+    Body,
+    IndependentTail,
+}
+
 #[derive(Clone, Default)]
 pub(in crate::engine) struct CastContext {
+    pub(in crate::engine) position: CastPosition,
     pub(in crate::engine) id: Option<u64>,
     pub(in crate::engine) insert: Option<Arc<InsertOrigin>>,
     pub(in crate::engine) skill: Option<SkillSnapshot>,
 }
 
 impl<F: DamageFormula> State<'_, F> {
+    /// 作用域和条件分支沿用施放身份。响应、独立攻击和未结束的命中段不能操作外层施放。
+    pub(in crate::engine) fn checkpoint_cast(&self, actor: UnitId) -> Option<u64> {
+        if self.cast.position == CastPosition::Outside
+            || self.event_depth != 0
+            || self.in_target_response()
+            || self.action_caster() != Some(actor)
+            || !self.cast_is_current()
+            || !self.attack.owns_cast(actor)
+            || self.joint_damage.is_some()
+        {
+            return None;
+        }
+        self.cast.id
+    }
+
     pub(in crate::engine) fn capture_insert(
         &self,
         requester: UnitId,
@@ -122,6 +147,7 @@ impl<F: DamageFormula> State<'_, F> {
         let summon = self.current_summon.take();
         let cast = std::mem::take(&mut self.cast);
         let execution = std::mem::take(&mut self.execution);
+        let scopes = std::mem::take(&mut self.dynamic_scopes);
         let targets = std::mem::take(&mut self.action_targets);
         let protected = std::mem::take(&mut self.protected_allies);
         let resisted = std::mem::take(&mut self.resisted_controls);
@@ -134,6 +160,7 @@ impl<F: DamageFormula> State<'_, F> {
         self.resisted_controls = resisted;
         self.protected_allies = protected;
         self.action_targets = targets;
+        self.dynamic_scopes = scopes;
         self.execution = execution;
         self.cast = cast;
         self.current_summon = summon;
