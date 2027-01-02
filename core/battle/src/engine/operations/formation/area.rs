@@ -60,6 +60,7 @@ enum Coverage {
     },
     AttackList,
     InsertList,
+    SkillList,
     Participants,
     Row {
         row: BattleRow,
@@ -76,6 +77,7 @@ impl Area {
         matches!(
             self.coverage,
             Coverage::InsertList
+                | Coverage::SkillList
                 | Coverage::Blast {
                     include_center: true
                 }
@@ -116,7 +118,7 @@ impl Area {
                 include_unselectable: false,
             } => true,
             Coverage::AttackList => !friendly,
-            Coverage::InsertList => true,
+            Coverage::InsertList | Coverage::SkillList => true,
             Coverage::Participants => state.is_participating_character(id),
             Coverage::Row {
                 row,
@@ -245,6 +247,12 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 include_unselectable,
             },
             A::AttackTargets | A::AttackTargetsIncludingPendingDeath => C::AttackList,
+            A::SkillTargets => {
+                let skill = self.skill_snapshot()?;
+                frame = self.target_scope(skill.primary.map(state::UnitLife::id), 1);
+                frame.anchor = skill.anchor;
+                C::SkillList
+            }
             A::InsertTargets => {
                 frame = self.target_scope(
                     self.cast
@@ -277,6 +285,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 C::Single(_) if area == A::Primary => state::ContextImpact::Primary,
                 C::Blast { .. }
                 | C::InsertList
+                | C::SkillList
                 | C::Slot(_)
                 | C::Participants
                 | C::Row {
@@ -302,16 +311,21 @@ impl<'a, F: DamageFormula> State<'a, F> {
     ) -> Result<impl Iterator<Item = (UnitId, BattlePosition)> + use<'s, 'a, F>, String> {
         let selection = plan.selection;
         let validity = plan.validity;
-        let indices = match &area.coverage {
-            Coverage::Single(target) => target.as_slice(),
-            Coverage::InsertList => {
-                &self
-                    .cast
+        let saved = match &area.coverage {
+            Coverage::SkillList => Some(self.skill_snapshot()?.targets()),
+            Coverage::InsertList => Some(
+                self.cast
                     .insert
                     .as_ref()
                     .ok_or("missing insert targets")?
                     .targets
-            }
+                    .as_ref(),
+            ),
+            _ => None,
+        };
+        let indices: &[UnitId] = match &area.coverage {
+            Coverage::Single(target) => target.as_slice(),
+            Coverage::SkillList | Coverage::InsertList => &[],
             Coverage::AttackList => self
                 .finished_attack_recipients(actor)
                 .ok_or("attack_targets requires a direct after_attack from self or an ally")?,
@@ -320,10 +334,15 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 .side(self.units[actor].ally == (selection.side == TargetSide::Friendly)),
         };
         let query = self.target_query(actor, plan.pending);
-        Ok(indices.iter().copied().filter_map(move |i| {
+        let frozen = saved
+            .unwrap_or_default()
+            .iter()
+            .filter(|life| life.living(self))
+            .map(|life| life.id());
+        Ok(indices.iter().copied().chain(frozen).filter_map(move |i| {
             let pos = self.units[i].position?;
             (!(selection.exclude_self && i == actor)
-                && (!matches!(area.coverage, Coverage::InsertList)
+                && (saved.is_none()
                     || self.units[i].ally
                         == (self.units[actor].ally == (selection.side == TargetSide::Friendly)))
                 && area.contains(&query, i, pos, validity))

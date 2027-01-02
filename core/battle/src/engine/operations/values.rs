@@ -181,6 +181,15 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             Target::MemospriteOwner => self.memosprite_owner(owner),
             Target::EnemySummoner => self.enemy_summoner(owner),
             Target::ActionCaster => self.action_caster(),
+            Target::SkillTrigger => self.cast.skill.as_ref().map(|s| s.trigger),
+            Target::SkillAttacker => self.cast.skill.as_ref().map(|s| s.attacker),
+            Target::SkillPrimary => self
+                .cast
+                .skill
+                .as_ref()
+                .and_then(|s| s.primary)
+                .filter(|life| life.same_life(self))
+                .map(state::UnitLife::id),
             Target::InsertRequester => self.cast.insert.as_ref().map(|i| i.requester),
             Target::InsertAttacker => self.cast.insert.as_ref().and_then(|i| i.attacker),
             Target::InsertPrimary => self.cast.insert.as_ref().and_then(|i| i.primary),

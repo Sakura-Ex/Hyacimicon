@@ -195,6 +195,12 @@ impl<F: DamageFormula> State<'_, F> {
             Punchlines => self.punchlines(),
             ActionIdentity => self.current_action_identity(),
             CastId => self.cast.id.ok_or("missing active cast")? as f64,
+            SkillAttackId => self
+                .skill_snapshot()?
+                .attack
+                .ok_or("skill has not attacked yet")? as f64,
+            SkillFlags => f64::from(self.skill_snapshot()?.flags),
+            SkillTargetCount => self.skill_snapshot()?.targets().len() as f64,
             InsertCastId => self
                 .cast
                 .insert
@@ -540,6 +546,9 @@ impl<'a, F: DamageFormula> ValueContext<'_, 'a, F> {
                 Target::EventSource => "missing event source unit",
                 Target::EventTarget => "missing event target",
                 Target::ActionCaster => "missing action caster",
+                Target::SkillAttacker | Target::SkillTrigger | Target::SkillPrimary => {
+                    "missing skill binding"
+                }
                 Target::InsertAttacker | Target::InsertRequester | Target::InsertPrimary => {
                     "missing insert binding"
                 }

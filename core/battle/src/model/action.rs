@@ -958,6 +958,17 @@ pub enum Effect {
         effects: Vec<Effect>,
         empty_effects: Vec<Effect>,
     },
+    /// 保存本次实际选中的中心与按阵位排列的副目标。再次调用会重新选人。
+    /// 使用 [TargetArea::SkillTargets] 遍历原名单，不消耗额外的初选随机数。
+    /// 省略此步骤时取起手主目标及首次实际展开的选区。
+    CaptureSkillTargets {
+        /// 依当前场上单位和本场随机流选取。
+        selection: TargetSelection,
+        /// 可指定一个已绑定的触发者。省略时保留当前触发者。
+        trigger: Option<Target>,
+        /// 本次行为的位标记。用 [Condition::SkillHasFlags] 查询。
+        flags: u32,
+    },
     /// 按 [`TargetSelection`] 固定名单，依次绑定 [`Target::ContextTarget`] 并执行子效果。
     /// 重复入选会执行多次。跳过失效位置时，后续序号和 [`Expression::split_in_targets`] 使用的分母保持不变。
     /// 嵌套选人结束后恢复外层绑定。需要逐段重新抽取时用 [`Self::DynamicBounce`]。
@@ -2261,6 +2272,8 @@ pub enum Condition {
     /// 主目标是当前在场的忆灵。
     #[cfg_attr(feature = "diagnostics", serde(deserialize_with = "no_parameters"))]
     AbilityTargetIsMemosprite,
+    /// 本次技能快照包含全部给定的标记位。没有技能快照时返回假。
+    SkillHasFlags { mask: u32 },
     /// 已登记的独立终结技余额达到本形态的门槛。未登记独立余额时返回错误。
     UltimateChargeReady { target: Target },
     /// 此单位已有付费终结技排队。出队或显式撤销时立即释放名额。

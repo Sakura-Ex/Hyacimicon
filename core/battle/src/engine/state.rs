@@ -686,7 +686,9 @@ impl<'a> CombatUnit<'a> {
     }
 }
 mod requests;
+mod skill;
 pub(super) use requests::{CastContext, InsertOrigin, Pending, TargetPolicy};
+use skill::SkillSnapshot;
 
 /// 退场者的免费追击。仅定向亡语保留击杀者作为主目标。
 #[derive(Clone)]

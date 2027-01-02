@@ -328,6 +328,11 @@ impl Effect {
                 opening,
                 effects,
             },
+            CaptureSkillTargets { selection, .. } => S::Selection {
+                selection,
+                effects: &[],
+                filter: None,
+            },
             WithTargets { selection, effects } => S::Selection {
                 selection,
                 effects,

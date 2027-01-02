@@ -98,6 +98,7 @@ impl<F: DamageFormula> State<'_, F> {
             Some(decision) => decision.target(),
             None => TargetPlan::enemy(target, true)?.first(self, actor, action)?,
         };
+        self.bind_skill_primary(chosen);
         self.commit_primary(PrimaryChoice(chosen));
         Ok(())
     }
@@ -178,6 +179,7 @@ impl<F: DamageFormula> State<'_, F> {
             return Ok(());
         };
         let primary = self.select_primary(caster, id, PrimaryBinding::FirstRead)?;
+        self.bind_skill_primary(primary);
         self.commit_opening(PrimaryChoice(primary));
         Ok(())
     }

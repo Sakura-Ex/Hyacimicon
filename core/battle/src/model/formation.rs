@@ -303,6 +303,9 @@ pub enum TargetArea {
     AttackTargets,
     /// 排队时冻结的原主目标和副目标。使用时按指定阵营和在场资格过滤。
     InsertTargets,
+    /// 复用本次施放的初选或最近一次 [Effect::CaptureSkillTargets] 的名单。
+    /// 沿用原中心与邻位顺序，过滤退场和换命的实例，再应用本次筛选、排序和随机抽取。
+    SkillTargets,
     /// 同 [`Self::AttackTargets`]，并保留命中名单内仍在场且等待死亡判定的单位。
     AttackTargetsIncludingPendingDeath,
     /// 敌方主目标及左右各一格。

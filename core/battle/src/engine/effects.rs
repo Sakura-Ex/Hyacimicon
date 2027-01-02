@@ -306,6 +306,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         frame: state::TargetFrame,
         effects: &[Effect],
     ) -> Result<(), String> {
+        self.remember_skill_group(actor, targets.as_slice(), frame);
         let mut advance = advance::selected_advance(effects)
             .map(|effect| self.advance_batch(effect, self.advance_order(effect)))
             .transpose()?;
@@ -1360,6 +1361,11 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 };
                 self.apply_selected_targets(actor, action, targets, frame, effects)?;
             }
+            CaptureSkillTargets {
+                selection,
+                trigger,
+                flags,
+            } => self.capture_skill_targets(actor, action, selection, trigger, flags)?,
             WithTargets {
                 selection,
                 ref effects,
@@ -1411,6 +1417,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                 let (targets, frame) =
                     self.select_group_for(actor, action, selection, None, Some(condition))?;
                 if targets.as_slice().is_empty() {
+                    self.remember_skill_group(actor, targets.as_slice(), frame);
                     self.apply_empty_selection(actor, action, empty_effects)?;
                 } else {
                     self.apply_selected_targets(actor, action, targets, frame, effects)?;

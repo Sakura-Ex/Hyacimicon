@@ -585,6 +585,10 @@ impl<F: DamageFormula> State<'_, F> {
         let primary = self.bound_target();
         let count = victims.selection_count();
         if !additional {
+            if target == Target::AllEnemies || primary.is_none() {
+                let frame = self.selected_frame(target, primary, 1);
+                self.remember_skill_group(actor, victims.as_slice(), frame);
+            }
             self.before_attack_hits(actor, action, victims.as_mut_slice())?;
             strike.guard = self.guard_candidate(actor, target, victims.as_mut_slice());
         }

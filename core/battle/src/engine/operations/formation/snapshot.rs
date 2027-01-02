@@ -1,0 +1,78 @@
+//! 只有执行中的实际选人写入快照。预告和资格检查沿用自己的只读路径。
+use super::*;
+
+impl<F: DamageFormula> State<'_, F> {
+    pub(in crate::engine) fn capture_skill_targets(
+        &mut self,
+        actor: UnitId,
+        action: EffectOrigin<'_>,
+        selection: TargetSelection,
+        trigger: Option<Target>,
+        flags: u32,
+    ) -> Result<(), String> {
+        if self.event_depth != 0 || self.action_caster() != Some(actor) || self.cast.skill.is_none()
+        {
+            return Err("skill targets require the active caster".into());
+        }
+        let trigger = trigger
+            .map(|target| {
+                self.effect_binding(actor, action, target, TargetValidity::Living)?
+                    .ok_or_else(|| "missing skill trigger".to_string())
+            })
+            .transpose()?;
+        let (targets, frame) = self.select_group(actor, action, selection)?;
+        self.freeze_group(targets.as_slice(), frame);
+        let attack = self.attack_snapshot().map(|a| a.id);
+        let skill = self.cast.skill.as_mut().ok_or("missing skill snapshot")?;
+        skill.flags = flags;
+        if let Some(id) = trigger {
+            skill.trigger = id;
+        }
+        if attack.is_some() {
+            skill.attacker = actor;
+            skill.attack = attack;
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn remember_skill_group(
+        &mut self,
+        actor: UnitId,
+        targets: &[UnitId],
+        frame: state::TargetFrame,
+    ) {
+        if self.event_depth == 0
+            && self.action_caster() == Some(actor)
+            && self
+                .cast
+                .skill
+                .as_ref()
+                .is_some_and(|s| s.selected.is_none())
+        {
+            self.freeze_group(targets, frame);
+        }
+    }
+
+    fn freeze_group(&mut self, targets: &[UnitId], frame: state::TargetFrame) {
+        let primary = frame
+            .primary
+            .filter(|i| frame.from_primary || targets.contains(i))
+            .map(|i| self.unit_life(i));
+        let mut ordered = targets.to_vec();
+        ordered.sort_unstable_by_key(|&i| {
+            (
+                Some(i) != frame.primary,
+                formation_key(
+                    self.units[i].position.unwrap_or(BattlePosition::Beyond),
+                    self.observed_actor_index(i),
+                ),
+            )
+        });
+        let selected = ordered.into_iter().map(|i| self.unit_life(i)).collect();
+        if let Some(skill) = &mut self.cast.skill {
+            skill.primary = primary;
+            skill.anchor = primary.and(frame.anchor);
+            skill.selected = Some(selected);
+        }
+    }
+}

@@ -59,13 +59,14 @@ pub(in crate::engine) struct InsertOrigin {
     pub(in crate::engine) attack: Option<u64>,
     pub(in crate::engine) resume: Option<u64>,
     pub(in crate::engine) primary: Option<UnitId>,
-    pub(in crate::engine) targets: Vec<UnitId>,
+    pub(in crate::engine) targets: Arc<[UnitLife]>,
 }
 
 #[derive(Clone, Default)]
 pub(in crate::engine) struct CastContext {
     pub(in crate::engine) id: Option<u64>,
     pub(in crate::engine) insert: Option<Arc<InsertOrigin>>,
+    pub(in crate::engine) skill: Option<SkillSnapshot>,
 }
 
 impl<F: DamageFormula> State<'_, F> {
@@ -78,15 +79,29 @@ impl<F: DamageFormula> State<'_, F> {
             .attack
             .snapshot()
             .or_else(|| self.event.attack_snapshot());
+        let skill = self
+            .cast
+            .skill
+            .as_ref()
+            .filter(|s| s.attack.is_some() && s.attack == attack.map(|a| a.id));
         let primary = bound
+            .or_else(|| skill.and_then(|s| s.primary.map(UnitLife::id)))
             .or(self.attack.original_target())
             .or(self.bound_target());
-        let mut targets = Vec::from(primary.as_slice());
-        for &id in self.attack.targets() {
-            if Some(id) != primary {
-                targets.push(id);
-            }
-        }
+        let saved = skill.and_then(|s| s.selected.clone());
+        let targets = saved.unwrap_or_else(|| {
+            primary
+                .into_iter()
+                .chain(
+                    self.attack
+                        .targets()
+                        .iter()
+                        .copied()
+                        .filter(|&i| Some(i) != primary),
+                )
+                .map(|i| self.unit_life(i))
+                .collect()
+        });
         Arc::new(InsertOrigin {
             requester,
             primary,

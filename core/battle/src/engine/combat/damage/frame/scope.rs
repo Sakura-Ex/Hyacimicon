@@ -199,6 +199,7 @@ impl<F: DamageFormula> State<'_, F> {
             self.unit_life(actor),
             self.units[actor].alive(),
         );
+        self.bind_skill_attack(actor);
         Ok(())
     }
 

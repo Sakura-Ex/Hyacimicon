@@ -69,6 +69,12 @@ pub enum Target {
     EventTarget,
     /// 当前完整动作的施放者。连携攻击切换实际出手者时仍指向原实例。
     ActionCaster,
+    /// 当前技能快照的触发者。默认取插入发起者或施放者，显式快照可以改写。
+    SkillTrigger,
+    /// 技能快照所属的原攻击者。回调中的当前执行者可以不同。
+    SkillAttacker,
+    /// 技能快照的原主目标。后续重选沿用 [Self::AbilityTarget] 读取当前中心。
+    SkillPrimary,
     /// 插入请求的发起者。代队友排队时仍指向登记请求的单位。
     InsertRequester,
     /// 引起当前插入的攻击者。独立追击执行时仍保留这次来源。

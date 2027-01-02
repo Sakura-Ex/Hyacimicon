@@ -1523,7 +1523,9 @@ impl<'a, F: DamageFormula> State<'a, F> {
             }
             if first.is_copy() {
                 locked = self.bound_target();
-                self.start_cast(first, locked, std::mem::take(&mut opening))?;
+                let copied = std::mem::take(&mut opening);
+                opening.origin = copied.origin.clone();
+                self.start_cast(first, locked, copied)?;
                 self.run_cast_part(actor, action, None, |state| {
                     state.apply_attack_effects(actor, (&action.id).into(), &action.effects)?;
                     Ok(CastProgress::Complete)
@@ -1557,10 +1559,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
         self.turns.clear_reselection();
         self.current_action = (!self.is_opening_event(actor)).then_some(active);
         self.cast_serial += 1;
-        self.cast = state::CastContext {
-            id: Some(self.cast_serial),
-            insert: opening.origin.clone(),
-        };
+        self.open_skill_snapshot(actor, opening.origin.clone());
         self.attack.begin_cast(actor);
         let receipt = self.settle_payment(actor, action, mode, opening.assist)?;
         opening.record_start(self, actor);

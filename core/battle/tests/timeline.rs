@@ -7,4 +7,5 @@ mod memosprites;
 mod opening_battle_event;
 #[cfg(feature = "diagnostics")]
 mod queue_deadline;
+mod skill_targets;
 mod traditional_summons;

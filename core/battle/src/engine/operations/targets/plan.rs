@@ -73,6 +73,9 @@ impl<'q> TargetPlan<'q> {
             | OwnedMemosprite
             | MemospriteOwner
             | EnemySummoner
+            | SkillTrigger
+            | SkillAttacker
+            | SkillPrimary
             | InsertRequester
             | InsertAttacker
             | InsertPrimary

@@ -587,6 +587,11 @@ impl<F: DamageFormula> ValueContext<'_, '_, F> {
             HasElationSkill { target } => self.any_status_target(actor, target, |state, u| {
                 state.elation_skill(u.spec.rule_id).is_some()
             })?,
+            SkillHasFlags { mask } => self
+                .cast
+                .skill
+                .as_ref()
+                .is_some_and(|s| s.flags & mask == *mask),
             UltimateChargeReady { target } => {
                 match self.condition_unit(actor, target, "ultimate_charge_ready")? {
                     Some(id) => {

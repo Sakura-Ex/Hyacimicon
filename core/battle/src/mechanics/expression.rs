@@ -424,6 +424,12 @@ pub enum FieldValue {
     ActionIdentity,
     /// 本场从 1 开始的施放编号。跨段及插入返回后保持不变，无施放时读取报错。
     CastId,
+    /// 技能快照所关联的攻击编号。首次出手前读取报错。
+    SkillAttackId,
+    /// 技能快照中的行为标记位。
+    SkillFlags,
+    /// 技能快照的初始名单长度，后续阵亡或召唤均保留原值。
+    SkillTargetCount,
     /// 引起当前插入的施放编号。请求来自施放之外时读取报错。
     InsertCastId,
     /// 触发当前插入的攻击实例编号。无关联攻击时读取报错。

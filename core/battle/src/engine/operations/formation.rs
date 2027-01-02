@@ -1,6 +1,7 @@
 //! 把选区解析成实例和格位，再按条件、顺序与数量生成名单。排序和抽取共用候选，
 //! 预判只读已知中心。实际子效果通过 [targets::TargetOccurrence] 读取固定的序号和分母。
 mod area;
+mod snapshot;
 use super::*;
 use crate::engine::effects::PreviewTarget;
 use crate::entries::Entries;
@@ -625,7 +626,7 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     .size_hint()
                     .1
                     .is_some_and(|n| n > INLINE_CANDIDATES));
-        for (i, pos) in candidates {
+        for (ordinal, (i, pos)) in candidates.enumerate() {
             // NextAction 只读取一次普通行动轴的预计等待，无排期者跳过。
             let candidate = if q.order == TargetOrder::NextAction {
                 let Some(axis) = self.units[i].axis else {
@@ -646,7 +647,14 @@ impl<'a, F: DamageFormula> State<'a, F> {
                     id: i,
                     key: self.target_sort_key(q.order, i)?,
                     secondary: area.is_secondary(i),
-                    formation: formation_key(pos, self.observed_actor_index(i)),
+                    formation: if matches!(
+                        q.area,
+                        TargetArea::SkillTargets | TargetArea::InsertTargets
+                    ) {
+                        (0, ordinal, 0)
+                    } else {
+                        formation_key(pos, self.observed_actor_index(i))
+                    },
                 }
             };
             if bounded {

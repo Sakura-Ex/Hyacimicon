@@ -245,6 +245,9 @@ impl Binding {
             | EnemySummoner
             | EventSource
             | EventTarget
+            | SkillTrigger
+            | SkillAttacker
+            | SkillPrimary
             | InsertRequester
             | InsertAttacker
             | InsertPrimary
